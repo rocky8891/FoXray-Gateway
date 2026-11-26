@@ -1,4 +1,4 @@
-import { CopyButton } from "./resource_controls";
+import { LogDetailHeading } from "./log_detail_heading";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { ALL_FIREWALL_ZONES } from "./firewall_view_state";
@@ -15,7 +15,7 @@ import {
   type Dict,
   type Operation,
 } from "./api";
-import { Button, JsonDetails, Modal, PageHeader, Panel, Table } from "./ui";
+import { Button, JsonDetails, Modal, Panel, Table } from "./ui";
 import type { Act } from "./nodes";
 
 export function useDiagnosticRunner(act: Act) {
@@ -231,9 +231,9 @@ export function DiagnosticReport({
   const firewall = p.kind === "firewall";
   const body = (
     <>
-      <PageHeader
+      <LogDetailHeading
         title={firewall ? "防火墙规则诊断结果" : "路径探测诊断结果"}
-        actions={copyText === undefined ? undefined : <CopyButton text={copyText} />}
+        copyText={copyText}
         icon={passed && !tcpOnly ? <CheckCircle2 size={20} /> : <CircleAlert size={20} />}
         description={timestamp(operation.time)}
       />

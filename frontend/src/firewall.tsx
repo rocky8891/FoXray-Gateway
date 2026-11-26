@@ -1027,9 +1027,7 @@ function FirewallForm({
               label="源 IP"
               hint={
                 kind === "masquerade"
-                  ? value.driver === "nftables"
-                    ? "填写来源 IPv4 地址或网段，多个用英文逗号分隔"
-                    : "SNAT 动作或原生防火墙模式必须指定来源 IPv4／网段"
+                  ? "支持多个 IPv4 地址或 CIDR，用英文逗号分隔；任一来源匹配即生效"
                   : "支持 IPv4 或 IPv6 地址／网段"
               }
             >

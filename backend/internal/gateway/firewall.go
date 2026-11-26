@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,7 +123,7 @@ func normalizeFirewall(item M) (M, error) {
 		r["enabled"] = true
 	}
 	if source := str(r["source"]); strings.Contains(source, ",") {
-		if kind != "masquerade" || firewallDriver(r) != "nftables" {
+		if kind != "masquerade" || !slices.Contains([]string{"nftables", "iptables", "firewalld"}, firewallDriver(r)) {
 			return nil, errors.New("当前规则类型只支持单个来源 IP／CIDR")
 		}
 		if family := str(r["family"]); family != "" && family != "ipv4" {
@@ -307,6 +308,16 @@ func normalizeFirewall(item M) (M, error) {
 	return r, nil
 }
 func firewallSpecs(item M) [][2]string {
+	// Keep one managed rule while expanding each source into backend-native rules.
+	if str(item["kind"]) == "masquerade" && strings.Contains(str(item["source"]), ",") {
+		out := [][2]string{}
+		for _, source := range strings.Split(str(item["source"]), ",") {
+			child := clone(item)
+			child["source"] = strings.TrimSpace(source)
+			out = append(out, firewallSpecs(child)...)
+		}
+		return out
+	}
 	kind := str(item["kind"])
 	if kind == "service-rule" {
 		return [][2]string{{"service", str(item["service"])}}
