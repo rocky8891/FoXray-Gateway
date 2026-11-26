@@ -87,3 +87,11 @@
 .wg-public-key-field { display: flex; gap: 8px; }
 .wg-public-key-field input { flex: 1; min-width: 0; }
 .wg-public-key-field button { flex: none; }
+
+.diagnostic-candidates-title { font-size: inherit; color: var(--text); }
+.diagnostic-candidates-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; min-width: 0; }
+.diagnostic-candidates-tools .filter-reset { order: 0; margin: 0; flex: none; }
+.log-table-panel > .page-heading > .actions > .filter-reset { order: 0; margin-inline-start: 0; flex: none; }
+
+.management-query-tools > .filter-reset { order: 0; margin-inline-start: 0; flex: none; }
+.diagnostic-candidates .table-wrap table.adaptive-columns :is(th, td)[data-column]:is(:first-child, :last-child) { position: relative; z-index: auto; }

@@ -255,8 +255,11 @@ func nativeNFTScript(r M) string {
 		family = "ip6"
 	}
 	source := ""
-	if str(r["source"]) != "" {
-		source = family + " saddr " + str(r["source"]) + " "
+	if value := str(r["source"]); value != "" {
+		if strings.Contains(value, ",") {
+			value = "{ " + value + " }"
+		}
+		source = family + " saddr " + value + " "
 	}
 	if destination := str(r["destination"]); destination != "" {
 		source += family + " daddr " + destination + " "

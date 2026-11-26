@@ -1884,10 +1884,11 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
           <Modal
             title="诊断详情"
             copyText={JSON.stringify(detail, null, 2)}
+            inlineCopy
             onClose={() => setDetail(null)}
             wide
           >
-            <DiagnosticReport operation={detail} embedded />
+            <DiagnosticReport operation={detail} embedded copyText={JSON.stringify(detail, null, 2)} />
           </Modal>
         )}
       </Panel>
