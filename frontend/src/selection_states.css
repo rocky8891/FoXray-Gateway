@@ -74,3 +74,12 @@ html[data-theme="light"] :is(#root,body) :is(header nav .nav-tab,.secondary-nav 
   background-clip: border-box !important;
   border-color: transparent !important;
 }
+
+/* Pressed and selected controls retain the same glass strength while hovered. */
+:is(#root,body) :is(button,a.button,a.nav-tab):is(:active,[aria-pressed="true"],[aria-selected="true"],[aria-current="page"],[data-highlighted="true"],.active,.selected,.primary):not(:disabled),
+:is(#root,body) .secondary-nav .module-tab-dropdown[data-active="true"] .icon-select-trigger:not(:disabled),
+:is(#root,body) .list-tool-button[aria-expanded="true"]:not(:disabled),
+:is(#root,body) :is(.multi-select-options,.metric-picker-menu) label:has(>input:checked) {
+  -webkit-backdrop-filter: var(--menu-selected-glass) !important;
+  backdrop-filter: var(--menu-selected-glass) !important;
+}

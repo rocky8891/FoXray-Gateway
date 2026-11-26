@@ -67,7 +67,7 @@
 :root {
   --menu-selected-fill: rgba(145, 235, 189, .18);
   --menu-selected-edge: rgba(170, 247, 207, .20);
-  --menu-selected-glass: blur(8px) saturate(1.2);
+  --menu-selected-glass: blur(20px) saturate(1.2);
   --menu-selected-nav-text: #00d3a7;
   --menu-selected-nav-fill: #163c35;
 }
