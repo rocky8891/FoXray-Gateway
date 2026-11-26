@@ -1,5 +1,5 @@
-/* Keep the softer selected fill; hover uses the preceding control styles.
- * Only change border color so controls retain their default border width.
+/* State borders use the same paint as the button fill. Keep default border
+ * geometry and clip the background to avoid double-painting translucent edges.
  */
 :root {
   --selected-control-fill: color-mix(in srgb,var(--accent-bg) 66.6667%,var(--card));
@@ -11,16 +11,20 @@
 :is(#root,body) .list-tool-button[aria-expanded="true"]:not(:disabled):is(:not(:hover),:active),
 :is(#root,body) :is(.multi-select-options,.metric-picker-menu) label:has(>input:checked):is(:not(:hover),:active) {
   background: var(--selected-control-fill) !important;
-  border-color: var(--accent) !important;
+  border-color: var(--selected-control-fill) !important;
+  background-clip: padding-box !important;
   box-shadow: none !important;
 }
 :is(#root,body) :is(header nav .nav-tab,.secondary-nav button,.module-tabs>button,.subtabs>button,.monitor-settings-tabs>button,.monitor-view-switch>button):is(:active,[aria-current="page"],[aria-selected="true"],.selected):not(:disabled):not(.danger):is(:not(:hover),:active),
 :is(#root,body) .secondary-nav .module-tab-dropdown[data-active="true"] .icon-select-trigger:not(:disabled):is(:not(:hover),:active) {
   background: var(--selected-nav-fill) !important;
+  border-color: var(--selected-nav-fill) !important;
+  color: var(--menu-selected-nav-text) !important;
 }
 :is(#root,body) :is(.app-select-options,.firewall-service-options,.managed-icon-select-menu .menu-scroll-content,.icon-select-menu,.overview-view-menu,.service-theme-menu) button[aria-selected="true"]:not(:disabled):is(:not(:hover),:active),
 :is(#root,body) :is(.multi-select-options,.metric-picker-menu) label:has(>input:checked):is(:not(:hover),:active) {
   background: var(--selected-option-fill) !important;
+  border-color: var(--selected-option-fill) !important;
 }
 :is(#root,body) :is(button,a.button,a.nav-tab):is([aria-pressed="true"],[aria-selected="true"],[aria-current="page"],[data-highlighted="true"],.active,.selected,.primary):not(:disabled):focus-visible {
   outline: 2px solid color-mix(in srgb,var(--text) 55%,transparent);
@@ -29,4 +33,44 @@
 
 :is(#root,body) :is(button.primary,.button[data-highlighted="true"]):not(:disabled):not(.danger):is(:not(:hover),:active) {
   color: var(--text) !important;
+}
+
+/* Hover never changes the reserved border width. */
+:is(#root,body) :is(.button,.icon-select-trigger,header nav .nav-tab,.secondary-nav button,.module-tabs>button,.subtabs>button,.monitor-settings-tabs>button,.monitor-view-switch>button,.help-common>button,.help-layout>aside>button,.page-number,.action-menu-item):not(:disabled):hover:not(:active) {
+  --control-hover-fill: var(--card);
+  background: var(--control-hover-fill) !important;
+  border-color: var(--control-hover-fill) !important;
+  background-clip: padding-box !important;
+}
+:is(#root,body) .button:not(:disabled):hover:not(:active) {
+  --control-hover-fill: color-mix(in srgb,var(--card) 75%,var(--button));
+}
+:is(#root,body) .button.primary:not(:disabled):hover:not(:active) {
+  --control-hover-fill: #0ab799;
+}
+:is(#root,body) .button.danger:not(:disabled):is(:hover,:active) {
+  --control-hover-fill: color-mix(in srgb,var(--button-danger) 18%,var(--card));
+  background: var(--control-hover-fill) !important;
+  border-color: var(--control-hover-fill) !important;
+  background-clip: padding-box !important;
+}
+:is(#root,body) :is(.help-common>button,.page-number,.action-menu-item):not(:disabled):hover:not(:active) {
+  --control-hover-fill: var(--button);
+}
+:is(#root,body) .help-layout>aside>button[aria-pressed="true"]:not(:disabled):hover:not(:active) {
+  --control-hover-fill: var(--accent-bg);
+}
+html[data-theme="light"] :is(#root,body) :is(header nav .nav-tab,.secondary-nav button,.module-tabs>button,.subtabs>button):not(:disabled):hover:not(:active) {
+  --control-hover-fill: #344359;
+}
+:is(#root,body) :is(header nav .nav-tab,.secondary-nav button,.module-tabs>button,.subtabs>button,.monitor-settings-tabs>button,.monitor-view-switch>button):is([aria-current="page"],[aria-selected="true"],.selected):not(:disabled):hover:not(:active),
+:is(#root,body) .secondary-nav .module-tab-dropdown[data-active="true"] .icon-select-trigger:not(:disabled):hover:not(:active) {
+  --control-hover-fill: var(--menu-selected-nav-fill);
+  color: var(--menu-selected-nav-text) !important;
+}
+/* The dock's existing gradient also fills the border area. */
+:is(#root,body) .home-tools-dock[data-auto-hide="true"] .overview-side-tools :is(button.button,button.icon-select-trigger):not(:disabled):hover:not(:active) {
+  background: linear-gradient(145deg,color-mix(in srgb,var(--metric-blue) 24%,var(--card)),color-mix(in srgb,var(--dock-tint) 22%,var(--card))) !important;
+  background-clip: border-box !important;
+  border-color: transparent !important;
 }
