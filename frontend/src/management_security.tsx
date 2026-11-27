@@ -4,11 +4,12 @@ import { createPortal } from "react-dom";
 import { ActionMenu } from "./action_menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Eye, EyeOff, LockKeyhole, LogOut, Shield, UserCircle, Users } from "lucide-react";
+import { HomeMonitorScreen } from "./home_monitor_screen";
 import { Button, ErrorLine, Field, Modal, PageHeader, Panel, useResource } from "./ui";
 
 type LoginMode = "account" | "password" | "off";
-type Session = { authenticated: boolean; username: string; initial: boolean; mode: LoginMode };
-export async function managementRequest<T>(path: string, data: Record<string, string | boolean>): Promise<T> {
+type Session = { authenticated: boolean; username: string; initial: boolean; mode: LoginMode; home_monitor?: boolean };
+export async function managementRequest<T>(path: string, data: Record<string, string | number | boolean>): Promise<T> {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "请求失败");
@@ -20,6 +21,7 @@ export function ManagementGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [showLogin, setShowLogin] = useState(false);
   async function check() {
     setChecking(true);
     try {
@@ -39,6 +41,9 @@ export function ManagementGate({ children }: { children: ReactNode }) {
     return () => { window.removeEventListener("foxray:auth-expired", expired); window.removeEventListener("pageshow", restored); };
   }, []);
   if (session?.authenticated && !session.initial) return children;
+  if (session?.home_monitor && !session.initial && !showLogin && sessionStorage.getItem("foxray.home-monitor-page") === "yes") {
+    return <HomeMonitorScreen onLogin={() => setShowLogin(true)} />;
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -83,13 +88,30 @@ export function ManagementGate({ children }: { children: ReactNode }) {
 }
 
 export function ManagementUserSettings() {
-  const status = useResource<{ users: string[]; current: string; mode: LoginMode; password_account: string }>("/api/management/users", 15000);
+  const status = useResource<{ users: string[]; current: string; mode: LoginMode; password_account: string; session_hours: number; home_monitor_enabled: boolean }>("/api/management/users", 15000);
   const [target, setTarget] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [modeDraft, setMode] = useState<LoginMode>();
   const [accountDraft, setAccount] = useState<string>();
+  const [hoursDraft, setHoursDraft] = useState<string>();
+  const [homeDraft, setHomeDraft] = useState<boolean>();
+  const hours = hoursDraft ?? String(status.data?.session_hours ?? 24);
+  const homeMonitor = homeDraft ?? status.data?.home_monitor_enabled ?? false;
+  const validHours = /^\d+$/.test(hours) && Number(hours) >= 1 && Number(hours) <= 168;
+  async function savePolicy() {
+    if (busy || !status.data || !validHours) return;
+    setBusy(true);
+    setError("");
+    try {
+      await managementRequest("/api/management/login-policy", {session_hours: Number(hours), home_monitor_enabled: homeMonitor});
+      await status.refresh();
+      setHoursDraft(undefined);
+      setHomeDraft(undefined);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "保存登录设置失败"); }
+    finally { setBusy(false); }
+  }
   const mode = modeDraft ?? status.data?.mode ?? "account";
   const account = accountDraft ?? (status.data?.password_account || status.data?.current || status.data?.users[0] || "");
   async function saveMode() {
@@ -118,7 +140,7 @@ export function ManagementUserSettings() {
     finally { setBusy(false); }
   }
   return <Panel className="presentation-settings">
-    <PageHeader title="管理用户" icon={<Users size={20} />} />
+    <PageHeader title="账号与登录" icon={<Users size={20} />} />
     <div className="settings-section">
       <div className="form-grid">
         <Field label="登录方式"><select value={mode} disabled={busy} onChange={event => setMode(event.target.value as LoginMode)}>
@@ -132,6 +154,17 @@ export function ManagementUserSettings() {
       </div>
       {mode === "off" && <p className="hint">关闭后，能访问管理地址的人无需登录即可操作 FoXray。</p>}
       <div className="save-card-footer"><Button onClick={() => void saveMode()} disabled={busy || !status.data || (mode === "password" && !account) || (mode === status.data?.mode && (mode !== "password" || account === status.data.password_account))}>保存登录方式</Button></div>
+    </div>
+    <div className="settings-section">
+      <div className="form-grid">
+        <Field label="登录会话保持时间（小时）" hint="1～168 小时。下次登录时生效。">
+          <input type="number" min={1} max={168} step={1} value={hours} disabled={busy} onChange={event => setHoursDraft(event.target.value)} />
+        </Field>
+        <Field label="首页常驻监控" hint="管理会话到期后，已打开的首页继续显示只读指标。">
+          <label className="check"><input type="checkbox" checked={homeMonitor} disabled={busy} onChange={event => setHomeDraft(event.target.checked)} />启用首页常驻监控</label>
+        </Field>
+      </div>
+      <div className="save-card-footer"><Button onClick={() => void savePolicy()} disabled={busy || !status.data || !validHours || (Number(hours) === status.data.session_hours && homeMonitor === status.data.home_monitor_enabled)}>保存登录设置</Button></div>
     </div>
     <form onSubmit={save}>
       <div className="settings-section form-grid">
