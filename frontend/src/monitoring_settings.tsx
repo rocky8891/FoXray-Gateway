@@ -247,6 +247,7 @@ export function MonitoringSettings({
               act={act}
               state={state}
               configureDefault
+              usePageSave
               editorView={overviewView}
               onEditorViewChange={setOverviewView}
             />
