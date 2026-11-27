@@ -231,6 +231,8 @@ function SummaryHeader({
         return;
       }
       card.dataset.adaptiveCircles = "true";
+      const grid = card.closest<HTMLElement>(".dashboard-exit-grid");
+      const equalSplit = grid?.matches(".overview-layout-equal-rows, .overview-layout-equal-columns") ?? false;
       let circleTypeScale = 1;
       if (!card.classList.contains("service-wireguard")) {
         const fit = circleLayout(width, height, circleStyle, !!card.closest(".overview-layout-top"));
@@ -266,11 +268,11 @@ function SummaryHeader({
               String(400 / diameter),
             );
             metric.style.setProperty("--summary-disk-inset", `${400 / diameter}%`);
-            const typeDiameter = !hostTopAnchor && fit.layout === "mixed" && diameter === fit.diameter
+            const typeDiameter = !equalSplit && !hostTopAnchor && fit.layout === "mixed" && diameter === fit.diameter
               ? Math.min(diameter, waveDiameter)
               : diameter;
-            const fontScale = hostTopAnchor
-              ? Math.max(1, diameter / 400)
+            const fontScale = equalSplit ? diameter / 200
+              : hostTopAnchor ? Math.max(1, diameter / 400)
               : responsiveType ? Math.max(0.5, typeDiameter / 200) : 1;
             fitText(metric, typeDiameter * 0.8, typeDiameter, fontScale);
           });
@@ -305,7 +307,6 @@ function SummaryHeader({
           parseFloat(
             getComputedStyle(card).getPropertyValue("--wg-circle-size"),
           ) || 0;
-        const grid = card.closest<HTMLElement>(".dashboard-exit-grid");
         const leftAnchor =
           grid?.classList.contains("overview-layout-sidebar") &&
           grid.dataset.overviewAnchor === "service-wireguard";
@@ -320,6 +321,7 @@ function SummaryHeader({
                 ? Math.min(available, circleLayout(width, height, "radial-mixed").diameter)
                 : available;
         card.style.setProperty("--summary-tunnel-diameter", `${Math.max(1, Math.floor(diameter))}px`);
+        if (equalSplit) circleTypeScale = Math.max(1, Math.floor(diameter)) / 200;
         const center =
           card.classList.contains("wg-circle-center") && diameter >= 180;
         card.dataset.wgNamePosition = center ? "center" : "top";
@@ -331,7 +333,7 @@ function SummaryHeader({
             const available = diameter * (center ? 0.27 : 0.82) - 12;
             row.style.setProperty(
               "--circle-name-size",
-              `${Math.min(14, diameter * 0.08, available / Math.max(1, textSize(name.textContent || "", name, 1)))}px`,
+              `${Math.max(1, Math.min(14 * circleTypeScale, diameter * 0.08, available / Math.max(1, textSize(name.textContent || "", name, 1))))}px`,
             );
           }
           row
@@ -344,13 +346,14 @@ function SummaryHeader({
                 metric,
                 diameter * (middle ? (center ? 0.27 : 0.4) : 0.62),
                 diameter * (middle ? 0.74 : 0.64),
+                circleTypeScale,
               );
             });
         });
       }
       alignInterfaceNames();
       // Mixed circles keep their own geometry-based fit; live values never size type.
-      if (card.dataset.circleLayout === "mixed") return;
+      if ((equalSplit && !card.classList.contains("service-wireguard")) || card.dataset.circleLayout === "mixed") return;
       const metrics = [
         ...card.querySelectorAll<HTMLElement>(".summary-metric"),
       ];
@@ -399,6 +402,8 @@ function SummaryHeader({
       characterData: true,
     });
     const appearance = new MutationObserver(measure);
+    const layoutGrid = card.closest(".dashboard-exit-grid");
+    if (layoutGrid) appearance.observe(layoutGrid, { attributes: true, attributeFilter: ["class"] });
     const page = card.closest(".overview-page");
     if (page)
       appearance.observe(page, {
