@@ -6,7 +6,7 @@ export function tableToolWidth<T>(column: Column<T>): number | undefined {
   if (column.label === "选择" || ["selected", "select"].includes(column.key)) return 36;
   if (column.label === "序号" || column.key === "serial") return 42;
   if (column.label === "操作" || column.key === "actions") return 48;
-  if (column.label === "详情" || column.key === "details") return 88;
+  if (column.label === "详情" || column.key === "details") return 96;
 }
 
 export function fixedTableColumnWidth<T>(column: Column<T>, index: number, count: number): number | undefined {
