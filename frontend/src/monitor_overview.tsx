@@ -1,3 +1,4 @@
+import { hostMetrics } from "./host_metrics";
 import { metricValueReserve } from "./metric_text_reserve";
 import "./interface_refinements.css";
 import { ConnectedTime } from "./connected_time";
@@ -25,7 +26,6 @@ import { list, record, type Dict, type State } from "./api";
 import { formatRate } from "./host";
 import { ErrorLine, Panel, useResource } from "./ui";
 import { ProductIcon } from "./product_icons";
-const pct = (v: unknown) => (v == null ? "—" : Number(v).toFixed(1) + "%");
 const delay = (v: unknown) =>
   v == null || Number(v) < 0 ? "未测" : Number(v).toFixed(1) + " ms";
 function uptime(v: unknown) {
@@ -583,7 +583,7 @@ export function ServiceOverviewCards({
       },
     };
   };
-  const system = useResource<Dict>("/api/system", 2000),
+  const system = useResource<Dict>("/api/system", 2000, cards.includes("service-host")),
     traffic = useResource<Dict>("/api/traffic", 2000),
     warp = useResource<Dict>("/api/warp", 15000),
     services = useResource<Dict>("/api/services", 15000);
@@ -595,9 +595,8 @@ export function ServiceOverviewCards({
     record(record(state.monitoring_items)._modules)[m] !== false;
   const current = record(system.data?.current),
     hostOn = moduleOn("host") && record(system.data?.policy).enabled !== false,
-    host = hostOn ? current : {},
-    partition = String(record(system.data?.policy).default_partition || "/"),
-    root = list(host.mounts).find((r) => r.path === partition);
+    hostSummary = hostMetrics(system.data || {});
+  const hostItems = record(record(state.monitoring_items).host);
   const connections = record(state.connection_monitor),
     rows = list(traffic.data?.items),
     xrayNode = state.nodes.find((n) => n.active),
@@ -658,58 +657,17 @@ export function ServiceOverviewCards({
             }
           >
             <div className="service-metric-grid">
-              <SummaryMetric
-                metricKey="cpu"
-                slot={hostOrder.indexOf("cpu")}
-                percent={
-                  host.cpu_percent == null ? null : Number(host.cpu_percent)
-                }
-                label="CPU使用率"
-                icon={Cpu}
-                tone="blue"
-                value={pct(host.cpu_percent)}
-              />
-              <SummaryMetric
-                metricKey="load"
-                slot={hostOrder.indexOf("load")}
-                percent={
-                  host.load1 == null
-                    ? null
-                    : (Number(host.load1) /
-                        Math.max(1, Number(host.cores || 1))) *
-                      100
-                }
-                label="平均负载"
-                icon={Activity}
-                tone="purple"
-                value={host.load1 == null ? "—" : Number(host.load1).toFixed(2)}
-              />
-              <SummaryMetric
-                metricKey="memory"
-                slot={hostOrder.indexOf("memory")}
-                percent={
-                  host.memory_percent == null
-                    ? null
-                    : Number(host.memory_percent)
-                }
-                label="内存使用率"
-                icon={MemoryStick}
-                tone="green"
-                value={pct(host.memory_percent)}
-              />
-              {record(record(state.monitoring_items).host).root !== false && (
-                <SummaryMetric
-                  metricKey="root"
-                  slot={hostOrder.indexOf("root")}
-                  percent={root?.percent == null ? null : Number(root.percent)}
-                  label={
-                    partition === "/" ? "根分区使用率" : `${partition}使用率`
-                  }
-                  icon={HardDrive}
-                  tone="orange"
-                  value={pct(root?.percent)}
-                />
-              )}
+              {([
+                ["cpu", Cpu, "blue"],
+                ["load", Activity, "purple"],
+                ["memory", MemoryStick, "green"],
+                ["root", HardDrive, "orange"],
+              ] as const).map(([key, icon, tone]) => hostItems[key] !== false && (
+                <SummaryMetric key={key} metricKey={key} slot={hostOrder.indexOf(key)}
+                  icon={icon} tone={tone} label={hostSummary[key].label}
+                  percent={hostOn ? hostSummary[key].percent : null}
+                  value={hostOn ? hostSummary[key].value : "—"} />
+              ))}
             </div>
           </div>
           <ErrorLine error={system.error} />
