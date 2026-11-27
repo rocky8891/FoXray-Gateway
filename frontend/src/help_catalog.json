@@ -448,6 +448,14 @@
     "kind": "页面说明"
   },
   {
+    "id": "info-3ba819fb62f97a11",
+    "title": "新密码",
+    "category": "账号与 HTTPS",
+    "body": "留空保留该用户的密码\n填写该用户的密码",
+    "origin": "management_security",
+    "kind": "页面说明"
+  },
+  {
     "id": "info-1bf8414c38a3d8de",
     "title": "登录会话保持时间（小时）",
     "category": "账号与 HTTPS",
@@ -460,14 +468,6 @@
     "title": "首页常驻监控",
     "category": "账号与 HTTPS",
     "body": "管理会话到期后，已打开的首页继续显示只读指标。",
-    "origin": "management_security",
-    "kind": "页面说明"
-  },
-  {
-    "id": "info-3ba819fb62f97a11",
-    "title": "新密码",
-    "category": "账号与 HTTPS",
-    "body": "留空保留该用户的密码\n填写该用户的密码",
     "origin": "management_security",
     "kind": "页面说明"
   },

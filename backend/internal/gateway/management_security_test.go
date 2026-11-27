@@ -376,3 +376,36 @@ func TestHomeMonitorSurvivesManagementExpiryWithoutManagementAccess(t *testing.T
 		t.Fatal("monitor permission survived disabling the feature")
 	}
 }
+
+func TestAccountSettingsRejectsInvalidModeWithoutSavingUserOrPolicy(t *testing.T) {
+	app, _ := fixture(t)
+	app.readonly = false
+	guard, err := NewManagementSecurity(app, "127.0.0.1:18880")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	guard.mode = "off"
+	submit := func(body string) int {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/management/account-settings", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:49200"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1")
+		response := httptest.NewRecorder()
+		guard.ServeHTTP(response, req)
+		return response.Code
+	}
+	if code := submit(`{"mode":"password","password_account":"missing","session_hours":36,"home_monitor_enabled":true,"edit_user":true,"username":"fixture","password":"synthetic test input"}`); code != 400 {
+		t.Fatalf("status %d", code)
+	}
+	if _, exists := guard.users["fixture"]; exists || guard.loginPolicy.SessionHours != 24 || guard.loginPolicy.HomeMonitor {
+		t.Fatal("invalid request changed settings")
+	}
+	if code := submit(`{"mode":"password","password_account":"fixture","session_hours":36,"home_monitor_enabled":true,"edit_user":true,"username":"fixture","password":"synthetic test input"}`); code != 200 {
+		t.Fatalf("status %d", code)
+	}
+	var saved managementAccounts
+	if err := readJSON(guard.userPath(), &saved); err != nil || saved.Mode != "password" || saved.PasswordAccount != "fixture" || len(saved.Users["fixture"].Digest) != 32 || saved.LoginPolicy != (loginPolicy{SessionHours: 36, HomeMonitor: true}) {
+		t.Fatal("combined settings were not persisted")
+	}
+}

@@ -249,6 +249,10 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 403, M{"error": "请先设置新的管理密码"})
 		return
 	}
+	if route == "/api/management/account-settings" && r.Method == http.MethodPost && !g.app.readonly {
+		g.saveAccountSettings(w, r, username, mode)
+		return
+	}
 	if route == "/api/management/login-policy" && r.Method == http.MethodPost && !g.app.readonly {
 		g.saveLoginPolicy(w, r)
 		return
