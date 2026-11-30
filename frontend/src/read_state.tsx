@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Operation, Task } from "./api";
 import { Button } from "./ui";
-import { loadReadState, markResultsRead, readEventName } from "./read_store";
+import { loadReadCutoffs, loadReadState, markLogsRead, markResultsRead, readEventName, type LogReadScope } from "./read_store";
 
 export function ReadAllIcon() {
   return <svg width="18" height="18" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" data-icon="ReadAllIcon">
@@ -10,7 +10,7 @@ export function ReadAllIcon() {
 }
 
 export function MarkAllReadButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return <Button disabled={disabled} onClick={onClick} title="将当前已加载的全部记录标为已读；加载更早记录后可再次标记">
+  return <Button disabled={disabled} onClick={onClick} title="将当前日志范围内截至最新显示记录的日志标为已读">
     <ReadAllIcon />全部标为已读
   </Button>;
 }
@@ -24,8 +24,12 @@ export const logReadKeys = (row: Pick<Operation, "id" | "details">) =>
   ["log:" + row.id, ...(row.details?.job_id ? ["task:" + String(row.details.job_id)] : []), ...(row.details?.ui_action ? ["ui:" + String(row.details.ui_action)] : [])];
 export function useReadState() {
   const [read, setRead] = useState(loadReadState);
+  const [cutoffs, setCutoffs] = useState(loadReadCutoffs);
   useEffect(() => {
-    const sync = () => setRead(loadReadState());
+    const sync = () => {
+      setRead(loadReadState());
+      setCutoffs(loadReadCutoffs());
+    };
     window.addEventListener(readEventName, sync);
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener(readEventName, sync); window.removeEventListener("storage", sync); };
@@ -35,7 +39,19 @@ export function useReadState() {
     markResultsRead(keys);
     setRead(loadReadState());
   }, []);
-  return { isRead: (keys: string[]) => keys.some(key => read.has(key)), markRead };
+  const markAllLogsRead = <T,>(rows: readonly T[], scopeOf: (row: T) => LogReadScope, timeOf: (row: T) => unknown, keysOf: (row: T) => string[]) => {
+    const groups: Partial<Record<LogReadScope, number>> = {};
+    for (const row of rows) {
+      const scope = scopeOf(row);
+      const time = Number(timeOf(row));
+      if (Number.isFinite(time) && time > (groups[scope] || 0)) groups[scope] = time;
+    }
+    markLogsRead(groups, rows.flatMap(keysOf));
+  };
+  const isRead = (keys: string[]) => keys.some(key => read.has(key));
+  const isLogRead = (scope: LogReadScope, time: unknown, keys: string[]) =>
+    (Number(time) > 0 && Number(time) <= (cutoffs[scope] || 0)) || isRead(keys);
+  return { isRead, isLogRead, markRead, markAllLogsRead };
 }
 export function ReadBadge({ read }: { read: boolean }) {
   return <span className={"read-badge " + (read ? "is-read" : "is-unread")}>
