@@ -364,8 +364,9 @@ export function NetworkPage({
                   {label}
                 </button>
                 <div className="wg-peer-status-times">
-                  <span>最近握手 {timestamp(peer.handshake)}</span>
-                  {record(peer.probe).enabled === true && <span>最近探测 {timestamp(health.last_probe)}</span>}
+                  {record(peer.probe).enabled === true
+                    ? <span>最近探测 {timestamp(health.last_probe)}</span>
+                    : <span>最近握手 {timestamp(peer.handshake)}</span>}
                 </div>
               </div>;
             })}
