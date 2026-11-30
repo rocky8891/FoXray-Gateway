@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 func (a *App) wgMonitorPolicy() M {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	p := M{"enabled": false, "interval": 30, "count": 3, "size": 56, "timeout": 2, "targets": M{}}
+	p := M{"enabled": false, "interval": 30, "count": 3, "size": 56, "timeout": 2, "peer_targets": M{}}
 	for k, v := range obj(a.settings["wireguard_monitor"]) {
 		p[k] = v
 	}
@@ -22,8 +23,23 @@ func (a *App) wgMonitorPolicy() M {
 }
 func (a *App) saveWGMonitor(p M) error {
 	for k := range p {
-		if k != "enabled" && k != "interval" && k != "count" && k != "size" && k != "timeout" && k != "targets" && k != "auto_targets" {
+		if k != "enabled" && k != "interval" && k != "count" && k != "size" && k != "timeout" && k != "targets" && k != "auto_targets" && k != "peer_targets" {
 			return errors.New("探测参数包含未知字段")
+		}
+	}
+	for key, value := range obj(p["peer_targets"]) {
+		name, publicKey, ok := strings.Cut(key, "|")
+		cfg := obj(value)
+		enabled, valid := cfg["enabled"].(bool)
+		if !ok || iface(name) != nil || !wgKey(publicKey) || !valid {
+			return errors.New("Peer ICMP 探测配置无效")
+		}
+		if enabled {
+			target, err := wgICMPTarget(name, publicKey, cfg)
+			if err != nil {
+				return err
+			}
+			cfg["target"] = target.String()
 		}
 	}
 
@@ -83,54 +99,79 @@ func (a *App) wgMonitorLoop() {
 				continue
 			}
 			next = time.Now().Add(time.Duration(num(p["interval"])) * time.Second)
-			for _, r := range a.network.wireguard() {
-				name := str(r["name"])
-				target := str(obj(p["targets"])[name])
-				auto, hasAuto := obj(p["auto_targets"])[name].(bool)
-				if !hasAuto {
-					auto = target == ""
-				}
-				if auto {
-					candidates := arr(r["probe_candidates"])
-					if len(candidates) > 0 {
-						target = str(candidates[0])
-					} else {
-						target = ""
-					}
-				}
-				if !yes(r["active"]) || net.ParseIP(target) == nil {
-					continue
-				}
-				covered := false
-				peers, _ := r["peers"].([]M)
-				for _, peer := range peers {
-					probe := obj(peer["probe"])
-					if !yes(peer["disabled"]) && yes(probe["enabled"]) && net.ParseIP(target).Equal(net.ParseIP(str(probe["target"]))) {
-						covered = true
-						break
-					}
-				}
-				if covered {
-					continue
-				}
-				ctx, cancel := context.WithTimeout(a.ctx, time.Duration(num(p["count"])*num(p["timeout"])+5)*time.Second)
-				args := []string{"-n", "-I", name, "-c", strOrNumber(p["count"]), "-W", strOrNumber(p["timeout"]), "-s", strOrNumber(p["size"]), "--", target}
-				raw, _ := a.runner.Run(ctx, append([]string{"ping"}, args...), "")
-				cancel()
-				sent, received := num(p["count"]), 0.
-				if m := pingCount.FindStringSubmatch(raw); len(m) == 3 {
-					sent, _ = strconv.ParseFloat(m[1], 64)
-					received, _ = strconv.ParseFloat(m[2], 64)
-				}
-				latency := -1.
-				if m := pingAverage.FindStringSubmatch(raw); len(m) == 2 {
-					latency, _ = strconv.ParseFloat(m[1], 64)
-				}
+			if a.monitorModuleEnabled("wireguard") {
+				a.collectWGPeerICMP(p)
+			}
+		}
+	}
+}
+
+func wgICMPTarget(name, publicKey string, cfg M) (netip.Addr, error) {
+	profile, err := readWG(name)
+	if err != nil {
+		return netip.Addr{}, errors.New("无法读取 WireGuard 接口配置")
+	}
+	for _, peer := range profile.Peers {
+		if peer.PublicKey != publicKey {
+			continue
+		}
+		if str(cfg["mode"]) == "auto" {
+			return wgUniqueProbeTarget(profile, peer)
+		}
+		if str(cfg["mode"]) != "manual" {
+			return netip.Addr{}, errors.New("请选择 Peer ICMP 目标识别方式")
+		}
+		peer.Probe.Target = str(cfg["target"])
+		target, err := wgProbeTarget(profile, peer)
+		if err != nil || wgProbePeerOwner(profile, target) != publicKey {
+			return netip.Addr{}, errors.New("请输入归属此 Peer 的对端隧道 IP")
+		}
+		for _, address := range profile.Addresses {
+			if prefix, err := netip.ParsePrefix(address); err == nil && prefix.Contains(target) {
+				return target, nil
+			}
+		}
+		if slicesContain(wgProbeCandidates(peer.AllowedIPs, profile.Addresses), target.String()) {
+			return target, nil
+		}
+		return netip.Addr{}, errors.New("ICMP 目标须为隧道网段地址或此 Peer 的独立主机地址")
+	}
+	return netip.Addr{}, errors.New("未找到此 Peer")
+}
+
+func (a *App) collectWGPeerICMP(policy M) {
+	for key, value := range obj(policy["peer_targets"]) {
+		cfg := obj(value)
+		if !yes(cfg["enabled"]) {
+			continue
+		}
+		name, publicKey, _ := strings.Cut(key, "|")
+		// Keep the saved address stable until the user reapplies the ICMP policy.
+		target, err := wgICMPTarget(name, publicKey, M{"mode": "manual", "target": cfg["target"]})
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(a.ctx, time.Duration(num(policy["count"])*num(policy["timeout"])+5)*time.Second)
+		sample := M{"packet_loss_at": now(), "icmp_average_ms": -1, "icmp_sent": 0, "icmp_received": 0, "packet_loss_status": "unavailable"}
+		if wgVerifyProbePath(ctx, a.runner, name, publicKey, target) == nil {
+			args := []string{"ping", wgFamily(target), "-n", "-I", name, "-c", strOrNumber(policy["count"]), "-W", strOrNumber(policy["timeout"]), "-s", strOrNumber(policy["size"]), "--", target.String()}
+			raw, _ := a.runner.Run(ctx, args, "")
+			if match := pingCount.FindStringSubmatch(raw); len(match) == 3 {
+				sent, _ := strconv.Atoi(match[1])
+				received, _ := strconv.Atoi(match[2])
 				if sent > 0 {
-					_ = a.storeMeasurement("wg:"+name, true, M{"packet_loss_at": now(), "icmp_average_ms": latency, "icmp_success_pct": received / sent * 100, "icmp_sent": sent, "icmp_received": received, "packet_loss_status": "measured"})
+					sample["icmp_sent"], sample["icmp_received"] = sent, received
+					sample["icmp_success_pct"] = 100 * float64(received) / float64(sent)
+					sample["packet_loss_status"] = "measured"
+				}
+				if match := pingAverage.FindStringSubmatch(raw); len(match) == 2 && received > 0 {
+					sample["icmp_average_ms"], _ = strconv.ParseFloat(match[1], 64)
 				}
 			}
 		}
+		cancel()
+		sample["packet_loss_at"] = now()
+		_ = a.storeMeasurement("wg:"+key+"|"+target.String()+"|icmp", true, sample)
 	}
 }
 

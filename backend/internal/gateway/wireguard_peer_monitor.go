@@ -68,20 +68,32 @@ func resolveWGPeerAutoTargets(profile *WGProfile) error {
 		if !peer.Probe.Enabled || !peer.Probe.AutoTarget {
 			continue
 		}
-		var candidates []string
-		for _, candidate := range wgProbeCandidates(peer.AllowedIPs, profile.Addresses) {
-			peer.Probe.Target = candidate
-			target, err := wgProbeTarget(profile, peer)
-			if err == nil && wgProbePeerOwner(profile, target) == peer.PublicKey {
-				candidates = append(candidates, candidate)
-			}
+		target, err := wgUniqueProbeTarget(profile, peer)
+		if err != nil {
+			return err
 		}
-		if len(candidates) != 1 {
-			return errors.New("无法唯一识别 Peer 探测地址，请手动指定")
-		}
-		profile.Peers[i].Probe.Target = candidates[0]
+		profile.Peers[i].Probe.Target = target.String()
 	}
 	return nil
+}
+
+func wgUniqueProbeTarget(profile *WGProfile, peer WGPeer) (netip.Addr, error) {
+	var result netip.Addr
+	for _, candidate := range wgProbeCandidates(peer.AllowedIPs, profile.Addresses) {
+		peer.Probe.Target = candidate
+		target, err := wgProbeTarget(profile, peer)
+		if err != nil || wgProbePeerOwner(profile, target) != peer.PublicKey {
+			continue
+		}
+		if result.IsValid() {
+			return netip.Addr{}, errors.New("无法唯一识别 Peer 探测地址，请手动指定")
+		}
+		result = target
+	}
+	if !result.IsValid() {
+		return netip.Addr{}, errors.New("没有可识别的 Peer 探测地址，请手动指定")
+	}
+	return result, nil
 }
 
 func wgPeerRouteMode(p *WGProfile, peer WGPeer) (prefixes []string, table, protocol string, err error) {
@@ -205,24 +217,8 @@ func wgFamily(address netip.Addr) string {
 }
 
 func wgLiveProbe(ctx context.Context, runner Runner, p *WGProfile, peer WGPeer, target netip.Addr) (float64, bool, error) {
-	raw, err := runner.Run(ctx, []string{"wg", "show", p.Name, "allowed-ips"}, "")
-	if err != nil {
-		return 0, false, errors.New("接口未运行或无法读取 Peer")
-	}
-	live := &WGProfile{}
-	for _, line := range textLines(raw) {
-		fields := strings.Fields(strings.ReplaceAll(line, ",", " "))
-		if len(fields) > 1 {
-			live.Peers = append(live.Peers, WGPeer{PublicKey: fields[0], AllowedIPs: fields[1:]})
-		}
-	}
-	if wgProbePeerOwner(live, target) != peer.PublicKey {
-		return 0, false, errors.New("运行时 AllowedIPs 未将探测目标交给此 Peer")
-	}
-	route, err := runner.Run(ctx, []string{"ip", "-j", wgFamily(target), "route", "get", target.String()}, "")
-	var routes []M
-	if err != nil || json.Unmarshal([]byte(route), &routes) != nil || len(routes) != 1 || str(routes[0]["dev"]) != p.Name {
-		return 0, false, errors.New("探测目标当前未通过此接口路由")
+	if err := wgVerifyProbePath(ctx, runner, p.Name, peer.PublicKey, target); err != nil {
+		return 0, false, err
 	}
 	reply, err := runner.Run(ctx, []string{"ping", wgFamily(target), "-n", "-I", p.Name, "-c", "1", "-W", "2", "--", target.String()}, "")
 	summary := pingCount.FindStringSubmatch(reply)
@@ -243,6 +239,29 @@ func wgLiveProbe(ctx context.Context, runner Runner, p *WGProfile, peer WGPeer, 
 		latency, _ = strconv.ParseFloat(times[1], 64)
 	}
 	return latency, true, nil
+}
+
+func wgVerifyProbePath(ctx context.Context, runner Runner, name, publicKey string, target netip.Addr) error {
+	raw, err := runner.Run(ctx, []string{"wg", "show", name, "allowed-ips"}, "")
+	if err != nil {
+		return errors.New("接口未运行或无法读取 Peer")
+	}
+	live := &WGProfile{}
+	for _, line := range textLines(raw) {
+		fields := strings.Fields(strings.ReplaceAll(line, ",", " "))
+		if len(fields) > 1 {
+			live.Peers = append(live.Peers, WGPeer{PublicKey: fields[0], AllowedIPs: fields[1:]})
+		}
+	}
+	if wgProbePeerOwner(live, target) != publicKey {
+		return errors.New("运行时 AllowedIPs 未将探测目标交给此 Peer")
+	}
+	route, err := runner.Run(ctx, []string{"ip", "-j", wgFamily(target), "route", "get", target.String()}, "")
+	var routes []M
+	if err != nil || json.Unmarshal([]byte(route), &routes) != nil || len(routes) != 1 || str(routes[0]["dev"]) != name {
+		return errors.New("探测目标当前未通过此接口路由")
+	}
+	return nil
 }
 
 func (h *wgPeerHealth) observe(reply bool, err error, latency float64) {
@@ -393,24 +412,6 @@ func (n *Network) monitorWGPeers() {
 					latency, reply, err = wgLiveProbe(ctx, n.app.runner, p, peer, target)
 				}
 				n.recordWGPeerProbe(p, peer, latency, reply, err)
-				if target.IsValid() && n.app.monitorModuleEnabled("wireguard") {
-					sent, received := 0, 0
-					if err == nil {
-						sent = 1
-						if reply {
-							received = 1
-						}
-					}
-					sample := M{"packet_loss_at": now(), "icmp_average_ms": latency, "icmp_sent": sent, "icmp_received": received, "packet_loss_status": "unavailable"}
-					if sent > 0 {
-						sample["icmp_success_pct"] = received * 100
-						sample["packet_loss_status"] = "measured"
-					}
-					if err != nil || !reply {
-						sample["icmp_average_ms"] = -1
-					}
-					_ = n.app.storeMeasurement("wg:"+p.Name+"|"+peer.PublicKey+"|"+target.String(), true, sample)
-				}
 			})
 		}
 	}

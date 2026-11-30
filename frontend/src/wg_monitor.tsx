@@ -1,4 +1,3 @@
-import { WireGuardProbeTargets } from "./wg_probe_targets";
 import { hasChanges } from "./settings_save";
 import { NumberInput } from "./ui";
 import { WireGuardServicePanel } from "./version_panel";
@@ -15,9 +14,10 @@ import {
   Field,
   ErrorLine,
   SettingsSection,
+  Table,
   useResource,
 } from "./ui";
-import { list, type Dict, type State, type Node } from "./api";
+import { list, record, type Dict, type State, type Node } from "./api";
 import type { Act } from "./nodes";
 const defaults = {
   enabled: false,
@@ -25,8 +25,45 @@ const defaults = {
   count: 3,
   size: 56,
   timeout: 2,
-  targets: {},
+  peer_targets: {},
 };
+function PeerICMPTargets({ interfaces, policy, onChange }: {
+  interfaces: Dict[];
+  policy: Dict;
+  onChange: (targets: Dict) => void;
+}) {
+  const targets = record(policy.peer_targets);
+  const rows = interfaces.flatMap(iface => list(iface.peers).flatMap((peer, index) => {
+    if (!peer.public_key) return [];
+    return [{ id: `${iface.name}|${peer.public_key}`, name: `${iface.name} · Peer ${index + 1}` }];
+  }));
+  const settings = (id: string) => ({ enabled: false, mode: "auto", target: "", ...record(targets[id]) });
+  const update = (id: string, field: Dict) => onChange({ ...targets, [id]: { ...settings(id), ...field } });
+  return <Table
+    columnSizingKey="wg-peer-icmp-targets"
+    rows={rows}
+    rowKey={row => row.id}
+    columns={[
+      { key: "name", label: "接口 / Peer", render: row => row.name },
+      { key: "enabled", label: "ICMP 延迟检测", render: row =>
+        <input type="checkbox" aria-label={`${row.name} ICMP 延迟检测`} checked={settings(row.id).enabled === true}
+          onChange={e => update(row.id, { enabled: e.target.checked })} /> },
+      { key: "mode", label: "识别方式", render: row =>
+        <select aria-label={`${row.name} 识别方式`} value={String(settings(row.id).mode)}
+          onChange={e => update(row.id, { mode: e.target.value, target: "" })}>
+          <option value="auto">自动识别</option>
+          <option value="manual">手动指定</option>
+        </select> },
+      { key: "target", label: "对端隧道 IP", render: row => {
+        const cfg = settings(row.id);
+        return <input aria-label={`${row.name} 对端隧道 IP`} value={String(cfg.target)}
+          placeholder={cfg.mode === "auto" ? "保存后显示识别结果" : "IPv4 或 IPv6"}
+          readOnly={cfg.mode === "auto"}
+          onChange={e => update(row.id, { target: e.target.value })} />;
+      } },
+    ]}
+  />;
+}
 export function WireGuardSettings({ act }: { act: Act }) {
   const r = useResource<Dict>("/api/wireguard/monitor-policy", 10000),
     wg = useResource<Dict>("/api/network/wireguard", 10000);
@@ -40,7 +77,7 @@ export function WireGuardSettings({ act }: { act: Act }) {
       <Panel className="compact-settings-card">
         <PageHeader
           title="ICMP 探测"
-          description="默认关闭；指定对端隧道 IP，通过对应 WireGuard 接口探测，不影响代理节点评分。"
+          description="每个 Peer 可单独开启延迟检测，目标为其对端隧道 IP。自动识别需要唯一候选。Peer 状态探测在接口编辑中独立配置。"
         />
         <ErrorLine error={r.error || wg.error} />
         <SettingsSection>
@@ -70,8 +107,7 @@ export function WireGuardSettings({ act }: { act: Act }) {
               </Field>
             ))}
           </div>
-          <WireGuardProbeTargets items={list(wg.data?.items)} policy={p}
-            onChange={setDraft} onRefresh={() => { void wg.refresh(); }} />
+          <PeerICMPTargets interfaces={list(wg.data?.items)} policy={p} onChange={targets => set("peer_targets", targets)} />
         </SettingsSection>
         <SaveCard
  dirty={hasChanges(draft,r.data || defaults)}
@@ -180,6 +216,7 @@ export function WireGuardMonitor({
             range={range}
             viewControl={viewControl}
             wireGuardPeers={Object.fromEntries(list(wg.data?.items).map(row => [`wg:${row.name}`, list(row.peers)]))}
+            wireGuardICMP={policy.data || undefined}
           />
         </>
       )}
