@@ -179,6 +179,7 @@ export function WireGuardMonitor({
             module="wireguard"
             range={range}
             viewControl={viewControl}
+            wireGuardPeers={Object.fromEntries(list(wg.data?.items).map(row => [`wg:${row.name}`, list(row.peers)]))}
           />
         </>
       )}

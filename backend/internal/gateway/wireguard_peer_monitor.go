@@ -21,6 +21,7 @@ const wgRecoveryLimit = 3
 
 type WGPeerProbe struct {
 	Enabled      bool     `json:"enabled"`
+	AutoTarget   bool     `json:"auto_target,omitempty"`
 	Target       string   `json:"target"`
 	AutoWithdraw bool     `json:"auto_withdraw"`
 	Routes       []string `json:"routes"`
@@ -60,6 +61,27 @@ func wgProbeTarget(profile *WGProfile, peer WGPeer) (netip.Addr, error) {
 		}
 	}
 	return target, nil
+}
+
+func resolveWGPeerAutoTargets(profile *WGProfile) error {
+	for i, peer := range profile.Peers {
+		if !peer.Probe.Enabled || !peer.Probe.AutoTarget {
+			continue
+		}
+		var candidates []string
+		for _, candidate := range wgProbeCandidates(peer.AllowedIPs, profile.Addresses) {
+			peer.Probe.Target = candidate
+			target, err := wgProbeTarget(profile, peer)
+			if err == nil && wgProbePeerOwner(profile, target) == peer.PublicKey {
+				candidates = append(candidates, candidate)
+			}
+		}
+		if len(candidates) != 1 {
+			return errors.New("无法唯一识别 Peer 探测地址，请手动指定")
+		}
+		profile.Peers[i].Probe.Target = candidates[0]
+	}
+	return nil
 }
 
 func wgPeerRouteMode(p *WGProfile, peer WGPeer) (prefixes []string, table, protocol string, err error) {
@@ -371,6 +393,24 @@ func (n *Network) monitorWGPeers() {
 					latency, reply, err = wgLiveProbe(ctx, n.app.runner, p, peer, target)
 				}
 				n.recordWGPeerProbe(p, peer, latency, reply, err)
+				if target.IsValid() && n.app.monitorModuleEnabled("wireguard") {
+					sent, received := 0, 0
+					if err == nil {
+						sent = 1
+						if reply {
+							received = 1
+						}
+					}
+					sample := M{"packet_loss_at": now(), "icmp_average_ms": latency, "icmp_sent": sent, "icmp_received": received, "packet_loss_status": "unavailable"}
+					if sent > 0 {
+						sample["icmp_success_pct"] = received * 100
+						sample["packet_loss_status"] = "measured"
+					}
+					if err != nil || !reply {
+						sample["icmp_average_ms"] = -1
+					}
+					_ = n.app.storeMeasurement("wg:"+p.Name+"|"+peer.PublicKey+"|"+target.String(), true, sample)
+				}
 			})
 		}
 	}

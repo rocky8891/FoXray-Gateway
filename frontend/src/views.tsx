@@ -60,6 +60,7 @@ import {
   timestamp,
   type Config,
   type Dict,
+  type Node,
   type Operation,
   type State,
 } from "./api";
@@ -136,12 +137,14 @@ export function History({
   module: selectedModule,
   range,
   viewControl,
+  wireGuardPeers,
 }: {
   state: State;
   act: Act;
   module?: string;
   range?: TimeRange;
   viewControl?: React.ReactNode;
+  wireGuardPeers?: Record<string, Dict[]>;
 }) {
   const module =
     selectedModule ||
@@ -156,7 +159,8 @@ export function History({
       status: module !== "xray" ? "all" : "enabled",
     }),
     [kind, setKind] = useState(isWireGuard ? "icmp" : "https"),
-    [target, setTarget] = useState("all");
+    [target, setTarget] = useState("all"),
+    [peerTarget, setPeerTarget] = useState("all");
 
   const query =
     "/api/latency-history?module=" +
@@ -170,19 +174,56 @@ export function History({
     start: number;
     end: number;
   }>(query, 10000);
+  const series = data?.series || {};
+  const peerGroups = new Map<string, string>();
+  const peerLabels = new Map<string, string>();
+  const wireGuardSeries: Node[] = [];
+  if (isWireGuard) {
+    for (const iface of state.nodes) {
+      const peers = wireGuardPeers?.[iface.id] || [];
+      const ids = new Set(Object.keys(series).filter(id => id.startsWith(iface.id + "|")));
+      for (const peer of peers) {
+        const probe = record(peer.probe);
+        const key = String(peer.public_key || "");
+        if (probe.enabled === true && key && probe.target) {
+          ids.add(`${iface.id}|${key}|${probe.target}`);
+        }
+      }
+      for (const id of ids) {
+        const [, key, address] = id.split("|");
+        if (!key || !address) continue;
+        const index = peers.findIndex(peer => peer.public_key === key);
+        const peer = peers[index];
+        const probe = record(peer?.probe);
+        const current = String(record(peer?.health).target || probe.target || "");
+        const group = `${iface.id}|${key}`;
+        const label = index >= 0 ? `Peer ${index + 1}` : `历史 Peer ${key.slice(0, 8)}`;
+        peerGroups.set(id, group);
+        peerLabels.set(group, `${iface.name} · ${label}`);
+        wireGuardSeries.push({
+          ...iface, id,
+          name: `${iface.name} · ${label} · ${address}`,
+          enabled: iface.enabled && peer?.disabled !== true && probe.enabled === true && address === current,
+        });
+      }
+      if (!ids.size || series[iface.id]?.length) {
+        wireGuardSeries.push(ids.size ? { ...iface, name: `${iface.name} · 接口历史` } : iface);
+      }
+    }
+  }
   const filterState =
-    isWireGuard && data
+    isWireGuard
       ? {
           ...state,
-          nodes: state.nodes.map((n) => {
-            const last = data.series[n.id]?.at(-1);
+          nodes: wireGuardSeries.map((n) => {
+            const latency = series[n.id]?.at(-1)?.latency;
             return {
               ...n,
               metrics: {
                 ...n.metrics,
                 latency_ms:
-                  last && Number(last.latency) >= 0
-                    ? Number(last.latency)
+                  typeof latency === "number" && Number.isFinite(latency) && latency >= 0
+                    ? latency
                     : null,
               },
             };
@@ -190,8 +231,10 @@ export function History({
         }
       : state;
   const nodes = filterNodes(filterState, filters).filter(
-    (n) => target === "all" || n.id === target,
+    (n) => (target === "all" || n.id === target || (isWireGuard && n.id.startsWith(target + "|"))) &&
+      (peerTarget === "all" || peerGroups.get(n.id) === peerTarget),
   );
+  const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
     Number(data?.end || Date.now() / 1000),
@@ -229,7 +272,9 @@ export function History({
           titleControl={viewControl}
           icon={<Activity size={20} />}
           tone="blue"
-          description="下方最近检测与多节点曲线共用指标、查询、筛选、排序和时间范围"
+          description={isWireGuard
+            ? "排序同步调整曲线图例和最近检测列表。按 ICMP 延迟排序时，未取得有效延迟的接口排在末尾。"
+            : "下方最近检测与多节点曲线共用指标、查询、筛选、排序和时间范围"}
         />
         <FilterBar
           state={state}
@@ -261,6 +306,7 @@ export function History({
                   filters.protocol !== "all" ||
                   filters.status !== (module === "xray" ? "enabled" : "all") ||
                   target !== "all" ||
+                  peerTarget !== "all" ||
                   timeRange.isChanged
                 }
                 summary={[
@@ -279,6 +325,7 @@ export function History({
                     sort: module !== "xray" ? "latency" : filterDefaults.sort,
                   });
                   setTarget("all");
+                  setPeerTarget("all");
                   timeRange.reset();
                 }}
               />
@@ -286,17 +333,25 @@ export function History({
           }
         >
           <Field label={isWireGuard ? "接口" : "节点"}>
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <select value={target} onChange={(e) => { setTarget(e.target.value); setPeerTarget("all"); }}>
               <option value="all">
                 {isWireGuard ? "全部接口" : "全部节点"}
               </option>
-              {filterNodes(filterState, filters).map((n) => (
+              {(isWireGuard ? state.nodes : filterNodes(filterState, filters)).map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.name}
                 </option>
               ))}
             </select>
           </Field>
+          {isWireGuard && <Field label="Peer">
+            <select value={peerTarget} onChange={e => setPeerTarget(e.target.value)}>
+              <option value="all">全部 Peer</option>
+              {[...peerLabels].filter(([id]) => target === "all" || id.startsWith(target + "|")).map(([id, name]) => (
+                <option key={id} value={id}>{name}</option>
+              ))}
+            </select>
+          </Field>}
           <Field label="指标">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
               {!isWireGuard && <option value="https">真连接延迟</option>}
@@ -328,7 +383,7 @@ export function History({
                 <div className="inline-metrics chart-inline-stats">
                   <span>
                     <NodeManagementIcon size={14} className="traffic-total" />
-                    可读取{isWireGuard ? "接口" : "节点"}{" "}
+                    {isWireGuard ? "有记录的曲线" : "可读取节点"}{" "}
                     <strong>
                       {
                         nodes.filter(
@@ -373,7 +428,9 @@ export function History({
                         borderRadius: "var(--radius)",
                       }}
                     />
-                    <Legend />
+                    <Legend itemSorter={isWireGuard
+                      ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
+                      : "value"} />
                     {nodes.map((n, i) => (
                       <Line
                         key={n.id}

@@ -502,6 +502,14 @@ function SummaryMetric({
     </div>
   );
 }
+function wireGuardOverviewLatency(row: Dict, interfaceLatency: unknown) {
+  const monitored = list(row.peers).filter(peer => !peer.disabled && record(peer.probe).enabled === true);
+  if (monitored.length === 0) return interfaceLatency;
+  if (monitored.length !== 1) return undefined;
+  const health = record(monitored[0].health);
+  return health.last_probe === health.last_success ? health.latency : undefined;
+}
+
 function SummaryMetrics({
   rows,
   count,
@@ -837,7 +845,7 @@ export function ServiceOverviewCards({
                 order={wireguardMetricOrder(presentation, name)}
                 rows={ready ? rows.filter(row => row.id === id) : []}
                 count={ready && record(connections.wireguard).available ? (peer.count ?? 0) : null}
-                latency={ready ? samples[samples.length - 1]?.latency : undefined}
+                latency={ready ? wireGuardOverviewLatency(row, samples.at(-1)?.latency) : undefined}
                 paused={!ready}
               />
             </div>
@@ -959,7 +967,7 @@ export function ServiceOverviewCards({
                           ? (node.count ?? 0)
                           : null
                       }
-                      latency={ready ? latest?.latency : undefined}
+                      latency={ready ? wireGuardOverviewLatency(row, latest?.latency) : undefined}
                       paused={!ready}
                       compact
                     />
