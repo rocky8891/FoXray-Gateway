@@ -1869,5 +1869,7 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
 
 /* The settings section already supplies the standard 16px gap. */
 .module-service-settings .settings-section > .wg-probe-target-table { margin-block-start: 0; }
-.peer-icmp-table td.peer-icmp-toggle { text-align: center; }
+.peer-icmp-table :is(th, td).peer-icmp-toggle { text-align: left; }
+.peer-icmp-table td.peer-icmp-toggle input[type="checkbox"] { margin-inline: 0; }
+.peer-icmp-table td .peer-icmp-recognition-error { white-space: normal; overflow-wrap: anywhere; }
 .peer-icmp-table td :is(select, input:not([type="checkbox"])) { width: 100%; min-width: 0; }

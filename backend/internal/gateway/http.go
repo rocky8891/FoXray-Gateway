@@ -439,7 +439,19 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		return nil, errors.New("运行任务不存在")
 	case "/api/wireguard/monitor-policy":
 		err := a.saveWGMonitor(d)
-		return M{"ok": err == nil}, err
+		if err != nil {
+			return nil, err
+		}
+		failed := 0
+		for _, value := range obj(d["peer_targets"]) {
+			if str(obj(value)["recognition_error"]) != "" {
+				failed++
+			}
+		}
+		if failed > 0 {
+			return M{"ok": true, "message": fmt.Sprintf("设置已保存，%d 个 Peer 自动识别失败，请查看对端隧道 IP 列。", failed)}, nil
+		}
+		return M{"ok": true}, nil
 	case "/api/proxy/pause":
 		identity, e := a.submitUI(uiAction, "断开代理", "proxy.pause", func(ctx context.Context, j *Job) error {
 			a.mutate.Lock()

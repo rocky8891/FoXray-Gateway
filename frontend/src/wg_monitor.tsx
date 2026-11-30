@@ -39,6 +39,7 @@ type PeerICMPRow = {
   enabled: boolean;
   mode: string;
   target: string;
+  recognitionError: string;
 };
 const peerICMPTableKey = "wg-peer-icmp-targets-v2";
 const peerICMPFields = [
@@ -58,12 +59,16 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
   const [filters, setFilters] = useState<Partial<Record<PeerICMPField, string>>>({});
   const [sort, setSort] = useState<{ key: PeerICMPField; direction: 1 | -1 }>({ key: "name", direction: 1 });
   const targets = record(policy.peer_targets);
-  const settings = (id: string) => ({ enabled: false, mode: "auto", target: "", ...record(targets[id]) });
+  const settings = (id: string) => ({ enabled: false, mode: "auto", target: "", recognition_error: "", ...record(targets[id]) });
   const allRows: PeerICMPRow[] = interfaces.flatMap(iface => list(iface.peers).flatMap((peer, index) => {
     if (!peer.public_key) return [];
     const id = `${iface.name}|${peer.public_key}`;
     const cfg = settings(id);
-    return [{ id, name: `${iface.name} · Peer ${index + 1}`, enabled: cfg.enabled === true, mode: String(cfg.mode), target: String(cfg.target || "") }];
+    return [{
+      id, name: `${iface.name} · Peer ${index + 1}`, enabled: cfg.enabled === true,
+      mode: String(cfg.mode), target: String(cfg.target || ""),
+      recognitionError: cfg.enabled === true && cfg.mode === "auto" ? String(cfg.recognition_error || "") : "",
+    }];
   }));
   const term = query.trim().toLowerCase();
   const compare = (a: string, b: string) => a.localeCompare(b, "zh-CN", { numeric: true });
@@ -72,12 +77,14 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
     peerICMPFields.every(({ key }) => String(row[key]).toLowerCase().includes(filters[key]?.trim().toLowerCase() || ""))
   ).sort((a, b) => sort.direction * (compare(String(a[sort.key]), String(b[sort.key])) || compare(a.name, b.name)));
   const selection = useRowSelection(rows, row => row.id);
-  const update = (id: string, field: Dict) => onChange({ ...targets, [id]: { ...settings(id), ...field } });
+  const update = (id: string, field: Dict) => onChange({
+    ...targets, [id]: { ...settings(id), recognition_error: "", ...field },
+  });
   const setFilter = (key: PeerICMPField, value: string) => setFilters(current => ({ ...current, [key]: value }));
   const setEnabled = (enabled: boolean) => {
     const next = { ...targets };
     for (const row of selection.chosen) {
-      if (row.enabled !== enabled) next[row.id] = { ...settings(row.id), enabled };
+      if (row.enabled !== enabled) next[row.id] = { ...settings(row.id), enabled, recognition_error: "" };
     }
     onChange(next);
   };
@@ -92,11 +99,13 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
           <option value="auto">自动识别</option>
           <option value="manual">手动指定</option>
         </select> },
-    target: { fixedWidth: 280, className: "peer-icmp-target", render: row =>
+    target: { fixedWidth: 280, className: "peer-icmp-target", render: row => <>
       <input aria-label={`${row.name} 对端隧道 IP`} value={row.target} title={row.target || undefined}
-        placeholder={row.mode === "auto" ? "保存后显示识别结果" : "IPv4 或 IPv6"}
+        placeholder={row.mode === "auto" ? (row.recognitionError ? "识别失败" : "保存后显示识别结果") : "IPv4 或 IPv6"}
         readOnly={row.mode === "auto"}
-        onChange={e => update(row.id, { target: e.target.value })} /> },
+        onChange={e => update(row.id, { target: e.target.value })} />
+      {row.recognitionError && <small className="poor peer-icmp-recognition-error">{row.recognitionError}</small>}
+    </> },
   };
   const columns = peerICMPFields.map((field): Column<PeerICMPRow> => {
     const { key, label } = field;
@@ -120,7 +129,11 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
       </span>,
     };
   });
+  const failed = allRows.filter(row => row.recognitionError);
   return <section className="wg-probe-target-table peer-icmp-table">
+    {failed.length > 0 && <p className="poor" role="status">
+      自动识别失败 {failed.length} 项（{failed.map(row => row.name).join("、")}）
+    </p>}
     <CompactFilters label="Peer 筛选"
       before={<>
         <Button disabled={!selection.chosen.some(row => !row.enabled)} onClick={() => setEnabled(true)}>批量开启</Button>

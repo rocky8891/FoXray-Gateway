@@ -1,5 +1,10 @@
 # FoXray Gateway 发行记录
 
+## v0.9.80 · Peer ICMP 自动识别
+
+- WireGuard ICMP 延迟检测列的标题和复选框统一左对齐。
+- 对端隧道 IP 自动识别按 Peer 保存结果，失败行显示原因。
+
 ## v0.9.79 · Peer ICMP 表格优化
 
 - WireGuard 的 Peer ICMP 设置表格支持工具栏搜索、列头排序和筛选，以及批量开启和关闭。
