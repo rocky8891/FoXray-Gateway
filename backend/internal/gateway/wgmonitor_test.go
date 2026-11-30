@@ -1,6 +1,28 @@
 package gateway
 
-import "testing"
+import (
+	"encoding/base64"
+	"errors"
+	"net/netip"
+	"testing"
+)
+
+func TestWGMonitorAutoTargetsSavePartialResults(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	good := M{"enabled": true, "mode": "auto", "recognition_error": "old error"}
+	bad := M{"enabled": true, "mode": "auto", "target": "192.0.2.9"}
+	targets := M{"wg-good|" + key: good, "wg-bad|" + key: bad}
+	err := resolveWGMonitorTargets(targets, func(name, _ string, _ M) (netip.Addr, error) {
+		if name == "wg-bad" {
+			return netip.Addr{}, errors.New("no unique candidate")
+		}
+		return netip.MustParseAddr("192.0.2.1"), nil
+	})
+	if err != nil || good["target"] != "192.0.2.1" || good["recognition_error"] != nil ||
+		bad["target"] != "" || bad["recognition_error"] != "no unique candidate" {
+		t.Fatalf("unexpected resolution: %v, %v", targets, err)
+	}
+}
 
 func TestWGMonitorDisabledByDefaultAndStrictInputs(t *testing.T) {
 	a, r := fixture(t)

@@ -27,22 +27,9 @@ func (a *App) saveWGMonitor(p M) error {
 			return errors.New("探测参数包含未知字段")
 		}
 	}
-	for key, value := range obj(p["peer_targets"]) {
-		name, publicKey, ok := strings.Cut(key, "|")
-		cfg := obj(value)
-		enabled, valid := cfg["enabled"].(bool)
-		if !ok || iface(name) != nil || !wgKey(publicKey) || !valid {
-			return errors.New("Peer ICMP 探测配置无效")
-		}
-		if enabled {
-			target, err := wgICMPTarget(name, publicKey, cfg)
-			if err != nil {
-				return err
-			}
-			cfg["target"] = target.String()
-		}
+	if err := resolveWGMonitorTargets(obj(p["peer_targets"]), wgICMPTarget); err != nil {
+		return err
 	}
-
 	if _, ok := p["enabled"].(bool); !ok {
 		return errors.New("启用参数无效")
 	}
@@ -73,6 +60,32 @@ func (a *App) saveWGMonitor(p M) error {
 	if err := writeJSON(filepath.Join(a.base, "manager-settings.json"), a.settings); err != nil {
 		a.settings["wireguard_monitor"] = old
 		return err
+	}
+	return nil
+}
+
+func resolveWGMonitorTargets(targets M, resolve func(string, string, M) (netip.Addr, error)) error {
+	for key, value := range targets {
+		name, publicKey, ok := strings.Cut(key, "|")
+		cfg := obj(value)
+		enabled, valid := cfg["enabled"].(bool)
+		if !ok || iface(name) != nil || !wgKey(publicKey) || !valid {
+			return errors.New("Peer ICMP 探测配置无效")
+		}
+		delete(cfg, "recognition_error")
+		if !enabled {
+			continue
+		}
+		target, err := resolve(name, publicKey, cfg)
+		if err != nil {
+			if str(cfg["mode"]) != "auto" {
+				return err
+			}
+			cfg["target"] = ""
+			cfg["recognition_error"] = err.Error()
+			continue
+		}
+		cfg["target"] = target.String()
 	}
 	return nil
 }
@@ -142,7 +155,7 @@ func wgICMPTarget(name, publicKey string, cfg M) (netip.Addr, error) {
 func (a *App) collectWGPeerICMP(policy M) {
 	for key, value := range obj(policy["peer_targets"]) {
 		cfg := obj(value)
-		if !yes(cfg["enabled"]) {
+		if !yes(cfg["enabled"]) || str(cfg["target"]) == "" {
 			continue
 		}
 		name, publicKey, _ := strings.Cut(key, "|")
