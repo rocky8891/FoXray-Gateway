@@ -6,7 +6,7 @@ FoXray 将 Xray-core、Cloudflare WARP、WireGuard、服务器监控和 Linux �
 
 **当前发行版：v0.9.75** · Linux amd64 · GPL-3.0-only
 
-[下载](https://github.com/rocky8891/FoXray-Gateway/releases/tag/v0.9.75) · [部署](install_v0.9.75_README.md) · [使用](foxray_v0.9.75_README.md) · [发行说明](release-notes/v0.9.75.md) · [运维](docs/OPERATIONS_v0.9.75.md)
+[下载](https://github.com/rocky8891/FoXray-Gateway/releases/tag/v0.9.75) · [部署](install_v0.9.75_README.md) · [使用](foxray_v0.9.75_README.md) · [帮助中心](docs/HELP.md) · [发行说明](release-notes/v0.9.75.md) · [运维](docs/OPERATIONS_v0.9.75.md)
 
 ## 产品定位
 

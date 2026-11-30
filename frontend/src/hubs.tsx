@@ -1,4 +1,3 @@
-import { HelpCenter } from "./help_center";
 import { SettingsIcon } from "./requirement_icons";
 import type { OverviewView } from "./overview_policy";
 import { ConnectionIcon } from "./monitor_icons";
@@ -345,7 +344,6 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
     ...(state.components.warp ? [["warp", "WARP"]] : []),
     ...(state.components.wireguard ? [["wireguard", "WireGuard"]] : []),
     ["global", "全局设置"],
-    ["help", "帮助中心"],
   ];
   const active = tabs.some(([id]) => id === tab) ? tab : "global";
   return (
@@ -358,7 +356,7 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
         onChange={setTab}
         dropdown={{id: "monitoring", value: settingsTarget, options: settingsOptions, onChange: setSettingsModule}}
       />
-      {active === "help" ? <HelpCenter/> : active === "wireguard" ? (
+      {active === "wireguard" ? (
         <WireGuardSettings act={act} />
       ) : active === "xray" ? (
         <XrayPage state={scopedState(state, "xray")} act={act} />
