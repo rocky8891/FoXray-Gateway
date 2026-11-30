@@ -208,6 +208,17 @@ export function VersionPanel({
             更新日志
           </Button>
         </span>
+        {service === "foxray" && (
+          <a
+            className="button secondary"
+            href="https://github.com/rocky8891/FoXray-Gateway/blob/main/docs/HELP.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <BookOpen size={14} aria-hidden="true" />
+            帮助中心
+          </a>
+        )}
       </div>
       <div
         className="version-check-policy"
