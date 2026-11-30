@@ -438,19 +438,27 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		}
 		return nil, errors.New("运行任务不存在")
 	case "/api/wireguard/monitor-policy":
-		err := a.saveWGMonitor(d)
-		if err != nil {
+		const action = "monitor.wireguard.icmp.policy"
+		if err := a.saveWGMonitor(d); err != nil {
+			a.audit(action, "WireGuard ICMP 探测设置保存失败", false, M{"error": err.Error()}, uiAction)
 			return nil, err
 		}
-		failed := 0
-		for _, value := range obj(d["peer_targets"]) {
+		failedInterfaces := []string{}
+		for key, value := range obj(d["peer_targets"]) {
 			if str(obj(value)["recognition_error"]) != "" {
-				failed++
+				name, _, _ := strings.Cut(key, "|")
+				failedInterfaces = append(failedInterfaces, name)
 			}
 		}
+		failed := len(failedInterfaces)
 		if failed > 0 {
+			slices.Sort(failedInterfaces)
+			a.audit(action, "WireGuard ICMP 探测设置已保存，部分 Peer 自动识别失败", true, M{
+				"result_status": "partial", "failed_peers": failed, "failed_interfaces": failedInterfaces,
+			}, uiAction)
 			return M{"ok": true, "message": fmt.Sprintf("设置已保存，%d 个 Peer 自动识别失败，请查看对端隧道 IP 列。", failed)}, nil
 		}
+		a.audit(action, "WireGuard ICMP 探测设置已保存", true, nil, uiAction)
 		return M{"ok": true}, nil
 	case "/api/proxy/pause":
 		identity, e := a.submitUI(uiAction, "断开代理", "proxy.pause", func(ctx context.Context, j *Job) error {

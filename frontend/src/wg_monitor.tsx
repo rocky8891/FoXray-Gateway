@@ -100,11 +100,10 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
           <option value="manual">手动指定</option>
         </select> },
     target: { fixedWidth: 280, className: "peer-icmp-target", render: row => <>
-      <input aria-label={`${row.name} 对端隧道 IP`} value={row.target} title={row.target || undefined}
+      <input aria-label={`${row.name} 对端隧道 IP`} value={row.target} title={row.recognitionError || row.target || undefined}
         placeholder={row.mode === "auto" ? (row.recognitionError ? "识别失败" : "保存后显示识别结果") : "IPv4 或 IPv6"}
         readOnly={row.mode === "auto"}
         onChange={e => update(row.id, { target: e.target.value })} />
-      {row.recognitionError && <small className="poor peer-icmp-recognition-error">{row.recognitionError}</small>}
     </> },
   };
   const columns = peerICMPFields.map((field): Column<PeerICMPRow> => {
@@ -129,11 +128,7 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
       </span>,
     };
   });
-  const failed = allRows.filter(row => row.recognitionError);
   return <section className="wg-probe-target-table peer-icmp-table">
-    {failed.length > 0 && <p className="poor" role="status">
-      自动识别失败 {failed.length} 项（{failed.map(row => row.name).join("、")}）
-    </p>}
     <CompactFilters label="Peer 筛选"
       before={<>
         <Button disabled={!selection.chosen.some(row => !row.enabled)} onClick={() => setEnabled(true)}>批量开启</Button>

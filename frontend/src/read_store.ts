@@ -1,3 +1,26 @@
+export type LogReadScope = "operations" | "probes" | "switches" | "diagnostics-firewall" | "diagnostics-path";
+const cutoffKey = "foxray.logs.read-through.v1";
+let cutoffs: Partial<Record<LogReadScope, number>> = {};
+
+export function loadReadCutoffs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(cutoffKey) || "{}");
+    if (saved && typeof saved === "object") cutoffs = { ...cutoffs, ...saved };
+  } catch { /* Keep the in-memory state when storage is unavailable. */ }
+  return { ...cutoffs };
+}
+
+export function markLogsRead(groups: Partial<Record<LogReadScope, number>>, keys: string[]) {
+  const next = loadReadCutoffs();
+  for (const [key, value] of Object.entries(groups)) {
+    const scope = key as LogReadScope;
+    if (Number.isFinite(value) && value > (next[scope] || 0)) next[scope] = value;
+  }
+  cutoffs = next;
+  try { localStorage.setItem(cutoffKey, JSON.stringify(next)); } catch { /* Session-only fallback. */ }
+  markResultsRead(keys);
+}
+
 const storageKey = "foxray.results.read.v1";
 export const readEventName = "foxray:results-read";
 let memory = new Set<string>();

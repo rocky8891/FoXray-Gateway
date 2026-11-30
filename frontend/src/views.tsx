@@ -572,7 +572,7 @@ export function Operations({
   kind?: string;
   title?: string;
 }) {
-  const { isRead, markRead } = useReadState();
+  const { isLogRead: isWithinReadState, markRead, markAllLogsRead } = useReadState();
   const [before, setBefore] = useState(""),
     [archive, setArchive] = useState<Operation[]>([]),
     [detail, setDetail] = useState<Dict | null>(null),
@@ -600,7 +600,9 @@ export function Operations({
     ).values(),
   ];
   const widthKey = `logs-${kind || "operations"}`;
-  const read = (row: Operation) => isRead(logReadKeys(row)) ? "已读" : "未读";
+  const logScope = () => kind === "probe" ? "probes" : "operations";
+  const isLogRead = (row: Operation) => isWithinReadState(logScope(), row.time, logReadKeys(row));
+  const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const status = (row: Operation) => row.status === "partial" ? "部分成功" : row.status === "error" ? "失败" : "成功";
   const table = useLogTable(rows, { time: row => row.time, message: row => row.message, read, status }, "time");
   return (
@@ -611,7 +613,7 @@ export function Operations({
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
           {table.tools(widthKey, title, [["时间", row => timestamp(row.time)], ["类型", row => row.action], ["操作内容", row => row.message], ["阅读状态", read], ["结果", status]])}
-          <MarkAllReadButton disabled={!rows.some(r => !isRead(logReadKeys(r)))} onClick={() => markRead(rows.flatMap(logReadKeys))} />
+          <MarkAllReadButton disabled={!rows.some(r => !isLogRead(r))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />
         </>}
       />
       <ErrorLine error={error || failure} />
@@ -644,7 +646,7 @@ export function Operations({
             ),
           },
           { key: "message", label: "操作内容", width: "50%", render: (r) => r.message },
-          { key: "read", label: "阅读状态", render: (r) => <ReadBadge read={isRead(logReadKeys(r))} /> },
+          { key: "read", label: "阅读状态", render: (r) => <ReadBadge read={isLogRead(r)} /> },
           {
             key: "status",
             label: "结果",
@@ -708,13 +710,14 @@ export function Operations({
   );
 }
 export function Switches() {
-  const { isRead, markRead } = useReadState();
+  const { isLogRead: isWithinReadState, markRead, markAllLogsRead } = useReadState();
   const [detail, setDetail] = useState<Dict | null>(null);
   const { data, error, refresh } = useResource<{ items: Dict[] }>(
     "/api/switches",
     5000,
   );
-  const read = (row: Dict) => isRead(switchReadKeys(row)) ? "已读" : "未读";
+  const isLogRead = (row: Dict) => isWithinReadState("switches", row.time, switchReadKeys(row));
+  const read = (row: Dict) => isLogRead(row) ? "已读" : "未读";
   const method = (row: Dict) => row.method === "auto" ? "自动" : "手动";
   const status = (row: Dict) => row.status === "success" ? "成功" : "失败";
   const table = useLogTable(data?.items || [], { t: row => Number(row.time), method, source: row => text(row.source), target: row => text(row.target), duration: row => Number(row.duration) || 0, error: row => text(row.error), read, status }, "t");
@@ -726,7 +729,7 @@ export function Switches() {
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
           {table.tools("logs-switches", "切换日志", [["时间", row => timestamp(row.time)], ["方式", method], ["原出口", row => row.source], ["目标出口", row => row.target], ["耗时（秒）", row => row.duration], ["原因", row => row.error], ["阅读状态", read], ["结果", status]])}
-          <MarkAllReadButton disabled={!(data?.items || []).some(r => !isRead(switchReadKeys(r)))} onClick={() => markRead((data?.items || []).flatMap(switchReadKeys))} />
+          <MarkAllReadButton disabled={!(data?.items || []).some(r => !isLogRead(r))} onClick={() => markAllLogsRead(data?.items || [], () => "switches", r => r.time, switchReadKeys)} />
         </>}
       />
       <ErrorLine error={error} />
@@ -750,7 +753,7 @@ export function Switches() {
             render: (r) => text(r.duration) + " 秒",
           },
           { key: "error", label: "原因", render: (r) => text(r.error) },
-          { key: "read", label: "阅读状态", render: (r) => <ReadBadge read={isRead(switchReadKeys(r))} /> },
+          { key: "read", label: "阅读状态", render: (r) => <ReadBadge read={isLogRead(r)} /> },
           { key: "status", label: "结果", render: (r) => (r.status === "success" ? "成功" : "失败") },
           { key: "details", label: "详情", render: (r) => <Button iconOnly title="查看日志" ariaLabel="查看日志" onClick={() => { setDetail(r); markRead(switchReadKeys(r)); }}>{labelIcon("查看日志", 18)}</Button> },
         ], ["method", "read", "status"])}
@@ -1833,7 +1836,7 @@ export function Diagnostics({ act }: { act: Act }) {
 export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: { act: Act; firewallOnly?: boolean; pathOnly?: boolean }) {
   const scope = firewallOnly ? "firewall" : pathOnly ? "path" : "";
   const widthKey = scope ? `logs-${scope}-diagnostics` : "logs-diagnostics";
-  const { isRead, markRead } = useReadState();
+  const { isLogRead: isWithinReadState, markRead, markAllLogsRead } = useReadState();
   const diagnostic = useDiagnosticRunner(act);
   const [detail, setDetail] = useState<Operation | null>(null);
   const [kind, setKind] = useState("");
@@ -1854,7 +1857,8 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
     }
   }, [diagnostic.result, markRead]);
   const isFirewall = (row: Operation) => record(row.details?.parameters).kind === "firewall";
-  const isLogRead = (row: Operation) => (isFirewall(row) && Boolean(row.details?.ui_action)) || isRead(logReadKeys(row));
+  const logScope = (row: Operation) => isFirewall(row) ? "diagnostics-firewall" : "diagnostics-path";
+  const isLogRead = (row: Operation) => (isFirewall(row) && Boolean(row.details?.ui_action)) || isWithinReadState(logScope(row), row.time, logReadKeys(row));
   const rows = (history.data?.items || []).filter(row =>
     (row.action === "diagnostic.result" || row.action === "diagnostic.finished") &&
     (!(scope || kind) || isFirewall(row) === ((scope || kind) === "firewall")),
@@ -1875,7 +1879,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
           actions={<>
             <Button onClick={() => void history.refresh()}>刷新</Button>
             {table.tools(widthKey, "诊断日志", exportColumns, () => setKind(""))}
-            <MarkAllReadButton disabled={!rows.some(row => !isLogRead(row))} onClick={() => markRead(rows.flatMap(logReadKeys))} />
+            <MarkAllReadButton disabled={!rows.some(row => !isLogRead(row))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />
           </>}
         />
         <DiagnosticProgress
