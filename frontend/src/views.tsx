@@ -138,6 +138,7 @@ export function History({
   range,
   viewControl,
   wireGuardPeers,
+  wireGuardICMP,
 }: {
   state: State;
   act: Act;
@@ -145,6 +146,7 @@ export function History({
   range?: TimeRange;
   viewControl?: React.ReactNode;
   wireGuardPeers?: Record<string, Dict[]>;
+  wireGuardICMP?: Dict;
 }) {
   const module =
     selectedModule ||
@@ -181,33 +183,30 @@ export function History({
   if (isWireGuard) {
     for (const iface of state.nodes) {
       const peers = wireGuardPeers?.[iface.id] || [];
-      const ids = new Set(Object.keys(series).filter(id => id.startsWith(iface.id + "|")));
+      const ids = new Set(Object.keys(series).filter(id => id.startsWith(iface.id + "|") && id.endsWith("|icmp")));
       for (const peer of peers) {
-        const probe = record(peer.probe);
         const key = String(peer.public_key || "");
-        if (probe.enabled === true && key && probe.target) {
-          ids.add(`${iface.id}|${key}|${probe.target}`);
-        }
+        if (!key) continue;
+        const probe = record(record(wireGuardICMP?.peer_targets)[`${iface.id.slice(3)}|${key}`]);
+        const address = String(probe.target || "");
+        ids.add(`${iface.id}|${key}|${address}|icmp`);
       }
       for (const id of ids) {
         const [, key, address] = id.split("|");
-        if (!key || !address) continue;
+        if (!key) continue;
         const index = peers.findIndex(peer => peer.public_key === key);
         const peer = peers[index];
-        const probe = record(peer?.probe);
-        const current = String(record(peer?.health).target || probe.target || "");
+        const probe = record(record(wireGuardICMP?.peer_targets)[`${iface.id.slice(3)}|${key}`]);
+        const current = String(probe.target || "");
         const group = `${iface.id}|${key}`;
         const label = index >= 0 ? `Peer ${index + 1}` : `历史 Peer ${key.slice(0, 8)}`;
         peerGroups.set(id, group);
         peerLabels.set(group, `${iface.name} · ${label}`);
         wireGuardSeries.push({
           ...iface, id,
-          name: `${iface.name} · ${label} · ${address}`,
-          enabled: iface.enabled && peer?.disabled !== true && probe.enabled === true && address === current,
+          name: `${iface.name} · ${label}${address ? ` · ${address}` : ""}`,
+          enabled: wireGuardICMP?.enabled === true && iface.enabled && !!peer && peer.disabled !== true && probe.enabled === true && address === current,
         });
-      }
-      if (!ids.size || series[iface.id]?.length) {
-        wireGuardSeries.push(ids.size ? { ...iface, name: `${iface.name} · 接口历史` } : iface);
       }
     }
   }
@@ -234,6 +233,16 @@ export function History({
     (n) => (target === "all" || n.id === target || (isWireGuard && n.id.startsWith(target + "|"))) &&
       (peerTarget === "all" || peerGroups.get(n.id) === peerTarget),
   );
+  if (isWireGuard && filters.sort === "latency") {
+    nodes.sort((a, b) => {
+      const x = a.metrics.latency_ms ?? Infinity;
+      const y = b.metrics.latency_ms ?? Infinity;
+      const order = x === y
+        ? a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id)
+        : x < y ? -1 : 1;
+      return order * filters.direction;
+    });
+  }
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
@@ -273,7 +282,7 @@ export function History({
           icon={<Activity size={20} />}
           tone="blue"
           description={isWireGuard
-            ? "排序同步调整曲线图例和最近检测列表。按 ICMP 延迟排序时，未取得有效延迟的接口排在末尾。"
+            ? "排序同步调整曲线图例和最近检测列表。按 ICMP 延迟升序时缺测排在末尾，降序时排在前面。"
             : "下方最近检测与多节点曲线共用指标、查询、筛选、排序和时间范围"}
         />
         <FilterBar
@@ -490,6 +499,11 @@ export function History({
                         <CircleMinus size={16} aria-label="已停用" />
                       )}
                     </span>
+                    {isWireGuard && <small className="muted">
+                      {!n.enabled ? (rows.length ? "历史目标" : "未启用")
+                        : !rows.length ? "待检测"
+                        : Number(rows.at(-1)?.latency) >= 0 ? "可达" : "未取得有效延迟"}
+                    </small>}
                     <RecentDots rows={rows} kind={kind} />
                   </div>
                 );

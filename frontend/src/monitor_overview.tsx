@@ -502,12 +502,18 @@ function SummaryMetric({
     </div>
   );
 }
-function wireGuardOverviewLatency(row: Dict, interfaceLatency: unknown) {
-  const monitored = list(row.peers).filter(peer => !peer.disabled && record(peer.probe).enabled === true);
-  if (monitored.length === 0) return interfaceLatency;
+function wireGuardOverviewLatency(row: Dict, policy: Dict | null, series: Dict) {
+  if (policy?.enabled !== true) return undefined;
+  const targets = record(policy.peer_targets);
+  const monitored = list(row.peers).flatMap(peer => {
+    const key = `${row.name}|${peer.public_key}`;
+    const target = record(targets[key]);
+    return !peer.disabled && target.enabled === true && target.target
+      ? [`wg:${key}|${target.target}|icmp`]
+      : [];
+  });
   if (monitored.length !== 1) return undefined;
-  const health = record(monitored[0].health);
-  return health.last_probe === health.last_success ? health.latency : undefined;
+  return list(series[monitored[0]]).at(-1)?.latency;
 }
 
 function SummaryMetrics({
@@ -604,6 +610,7 @@ export function ServiceOverviewCards({
       "/api/latency-history?module=wireguard&kind=icmp&hours=1",
       15000,
     );
+  const wgICMP = useResource<Dict>("/api/wireguard/monitor-policy", 15000, cards.includes("service-wireguard"));
   const moduleOn = (m: string) =>
     record(record(state.monitoring_items)._modules)[m] !== false;
   const current = record(system.data?.current),
@@ -795,7 +802,6 @@ export function ServiceOverviewCards({
       {cards.includes("service-wireguard") && splitWireGuard && interfaces.map((row, index) => {
         const name = String(row.name);
         const id = "wg:" + name;
-        const samples = list(record(wgDelay.data?.series)[id]);
         const peer = record(record(record(connections.wireguard).nodes)[id]);
         const ready = wgOn && !!row.active;
         const peers = list(row.peers);
@@ -845,7 +851,7 @@ export function ServiceOverviewCards({
                 order={wireguardMetricOrder(presentation, name)}
                 rows={ready ? rows.filter(row => row.id === id) : []}
                 count={ready && record(connections.wireguard).available ? (peer.count ?? 0) : null}
-                latency={ready ? wireGuardOverviewLatency(row, samples.at(-1)?.latency) : undefined}
+                latency={ready ? wireGuardOverviewLatency(row, wgICMP.data, record(wgDelay.data?.series)) : undefined}
                 paused={!ready}
               />
             </div>
@@ -896,8 +902,6 @@ export function ServiceOverviewCards({
             {interfaces.length ? (
               interfaces.map((row) => {
                 const id = "wg:" + row.name,
-                  samples = list(record(wgDelay.data?.series)[id]),
-                  latest = samples[samples.length - 1],
                   node = record(
                     record(record(connections.wireguard).nodes)[id],
                   ),
@@ -967,7 +971,7 @@ export function ServiceOverviewCards({
                           ? (node.count ?? 0)
                           : null
                       }
-                      latency={ready ? wireGuardOverviewLatency(row, latest?.latency) : undefined}
+                      latency={ready ? wireGuardOverviewLatency(row, wgICMP.data, record(wgDelay.data?.series)) : undefined}
                       paused={!ready}
                       compact
                     />

@@ -1,5 +1,10 @@
 # FoXray Gateway 发行记录
 
+## v0.9.78 · 独立 Peer ICMP 延迟检测
+
+- WireGuard ICMP 延迟检测可逐 Peer 独立启用，在 ICMP 探测设置中配置对端隧道 IP。Peer 状态探测使用独立设置。
+- 最近检测显示 Peer 而非接口历史。延迟排序对缺测和同值使用明确顺序。
+
 ## v0.9.77 · WireGuard 多 Peer 延迟监控
 
 - WireGuard 延迟监控支持按接口和 Peer 筛选，不同目标独立记录历史。
