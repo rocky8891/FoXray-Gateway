@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+func TestWGAutoTargetRequiresUniqueOwnedHost(t *testing.T) {
+	profile := &WGProfile{Addresses: []string{"10.24.255.1/24"}, Peers: []WGPeer{
+		{PublicKey: "peer-a", AllowedIPs: []string{"10.24.255.2/32", "172.18.0.0/16"}, Probe: WGPeerProbe{Enabled: true, AutoTarget: true}},
+		{PublicKey: "peer-b", AllowedIPs: []string{"10.24.255.3/32"}, Probe: WGPeerProbe{Enabled: true, AutoTarget: true}},
+	}}
+	if err := resolveWGPeerAutoTargets(profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile.Peers[0].Probe.Target != "10.24.255.2" || profile.Peers[1].Probe.Target != "10.24.255.3" {
+		t.Fatal("did not resolve each Peer independently")
+	}
+	profile.Peers[0].AllowedIPs = append(profile.Peers[0].AllowedIPs, "10.24.255.4/32")
+	if err := resolveWGPeerAutoTargets(profile); err == nil {
+		t.Fatal("ambiguous auto target was accepted")
+	}
+}
+
 func TestWGPeerHealthRequiresConsecutiveSamples(t *testing.T) {
 	var h wgPeerHealth
 	h.observe(true, nil, 9)

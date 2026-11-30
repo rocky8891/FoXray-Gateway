@@ -1437,6 +1437,7 @@ function WireGuardPeerProbeEditor({ name, peer, routing, table, saved, onChange 
   const [result, setResult] = useState<{ target: string; key: string; ok: boolean; message: string } | null>(null);
   const [testing, setTesting] = useState(false);
   const target = String(probe.target || "");
+  const autoTarget = probe.auto_target === true;
   const key = String(peer.public_key || "");
   const applicable = result?.target === target && result?.key === key ? result : null;
   const selected = wireGuardPrefixes(probe.routes);
@@ -1463,8 +1464,16 @@ function WireGuardPeerProbeEditor({ name, peer, routing, table, saved, onChange 
       启用主动探测
     </label>
     <div className="wg-peer-probe-controls">
-      <Field label="探测目标 IP">
-        <input value={target} onChange={event => onChange({ ...probe, target: event.target.value.trim(), auto_withdraw: false })}/>
+      <Field label="目标识别方式">
+        <select value={autoTarget ? "auto" : "manual"} onChange={event => onChange({
+          ...probe, auto_target: event.target.value === "auto", target: "", auto_withdraw: false,
+        })}>
+          <option value="auto">自动识别</option>
+          <option value="manual">手动指定</option>
+        </select>
+      </Field>
+      <Field label="探测目标 IP" hint={autoTarget ? "保存时从此 Peer 的 AllowedIPs 中识别唯一的主机地址。有多个候选时请手动指定。" : undefined}>
+        <input value={target} readOnly={autoTarget} onChange={event => onChange({ ...probe, target: event.target.value.trim(), auto_withdraw: false })}/>
       </Field>
       <Button size="regular" disabled={!saved || !target || testing} onClick={() => void test()}>{testing ? "测试中…" : "测试"}</Button>
     </div>

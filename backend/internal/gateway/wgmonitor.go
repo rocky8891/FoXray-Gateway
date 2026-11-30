@@ -101,6 +101,18 @@ func (a *App) wgMonitorLoop() {
 				if !yes(r["active"]) || net.ParseIP(target) == nil {
 					continue
 				}
+				covered := false
+				peers, _ := r["peers"].([]M)
+				for _, peer := range peers {
+					probe := obj(peer["probe"])
+					if !yes(peer["disabled"]) && yes(probe["enabled"]) && net.ParseIP(target).Equal(net.ParseIP(str(probe["target"]))) {
+						covered = true
+						break
+					}
+				}
+				if covered {
+					continue
+				}
 				ctx, cancel := context.WithTimeout(a.ctx, time.Duration(num(p["count"])*num(p["timeout"])+5)*time.Second)
 				args := []string{"-n", "-I", name, "-c", strOrNumber(p["count"]), "-W", strOrNumber(p["timeout"]), "-s", strOrNumber(p["size"]), "--", target}
 				raw, _ := a.runner.Run(ctx, append([]string{"ping"}, args...), "")

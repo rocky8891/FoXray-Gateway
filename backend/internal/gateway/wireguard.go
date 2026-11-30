@@ -547,6 +547,9 @@ func (n *Network) planWireGuard(plan *NetworkPlan, d M) error {
 			plan.Preview = append(plan.Preview, fmt.Sprintf("方向 %s → %s；来源 %s；目标 %s；允许转发=%t；SNAT=%t", flow.Ingress, flow.Egress, strings.Join(flow.Sources, ", "), strings.Join(flow.Targets, ", "), flow.Forward, flow.SNAT))
 		}
 	}
+	if err := resolveWGPeerAutoTargets(p); err != nil {
+		return err
+	}
 	if err := validateWGPeerProbes(p); err != nil {
 		return err
 	}
