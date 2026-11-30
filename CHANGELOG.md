@@ -1,5 +1,10 @@
 # FoXray Gateway 发行记录
 
+## v0.9.79 · Peer ICMP 表格优化
+
+- WireGuard 的 Peer ICMP 设置表格支持工具栏搜索、列头排序和筛选，以及批量开启和关闭。
+- 固定首尾列，改善宽屏下尾列与表格右边框的对齐。
+
 ## v0.9.78 · 独立 Peer ICMP 延迟检测
 
 - WireGuard ICMP 延迟检测可逐 Peer 独立启用，在 ICMP 探测设置中配置对端隧道 IP。Peer 状态探测使用独立设置。
