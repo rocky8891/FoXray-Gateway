@@ -139,7 +139,7 @@ const DiskIOChart = memo(function DiskIOChart({
               bottom: 5,
             }}
           >
-            <CartesianGrid vertical={false} stroke="var(--line)" />
+            <CartesianGrid yAxisId={group === "rate" ? "rate" : "latency"} vertical={false} stroke="var(--line)" />
             <XAxis
               type="number"
               dataKey="time"
