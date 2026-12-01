@@ -37,3 +37,15 @@ func TestHostProcessRankingEndpoint(t *testing.T) {
 		t.Fatalf("invalid metric: %d", w.Code)
 	}
 }
+
+func TestHostCPUProcessRowsExcludesDisplayedZero(t *testing.T) {
+	rows := hostCPUProcessRows([]hostProcess{
+		{PID: 1, start: 100, ticks: 0},
+		{PID: 2, start: 100, ticks: 1},
+		{PID: 3, start: 100, ticks: 9999},
+		{PID: 4, start: 100000, ticks: 1},
+	}, 1000, 100)
+	if len(rows) != 1 || rows[0].PID != 3 || rows[0].Percent != 100*9999.0/99900.0 {
+		t.Fatalf("unexpected CPU rows: %+v", rows)
+	}
+}

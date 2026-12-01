@@ -4,9 +4,13 @@
   gap: 22px;
 }
 .host-runtime-panel .performance-overview .gauge {
+  --host-gauge-color: var(--metric-blue);
   --gauge-size: min(100%, clamp(126px, 13vw, 188px));
   padding: 0;
 }
+.host-runtime-panel .host-gauge[data-monitor="load"] { --host-gauge-color: var(--metric-purple); }
+.host-runtime-panel .host-gauge[data-monitor="memory"] { --host-gauge-color: var(--accent); }
+.host-runtime-panel .host-gauge[data-monitor="root"] { --host-gauge-color: var(--metric-orange); }
 .host-runtime-panel .performance-overview .host-gauge-ring {
   display: grid;
   place-items: center;
@@ -37,13 +41,14 @@
   stroke: none;
   transform-origin: center;
   transform-box: fill-box;
-  transition: transform .2s ease;
+  transition: transform .28s cubic-bezier(.22, .61, .36, 1), fill .22s ease;
 }
 .host-runtime-panel .host-gauge-ring:is(:hover, :focus-visible, [aria-expanded="true"]) .host-gauge-disc {
   transform: scale(1.1);
+  fill: color-mix(in srgb, var(--host-gauge-color) 14%, var(--card));
 }
 .host-runtime-panel .host-gauge-ring .ring-track { stroke: color-mix(in srgb, var(--text) 8%, var(--card)); }
-.host-runtime-panel .host-gauge-ring .ring-value { stroke: #3d8cf4; }
+.host-runtime-panel .host-gauge-ring .ring-value { stroke: var(--host-gauge-color); }
 .host-gauge-center {
   position: relative;
   width: 72%;
@@ -56,7 +61,7 @@
   display: flex;
   align-items: baseline;
   justify-content: center;
-  color: var(--text);
+  color: var(--host-gauge-color);
   font-size: 17cqi;
   line-height: 1;
   font-weight: 500;
@@ -66,16 +71,22 @@
 .host-gauge-value > small { font-size: .6em; }
 .host-gauge[data-monitor="memory"] .host-gauge-value:not(:has(small:not(:empty))) { font-size: 11cqi; }
 .host-gauge-name {
+  display: flex;
+  align-items: center;
+  gap: 4cqi;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 10cqi;
   color: var(--muted);
 }
+.host-runtime-panel .host-gauge-name > svg { width: 10cqi; height: 10cqi; flex: none; color: var(--host-gauge-color); }
+.host-gauge-name > span { overflow: hidden; text-overflow: ellipsis; }
 .host-runtime-panel .performance-overview .gauge > p { min-height: 2.25em; }
 .host-gauge-detail.metric-hover-info {
-  pointer-events: auto;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity .17s ease, transform .17s cubic-bezier(.22, .61, .36, 1);
   width: min(440px, calc(100% - 24px));
   max-width: none;
   max-height: calc(100dvh - 24px);
@@ -83,14 +94,38 @@
   padding: 14px 16px;
   background: color-mix(in srgb, var(--text) 8%, var(--card));
 }
+.host-gauge-detail.metric-hover-info[data-open="true"] {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0);
+}
+@starting-style {
+  .host-gauge-detail.metric-hover-info[data-open="true"] {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 .host-gauge-detail > strong { font-size: 14px; }
 .host-gauge-detail dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
 .host-gauge-detail dt { color: var(--metric-blue); }
 .host-gauge-detail dd { margin: 4px 0 0; overflow-wrap: anywhere; }
 .host-gauge-detail summary, .host-top-retry { color: var(--metric-blue); cursor: pointer; }
-.host-gauge-detail .table-wrap { margin: 10px 0 0; }
-.host-gauge-setting { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-.host-gauge-setting select { flex: 1; min-width: 0; }
+.host-top-processes { margin-top: 10px; overflow-x: auto; }
+.host-top-processes table { table-layout: fixed; width: 100%; min-width: 262px; border-collapse: collapse; }
+.host-top-processes col.host-top-name { width: 150px; }
+.host-top-processes col.host-top-share { width: 82px; }
+.host-top-processes :is(th, td) {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.host-top-processes th { color: var(--muted); font-weight: 650; }
+.host-top-processes :is(th, td):last-child { text-align: center; }
+.host-top-processes tbody tr:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
 .host-chart-readings { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
 .host-chart-readings > span {
   display: inline-flex;
@@ -107,6 +142,6 @@
   .host-runtime-panel .performance-overview .gauge-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .host-runtime-panel .host-gauge-ring :is(.ring-value, .host-gauge-disc) { transition: none; }
+  .host-runtime-panel .host-gauge-ring :is(.ring-value, .host-gauge-disc),
+  .host-gauge-detail.metric-hover-info { transition: none; }
 }
-.host-gauge-detail .adaptive-table-tools { display: none; }

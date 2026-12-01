@@ -2,14 +2,15 @@ package gateway
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type hostProcess struct {
@@ -23,15 +24,15 @@ type hostProcess struct {
 
 var hostProcessSlot = make(chan struct{}, 1)
 
-func hostProcessSnapshot(ctx context.Context) ([]hostProcess, uint64, error) {
+func hostProcessSnapshot(ctx context.Context) ([]hostProcess, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	rows := make([]hostProcess, 0, len(entries))
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid < 1 || !entry.IsDir() {
@@ -59,23 +60,39 @@ func hostProcessSnapshot(ctx context.Context) ([]hostProcess, uint64, error) {
 		}
 		rows = append(rows, hostProcess{PID: pid, Name: stat[start+1 : end], Bytes: rss * uint64(os.Getpagesize()), start: started, ticks: user + system})
 	}
-	raw, err := os.ReadFile("/proc/stat")
+	return rows, nil
+}
+
+func hostCPUClock() (float64, float64, error) {
+	data, err := os.ReadFile("/proc/self/auxv")
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
-	fields := strings.Fields(strings.SplitN(string(raw), "\n", 2)[0])
-	if len(fields) < 9 || fields[0] != "cpu" {
-		return nil, 0, errors.New("CPU 统计不可用")
-	}
-	var total uint64
-	for _, field := range fields[1:9] {
-		ticks, err := strconv.ParseUint(field, 10, 64)
-		if err != nil {
-			return nil, 0, err
+	readWord := func(value []byte) uint64 {
+		if strconv.IntSize == 32 {
+			return uint64(binary.NativeEndian.Uint32(value))
 		}
-		total += ticks
+		return binary.NativeEndian.Uint64(value)
 	}
-	return rows, total, nil
+	word := strconv.IntSize / 8
+	var ticks uint64
+	for len(data) >= 2*word {
+		if readWord(data) == 17 { // Linux AT_CLKTCK.
+			ticks = readWord(data[word:])
+			break
+		}
+		data = data[2*word:]
+	}
+	uptime, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return 0, 0, err
+	}
+	fields := strings.Fields(string(uptime))
+	if len(fields) == 0 || ticks == 0 {
+		return 0, 0, errors.New("CPU 时钟不可用")
+	}
+	seconds, err := strconv.ParseFloat(fields[0], 64)
+	return seconds, float64(ticks), err
 }
 
 func hostTopProcesses(ctx context.Context, metric string) ([]hostProcess, error) {
@@ -88,38 +105,16 @@ func hostTopProcesses(ctx context.Context, metric string) ([]hostProcess, error)
 	default:
 		return nil, errors.New("正在读取进程统计，请稍后重试")
 	}
-	rows, total, err := hostProcessSnapshot(ctx)
+	rows, err := hostProcessSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if metric == "cpu" {
-		before := make(map[int]hostProcess, len(rows))
-		for _, row := range rows {
-			before[row.PID] = row
-		}
-		timer := time.NewTimer(350 * time.Millisecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-		}
-		after, nowTotal, err := hostProcessSnapshot(ctx)
+		uptime, ticksPerSecond, err := hostCPUClock()
 		if err != nil {
 			return nil, err
 		}
-		if nowTotal <= total {
-			return nil, errors.New("CPU 采样间隔内没有有效计数")
-		}
-		rows = rows[:0]
-		for _, row := range after {
-			old, ok := before[row.PID]
-			if !ok || old.start != row.start || row.ticks <= old.ticks {
-				continue
-			}
-			row.Percent = 100 * float64(row.ticks-old.ticks) / float64(nowTotal-total)
-			rows = append(rows, row)
-		}
+		rows = hostCPUProcessRows(rows, uptime, ticksPerSecond)
 	} else {
 		raw, err := os.ReadFile("/proc/meminfo")
 		if err != nil {
@@ -148,4 +143,20 @@ func hostTopProcesses(ctx context.Context, metric string) ([]hostProcess, error)
 		return rows[i].Percent > rows[j].Percent
 	})
 	return rows[:min(len(rows), 5)], nil
+}
+
+// CPU percent is the average since process start, in units of one CPU core.
+func hostCPUProcessRows(snapshot []hostProcess, uptime, ticksPerSecond float64) []hostProcess {
+	rows := snapshot[:0]
+	for _, row := range snapshot {
+		elapsedTicks := uptime*ticksPerSecond - float64(row.start)
+		if elapsedTicks <= 0 {
+			continue
+		}
+		row.Percent = 100 * float64(row.ticks) / elapsedTicks
+		if math.Round(row.Percent*100) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }

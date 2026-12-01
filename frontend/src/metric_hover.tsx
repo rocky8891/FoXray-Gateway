@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from "react-dom";
 import { api } from "./api";
 import { formatCapacity } from "./host_metrics";
-import { Table } from "./ui";
 
 type Process = { pid: number; name: string; bytes: number; percent: number };
 
@@ -12,26 +11,45 @@ function ProcessRanking({ metric }: { metric: "cpu" | "memory" }) {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    api<{ items: Process[] }>(`/api/system/processes?metric=${metric}`, undefined, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setRows(result.items); })
-      .catch(() => { if (!controller.signal.aborted) setError("进程统计暂不可用"); });
-    return () => controller.abort();
+    let nextRead: number | undefined;
+    const read = async () => {
+      try {
+        const result = await api<{ items: Process[] }>(`/api/system/processes?metric=${metric}`, undefined, controller.signal);
+        if (!controller.signal.aborted) {
+          setRows(result.items);
+          setError("");
+        }
+      } catch {
+        if (!controller.signal.aborted) setError("进程统计暂不可用");
+      } finally {
+        if (!controller.signal.aborted) nextRead = window.setTimeout(read, 5000);
+      }
+    };
+    void read();
+    return () => {
+      controller.abort();
+      window.clearTimeout(nextRead);
+    };
   }, [metric, attempt]);
   if (error) return <p role="status">{error} <button type="button" className="host-top-retry" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></p>;
   if (!rows) return <p role="status">正在读取进程…</p>;
-  if (!rows.length) return <p>本次采样暂无活跃进程</p>;
-  return <Table rows={rows} rowKey={row => String(row.pid)} paginate={false} columns={[
-    { key: "name", label: "进程", fixedWidth: 148, render: row => <span title={row.name}>{row.name}</span> },
-    { key: "pid", label: "PID", render: row => row.pid },
-    ...(metric === "memory" ? [{ key: "bytes", label: "内存", render: (row: Process) => formatCapacity(row.bytes) }] : []),
-    { key: "percent", label: "占比", fixedWidth: 72, render: row => `${row.percent.toFixed(2)}%` },
-  ]} />;
+  if (!rows.length) return <p>本次采样没有可读取的进程</p>;
+  return <div className="host-top-processes">
+    <table aria-label={metric === "cpu" ? "CPU 进程排行" : "内存进程排行"}>
+      <colgroup><col className="host-top-name" />{metric === "memory" && <col />}<col className="host-top-share" /></colgroup>
+      <thead><tr><th scope="col">进程</th>{metric === "memory" && <th scope="col">内存</th>}<th scope="col">占比</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.pid}>
+        <td title={`${row.name} · PID ${row.pid}`}>{row.name}</td>
+        {metric === "memory" && <td>{formatCapacity(row.bytes)}</td>}
+        <td>{row.percent.toFixed(2)}%</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
 }
 
-export function MetricHover({ label, details, selector, ranking, className, children }: {
+export function MetricHover({ label, details, ranking, className, children }: {
   label: string;
   details: [string, string][];
-  selector?: ReactNode;
   ranking?: "cpu" | "memory";
   className: string;
   children: ReactNode;
@@ -39,23 +57,38 @@ export function MetricHover({ label, details, selector, ranking, className, chil
   const anchor = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const timeout = useRef<number>(0);
+  const exitTimeout = useRef<number>(0);
   const id = useId();
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const cancelClose = () => window.clearTimeout(timeout.current);
+  const show = () => {
+    cancelClose();
+    window.clearTimeout(exitTimeout.current);
+    setMounted(true);
+    setOpen(true);
+  };
   const close = () => {
     cancelClose();
     setPinned(false);
     setOpen(false);
-    setExpanded(false);
+    window.clearTimeout(exitTimeout.current);
+    exitTimeout.current = window.setTimeout(() => {
+      setMounted(false);
+      setExpanded(false);
+    }, 180);
   };
   const leave = () => {
     cancelClose();
-    if (!pinned) timeout.current = window.setTimeout(close, 220);
+    if (!pinned) timeout.current = window.setTimeout(close, 200);
   };
-  useEffect(() => () => window.clearTimeout(timeout.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(timeout.current);
+    window.clearTimeout(exitTimeout.current);
+  }, []);
   useLayoutEffect(() => {
     if (!open) return;
     const panel = popover.current;
@@ -95,7 +128,7 @@ export function MetricHover({ label, details, selector, ranking, className, chil
     cancelClose();
     if (pinned) close();
     else {
-      setOpen(true);
+      show();
       setPinned(true);
       if (keyboard) requestAnimationFrame(() => popover.current?.focus());
     }
@@ -104,12 +137,12 @@ export function MetricHover({ label, details, selector, ranking, className, chil
     <button ref={anchor} type="button" className={className} aria-label={label}
       aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={event => toggle(event.detail === 0)}
-      onMouseEnter={() => { cancelClose(); setOpen(true); }} onMouseLeave={leave}>
+      onMouseEnter={show} onMouseLeave={leave}>
       {children}
     </button>
-    {open && createPortal(
+    {mounted && createPortal(
       <div ref={popover} id={id} role="region" aria-label={label + "详情"} tabIndex={-1}
-        className="metric-hover-info host-gauge-detail" style={position}
+        className="metric-hover-info host-gauge-detail" data-open={open} inert={!open} style={position}
         onMouseEnter={cancelClose} onMouseLeave={leave} onFocus={cancelClose}
         onBlur={event => {
           const target = event.relatedTarget as Node | null;
@@ -121,7 +154,6 @@ export function MetricHover({ label, details, selector, ranking, className, chil
           <summary>{ranking === "cpu" ? "CPU" : "内存"}占用率 Top 5 进程</summary>
           {expanded && <ProcessRanking metric={ranking} />}
         </details>}
-        {selector}
       </div>, document.body)}
   </>;
 }
