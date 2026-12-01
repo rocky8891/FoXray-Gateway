@@ -1,4 +1,4 @@
-import { FlowChart, FlowViewControl, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange, type FlowView } from "./flow_chart";
+import { FlowChart, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import "./host_monitor.css";
 import { useTrafficWindow } from "./traffic_window";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
@@ -198,6 +198,7 @@ const DiskIOChart = memo(function DiskIOChart({
               }}
             />
             <Legend
+              height={24}
               onClick={(entry) => {
                 const key = String(entry.dataKey);
                 setHidden((old) =>
@@ -566,7 +567,7 @@ export const HostChart = memo(
                   borderRadius: "var(--radius)",
                 }}
               />
-              {legend && <Legend />}
+              {legend && <Legend height={24} />}
               {plots.map((plot, index) => (
                 <Area
                   key={plot.key}
@@ -809,7 +810,6 @@ export const HostHistoryPage = memo(function HostHistoryPage({
     items = list(history.data?.items),
     current = record(system.data?.current);
   const chartWindow = useTrafficWindow("host");
-  const [networkView, setNetworkView] = useState<FlowView>("average");
   const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
   const networkScope = `${nic}|${timeRange.query}`;
   const zoomRange = networkZoom?.scope === networkScope ? networkZoom.range : undefined;
@@ -1120,7 +1120,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
           <Panel className="host-disk-panel host-inline-metric-panel">
             <PageHeader
               title="磁盘 I/O"
-              titleExtra={<div className="inline-metrics host-disk-readings" aria-label="磁盘实时读数">
+              titleExtra={<div className="inline-metrics host-card-readings host-disk-readings" aria-label="磁盘实时读数">
                 {diskReadings.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
               </div>}
               icon={<HardDrive size={20} />}
@@ -1166,7 +1166,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               tone="blue"
               description={flowChartDescription(networkBucket)}
               titleExtra={
-                <div className="inline-metrics host-network-metrics">
+                <div className="inline-metrics host-card-readings host-network-metrics">
                   <span>
                     <ArrowUp size={14} className="traffic-up" />
                     上传{" "}
@@ -1218,12 +1218,12 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 </div>
               }
               actions={<>
-                <FlowViewControl value={networkView} onChange={setNetworkView} onReset={zoomRange ? () => setNetworkZoom(undefined) : undefined} />
+                {zoomRange && <FlowZoomReset onReset={() => setNetworkZoom(undefined)} />}
                 <DevicePicker kind="network" rows={list(current.interfaces)} value={nic} onChange={setNic} />
               </>}
             />
             <ErrorLine error={network.error || (network.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
-            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading} view={networkView}
+            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
               onZoom={range => setNetworkZoom({ scope: networkScope, range })} />
           </Panel>
         )}
@@ -1402,7 +1402,7 @@ function ServerConnections({ range }: { range: TimeRange }) {
         icon={<ConnectionIcon size={20} />}
         description="主机内核连接跟踪项；支持 TCP、UDP、ICMP 等协议，包含空闲未过期流。"
         titleExtra={
-          <div className="inline-metrics server-connection-metrics">
+          <div className="inline-metrics host-card-readings server-connection-metrics">
             <span>
               <ConnectionIcon size={14} className="traffic-total" />
               当前连接数 <strong>{count ?? "—"}</strong>

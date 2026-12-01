@@ -1,4 +1,4 @@
-import { FlowChart, FlowViewControl, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange, type FlowView } from "./flow_chart";
+import { FlowChart, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import { ResetFilters } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -85,7 +85,6 @@ export function TrafficPage({
   const [historySettings, setHistorySettings] = useState(false);
   const [statisticsQuery, setStatisticsQuery] = useState("");
   const [aggregation, setAggregation] = useState("auto");
-  const [flowView, setFlowView] = useState<FlowView>("average");
   const module =
     selectedModule ||
     (state.nodes.some((n) => n.id === "warp") ? "warp" : "xray");
@@ -243,10 +242,10 @@ export function TrafficPage({
   const bucket = Number(history.data?.bucket_seconds || 0);
   const start = Number(history.data?.start);
   const end = Number(history.data?.end);
-  const plotSeries = useMemo(() => metric === "both" || (metric === "total_rate" && flowView === "peak") ? uploadDownload : chosen.map((row, index) => ({
+  const plotSeries = useMemo(() => metric === "both" ? uploadDownload : chosen.map((row, index) => ({
     key: String(row.id), id: String(row.id), label: String(row.name), color: colors[index % colors.length],
-    direction: metric === "upload_bps" ? "upload" as const : metric === "download_bps" ? "download" as const : "total" as const,
-  })), [metric, flowView, idsKey, state.nodes]);
+    direction: metric === "upload_bps" ? "upload" as const : "download" as const,
+  })), [metric, idsKey, state.nodes]);
   const points = useMemo(() => flowChartPoints(samples, bucket, [start, end], plotSeries), [samples, bucket, start, end, plotSeries]);
   const layout = useMonitorSections(module, "traffic", act, {
     trend: {
@@ -467,7 +466,6 @@ export function TrafficPage({
               <option value="upload_bps">上传平均速率</option>
               <option value="upload_peak_bps">上传观测速率峰值</option>
               <option value="download_peak_bps">下载观测速率峰值</option>
-              <option value="total_rate">上传＋下载</option>
             </select>
           </Field>
         </FilterBar>
@@ -560,15 +558,15 @@ export function TrafficPage({
                 </div>
               }
               actions={<>
-                <FlowViewControl value={flowView} onChange={setFlowView} onReset={zoomRange ? () => setZoom(undefined) : undefined} />
+                {zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}
                 <Button onClick={() => setHistorySettings(true)}>记录间隔设置</Button>
               </>}
               icon={<ChartNoAxesCombined size={20} />}
-              description={flowChartDescription(bucket) + (metric === "total_rate" ? "合计均速切到峰值时，分别显示上传和下载峰值。" : "")}
+              description={flowChartDescription(bucket)}
             />
             <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
             <FlowChart points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
-              view={flowView} onZoom={range => setZoom({ scope, range })} />
+              onZoom={range => setZoom({ scope, range })} />
           </Panel>
         ),
         statistics: (

@@ -174,3 +174,76 @@
 
 .host-disk-readings { flex-wrap: wrap; gap: 4px 12px; }
 .host-disk-readings strong { color: var(--metric-blue); font-variant-numeric: tabular-nums; }
+
+/* Reserve the same header and chart space even when readouts wrap. */
+.host-monitor-page .host-history-charts {
+  container-type: inline-size;
+  --host-chart-header-height: 48px;
+}
+.host-monitor-page .host-history-charts :is(.host-load-panel, .host-cpu-panel, .host-memory-panel, .host-disk-panel, .host-network-panel, .server-connections-panel) > .page-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  height: var(--host-chart-header-height) !important;
+  min-height: var(--host-chart-header-height) !important;
+  flex: none;
+}
+.host-monitor-page .host-history-charts .page-heading > div:first-child {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: none !important;
+}
+.host-monitor-page .host-history-charts .page-title-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.host-monitor-page .host-history-charts .page-heading h2 {
+  align-self: center;
+  min-height: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.host-monitor-page .host-history-charts .page-heading > .actions {
+  grid-column: 2;
+  grid-row: 1;
+  align-items: center;
+}
+.host-monitor-page .host-history-charts .page-title-row > .host-card-readings {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  justify-content: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.host-monitor-page .host-history-charts .host-card-readings :is(span, strong) {
+  font-size: 11px !important;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.host-monitor-page .host-history-charts .host-card-readings strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+@container (width <= 599px) or (1000px <= width <= 1270px) {
+  .host-monitor-page .host-history-charts :is(.host-load-panel, .host-cpu-panel, .host-memory-panel, .host-disk-panel, .host-network-panel, .server-connections-panel) > .page-heading {
+    --host-chart-header-height: 90px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 42px 42px;
+  }
+  .host-monitor-page .host-history-charts .page-heading > .actions {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+  }
+}
