@@ -1,0 +1,86 @@
+.host-runtime-panel .performance-overview .gauge-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-block: 18px 22px;
+  gap: 22px;
+}
+.host-runtime-panel .performance-overview .gauge {
+  --gauge-size: min(100%, clamp(126px, 13vw, 188px));
+  padding: 0;
+}
+.host-runtime-panel .performance-overview .gauge-ring {
+  height: auto;
+  aspect-ratio: 1;
+  isolation: isolate;
+  color: var(--metric-blue);
+  margin: 0 auto 16px;
+}
+.host-runtime-panel .gauge-ring::before {
+  content: "";
+  position: absolute;
+  inset: 13%;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text) 11%, var(--card));
+  box-shadow: 0 3px 12px color-mix(in srgb, #000 18%, transparent);
+  transition: background-color .18s;
+}
+.host-runtime-panel .gauge-ring:is(:hover, :focus-visible)::before {
+  background: color-mix(in srgb, var(--metric-blue) 15%, var(--card));
+}
+.host-runtime-panel .performance-overview .gauge-ring circle { stroke-width: 6px; }
+.host-runtime-panel .gauge-ring .ring-track { stroke: color-mix(in srgb, var(--text) 8%, transparent); }
+.host-runtime-panel .performance-overview .gauge-ring > strong {
+  inset: 14% 10% 35% !important;
+  color: var(--text);
+  font-size: clamp(17px, 2.1vw, 36px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.host-runtime-panel .gauge-ring > strong small { font-size: .52em; }
+.host-runtime-panel .performance-overview .gauge-ring > .gauge-heading {
+  top: 66%;
+  max-width: 80%;
+  gap: 3px;
+  color: var(--muted);
+}
+.host-runtime-panel .gauge-heading .gauge-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: clamp(10px, 1vw, 14px);
+}
+.host-runtime-panel .gauge-heading .gauge-label > svg { display: none; }
+.host-runtime-panel .gauge-heading .gauge-metric-selector { padding: 0; }
+.host-runtime-panel .gauge-heading .icon-select-trigger { width: 23px; padding: 0; }
+.host-runtime-panel .gauge-heading .icon-select-trigger > .icon-select-symbol { display: none; }
+.host-runtime-panel .performance-overview .gauge > p { min-height: 2.25em; }
+.host-gauge-detail.metric-hover-info {
+  width: max-content;
+  max-width: min(430px, calc(100% - 24px));
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--text) 6%, var(--card));
+}
+.host-gauge-detail > strong { font-size: 14px; }
+.host-gauge-detail dl { display: grid; gap: 8px; margin: 10px 0 0; }
+.host-gauge-detail dl > div { display: grid; grid-template-columns: minmax(88px, 1fr) minmax(0, 1.65fr); gap: 12px; }
+.host-gauge-detail dt { color: var(--metric-blue); }
+.host-gauge-detail dd { margin: 0; overflow-wrap: anywhere; }
+.host-chart-readings { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.host-chart-readings > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+.host-chart-readings strong { color: var(--metric-blue); font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .host-runtime-panel .performance-overview .gauge-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .host-runtime-panel .gauge-ring :is(.ring-value), .host-runtime-panel .gauge-ring::before { transition: none; }
+}

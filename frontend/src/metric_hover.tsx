@@ -10,11 +10,13 @@ import { createPortal } from "react-dom";
 export function MetricHover({
   label,
   detail,
+  details,
   className,
   children,
 }: {
   label: string;
   detail: string;
+  details?: [string, string][];
   className: string;
   children: ReactNode;
 }) {
@@ -29,18 +31,10 @@ export function MetricHover({
       const a = anchor.current?.getBoundingClientRect(),
         t = tooltip.current;
       if (!a || !t) return;
-      const card = anchor.current
-        ?.closest(".host-runtime-panel")
-        ?.getBoundingClientRect();
-      const minTop = Math.max(12, (card?.top ?? 0) + 8);
-      const maxBottom = Math.min(
-        innerHeight - 12,
-        card ? card.bottom - 8 : innerHeight - 12,
-      );
-      const preferredTop =
-        a.bottom - 4 + t.offsetHeight <= maxBottom
-          ? a.bottom - 4
-          : Math.min(a.bottom - 4, maxBottom - t.offsetHeight);
+      const minTop = 12;
+      const maxBottom = innerHeight - 12;
+      const preferredTop = a.bottom + 10 + t.offsetHeight <= maxBottom
+        ? a.bottom + 10 : a.top - 10 - t.offsetHeight;
       setPosition({
         left: Math.max(
           12,
@@ -88,11 +82,13 @@ export function MetricHover({
             ref={tooltip}
             id={id}
             role="tooltip"
-            className="metric-hover-info"
+            className="metric-hover-info host-gauge-detail"
             style={position}
           >
             <strong>{label}</strong>
-            <p>{detail}</p>
+            {details ? <dl>{details.map(([key, value]) => (
+              <div key={key}><dt>{key}</dt><dd>{value}</dd></div>
+            ))}</dl> : <p>{detail}</p>}
           </div>,
           document.body,
         )}
