@@ -243,13 +243,13 @@ const DiskIOChart = memo(function DiskIOChart({
     </div>
   );
 });
-function Gauge({ value, name, label, caption, metric, selector, displayValue, details, ranking }: {
+function Gauge({ value, name, label, caption, metric, icon, displayValue, details, ranking }: {
   value: number | null;
   name: string;
   label: string;
   caption: string;
   metric: string;
-  selector?: ReactNode;
+  icon: ReactNode;
   displayValue?: { amount: string; unit: string };
   details: [string, string][];
   ranking?: "cpu" | "memory";
@@ -259,7 +259,7 @@ function Gauge({ value, name, label, caption, metric, selector, displayValue, de
   const numeric = display.amount.match(/^(\d+)(\.\d+)$/);
   return (
     <div data-monitor={metric} style={{ order: `var(--order-${metric})` }} className="gauge host-gauge">
-      <MetricHover className="gauge-ring host-gauge-ring" label={label} details={details} selector={selector} ranking={ranking}>
+      <MetricHover className="gauge-ring host-gauge-ring" label={label} details={details} ranking={ranking}>
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle className="host-gauge-disc" cx="60" cy="60" r="44" />
           <circle className="ring-track" cx="60" cy="60" r="55" />
@@ -268,7 +268,7 @@ function Gauge({ value, name, label, caption, metric, selector, displayValue, de
         </svg>
         <span className="host-gauge-center">
           <span className="host-gauge-value"><span>{numeric?.[1] ?? display.amount}</span><small>{numeric?.[2]}{value == null ? "" : display.unit}</small></span>
-          <span className="host-gauge-name" title={name}>{name}</span>
+          <span className="host-gauge-name" title={name}>{icon}<span>{name}</span></span>
         </span>
       </MetricHover>
       <p>{caption}</p>
@@ -278,11 +278,9 @@ function Gauge({ value, name, label, caption, metric, selector, displayValue, de
 export function PerformanceOverview({
   data,
   items = {},
-  act,
 }: {
   data: Dict;
   items?: Dict;
-  act?: Act;
 }) {
   const metrics = hostMetrics(data);
   const current = record(data.current);
@@ -295,17 +293,6 @@ export function PerformanceOverview({
   const value = (raw: unknown, digits: number, unit = "") =>
     available && raw != null && Number.isFinite(Number(raw)) ? Number(raw).toFixed(digits) + unit : "—";
   const capacity = (raw: unknown) => available ? formatCapacity(raw) : "—";
-  const changeDefault = (key: string) => (value: string) => {
-    if (act) void act("/api/system/policy", { [key]: value });
-  };
-  const selector = (label: string, value: string, change: (value: string) => void, options: string[][]) => act ? (
-    <label className="host-gauge-setting">
-      <span>{label}</span>
-      <select value={value} onChange={event => change(event.target.value)}>
-        {options.map(([key, name]) => <option value={key} key={key}>{name}</option>)}
-      </select>
-    </label>
-  ) : undefined;
   return (
     <div
       className="performance-overview"
@@ -323,16 +310,11 @@ export function PerformanceOverview({
               ["负载 / 逻辑核心", value(metrics.load.percent, 1, "%")],
             ]}
             metric="load"
+            icon={<Activity aria-hidden="true" />}
             name={"负载"}
             value={metrics.load.percent}
             label={metrics.load.label}
             ranking="cpu"
-            selector={selector(
-              "负载主页指标",
-              load,
-              changeDefault("default_load"),
-              LOAD_OPTIONS.map(([key, title]) => [key, "负载 · " + title]),
-            )}
             caption={
               value(current[load], 2) + " · " + (LOAD_OPTIONS.find(([key]) => key === load)?.[1] || "")
             }
@@ -346,16 +328,11 @@ export function PerformanceOverview({
               ...CPU_OPTIONS.map(([key, title]): [string, string] => [title, value(current[key], 1, "%")]),
             ]}
             metric="cpu"
+            icon={<Cpu aria-hidden="true" />}
             name={"CPU"}
             value={cpuValue}
             label={metrics.cpu.label}
             ranking="cpu"
-            selector={selector(
-              "CPU主页指标",
-              cpu,
-              changeDefault("default_cpu"),
-              CPU_OPTIONS.map(([key, title]) => [key, "CPU · " + title]),
-            )}
             caption={
               cpu === "cpu_percent"
                 ? `${cpuValue == null ? "—" : ((cpuValue / 100) * Number(current.cores)).toFixed(2)} / ${text(current.cores)} 核`
@@ -373,16 +350,11 @@ export function PerformanceOverview({
               ["使用率", value(current.memory_percent, 1, "%")],
             ]}
             metric="memory"
+            icon={<MemoryStick aria-hidden="true" />}
             name={"内存"}
             value={memoryValue}
             label={metrics.memory.label}
             ranking="memory"
-            selector={selector(
-              "内存主页指标",
-              memory,
-              changeDefault("default_memory"),
-              MEMORY_OPTIONS.map(([key, title]) => [key, "内存 · " + title]),
-            )}
             displayValue={memory !== "memory_percent" ? { amount: metrics.memory.value, unit: "" } : undefined}
             caption={
               memory === "memory_percent"
@@ -399,23 +371,10 @@ export function PerformanceOverview({
               ["可用", capacity(mount?.available)], ["使用率", value(mount?.percent, 1, "%")],
             ]}
             metric="root"
+            icon={<HardDrive aria-hidden="true" />}
             name={partition}
             value={metrics.root.percent}
             label={metrics.root.label}
-            selector={selector(
-              "分区主页指标",
-              partition,
-              changeDefault("default_partition"),
-              [
-                ...new Set([
-                  partition,
-                  ...list(current.mounts).map((m) => String(m.path)),
-                ]),
-              ].map((path) => [
-                path,
-                path === "/" ? "分区 · /" : "分区 · " + path,
-              ]),
-            )}
             caption={`${capacity(mount?.used)} / ${capacity(mount?.total)}`}
           />
         )}
@@ -1011,7 +970,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
             (key) => enabledItems[key] !== false,
           ) &&
           record(system.data.current).supported !== false && (
-            <PerformanceOverview data={system.data} items={enabledItems} act={act} />
+            <PerformanceOverview data={system.data} items={enabledItems} />
           )}
       </Panel>
       <div
