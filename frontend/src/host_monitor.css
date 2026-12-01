@@ -247,3 +247,15 @@
     flex-wrap: nowrap;
   }
 }
+
+.host-disk-reading-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.host-disk-reading-group > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
