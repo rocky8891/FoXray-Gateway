@@ -29,8 +29,8 @@ function TrafficSettings({
   return (
     <DataPolicyCard
       module={module}
-      kind="traffic"
-      title="流量"
+      kind={module === "host" ? "metrics" : "traffic"}
+      title={module === "host" ? "监控数据" : "流量"}
       act={act}
       fields={
         <>
@@ -66,7 +66,7 @@ function TrafficWindowField({ value, onChange, disabled }: {
   return (
     <Field
       label="流量曲线汇总间隔（秒）"
-      info={<ul><li><strong>共享设置</strong>。全局设置、主页监控设置及各服务的流量设置使用同一个值，应用于跟随全局的 Xray、WARP 和 WireGuard 流量曲线。</li><li><strong>取值范围</strong>。1～3600 秒，默认 30 秒。后台采集、历史写入和页面刷新各自设置。</li><li><strong>图表覆盖</strong>。可在图表中临时选择其他窗口，长时间范围可能进一步合并数据。</li></ul>}
+      info={<ul><li><strong>共享设置</strong>。服务器监控、全局设置、主页监控设置及各服务的流量设置使用同一个值，应用于服务器网卡及跟随全局的 Xray、WARP 和 WireGuard 流量曲线。</li><li><strong>取值范围</strong>。1～3600 秒，默认 30 秒。后台采集、历史写入和页面刷新各自设置。</li><li><strong>图表覆盖</strong>。可在图表中临时选择其他窗口，长时间范围可能进一步合并数据。</li></ul>}
     >
       <NumberInput
         aria-label="流量曲线汇总间隔（秒）"
@@ -257,7 +257,7 @@ export function MonitoringSettings({
             ) : <MonitorItemsSettings module={active} act={act} />}
             {active === "server" ? (
               <>
-                <DataPolicyCard module="host" kind="metrics" title="监控数据" act={act} />
+                <TrafficSettings module="host" act={act} />
                 <DataPolicyCard
                   module={active === "server" ? "host" : active}
                   kind="connections"

@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
-import { CartesianGrid, ComposedChart, Legend, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useId, useRef, useState } from "react";
+import { Area, AreaChart, CartesianGrid, Legend, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { timestamp, type Dict } from "./api";
 import { formatCapacity } from "./host_metrics";
 import { AlignedAxisTick, CHART_AXIS_WIDTH, TimeAxisTick, timeTicks } from "./chart_layout";
 import { Button, Empty } from "./ui";
+import { RotateCcw } from "lucide-react";
 
 export type FlowRange = [number, number];
 type FlowSeries = { key: string; label: string; color: string; direction: "upload" | "download" | "total"; id?: string };
@@ -57,23 +58,46 @@ export const uploadDownload: FlowSeries[] = [
   { key: "upload", label: "上传", color: "var(--metric-orange)", direction: "upload" },
 ];
 
-export function FlowChart({ points, series, domain, onZoom, onReset, loading }: {
-  points: Dict[]; series: FlowSeries[]; domain: FlowRange; onZoom: (range: FlowRange) => void; onReset?: () => void; loading: boolean;
+export type FlowView = "average" | "peak";
+
+export function FlowViewControl({ value, onChange, onReset }: {
+  value: FlowView;
+  onChange: (value: FlowView) => void;
+  onReset?: () => void;
+}) {
+  return <div className="flow-view-control">
+    <select aria-label="流量曲线视图" value={value} onChange={event => onChange(event.target.value as FlowView)}>
+      <option value="average">均速</option>
+      <option value="peak">峰值</option>
+    </select>
+    {onReset && <Button size="compact" iconOnly title="恢复时间范围" ariaLabel="恢复时间范围" onClick={onReset}><RotateCcw size={14} /></Button>}
+  </div>;
+}
+
+export function flowChartDescription(bucket: number) {
+  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}均速和采样峰值分别绘图，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
+}
+
+export function FlowChart({ points, series, domain, onZoom, view, loading }: {
+  points: Dict[];
+  series: FlowSeries[];
+  domain: FlowRange;
+  onZoom: (range: FlowRange) => void;
+  view: FlowView;
+  loading: boolean;
 }) {
   const selection = useRef<FlowRange | null>(null);
   const [drag, setDrag] = useState<FlowRange | null>(null);
-  const [showPeak, setShowPeak] = useState(true);
+  const gradientId = useId().replace(/:/g, "");
   const clear = () => { selection.current = null; setDrag(null); };
-  if (!points.length) return <Empty>{loading ? "正在加载流量趋势…" : "所选范围暂无流量记录"}</Empty>;
-  return <>
-    <div className="actions">
-      <Button onClick={() => setShowPeak(value => !value)}>{showPeak ? "隐藏采样峰值" : "显示采样峰值"}</Button>
-      {onReset && <Button onClick={onReset}>恢复时间范围</Button>}
-      <span className="small muted">拖选区间查看明细</span>
-    </div>
+  const peak = view === "peak";
+  if (!points.length || (peak && !points.some(point => series.some(({ key }) => point[key + "_peak"] != null)))) {
+    return <Empty>{loading ? "正在加载流量趋势…" : peak && points.length ? "所选范围没有已记录的峰值" : "所选范围暂无流量记录"}</Empty>;
+  }
+  return (
     <div className="host-chart" style={{ userSelect: "none" }}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={points} margin={{ top: 12, right: 20, left: 0, bottom: 5 }}
+        <AreaChart data={points} margin={{ top: 12, right: 20, left: 0, bottom: 5 }}
           onMouseDown={event => {
             const value = Number(event.activeLabel);
             if (event.activeLabel != null && Number.isFinite(value)) {
@@ -110,11 +134,27 @@ export function FlowChart({ points, series, domain, onZoom, onReset, loading }: 
             </div>;
           }} />
           <Legend />
-          {series.map(({ key, label, color }) => <Line key={key} dataKey={key} name={`${label}均速`} stroke={color} dot={false} isAnimationActive={false} strokeWidth={1.8} />)}
-          {showPeak && series.map(({ key, color }) => <Line key={key + "_peak"} dataKey={key + "_peak"} stroke="none" legendType="none" isAnimationActive={false} activeDot={false} dot={({ cx, cy, value, index }) => value != null && typeof cx === "number" && typeof cy === "number" && Number.isFinite(cx) && Number.isFinite(cy) ? <line key={index} x1={cx - 2} x2={cx + 2} y1={cy} y2={cy} stroke={color} strokeOpacity={0.6} /> : <g key={index} />} />)}
+          <defs>
+            {series.map(({ key, color }, index) => <linearGradient key={key} id={`${gradientId}-${index}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity={0.3} />
+              <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+            </linearGradient>)}
+          </defs>
+          {series.map(({ key, label, color }, index) => <Area
+            key={key}
+            dataKey={peak ? key + "_peak" : key}
+            name={label + (peak ? "峰值" : "均速")}
+            type="linear"
+            stroke={color}
+            fill={`url(#${gradientId}-${index})`}
+            strokeWidth={1.8}
+            connectNulls={false}
+            dot={false}
+            isAnimationActive={false}
+          />)}
           {drag && <ReferenceArea x1={Math.min(...drag)} x2={Math.max(...drag)} fill="var(--metric-blue)" fillOpacity={0.2} />}
-        </ComposedChart>
+        </AreaChart>
       </ResponsiveContainer>
     </div>
-  </>;
+  );
 }

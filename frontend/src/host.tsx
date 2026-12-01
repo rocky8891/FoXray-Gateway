@@ -1,5 +1,6 @@
-import { FlowChart, flowBucketLabel, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, FlowViewControl, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange, type FlowView } from "./flow_chart";
 import "./host_monitor.css";
+import { useTrafficWindow } from "./traffic_window";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
 import { hasChanges } from "./settings_save";
 import type { HomeRandomTheme } from "./overview_random_theme";
@@ -807,11 +808,13 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   const history = useResource<Dict>("/api/system/history" + query, 60000),
     items = list(history.data?.items),
     current = record(system.data?.current);
+  const chartWindow = useTrafficWindow();
+  const [networkView, setNetworkView] = useState<FlowView>("average");
   const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
   const networkScope = `${nic}|${timeRange.query}`;
   const zoomRange = networkZoom?.scope === networkScope ? networkZoom.range : undefined;
   const networkQuery = zoomRange ? `start=${zoomRange[0]}&end=${zoomRange[1]}` : timeRange.query;
-  const network = useResource<Dict>(`/api/system/history?view=network&device=${encodeURIComponent(nic)}&${networkQuery}`, 60000, enabledItems.network !== false);
+  const network = useResource<Dict>(`/api/system/history?view=network&device=${encodeURIComponent(nic)}&${networkQuery}&window=${chartWindow}`, 60000, enabledItems.network !== false);
   const networkBucket = Number(network.data?.bucket_seconds || 0);
   const networkStart = Number(network.data?.start);
   const networkEnd = Number(network.data?.end);
@@ -1161,7 +1164,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               title="网卡流量"
               icon={<Network size={20} />}
               tone="blue"
-              description="网卡上传、下载速率与累计收发量；可选择物理网卡或指定接口"
+              description={flowChartDescription(networkBucket)}
               titleExtra={
                 <div className="inline-metrics host-network-metrics">
                   <span>
@@ -1214,21 +1217,14 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   </span>
                 </div>
               }
-              actions={
-                <DevicePicker
-                  kind="network"
-                  rows={list(current.interfaces)}
-                  value={nic}
-                  onChange={setNic}
-                />
-              }
+              actions={<>
+                <FlowViewControl value={networkView} onChange={setNetworkView} onReset={zoomRange ? () => setNetworkZoom(undefined) : undefined} />
+                <DevicePicker kind="network" rows={list(current.interfaces)} value={nic} onChange={setNic} />
+              </>}
             />
-
-            {networkBucket > 0 && <span className="small muted">实际汇总 {flowBucketLabel(networkBucket)}</span>}
             <ErrorLine error={network.error || (network.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
-            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
-              onZoom={range => setNetworkZoom({ scope: networkScope, range })}
-              onReset={zoomRange ? () => setNetworkZoom(undefined) : undefined} />
+            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading} view={networkView}
+              onZoom={range => setNetworkZoom({ scope: networkScope, range })} />
           </Panel>
         )}
         {enabledItems.connections !== false && (
