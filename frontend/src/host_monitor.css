@@ -21,9 +21,10 @@
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--text) 11%, var(--card));
   box-shadow: 0 3px 12px color-mix(in srgb, #000 18%, transparent);
-  transition: background-color .18s;
+  transition: transform .2s ease, background-color .18s;
 }
 .host-runtime-panel .gauge-ring:is(:hover, :focus-visible)::before {
+  transform: scale(1.1);
   background: color-mix(in srgb, var(--metric-blue) 15%, var(--card));
 }
 .host-runtime-panel .performance-overview .gauge-ring circle { stroke-width: 6px; }
