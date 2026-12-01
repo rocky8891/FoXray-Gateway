@@ -58,41 +58,28 @@ export const uploadDownload: FlowSeries[] = [
   { key: "upload", label: "上传", color: "var(--metric-orange)", direction: "upload" },
 ];
 
-export type FlowView = "average" | "peak";
-
-export function FlowViewControl({ value, onChange, onReset }: {
-  value: FlowView;
-  onChange: (value: FlowView) => void;
-  onReset?: () => void;
-}) {
-  return <div className="flow-view-control">
-    <select aria-label="流量曲线视图" value={value} onChange={event => onChange(event.target.value as FlowView)}>
-      <option value="average">均速</option>
-      <option value="peak">峰值</option>
-    </select>
-    {onReset && <Button size="compact" iconOnly title="恢复时间范围" ariaLabel="恢复时间范围" onClick={onReset}><RotateCcw size={14} /></Button>}
-  </div>;
+export function FlowZoomReset({ onReset }: { onReset: () => void }) {
+  return <Button size="compact" iconOnly title="恢复时间范围" ariaLabel="恢复时间范围" onClick={onReset}><RotateCcw size={14} /></Button>;
 }
 
 export function flowChartDescription(bucket: number) {
-  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}均速和采样峰值分别绘图，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
+  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}曲线显示采样峰值，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
 }
 
-export function FlowChart({ points, series, domain, onZoom, view, loading }: {
+export function FlowChart({ points, series, domain, onZoom, loading }: {
   points: Dict[];
   series: FlowSeries[];
   domain: FlowRange;
   onZoom: (range: FlowRange) => void;
-  view: FlowView;
   loading: boolean;
 }) {
   const selection = useRef<FlowRange | null>(null);
   const [drag, setDrag] = useState<FlowRange | null>(null);
   const gradientId = useId().replace(/:/g, "");
   const clear = () => { selection.current = null; setDrag(null); };
-  const peak = view === "peak";
-  if (!points.length || (peak && !points.some(point => series.some(({ key }) => point[key + "_peak"] != null)))) {
-    return <Empty>{loading ? "正在加载流量趋势…" : peak && points.length ? "所选范围没有已记录的峰值" : "所选范围暂无流量记录"}</Empty>;
+  const hasPeak = points.some(point => series.some(({ key }) => point[key + "_peak"] != null));
+  if (!hasPeak) {
+    return <div className="host-chart"><Empty>{loading ? "正在加载流量趋势…" : points.length ? "所选范围没有已记录的峰值" : "所选范围暂无流量记录"}</Empty></div>;
   }
   return (
     <div className="host-chart" style={{ userSelect: "none" }}>
@@ -133,7 +120,7 @@ export function FlowChart({ points, series, domain, onZoom, view, loading }: {
               </div>)}
             </div>;
           }} />
-          <Legend />
+          <Legend height={24} />
           <defs>
             {series.map(({ key, color }, index) => <linearGradient key={key} id={`${gradientId}-${index}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={color} stopOpacity={0.3} />
@@ -142,8 +129,8 @@ export function FlowChart({ points, series, domain, onZoom, view, loading }: {
           </defs>
           {series.map(({ key, label, color }, index) => <Area
             key={key}
-            dataKey={peak ? key + "_peak" : key}
-            name={label + (peak ? "峰值" : "均速")}
+            dataKey={key + "_peak"}
+            name={label + "峰值"}
             type="linear"
             stroke={color}
             fill={`url(#${gradientId}-${index})`}
