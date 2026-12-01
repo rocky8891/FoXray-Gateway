@@ -339,7 +339,7 @@ export function PerformanceOverview({
               <details className="host-cpu-breakdown">
                 <summary>CPU 占用</summary>
                 <div>{[["用户态", "user"], ["内核态", "system"], ["Nice", "nice"], ["空闲", "idle"],
-                  ["I/O", "iowait"], ["硬中断", "hi"], ["软中断", "si"], ["被 VM 抢占", "st"]].map(([label, key]) =>
+                  ["I/O", "iowait"], ["硬中断", "hi"], ["软中断", "si"], ["被VM抢占", "st"]].map(([label, key]) =>
                   <span key={key}>{label} {value(current["cpu_" + key], 2, "%")}</span>)}</div>
               </details>
             </>}
