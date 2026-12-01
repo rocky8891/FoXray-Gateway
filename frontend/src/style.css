@@ -717,7 +717,7 @@ th:first-child {
 tbody tr:last-child td {
   border-bottom: 0;
 }
-tbody tr:hover {
+tbody tr:not(.table-empty-row):hover {
   background: #8ba4bf05;
 }
 td small {
@@ -7042,9 +7042,17 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 .action-menu-popup{min-width:160px;max-width:min(280px,calc(100vw - 16px));padding:5px;z-index:1900}
 .action-menu-item{gap:8px;min-height:32px;padding:6px 10px}.action-menu-item>span{flex:1;text-align:left}.action-menu-item>.submenu-arrow{margin-left:auto;flex:none}.action-menu-item.danger{color:var(--poor)}
 .action-submenu{z-index:1901}
-.table-wrap :is(th,td)[data-label="操作"]{position:sticky;right:0;background:var(--card)}
+.table-wrap :is(th,td)[data-label="操作"]{position:sticky;right:0;background:var(--table-row-highlight, var(--card))}
 .table-wrap th[data-label="操作"]{z-index:2;background:var(--panel, var(--card))}
-.table-wrap tbody tr:hover>td{background:color-mix(in srgb,var(--button) 70%,var(--card))}
+.table-wrap tbody > tr {
+  --table-row-highlight: initial;
+}
+.table-wrap tbody > tr:not(.table-empty-row):hover {
+  --table-row-highlight: color-mix(in srgb, var(--button) 70%, var(--card));
+}
+.table-wrap tbody > tr > td {
+  background-color: var(--table-row-highlight, transparent);
+}
 .management-panel .table-wrap th{height:40px;padding:8px 10px;white-space:nowrap}
 .management-panel .table-wrap td{padding:10px;height:44px;box-sizing:border-box}
 .resource-name{border:0;background:none;padding:0;color:var(--metric-blue);font:inherit;cursor:pointer;text-align:left}.resource-name:hover{text-decoration:underline}
@@ -7085,7 +7093,9 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 @media(max-width:600px){.resource-pagination nav{gap:2px}.resource-pagination .page-jump{display:none}.resource-count{width:100%}.resource-pagination .page-number{min-width:23px}.task-detail-heading{flex-wrap:wrap}}
 
 .empty-selection-bar{display:none}.detection-control{display:inline-flex;align-items:center;gap:0}.detection-control>.button{border-top-right-radius:0;border-bottom-right-radius:0}.detection-control .list-tool-button{border-top-left-radius:0;border-bottom-left-radius:0;min-height:32px;height:32px}.filter-fields>.check{display:flex;align-items:center;gap:8px;min-height:30px}.batch-plan-entry{margin-top:12px}.task-toast.partial{border-color:var(--metric-orange);color:var(--metric-orange)}
-.table-wrap tbody tr:has(input[type=checkbox]:checked)>td{background:color-mix(in srgb,var(--metric-blue) 8%,var(--card))}
+.table-wrap tbody > tr:has(> td[data-label="选择"] input[type="checkbox"]:checked) {
+  --table-row-highlight: color-mix(in srgb, var(--metric-blue) 8%, var(--card));
+}
 
 .warp-tunnel-actions .detection-control .list-tool-button{height:42px;min-height:42px}
 .monitor-master-settings .field-title{font-family:inherit;font-size:13px;font-weight:650;line-height:20px}

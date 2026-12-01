@@ -482,6 +482,12 @@ export function History({
                   kind === "https"
                     ? state.state.history[n.id] || []
                     : data?.series[n.id] || [];
+                const lastLatency = rows.at(-1)?.latency;
+                const status = isWireGuard
+                  ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
+                    : !rows.length ? "待检测"
+                      : lastLatency != null && Number(lastLatency) >= 0 ? "可达" : "未取得有效延迟"
+                  : n.enabled ? "已启用" : "已停用";
                 return (
                   <div className="recent-row" key={n.id}>
                     <span className="ellipsis" title={n.name}>
@@ -491,20 +497,17 @@ export function History({
                       className={
                         "state-label " + (n.enabled ? "accent" : "muted")
                       }
-                      title={n.enabled ? "已启用" : "已停用"}
+                      title={status}
                     >
                       {n.enabled ? (
-                        <CircleCheck size={16} aria-label="已启用" />
+                        <CircleCheck size={16} aria-label={status} />
                       ) : (
-                        <CircleMinus size={16} aria-label="已停用" />
+                        <CircleMinus size={16} aria-label={status} />
                       )}
                     </span>
-                    {isWireGuard && <small className="muted">
-                      {!n.enabled ? (rows.length ? "历史目标" : "未启用")
-                        : !rows.length ? "待检测"
-                        : Number(rows.at(-1)?.latency) >= 0 ? "可达" : "未取得有效延迟"}
-                    </small>}
-                    <RecentDots rows={rows} kind={kind} />
+                    {isWireGuard && !rows.length
+                      ? <small className="muted">{status}</small>
+                      : <RecentDots rows={rows} kind={kind} />}
                   </div>
                 );
               })}

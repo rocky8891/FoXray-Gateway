@@ -46,7 +46,7 @@
   position: sticky;
   right: 0;
   z-index: 1;
-  background: var(--card);
+  background: var(--table-row-highlight, var(--card));
   text-align: center !important;
 }
 .table-wrap table.adaptive-columns thead .diagnostic-log-actions { z-index: 2; }
@@ -79,7 +79,7 @@
 .table-wrap table.adaptive-columns :is(th, td)[data-column]:last-child {
   position: sticky;
   z-index: 1;
-  background: var(--card);
+  background: var(--table-row-highlight, var(--card));
 }
 .table-wrap table.adaptive-columns :is(th, td)[data-column]:first-child { left: 0; }
 .table-wrap table.adaptive-columns :is(th, td)[data-column]:last-child:not(:first-child) { right: 0; }
