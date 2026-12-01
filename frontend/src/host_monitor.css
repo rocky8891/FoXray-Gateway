@@ -171,3 +171,6 @@
   .host-gauge-detail[data-layout="memory"] dl, .host-filesystem-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .host-gauge-detail[data-layout="load"] dl { gap: 6px; }
 }
+
+.host-disk-readings { flex-wrap: wrap; gap: 4px 12px; }
+.host-disk-readings strong { color: var(--metric-blue); font-variant-numeric: tabular-nums; }

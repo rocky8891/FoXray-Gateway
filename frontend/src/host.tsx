@@ -808,7 +808,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   const history = useResource<Dict>("/api/system/history" + query, 60000),
     items = list(history.data?.items),
     current = record(system.data?.current);
-  const chartWindow = useTrafficWindow();
+  const chartWindow = useTrafficWindow("host");
   const [networkView, setNetworkView] = useState<FlowView>("average");
   const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
   const networkScope = `${nic}|${timeRange.query}`;
@@ -1117,9 +1117,12 @@ export const HostHistoryPage = memo(function HostHistoryPage({
           </Panel>
         )}
         {enabledItems.disk !== false && (
-          <Panel className="host-disk-panel">
+          <Panel className="host-disk-panel host-inline-metric-panel">
             <PageHeader
               title="磁盘 I/O"
+              titleExtra={<div className="inline-metrics host-disk-readings" aria-label="磁盘实时读数">
+                {diskReadings.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
+              </div>}
               icon={<HardDrive size={20} />}
               tone="orange"
               description={
@@ -1152,9 +1155,6 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 </>
               }
             />
-            <div className="host-chart-readings" aria-label="磁盘实时读数">
-              {diskReadings.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
-            </div>
             <DiskIOChart data={io} domain={domain} group={ioGroup} />
           </Panel>
         )}

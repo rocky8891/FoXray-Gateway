@@ -3,9 +3,11 @@ import { Clock3 } from "lucide-react";
 import { SettingInfo } from "./ui";
 import type { TimeRange } from "./time_range";
 import { createContext, useContext } from "react";
-export const TrafficWindowContext = createContext(30);
-export function useTrafficWindow() {
-  return useContext(TrafficWindowContext);
+export const TrafficWindowContext = createContext({ global: 30, overrides: {} as Record<string, unknown> });
+export function useTrafficWindow(module?: string) {
+  const { global, overrides } = useContext(TrafficWindowContext);
+  const value = Number(module ? overrides[module] : 0);
+  return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : global;
 }
 export function trafficWindow(_range: TimeRange, value = "auto", minimum = 30) {
   if (value !== "auto") return Math.min(3600, Math.max(1, Number(value) || 30));
@@ -15,16 +17,18 @@ export function TrafficWindowControl({
   value,
   onChange,
   compact = false,
+  module,
 }: {
   value: string;
   compact?: boolean;
+  module?: string;
   onChange: (value: string) => void;
 }) {
-  const seconds = useTrafficWindow(),
+  const seconds = useTrafficWindow(module),
     presets = ["auto", "1", "5", "15", "30", "60", "300"],
     custom = !presets.includes(value);
   const labels: Record<string, string> = {
-    auto: `跟随全局（${seconds}秒）`,
+    auto: `默认（${seconds}秒）`,
     "1": "精细（1秒）",
     "5": "5秒",
     "15": "15秒",
@@ -55,7 +59,7 @@ export function TrafficWindowControl({
       />
       <SettingInfo
         label="图表汇总窗口"
-        text={`当前${custom ? value + "秒" : labels[value]}。数值为最近一次真实采样速率；曲线按真实字节和采样时长计算区间均速，只影响曲线。跟随全局默认30秒，可设1～3600秒；页面内选择为临时覆盖，采集、历史写入与累计量不变。长范围可能进一步合并，缺测保持断点。`}
+        text={`当前${custom ? value + "秒" : labels[value]}。数值为最近一次真实采样速率；曲线按真实字节和采样时长计算区间均速，只影响曲线。服务独立设置优先，未设置时使用全局值（默认30秒），可设1～3600秒；页面内选择为临时覆盖，采集、历史写入与累计量不变。长范围可能进一步合并，缺测保持断点。`}
       />
       {custom && (
         <input

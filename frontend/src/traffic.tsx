@@ -86,10 +86,10 @@ export function TrafficPage({
   const [statisticsQuery, setStatisticsQuery] = useState("");
   const [aggregation, setAggregation] = useState("auto");
   const [flowView, setFlowView] = useState<FlowView>("average");
-  const chartWindow = useTrafficWindow();
   const module =
     selectedModule ||
     (state.nodes.some((n) => n.id === "warp") ? "warp" : "xray");
+  const chartWindow = useTrafficWindow(module);
   const isWireGuard = module === "wireguard";
   const defaults = {
     ...filterDefaults,
@@ -480,6 +480,7 @@ export function TrafficPage({
               titleExtra={
                 <div className="chart-title-stats">
                   <TrafficWindowControl
+                    module={module}
                     compact
                     value={aggregation}
                     onChange={setAggregation}
@@ -608,11 +609,12 @@ export function CurrentExitTraffic({
   state: State;
   range?: TimeRange;
 }) {
-  const chartWindow = useTrafficWindow();
   const [aggregation, setAggregation] = useState("auto");
   const active = state.state.active,
     live = useResource<Dict>("/api/traffic", 2000),
     localRange = useTimeRange();
+  const module = active === "warp" ? "warp" : active.startsWith("wg:") ? "wireguard" : "xray";
+  const chartWindow = useTrafficWindow(module);
   const timeRange = selectedRange || localRange;
   const history = useResource<Dict>(
     "/api/traffic/history?node=" +
@@ -645,6 +647,7 @@ export function CurrentExitTraffic({
           <ChartNoAxesCombined size={18} />
           实时流量
           <TrafficWindowControl
+            module={module}
             compact
             value={aggregation}
             onChange={setAggregation}

@@ -613,6 +613,10 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		err := a.traffic.saveHistoryPolicy(r.URL.Query().Get("module"), d)
 		return M{"ok": err == nil}, err
 	case "/api/monitoring/display":
+		if module := r.URL.Query().Get("module"); module != "" {
+			err := a.saveServiceTrafficWindow(module, d)
+			return M{"ok": err == nil}, err
+		}
 		err := a.saveDisplayPolicy(d)
 		return M{"ok": err == nil}, err
 	case "/api/settings":
