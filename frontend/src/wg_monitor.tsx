@@ -50,10 +50,11 @@ const peerICMPFields = [
 ] as const;
 type PeerICMPField = (typeof peerICMPFields)[number]["key"];
 
-function PeerICMPTargets({ interfaces, policy, onChange }: {
+function PeerICMPTargets({ interfaces, policy, onChange, onRefresh }: {
   interfaces: Dict[];
   policy: Dict;
   onChange: (targets: Dict) => void;
+  onRefresh: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Partial<Record<PeerICMPField, string>>>({});
@@ -131,8 +132,9 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
   return <section className="wg-probe-target-table peer-icmp-table">
     <CompactFilters label="Peer 筛选"
       before={<>
-        <Button disabled={!selection.chosen.some(row => !row.enabled)} onClick={() => setEnabled(true)}>批量开启</Button>
-        <Button disabled={!selection.chosen.some(row => row.enabled)} onClick={() => setEnabled(false)}>批量关闭</Button>
+        <Button onClick={onRefresh}>刷新</Button>
+        <Button disabled={!selection.chosen.some(row => !row.enabled)} onClick={() => setEnabled(true)} title="开启所选 Peer 的 ICMP 延迟检测">开启</Button>
+        <Button disabled={!selection.chosen.some(row => row.enabled)} onClick={() => setEnabled(false)} title="关闭所选 Peer 的 ICMP 延迟检测">关闭</Button>
       </>}
       reset={<ResetFilters active={!!query || Object.values(filters).some(Boolean) || sort.key !== "name" || sort.direction !== 1}
         selectedCount={selection.chosen.length}
@@ -150,7 +152,7 @@ function PeerICMPTargets({ interfaces, policy, onChange }: {
     <Table columnSizingKey={peerICMPTableKey} keepHeaders rows={rows} rowKey={row => row.id}
       total={allRows.length} selectedCount={selection.chosen.length}
       paginationResetKey={JSON.stringify([query, filters, sort])}
-      columns={[selection.column, ...columns]} />
+      columns={[selection.column, { key: "serial", label: "序号", render: (_, index) => index + 1 }, ...columns]} />
   </section>;
 }
 export function WireGuardSettings({ act }: { act: Act }) {
@@ -196,7 +198,12 @@ export function WireGuardSettings({ act }: { act: Act }) {
               </Field>
             ))}
           </div>
-          <PeerICMPTargets interfaces={list(wg.data?.items)} policy={p} onChange={targets => set("peer_targets", targets)} />
+          <PeerICMPTargets
+            interfaces={list(wg.data?.items)}
+            policy={p}
+            onChange={targets => set("peer_targets", targets)}
+            onRefresh={() => { void Promise.all([wg.refresh(), r.refresh()]); }}
+          />
         </SettingsSection>
         <SaveCard
  dirty={hasChanges(draft,r.data || defaults)}

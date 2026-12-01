@@ -4668,6 +4668,10 @@ td[data-label="操作"] .row-action-menu .button {
   width: 15px;
   height: 15px;
 }
+/* Match the visible size of the other icons without widening the icon column. */
+.action-menu-item > svg[data-icon="ProbeIcon"] {
+  transform: scale(1.35);
+}
 .dashboard-node-info > .management-card {
   padding: 0;
 }
