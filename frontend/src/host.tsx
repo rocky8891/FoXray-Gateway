@@ -243,7 +243,7 @@ const DiskIOChart = memo(function DiskIOChart({
     </div>
   );
 });
-function Gauge({ value, name, label, caption, metric, icon, displayValue, details, ranking }: {
+function Gauge({ value, name, label, caption, metric, icon, displayValue, details, ranking, title, extra }: {
   value: number | null;
   name: string;
   label: string;
@@ -252,6 +252,8 @@ function Gauge({ value, name, label, caption, metric, icon, displayValue, detail
   icon: ReactNode;
   displayValue?: { amount: string; unit: string };
   details: [string, string][];
+  title?: string;
+  extra?: ReactNode;
   ranking?: "cpu" | "memory";
 }) {
   const percent = value == null ? 0 : Math.min(100, Math.max(0, value));
@@ -259,7 +261,7 @@ function Gauge({ value, name, label, caption, metric, icon, displayValue, detail
   const numeric = display.amount.match(/^(\d+)(\.\d+)$/);
   return (
     <div data-monitor={metric} style={{ order: `var(--order-${metric})` }} className="gauge host-gauge">
-      <MetricHover className="gauge-ring host-gauge-ring" label={label} details={details} ranking={ranking}>
+      <MetricHover className="gauge-ring host-gauge-ring" label={label} details={details} ranking={ranking} title={title} extra={extra} layout={metric}>
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle className="host-gauge-disc" cx="60" cy="60" r="44" />
           <circle className="ring-track" cx="60" cy="60" r="55" />
@@ -322,11 +324,25 @@ export function PerformanceOverview({
         )}
         {items.cpu !== false && (
           <Gauge
+            title={String(current.cpu_model || "CPU")}
             details={[
-              ["CPU 型号", text(current.cpu_model)],
+              ["物理核心", value(current.cpu_physical_cores, 0)],
               ["逻辑核心", value(current.cores, 0)],
-              ...CPU_OPTIONS.map(([key, title]): [string, string] => [title, value(current[key], 1, "%")]),
+              ["CPU 频率", value(current.cpu_frequency_mhz, 0, " MHz")],
             ]}
+            extra={<>
+              <div className="host-core-rates"><span>核心使用率</span>
+                {Object.keys(record(current.cpu_per_core)).length ? Object.entries(record(current.cpu_per_core))
+                  .sort(([a], [b]) => Number(a) - Number(b))
+                  .map(([id, usage]) => <span key={id}>CPU-{id} {value(usage, 2, "%")}</span>) : "—"}
+              </div>
+              <details className="host-cpu-breakdown">
+                <summary>CPU 占用</summary>
+                <div>{[["用户态", "user"], ["内核态", "system"], ["Nice", "nice"], ["空闲", "idle"],
+                  ["I/O", "iowait"], ["硬中断", "hi"], ["软中断", "si"], ["被 VM 抢占", "st"]].map(([label, key]) =>
+                  <span key={key}>{label} {value(current["cpu_" + key], 2, "%")}</span>)}</div>
+              </details>
+            </>}
             metric="cpu"
             icon={<Cpu aria-hidden="true" />}
             name={"CPU"}
@@ -344,11 +360,12 @@ export function PerformanceOverview({
         {items.memory !== false && (
           <Gauge
             details={[
-              ["总容量", capacity(current.memory_total)], ["已用", capacity(current.memory_used)],
+              ["总数", capacity(current.memory_total)], ["已用", capacity(current.memory_used)],
               ["空闲", capacity(current.memory_free)], ["可用", capacity(current.memory_available)],
               ["共享", capacity(current.memory_shared)], ["缓存", capacity(current.memory_buff_cache)],
               ["使用率", value(current.memory_percent, 1, "%")],
             ]}
+            title="系统内存"
             metric="memory"
             icon={<MemoryStick aria-hidden="true" />}
             name={"内存"}
@@ -366,10 +383,20 @@ export function PerformanceOverview({
         {items.root !== false && (
           <Gauge
             details={[
-              ["挂载点", partition], ["文件系统", text(mount?.filesystem)], ["设备", text(mount?.device)],
-              ["总容量", capacity(mount?.total)], ["已用", capacity(mount?.used)],
-              ["可用", capacity(mount?.available)], ["使用率", value(mount?.percent, 1, "%")],
+              ["挂载点", partition], ["类型", text(mount?.filesystem)], ["文件系统", text(mount?.device)],
             ]}
+            extra={<>
+              <strong>Inode</strong>
+              <div className="host-filesystem-metrics">{[
+                ["总数", value(mount?.inode_total, 0)], ["已用", value(mount?.inode_total == null || mount?.inode_free == null ? null : Number(mount.inode_total) - Number(mount.inode_free), 0)],
+                ["空闲", value(mount?.inode_free, 0)], ["使用率", value(Number(mount?.inode_total) > 0 && mount?.inode_free != null ? (1 - Number(mount.inode_free) / Number(mount.inode_total)) * 100 : null, 2, "%")],
+              ].map(([name, data]) => <div key={name}><span>{name}</span><div>{data}</div></div>)}</div>
+              <strong>磁盘</strong>
+              <div className="host-filesystem-metrics">{[
+                ["总数", capacity(mount?.total)], ["已用", capacity(mount?.used)], ["空闲", capacity(mount?.free)],
+                ["使用率", value(mount?.percent, 2, "%")],
+              ].map(([name, data]) => <div key={name}><span>{name}</span><div>{data}</div></div>)}</div>
+            </>}
             metric="root"
             icon={<HardDrive aria-hidden="true" />}
             name={partition}

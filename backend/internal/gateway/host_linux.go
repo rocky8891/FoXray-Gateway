@@ -26,13 +26,35 @@ func hostRaw(interfaces []any) (M, error) {
 		}
 	}
 	r := M{"supported": true, "time": now(), "cores": runtime.NumCPU(), "_cpu_total": total, "_cpu_idle": idle, "cpu_percent": nil}
-	for index, key := range map[int]string{6: "hi", 7: "si", 8: "st"} {
+	for i, key := range hostCPUFields {
+		index := i + 1
 		if len(fields) > index {
 			value, _ := strconv.ParseUint(fields[index], 10, 64)
 			r["_cpu_"+key] = value
 		}
 		r["cpu_"+key] = nil
 	}
+	cores := M{}
+	for _, line := range strings.Split(string(cpu), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) < 9 || !strings.HasPrefix(parts[0], "cpu") {
+			continue
+		}
+		id := strings.TrimPrefix(parts[0], "cpu")
+		if _, err := strconv.Atoi(id); err != nil {
+			continue
+		}
+		var total, idle uint64
+		for index, field := range parts[1:9] {
+			value, _ := strconv.ParseUint(field, 10, 64)
+			total += value
+			if index == 3 || index == 4 {
+				idle += value
+			}
+		}
+		cores[id] = M{"total": total, "idle": idle}
+	}
+	r["_cpu_cores"] = cores
 	raw, _ := os.ReadFile("/proc/loadavg")
 	load := strings.Fields(string(raw))
 	for i, key := range []string{"load1", "load5", "load15"} {
@@ -75,12 +97,38 @@ func hostRaw(interfaces []any) (M, error) {
 		}
 	}
 	raw, _ = os.ReadFile("/proc/cpuinfo")
-	for _, line := range textLines(string(raw)) {
-		p := strings.SplitN(line, ":", 2)
-		if len(p) == 2 && (strings.TrimSpace(p[0]) == "model name" || strings.TrimSpace(p[0]) == "Hardware") {
-			r["cpu_model"] = strings.TrimSpace(p[1])
-			break
+	physical := map[string]bool{}
+	for _, block := range strings.Split(string(raw), "\n\n") {
+		var socket, core string
+		for _, line := range strings.Split(block, "\n") {
+			key, value, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			value = strings.TrimSpace(value)
+			switch strings.TrimSpace(key) {
+			case "model name", "Hardware":
+				if r["cpu_model"] == nil {
+					r["cpu_model"] = value
+				}
+			case "cpu MHz":
+				if r["cpu_frequency_mhz"] == nil {
+					if mhz, err := strconv.ParseFloat(value, 64); err == nil && mhz > 0 {
+						r["cpu_frequency_mhz"] = mhz
+					}
+				}
+			case "physical id":
+				socket = value
+			case "core id":
+				core = value
+			}
 		}
+		if socket != "" && core != "" {
+			physical[socket+":"+core] = true
+		}
+	}
+	if len(physical) > 0 {
+		r["cpu_physical_cores"] = len(physical)
 	}
 	for _, value := range interfaces {
 		row := obj(value)
@@ -132,7 +180,7 @@ func hostRaw(interfaces []any) (M, error) {
 			continue
 		}
 		seen[f[0]] = true
-		mounts = append(mounts, M{"path": mount, "device": f[0], "filesystem": f[2], "total": all, "used": all - free, "available": stat.Bavail * uint64(stat.Bsize), "percent": 100 * float64(all-free) / float64(all)})
+		mounts = append(mounts, M{"path": mount, "device": f[0], "filesystem": f[2], "total": all, "used": all - free, "free": free, "inode_total": stat.Files, "inode_free": stat.Ffree, "available": stat.Bavail * uint64(stat.Bsize), "percent": 100 * float64(all-free) / float64(all)})
 		if len(mounts) >= 32 {
 			break
 		}

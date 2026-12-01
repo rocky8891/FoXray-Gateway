@@ -31,6 +31,9 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 	_ = readJSON(filepath.Join(a.base, "host-monitor-policy.json"), &policy)
 	return &HostMonitor{app: a, current: M{"supported": false, "status": "等待采样"}, policy: policy, lastFlush: time.Now(), done: make(chan struct{}), wake: make(chan struct{}, 1)}, nil
 }
+
+var hostCPUFields = []string{"user", "nice", "system", "idle", "iowait", "hi", "si", "st"}
+
 func hostRates(previous, current M, elapsed float64) {
 	if previous == nil || elapsed <= 0 || elapsed > 600 {
 		return
@@ -39,7 +42,7 @@ func hostRates(previous, current M, elapsed float64) {
 	idle := num(current["_cpu_idle"]) - num(previous["_cpu_idle"])
 	if total > 0 && idle >= 0 {
 		current["cpu_percent"] = max(0., min(100., 100*(total-idle)/total))
-		for _, key := range []string{"hi", "si", "st"} {
+		for _, key := range hostCPUFields {
 			if current["_cpu_"+key] != nil && previous["_cpu_"+key] != nil {
 				delta := num(current["_cpu_"+key]) - num(previous["_cpu_"+key])
 				if delta >= 0 {
@@ -48,6 +51,21 @@ func hostRates(previous, current M, elapsed float64) {
 			}
 		}
 	}
+	cores := M{}
+	previousCores := obj(previous["_cpu_cores"])
+	for id, counters := range obj(current["_cpu_cores"]) {
+		old := obj(previousCores[id])
+		if len(old) == 0 {
+			continue
+		}
+		next := obj(counters)
+		ticks := num(next["total"]) - num(old["total"])
+		idleTicks := num(next["idle"]) - num(old["idle"])
+		if ticks > 0 && idleTicks >= 0 && idleTicks <= ticks {
+			cores[id] = 100 * (ticks - idleTicks) / ticks
+		}
+	}
+	current["cpu_per_core"] = cores
 	for _, kind := range []string{"interfaces", "disks"} {
 		old := map[string]M{}
 		for _, v := range arr(previous[kind]) {
@@ -141,7 +159,7 @@ func hostAggregate(window []M) M {
 	}
 	delete(latest, "_cpu_total")
 	delete(latest, "_cpu_idle")
-	for _, key := range []string{"hi", "si", "st"} {
+	for _, key := range hostCPUFields {
 		delete(latest, "_cpu_"+key)
 	}
 	return latest
@@ -161,13 +179,19 @@ func (h *HostMonitor) collect() {
 	elapsed := num(raw["time"]) - num(h.previous["time"])
 	hostRates(h.previous, raw, elapsed)
 	h.previous = clone(raw)
+	delete(raw, "_cpu_cores")
 	delete(raw, "_cpu_total")
 	delete(raw, "_cpu_idle")
-	for _, key := range []string{"hi", "si", "st"} {
+	for _, key := range hostCPUFields {
 		delete(raw, "_cpu_"+key)
 	}
 	h.current = raw
-	h.window = append(h.window, clone(raw))
+	historyRow := clone(raw)
+	delete(historyRow, "cpu_per_core")
+	for _, key := range []string{"user", "nice", "system", "idle", "iowait"} {
+		delete(historyRow, "cpu_"+key)
+	}
+	h.window = append(h.window, historyRow)
 	if len(h.window) > 1800 {
 		h.window = h.window[len(h.window)-1800:]
 	}
