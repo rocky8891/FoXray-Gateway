@@ -243,74 +243,33 @@ const DiskIOChart = memo(function DiskIOChart({
     </div>
   );
 });
-function Gauge({
-  value,
-  label,
-  caption,
-  children,
-  metric,
-  tone,
-  icon,
-  selector,
-  displayValue,
-  details,
-}: {
-  details?: [string, string][];
-  selector?: ReactNode;
-  displayValue?: { amount: string; unit: string };
-  value: unknown;
+function Gauge({ value, name, label, caption, metric, selector, displayValue, details, ranking }: {
+  value: number | null;
+  name: string;
   label: string;
   caption: string;
-  children?: ReactNode;
-  metric?: string;
-  tone: string;
-  icon: ReactNode;
+  metric: string;
+  selector?: ReactNode;
+  displayValue?: { amount: string; unit: string };
+  details: [string, string][];
+  ranking?: "cpu" | "memory";
 }) {
-  const valid = value != null && Number.isFinite(Number(value)),
-    n = valid ? Number(value) : 0;
+  const percent = value == null ? 0 : Math.min(100, Math.max(0, value));
+  const display = displayValue ?? { amount: value == null ? "—" : value.toFixed(2), unit: "%" };
+  const numeric = display.amount.match(/^(\d+)(\.\d+)$/);
   return (
-    <div
-      data-monitor={metric}
-      style={{ order: `var(--order-${metric})` }}
-      className={"gauge tone-" + tone}
-    >
-      <MetricHover
-        className={"gauge-ring " + (n >= 95 ? "poor" : n >= 80 ? "fair" : "")}
-        label={label}
-        details={details}
-        detail={
-          (valid
-            ? displayValue
-              ? displayValue.amount + displayValue.unit
-              : n.toFixed(1) + "%"
-            : "未采集") +
-          " · " +
-          caption
-        }
-      >
-        <svg viewBox="7.5 7.5 113 113" aria-hidden="true">
-          <circle className="ring-track" cx="64" cy="64" r="52" />
-          {valid && n > 0 && <circle
-            className="ring-value"
-            cx="64"
-            cy="64"
-            r="52"
-            strokeDasharray={2 * Math.PI * 52}
-            strokeDashoffset={
-              2 * Math.PI * 52 * (1 - Math.min(100, Math.max(0, n)) / 100)
-            }
-            transform="rotate(-90 64 64)"
-          />}
+    <div data-monitor={metric} style={{ order: `var(--order-${metric})` }} className="gauge host-gauge">
+      <MetricHover className="gauge-ring host-gauge-ring" label={label} details={details} selector={selector} ranking={ranking}>
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle className="host-gauge-disc" cx="60" cy="60" r="44" />
+          <circle className="ring-track" cx="60" cy="60" r="55" />
+          {percent > 0 && <circle className="ring-value" cx="60" cy="60" r="55" pathLength="100"
+            strokeDasharray="100" strokeDashoffset={100 - percent} transform="rotate(-90 60 60)" />}
         </svg>
-        <strong>
-          {valid ? displayValue?.amount || n.toFixed(1) : "—"}
-          {valid && <small>{displayValue?.unit ?? "%"}</small>}
-        </strong>
-        <div className="gauge-heading">
-          <span className="gauge-label">{icon}{label}</span>
-          {selector}
-          {children && <div className="gauge-control">{children}</div>}
-        </div>
+        <span className="host-gauge-center">
+          <span className="host-gauge-value"><span>{numeric?.[1] ?? display.amount}</span><small>{numeric?.[2]}{value == null ? "" : display.unit}</small></span>
+          <span className="host-gauge-name" title={name}>{name}</span>
+        </span>
       </MetricHover>
       <p>{caption}</p>
     </div>
@@ -339,33 +298,13 @@ export function PerformanceOverview({
   const changeDefault = (key: string) => (value: string) => {
     if (act) void act("/api/system/policy", { [key]: value });
   };
-  const selector = (
-    label: string,
-    value: string,
-    change: (value: string) => void,
-    options: string[][],
-    icon: ReactNode,
-  ) => act ? (
-    <div className="gauge-metric-selector">
-      <IconSelect
-        label={label}
-        value={value}
-        onChange={change}
-        triggerText=" "
-        options={options.map(([value, title]) => ({
-          value,
-          label: title,
-          icon,
-          tone: label.startsWith("负载")
-            ? "purple"
-            : label.startsWith("CPU")
-              ? "blue"
-              : label.startsWith("内存")
-                ? "green"
-                : "orange",
-        }))}
-      />
-    </div>
+  const selector = (label: string, value: string, change: (value: string) => void, options: string[][]) => act ? (
+    <label className="host-gauge-setting">
+      <span>{label}</span>
+      <select value={value} onChange={event => change(event.target.value)}>
+        {options.map(([key, name]) => <option value={key} key={key}>{name}</option>)}
+      </select>
+    </label>
   ) : undefined;
   return (
     <div
@@ -384,23 +323,18 @@ export function PerformanceOverview({
               ["负载 / 逻辑核心", value(metrics.load.percent, 1, "%")],
             ]}
             metric="load"
-            tone="purple"
-            icon={<Activity size={18} />}
+            name={"负载"}
             value={metrics.load.percent}
             label={metrics.load.label}
-            displayValue={{ amount: metrics.load.value, unit: "" }}
+            ranking="cpu"
             selector={selector(
               "负载主页指标",
               load,
               changeDefault("default_load"),
               LOAD_OPTIONS.map(([key, title]) => [key, "负载 · " + title]),
-              <Activity size={18} />,
             )}
             caption={
-              "1 / 5 / 15 分钟：" +
-              [current.load1, current.load5, current.load15]
-                .map((v) => value(v, 2))
-                .join(" / ")
+              value(current[load], 2) + " · " + (LOAD_OPTIONS.find(([key]) => key === load)?.[1] || "")
             }
           />
         )}
@@ -412,16 +346,15 @@ export function PerformanceOverview({
               ...CPU_OPTIONS.map(([key, title]): [string, string] => [title, value(current[key], 1, "%")]),
             ]}
             metric="cpu"
-            tone="blue"
-            icon={<Cpu size={18} />}
+            name={"CPU"}
             value={cpuValue}
             label={metrics.cpu.label}
+            ranking="cpu"
             selector={selector(
               "CPU主页指标",
               cpu,
               changeDefault("default_cpu"),
               CPU_OPTIONS.map(([key, title]) => [key, "CPU · " + title]),
-              <Cpu size={18} />,
             )}
             caption={
               cpu === "cpu_percent"
@@ -440,16 +373,15 @@ export function PerformanceOverview({
               ["使用率", value(current.memory_percent, 1, "%")],
             ]}
             metric="memory"
-            tone="green"
-            icon={<MemoryStick size={18} />}
+            name={"内存"}
             value={memoryValue}
             label={metrics.memory.label}
+            ranking="memory"
             selector={selector(
               "内存主页指标",
               memory,
               changeDefault("default_memory"),
               MEMORY_OPTIONS.map(([key, title]) => [key, "内存 · " + title]),
-              <MemoryStick size={18} />,
             )}
             displayValue={memory !== "memory_percent" ? { amount: metrics.memory.value, unit: "" } : undefined}
             caption={
@@ -467,8 +399,7 @@ export function PerformanceOverview({
               ["可用", capacity(mount?.available)], ["使用率", value(mount?.percent, 1, "%")],
             ]}
             metric="root"
-            tone="orange"
-            icon={<HardDrive size={18} />}
+            name={partition}
             value={metrics.root.percent}
             label={metrics.root.label}
             selector={selector(
@@ -484,7 +415,6 @@ export function PerformanceOverview({
                 path,
                 path === "/" ? "分区 · /" : "分区 · " + path,
               ]),
-              <HardDrive size={18} />,
             )}
             caption={`${capacity(mount?.used)} / ${capacity(mount?.total)}`}
           />
