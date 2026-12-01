@@ -34,3 +34,28 @@ func TestTrafficChartWindowIsDisplayOnlyAndValidated(t *testing.T) {
 		t.Fatal("display setting changed sampling, history or runtime")
 	}
 }
+
+func TestServiceTrafficWindowPreservesGlobalAndOtherServices(t *testing.T) {
+	a, _ := fixture(t)
+	for module, seconds := range map[string]int{"host": 45, "xray": 60, "warp": 75, "wireguard": 90} {
+		if err := a.saveServiceTrafficWindow(module, M{"traffic_chart_window_seconds": seconds}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.saveDisplayPolicy(M{"traffic_chart_window_seconds": 120, "live_refresh_seconds": 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveServiceTrafficWindow("host", M{"traffic_chart_window_seconds": nil}); err != nil {
+		t.Fatal(err)
+	}
+	view := a.displayPolicy()
+	windows := obj(view["traffic_chart_window_overrides"])
+	if windows["host"] != nil || num(windows["xray"]) != 60 || num(windows["warp"]) != 75 || num(windows["wireguard"]) != 90 || num(view["traffic_chart_window_seconds"]) != 120 || num(view["live_refresh_seconds"]) != 7 {
+		t.Fatal("clearing the host override must preserve global and other service settings")
+	}
+	for _, module := range []string{"all", "unknown"} {
+		if a.saveServiceTrafficWindow(module, M{"traffic_chart_window_seconds": 30}) == nil {
+			t.Fatal("unknown module accepted")
+		}
+	}
+}

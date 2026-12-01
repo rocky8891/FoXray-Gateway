@@ -18,8 +18,40 @@ func (a *App) realtimeInterval(fallback float64) float64 {
 func (a *App) displayPolicy() M {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return M{"status_refresh_seconds": first(a.settings["status_refresh_seconds"], 5), "chart_refresh_seconds": first(a.settings["chart_refresh_seconds"], 15), "live_refresh_seconds": first(a.settings["live_refresh_seconds"], 5), "live_sampling_seconds": first(a.settings["live_sampling_seconds"], 0), "traffic_chart_window_seconds": first(a.settings["traffic_chart_window_seconds"], 30)}
+	return M{"status_refresh_seconds": first(a.settings["status_refresh_seconds"], 5), "chart_refresh_seconds": first(a.settings["chart_refresh_seconds"], 15), "live_refresh_seconds": first(a.settings["live_refresh_seconds"], 5), "live_sampling_seconds": first(a.settings["live_sampling_seconds"], 0), "traffic_chart_window_seconds": first(a.settings["traffic_chart_window_seconds"], 30), "traffic_chart_window_overrides": clone(obj(a.settings["traffic_chart_window_overrides"]))}
 }
+func (a *App) saveServiceTrafficWindow(module string, data M) error {
+	switch module {
+	case "host", "xray", "warp", "wireguard":
+	default:
+		return errors.New("未知流量监控服务")
+	}
+	value, present := data["traffic_chart_window_seconds"]
+	if !present || len(data) != 1 {
+		return errors.New("服务显示设置仅支持流量曲线汇总间隔")
+	}
+	if value != nil {
+		if _, err := integer(value, 1, 3600); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := clone(a.settings)
+	windows := obj(next["traffic_chart_window_overrides"])
+	if value == nil {
+		delete(windows, module)
+	} else {
+		windows[module] = value
+	}
+	next["traffic_chart_window_overrides"] = windows
+	if err := writeJSON(filepath.Join(a.base, "manager-settings.json"), next); err != nil {
+		return err
+	}
+	a.settings = next
+	return nil
+}
+
 func (a *App) saveDisplayPolicy(data M) error {
 	bounds := map[string][2]int{"status_refresh_seconds": {1, 3600}, "chart_refresh_seconds": {1, 3600}, "live_refresh_seconds": {1, 3600}, "live_sampling_seconds": {0, 300}, "traffic_chart_window_seconds": {1, 3600}}
 	if len(data) == 0 {

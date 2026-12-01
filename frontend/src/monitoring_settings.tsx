@@ -10,7 +10,7 @@ import { MonitorItemsSettings } from "./monitor_items";
 import { NumberInput } from "./ui";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import { useEffect, useState } from "react";
-import { type Dict, type State } from "./api";
+import { record, type Dict, type State } from "./api";
 import { HostSettings } from "./host";
 import { ErrorLine, Field, PageHeader, Panel, useResource } from "./ui";
 import type { Act } from "./nodes";
@@ -24,7 +24,8 @@ function TrafficSettings({
 }) {
   const display = useResource<Dict>("/api/monitoring/display", 15000);
   const [windowDraft, setWindowDraft] = useState<string>();
-  const savedWindow = String(display.data?.traffic_chart_window_seconds ?? 30);
+  const globalWindow = Number(display.data?.traffic_chart_window_seconds ?? 30);
+  const savedWindow = String(record(display.data?.traffic_chart_window_overrides)[module] ?? "");
   const chartWindow = windowDraft ?? savedWindow;
   return (
     <DataPolicyCard
@@ -34,23 +35,25 @@ function TrafficSettings({
       act={act}
       fields={
         <>
-          <TrafficWindowField value={chartWindow} onChange={setWindowDraft} disabled={!display.data} />
+          <TrafficWindowField value={chartWindow} onChange={setWindowDraft} inherited={globalWindow} disabled={!display.data} />
           <ErrorLine error={display.error} />
         </>
       }
+      ready={Boolean(display.data)}
       extraDirty={chartWindow !== savedWindow}
-      extraDefaults={() => { if (display.data) setWindowDraft("30"); }}
+      extraDefaults={() => setWindowDraft("")}
       extraDiscard={() => setWindowDraft(undefined)}
       validate={() => {
         const seconds = Number(chartWindow);
-        return /^\d+$/.test(chartWindow) && seconds >= 1 && seconds <= 3600
+        return chartWindow === "" || (/^\d+$/.test(chartWindow) && seconds >= 1 && seconds <= 3600)
           ? ""
           : "流量曲线汇总间隔须为 1～3600 秒的整数";
       }}
       extraSave={async () => {
         if (chartWindow === savedWindow) return true;
-        if (!(await act("/api/monitoring/display", { traffic_chart_window_seconds: Number(chartWindow) }))) return false;
-        await display.refresh();
+        const value = chartWindow === "" ? null : Number(chartWindow);
+        if (!(await act(`/api/monitoring/display?module=${encodeURIComponent(module)}`, { traffic_chart_window_seconds: value }))) return false;
+        await display.refreshLatest();
         setWindowDraft(undefined);
         return true;
       }}
@@ -58,21 +61,25 @@ function TrafficSettings({
   );
 }
 
-function TrafficWindowField({ value, onChange, disabled }: {
+function TrafficWindowField({ value, onChange, disabled, inherited }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  inherited?: number;
 }) {
   return (
     <Field
       label="流量曲线汇总间隔（秒）"
-      info={<ul><li><strong>共享设置</strong>。服务器监控、全局设置、主页监控设置及各服务的流量设置使用同一个值，应用于服务器网卡及跟随全局的 Xray、WARP 和 WireGuard 流量曲线。</li><li><strong>取值范围</strong>。1～3600 秒，默认 30 秒。后台采集、历史写入和页面刷新各自设置。</li><li><strong>图表覆盖</strong>。可在图表中临时选择其他窗口，长时间范围可能进一步合并数据。</li></ul>}
+      info={inherited === undefined
+        ? "默认应用于服务器网卡、Xray、WARP 和 WireGuard。服务如有独立值则优先采用。范围为 1～3600 秒，默认 30 秒。"
+        : `填入 1～3600 秒可单独设置本服务，留空跟随全局（${inherited} 秒）。长时间范围可能进一步合并数据。`}
     >
       <NumberInput
         aria-label="流量曲线汇总间隔（秒）"
         min={1}
         max={3600}
         value={value}
+        placeholder={inherited === undefined ? undefined : `跟随全局（${inherited} 秒）`}
         disabled={disabled}
         onChange={e => onChange(e.target.value)}
       />
@@ -134,7 +141,7 @@ export function DisplaySettings({ act }: { act: Act }) {
         </Field>
         <Field
           label="页面实时指标刷新（秒）"
-          info="每 1～3600 秒更新流量速率及主机实时数值，默认 2 秒。"
+          info="每 1～3600 秒更新流量速率及主机实时数值，默认 5 秒。"
         >
           <NumberInput
             type="number"
@@ -148,7 +155,7 @@ export function DisplaySettings({ act }: { act: Act }) {
         </Field>
         <Field
           label="页面历史图刷新（秒）"
-          info={<ul><li><strong>取值范围：</strong>1～3600 秒，默认 10 秒。</li><li><strong>作用：</strong>控制浏览器重新获取图表数据的间隔。</li><li><strong>独立设置：</strong>后台采集、主动探测和历史写入继续使用各自间隔。</li></ul>}
+          info={<ul><li><strong>取值范围：</strong>1～3600 秒，默认 15 秒。</li><li><strong>作用：</strong>控制浏览器重新获取图表数据的间隔。</li><li><strong>独立设置：</strong>后台采集、主动探测和历史写入继续使用各自间隔。</li></ul>}
         >
           <NumberInput
             type="number"
@@ -184,7 +191,7 @@ export function DisplaySettings({ act }: { act: Act }) {
           if (!Object.keys(changes).length) return true;
           const ok = await act("/api/monitoring/display", changes);
           if (ok) {
-            await r.refresh();
+            await r.refreshLatest();
             setDraft(null);
           }
           return ok;

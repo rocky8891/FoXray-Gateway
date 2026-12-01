@@ -201,3 +201,25 @@ main[data-module-page] .module-settings-grid {
   main[data-module-page] { --settings-form-columns: minmax(0, 1fr); }
   main[data-module-page] .module-settings-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
 }
+
+/* Editable settings use the same tracks and content inset across cards. */
+main[data-module-page] :is(.data-policy-card > .settings-section, .monitor-items-settings .host-metric-settings > .settings-section) {
+  padding-inline: var(--settings-section-inset);
+}
+main[data-module-page] :is(.host-defaults-row, .data-policy-fields) {
+  grid-template-columns: var(--settings-form-columns);
+  column-gap: var(--settings-column-gap);
+}
+main[data-module-page] :is(.host-defaults-row, .data-policy-fields) > .field {
+  margin: 0;
+  min-width: 0;
+  gap: 6px;
+}
+main[data-module-page] :is(.settings-section, .compact-settings-card, .module-service-settings, .presentation-settings, .overview-settings-card) .field > :is(input:not([type=checkbox],[type=radio],[type=color],[type=range]), select, .icon-select-trigger),
+main[data-module-page] :is(.settings-section, .compact-settings-card, .module-service-settings, .presentation-settings, .overview-settings-card) .field :is(.number-input, .device-picker) > :is(input, select, .icon-select-trigger) {
+  box-sizing: border-box;
+  height: var(--settings-control-height, 42px);
+  min-height: var(--settings-control-height, 42px);
+  min-width: 0;
+  width: 100%;
+}

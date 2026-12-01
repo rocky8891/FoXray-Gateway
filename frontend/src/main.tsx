@@ -153,6 +153,7 @@ function App() {
     data: state,
     error,
     refresh,
+    refreshLatest: refreshStateLatest,
   } = useResource<State>("/api/state", statusRefresh);
   useEffect(() => {
     sessionStorage.setItem("foxray.home-monitor-page", page === "overview" ? "yes" : "no");
@@ -426,7 +427,8 @@ function App() {
         );
         if (noticeTimer.current) clearTimeout(noticeTimer.current);
         noticeTimer.current = setTimeout(() => setNotice(null), 10000);
-        void refresh();
+        if (route === "/api/monitoring/display") void refreshStateLatest();
+        else void refresh();
         return true;
       } catch (e) {
         setNotice({
@@ -440,7 +442,7 @@ function App() {
         return false;
       }
     },
-    [refresh],
+    [refresh, refreshStateLatest],
   );
   const randomTheme = useOverviewRandomTheme(
     state?.manager_settings.presentation,
@@ -689,9 +691,10 @@ function App() {
         </header>
       </div>
       <TrafficWindowContext.Provider
-        value={Number(
-          state?.manager_settings.traffic_chart_window_seconds || 30,
-        )}
+        value={{
+          global: Number(state?.manager_settings.traffic_chart_window_seconds || 30),
+          overrides: record(state?.manager_settings.traffic_chart_window_overrides),
+        }}
       >
         <RangeDefaultsContext.Provider
           value={rangeHours(state?.manager_settings.presentation)}
