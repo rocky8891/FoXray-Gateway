@@ -1,3 +1,4 @@
+import { FlowChart, flowBucketLabel, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import { ResetFilters } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -129,38 +130,6 @@ export function TrafficPage({
   useEffect(() => {
     localStorage.setItem("foxray.traffic.sort", JSON.stringify(sort));
   }, [sort]);
-  const history = useResource<Dict>(
-    "/api/traffic/history?module=" +
-      module +
-      "&" +
-      timeRange.query +
-      "&window=" +
-      trafficWindow(timeRange, aggregation, chartWindow),
-    60000,
-  );
-  const rangeByID = useMemo(() => {
-    const totals = new Map<string, { upload: number; download: number }>();
-    if (history.error || history.data?.complete === false) return totals;
-    for (const sample of list(history.data?.items)) {
-      if (sample.live_tail) continue;
-      const upload = Number(sample.upload),
-        download = Number(sample.download);
-      if (
-        !Number.isFinite(upload) ||
-        !Number.isFinite(download) ||
-        upload < 0 ||
-        download < 0
-      )
-        continue;
-      const id = String(sample.id),
-        previous = totals.get(id);
-      totals.set(id, {
-        upload: (previous?.upload || 0) + upload,
-        download: (previous?.download || 0) + download,
-      });
-    }
-    return totals;
-  }, [history.data, history.loading, history.error]);
   const liveByID = new Map(
     list(live.data?.items).map((r) => [String(r.id), r]),
   );
@@ -186,6 +155,40 @@ export function TrafficPage({
     available = chosen.filter((r) => r.available);
   const current = String(state.state.active),
     ids = new Set(chosen.map((r) => String(r.id)));
+  const [zoom, setZoom] = useState<{ scope: string; range: FlowRange }>();
+  const idsKey = [...ids].sort().join(",");
+  const scope = `${module}|${timeRange.query}|${idsKey}`;
+  const zoomRange = zoom?.scope === scope ? zoom.range : undefined;
+  const rangeQuery = zoomRange ? `start=${zoomRange[0]}&end=${zoomRange[1]}` : timeRange.query;
+  const targetQuery = [...ids].sort().map(id => `&nodes=${encodeURIComponent(id)}`).join("");
+  const history = useResource<Dict>(
+    `/api/traffic/history?module=${module}&${rangeQuery}&live=0&window=${trafficWindow(timeRange, aggregation, chartWindow)}${targetQuery}`,
+    60000,
+    ids.size > 0,
+  );
+  const rangeByID = useMemo(() => {
+    const totals = new Map<string, { upload: number; download: number }>();
+    if (history.error || history.data?.complete === false) return totals;
+    for (const sample of list(history.data?.items)) {
+      if (sample.live_tail) continue;
+      const upload = Number(sample.upload),
+        download = Number(sample.download);
+      if (
+        !Number.isFinite(upload) ||
+        !Number.isFinite(download) ||
+        upload < 0 ||
+        download < 0
+      )
+        continue;
+      const id = String(sample.id),
+        previous = totals.get(id);
+      totals.set(id, {
+        upload: (previous?.upload || 0) + upload,
+        download: (previous?.download || 0) + download,
+      });
+    }
+    return totals;
+  }, [history.data, history.loading, history.error]);
   const rows = chosen
     .map((row): Dict => {
       const totals = rangeByID.get(String(row.id));
@@ -223,7 +226,6 @@ export function TrafficPage({
         compared * sort.direction || String(a.id).localeCompare(String(b.id))
       );
     });
-  const idsKey = [...ids].sort().join(",");
   const samples = useMemo(() => {
     if (history.error || history.data?.complete === false) return [];
     const selected = new Set(idsKey.split(","));
@@ -237,91 +239,14 @@ export function TrafficPage({
           0,
         )
       : null;
-  const points = useMemo(() => {
-    const buckets = new Map<number, Dict>();
-    for (const r of samples) {
-      const stamp = Number(r.time);
-      const p = buckets.get(stamp) || { time: stamp };
-      p[String(r.id)] =
-        metric === "total_rate"
-          ? Number(r.upload_bps) + Number(r.download_bps)
-          : r[metric];
-      buckets.set(stamp, p);
-    }
-    return trafficGaps(
-      [...buckets.values()].sort((a, b) => Number(a.time) - Number(b.time)),
-      Math.max(
-        Number(history.data?.bucket_seconds || 60),
-        Number(history.data?.sampling_interval || live.data?.interval || 1),
-      ),
-    );
-  }, [samples, metric]);
-  const graphTargets = JSON.stringify(
-    chosen.map((r) => ({ id: String(r.id), name: String(r.name) })),
-  );
-  const plotSeries = useMemo(() => {
-    const chosen: { id: string; name: string }[] = JSON.parse(graphTargets);
-    return metric === "both"
-      ? ["download_bps", "upload_bps"].map((direction) => {
-          const buckets = new Map<number, Map<string, Dict>>();
-          const bucket = Math.max(
-            Number(history.data?.bucket_seconds || 60),
-            Number(history.data?.sampling_interval || live.data?.interval || 1),
-          );
-          for (const r of samples) {
-            const stamp = Math.floor(Number(r.time) / bucket) * bucket;
-            const group = buckets.get(stamp) || new Map<string, Dict>();
-            if (
-              !group.has(String(r.id)) ||
-              Number(group.get(String(r.id))?.time) < Number(r.time)
-            )
-              group.set(String(r.id), r);
-            buckets.set(stamp, group);
-          }
-          return {
-            key: direction,
-            label: direction === "upload_bps" ? "上传" : "下载",
-            color:
-              direction === "upload_bps"
-                ? "var(--metric-orange)"
-                : "var(--accent)",
-            data: trafficGaps(
-              [...buckets].map(([, rows]) => ({
-                time: Math.max(
-                  ...[...rows.values()].map((r) => Number(r.time)),
-                ),
-                [direction]: [...rows.values()].reduce(
-                  (n, r) => n + Number(r[direction] || 0),
-                  0,
-                ),
-              })),
-              bucket,
-            ),
-          };
-        })
-      : chosen.map((r, index) => ({
-          key: String(r.id),
-          label: String(r.name),
-          color: colors[index % colors.length],
-          data: trafficGaps(
-            samples
-              .filter((x) => x.id === r.id)
-              .map((x) => ({
-                time: x.time,
-                [String(r.id)]:
-                  metric === "total_rate"
-                    ? Number(x.upload_bps) + Number(x.download_bps)
-                    : x[metric],
-              })),
-            Math.max(
-              Number(history.data?.bucket_seconds || 60),
-              Number(
-                history.data?.sampling_interval || live.data?.interval || 1,
-              ),
-            ),
-          ),
-        }));
-  }, [samples, metric, graphTargets, history.data?.bucket_seconds]);
+  const bucket = Number(history.data?.bucket_seconds || 0);
+  const start = Number(history.data?.start);
+  const end = Number(history.data?.end);
+  const plotSeries = useMemo(() => metric === "both" ? uploadDownload : chosen.map((row, index) => ({
+    key: String(row.id), id: String(row.id), label: String(row.name), color: colors[index % colors.length],
+    direction: metric === "upload_bps" ? "upload" as const : metric === "download_bps" ? "download" as const : "total" as const,
+  })), [metric, idsKey, state.nodes]);
+  const points = useMemo(() => flowChartPoints(samples, bucket, [start, end], plotSeries), [samples, bucket, start, end, plotSeries]);
   const layout = useMonitorSections(module, "traffic", act, {
     trend: {
       kind: "area",
@@ -558,6 +483,7 @@ export function TrafficPage({
                     value={aggregation}
                     onChange={setAggregation}
                   />
+                  {bucket > 0 && <span className="small muted">实际汇总 {flowBucketLabel(bucket)}</span>}
                   <div className="inline-metrics traffic-overview traffic-inline-metrics">
                     <span>
                       <NodeManagementIcon size={16} className="traffic-total" />
@@ -600,7 +526,7 @@ export function TrafficPage({
                     <span className="range-flow-totals">
                       <span className="muted range-flow-label">
                         <TrafficRangeIcon className="traffic-total" />
-                        {timeRange.label}流量
+                        {zoomRange ? "放大区间" : timeRange.label}流量
                       </span>
                       <span>
                         <ArrowUp size={14} className="traffic-up" />
@@ -638,19 +564,11 @@ export function TrafficPage({
                 </Button>
               }
               icon={<ChartNoAxesCombined size={20} />}
-              description="按真实字节汇总区间均速；汇总窗口只改变图表，累计量与采集频率不变，缺测保留断点"
+              description="实线为区间均速，短线为已记录采样峰值。多个目标合计时，峰值表示该区间内单个目标的最高采样速率。"
             />
-            <ErrorLine error={history.error} />
-            <HostChart
-              data={points}
-              fields={[]}
-              labels={[]}
-              domain={[
-                Number(history.data?.start || Date.now() / 1000 - 86400),
-                Number(history.data?.end || Date.now() / 1000),
-              ]}
-              series={plotSeries}
-            />
+            <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
+            <FlowChart points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
+              onZoom={range => setZoom({ scope, range })} onReset={zoomRange ? () => setZoom(undefined) : undefined} />
           </Panel>
         ),
         statistics: (
@@ -668,7 +586,7 @@ export function TrafficPage({
                 </>
               }
             />
-            <ErrorLine error={history.error} />
+            <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
             <Table
               columnSizingKey={"traffic-" + module}
               toolbar={<div className="statistics-detail-tools"><AdaptiveSearch tableWidthKey={"traffic-" + module}><Search size={18} /><input aria-label="搜索流量统计" placeholder={isWireGuard ? "搜索接口、类型或状态" : "搜索节点、类型或状态"} value={statisticsQuery} onChange={e=>setStatisticsQuery(e.target.value)} /></AdaptiveSearch><ResetFilters active={!!statisticsQuery} summary="流量统计搜索" onClick={()=>setStatisticsQuery("")} /></div>}

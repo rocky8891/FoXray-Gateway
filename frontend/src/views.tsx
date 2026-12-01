@@ -173,7 +173,7 @@ export function History({
     "&kind=" +
     (kind === "https" ? "https" : "icmp") +
     "&" +
-    timeRange.query;
+    timeRange.query + (!isWireGuard && target !== "all" ? "&node=" + encodeURIComponent(target) : "");
   const { data, error, refresh } = useResource<{
     series: Record<string, Dict[]>;
     start: number;

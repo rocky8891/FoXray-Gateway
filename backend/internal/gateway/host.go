@@ -103,6 +103,9 @@ func hostRates(previous, current M, elapsed float64) {
 					value = min(100., value/10)
 				}
 				r[output] = value
+				if kind == "interfaces" {
+					r[output+"_seconds"] = elapsed
+				}
 			}
 		}
 	}
@@ -141,18 +144,29 @@ func hostAggregate(window []M) M {
 				}
 			}
 			for _, key := range []string{"upload_bps", "download_bps", "read_bps", "write_bps", "read_iops", "write_iops", "total_iops", "busy_percent"} {
-				sum, count := 0., 0.
+				sum, count, peak := 0., 0., 0.
 				for _, sample := range window {
 					for _, x := range arr(sample[kind]) {
 						r := obj(x)
 						if r["name"] == row["name"] && r[key] != nil {
-							sum += num(r[key])
-							count++
+							weight := 1.
+							if kind == "interfaces" {
+								weight = num(r[key+"_seconds"])
+							}
+							sum += num(r[key]) * weight
+							count += weight
+							if weight > 0 {
+								peak = max(peak, num(r[key]))
+							}
 						}
 					}
 				}
 				if count > 0 {
 					row[key] = sum / count
+					if kind == "interfaces" {
+						row[key+"_seconds"] = count
+						row[key+"_peak"] = peak
+					}
 				}
 			}
 		}
@@ -287,6 +301,9 @@ func (h *HostMonitor) history(q url.Values) M {
 		start = end - 365*86400
 	}
 	bucket := max(60., (end-start)/600)
+	if q.Get("view") == "network" {
+		return h.networkHistory(start, end, q)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), historyQueryTimeout)
 	defer cancel()
 	rows, e := h.app.historyReader().QueryContext(ctx, "SELECT MIN(t),payload FROM host_samples WHERE t>=? AND t<=? GROUP BY CAST((t-?)/? AS INTEGER) ORDER BY t", start, end, start, bucket)
@@ -318,8 +335,41 @@ func (h *HostMonitor) history(q url.Values) M {
 		current["live_tail"] = true
 		items = append(items, current)
 	}
+	if q.Get("view") == "charts" {
+		for i, row := range items {
+			items[i] = hostChartSample(row)
+		}
+	}
 	return M{"items": items, "start": start, "end": end, "bucket_seconds": bucket, "complete": e == nil}
 }
+func hostChartSample(row M) M {
+	fields := func(source M, keys ...string) M {
+		out := M{}
+		for _, key := range keys {
+			if value, ok := source[key]; ok {
+				out[key] = value
+			}
+		}
+		return out
+	}
+	out := fields(row, "time", "live_tail", "load1", "load5", "load15", "cpu_percent", "cpu_hi", "cpu_si", "cpu_st",
+		"memory_percent", "memory_used", "memory_free", "memory_shared", "memory_buff_cache", "memory_available")
+	for _, entry := range []struct {
+		kind string
+		keys []string
+	}{
+		{"interfaces", []string{"name", "physical", "download_bps", "upload_bps"}},
+		{"disks", []string{"name", "physical", "read_bps", "write_bps", "total_iops", "read_iops", "write_iops", "await_ms"}},
+	} {
+		values := []any{}
+		for _, device := range arr(row[entry.kind]) {
+			values = append(values, fields(obj(device), entry.keys...))
+		}
+		out[entry.kind] = values
+	}
+	return out
+}
+
 func (h *HostMonitor) configure(input M) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
