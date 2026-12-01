@@ -9,6 +9,7 @@ function ProcessRanking({ metric }: { metric: "cpu" | "memory" }) {
   const [rows, setRows] = useState<Process[] | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [selected, setSelected] = useState<Process | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let nextRead: number | undefined;
@@ -36,19 +37,24 @@ function ProcessRanking({ metric }: { metric: "cpu" | "memory" }) {
   if (!rows.length) return <p>本次采样没有可读取的进程</p>;
   return <div className="host-top-processes">
     <table aria-label={metric === "cpu" ? "CPU 进程排行" : "内存进程排行"}>
-      <colgroup><col className="host-top-name" />{metric === "memory" && <col />}<col className="host-top-share" /></colgroup>
-      <thead><tr><th scope="col">进程</th>{metric === "memory" && <th scope="col">内存</th>}<th scope="col">占比</th></tr></thead>
+      <colgroup><col className="host-top-name" />{metric === "memory" && <col />}<col /><col className="host-top-action" /></colgroup>
+      <thead><tr><th scope="col">进程</th>{metric === "memory" && <th scope="col">内存</th>}<th scope="col">占比</th><th scope="col">操作</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.pid}>
         <td title={`${row.name} · PID ${row.pid}`}>{row.name}</td>
         {metric === "memory" && <td>{formatCapacity(row.bytes)}</td>}
         <td>{row.percent.toFixed(2)}%</td>
+        <td><button type="button" className="host-top-view" aria-expanded={selected?.pid === row.pid} onClick={() => setSelected(selected?.pid === row.pid ? null : row)}>查看</button></td>
       </tr>)}</tbody>
     </table>
+    {selected && <p className="host-process-detail" role="status">{selected.name} · PID {selected.pid} · {selected.percent.toFixed(2)}%{metric === "memory" && ` · ${formatCapacity(selected.bytes)}`}</p>}
   </div>;
 }
 
-export function MetricHover({ label, details, ranking, className, children }: {
+export function MetricHover({ label, details, ranking, className, children, title = label, extra, layout }: {
   label: string;
+  title?: string;
+  extra?: ReactNode;
+  layout: string;
   details: [string, string][];
   ranking?: "cpu" | "memory";
   className: string;
@@ -142,16 +148,17 @@ export function MetricHover({ label, details, ranking, className, children }: {
     </button>
     {mounted && createPortal(
       <div ref={popover} id={id} role="region" aria-label={label + "详情"} tabIndex={-1}
-        className="metric-hover-info host-gauge-detail" data-open={open} inert={!open} style={position}
+        className="metric-hover-info host-gauge-detail" data-open={open} data-layout={layout} inert={!open} style={position}
         onMouseEnter={cancelClose} onMouseLeave={leave} onFocus={cancelClose}
         onBlur={event => {
           const target = event.relatedTarget as Node | null;
           if (target && !popover.current?.contains(target) && !anchor.current?.contains(target)) close();
         }}>
-        <strong>{label}</strong>
+        <strong>{title}</strong>
         <dl>{details.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        {extra}
         {ranking && <details onToggle={event => setExpanded(event.currentTarget.open)}>
-          <summary>{ranking === "cpu" ? "CPU" : "内存"}占用率 Top 5 进程</summary>
+          <summary>{ranking === "cpu" ? "CPU 占用率" : "内存占用率"} Top5 的进程信息</summary>
           {expanded && <ProcessRanking metric={ranking} />}
         </details>}
       </div>, document.body)}

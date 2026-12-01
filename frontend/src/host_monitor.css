@@ -145,3 +145,23 @@
   .host-runtime-panel .host-gauge-ring :is(.ring-value, .host-gauge-disc),
   .host-gauge-detail.metric-hover-info { transition: none; }
 }
+.host-gauge-detail.metric-hover-info { font-size: 13px; }
+.host-gauge-detail[data-layout="cpu"] { width: min(460px, calc(100% - 24px)); }
+.host-gauge-detail[data-layout="memory"] { width: min(490px, calc(100% - 24px)); }
+.host-gauge-detail[data-layout="memory"] dl, .host-filesystem-metrics, .host-cpu-breakdown > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.host-gauge-detail[data-layout="cpu"] dl > div, .host-gauge-detail[data-layout="root"] dl > div { display: flex; flex-wrap: wrap; column-gap: 8px; align-items: baseline; }
+.host-gauge-detail[data-layout="root"] dl { grid-template-columns: 1fr; }
+.host-core-rates { display: flex; flex-wrap: wrap; gap: 5px 12px; max-height: 100px; overflow-y: auto; margin-bottom: 10px; }
+.host-core-rates > span:first-child, .host-filesystem-metrics > div > span { color: var(--metric-blue); }
+.host-filesystem-metrics { margin: 8px 0 14px; overflow-wrap: anywhere; }
+.host-cpu-breakdown > div { margin: 8px 0 12px; }
+.host-top-processes col.host-top-action { width: 70px; }
+.host-top-processes col.host-top-name { width: 134px; }
+.host-top-processes :is(th, td):nth-last-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+.host-top-view { border: 0; background: transparent; color: var(--metric-blue); cursor: pointer; font: inherit; }
+.host-top-view:hover { text-decoration: underline; }
+.host-process-detail { overflow-wrap: anywhere; }
+@media (max-width: 430px) {
+  .host-gauge-detail[data-layout="memory"] dl, .host-filesystem-metrics, .host-cpu-breakdown > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .host-gauge-detail[data-layout="load"] dl { gap: 6px; }
+}
