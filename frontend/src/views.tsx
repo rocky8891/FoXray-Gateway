@@ -160,9 +160,10 @@ export function History({
       sort: module !== "xray" ? "latency" : filterDefaults.sort,
       status: module !== "xray" ? "all" : "enabled",
     }),
-    [kind, setKind] = useState(isWireGuard ? "icmp" : "https"),
+    [selectedKind, setKind] = useState("https"),
     [target, setTarget] = useState("all"),
     [peerTarget, setPeerTarget] = useState("all");
+  const kind = isWireGuard ? "icmp" : selectedKind;
 
   const query =
     "/api/latency-history?module=" +
@@ -243,6 +244,14 @@ export function History({
       return order * filters.direction;
     });
   }
+  const recentNodes = isWireGuard ? [...nodes].sort((a, b) => {
+    const x = a.enabled ? a.metrics.latency_ms : null;
+    const y = b.enabled ? b.metrics.latency_ms : null;
+    if (x != null && y == null) return -1;
+    if (x == null && y != null) return 1;
+    if (x != null && y != null && x !== y) return x - y;
+    return a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id);
+  }) : nodes;
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
@@ -282,7 +291,7 @@ export function History({
           icon={<Activity size={20} />}
           tone="blue"
           description={isWireGuard
-            ? "排序同步调整曲线图例和最近检测列表。按 ICMP 延迟升序时缺测排在末尾，降序时排在前面。"
+            ? "排序控件调整曲线图例。最近检测固定按可达优先、延迟从低到高、名称升序排列。"
             : "下方最近检测与多节点曲线共用指标、查询、筛选、排序和时间范围"}
         />
         <FilterBar
@@ -361,16 +370,12 @@ export function History({
               ))}
             </select>
           </Field>}
-          <Field label="指标">
+          {!isWireGuard && <Field label="指标">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              {!isWireGuard && <option value="https">真连接延迟</option>}
-              {!isWarp && (
-                <>
-                  <option value="icmp">ICMP 延迟</option>
-                </>
-              )}
+              <option value="https">真连接延迟</option>
+              {!isWarp && <option value="icmp">ICMP 延迟</option>}
             </select>
-          </Field>
+          </Field>}
         </FilterBar>
 
         <ErrorLine error={error} />
@@ -475,18 +480,17 @@ export function History({
             </h3>
             <PaginatedCards
               className="recent-node-list"
-              resetKey={nodes.map((n) => n.id).join(",")}
+              resetKey={(isWireGuard ? nodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
             >
-              {nodes.map((n) => {
+              {recentNodes.map((n) => {
                 const rows =
                   kind === "https"
                     ? state.state.history[n.id] || []
                     : data?.series[n.id] || [];
-                const lastLatency = rows.at(-1)?.latency;
                 const status = isWireGuard
                   ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
                     : !rows.length ? "待检测"
-                      : lastLatency != null && Number(lastLatency) >= 0 ? "可达" : "未取得有效延迟"
+                      : n.metrics.latency_ms != null ? "可达" : "未取得有效延迟"
                   : n.enabled ? "已启用" : "已停用";
                 return (
                   <div className="recent-row" key={n.id}>
