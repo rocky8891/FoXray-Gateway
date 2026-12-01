@@ -1,3 +1,4 @@
+import "./host_monitor.css";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
 import { hasChanges } from "./settings_save";
 import type { HomeRandomTheme } from "./overview_random_theme";
@@ -252,7 +253,9 @@ function Gauge({
   icon,
   selector,
   displayValue,
+  details,
 }: {
+  details?: [string, string][];
   selector?: ReactNode;
   displayValue?: { amount: string; unit: string };
   value: unknown;
@@ -274,6 +277,7 @@ function Gauge({
       <MetricHover
         className={"gauge-ring " + (n >= 95 ? "poor" : n >= 80 ? "fair" : "")}
         label={label}
+        details={details}
         detail={
           (valid
             ? displayValue
@@ -286,7 +290,7 @@ function Gauge({
       >
         <svg viewBox="7.5 7.5 113 113" aria-hidden="true">
           <circle className="ring-track" cx="64" cy="64" r="52" />
-          <circle
+          {valid && n > 0 && <circle
             className="ring-value"
             cx="64"
             cy="64"
@@ -296,19 +300,15 @@ function Gauge({
               2 * Math.PI * 52 * (1 - Math.min(100, Math.max(0, n)) / 100)
             }
             transform="rotate(-90 64 64)"
-          />
+          />}
         </svg>
         <strong>
           {valid ? displayValue?.amount || n.toFixed(1) : "—"}
           {valid && <small>{displayValue?.unit ?? "%"}</small>}
         </strong>
         <div className="gauge-heading">
-          {selector || (
-            <span className="gauge-label">
-              {icon}
-              {label}
-            </span>
-          )}
+          <span className="gauge-label">{icon}{label}</span>
+          {selector}
           {children && <div className="gauge-control">{children}</div>}
         </div>
       </MetricHover>
@@ -332,6 +332,10 @@ export function PerformanceOverview({
   const { key: memory, percent: memoryValue } = metrics.memory;
   const { key: partition } = metrics.root;
   const mount = list(current.mounts).find(m => m.path === partition);
+  const available = record(data.policy).enabled !== false && current.supported !== false;
+  const value = (raw: unknown, digits: number, unit = "") =>
+    available && raw != null && Number.isFinite(Number(raw)) ? Number(raw).toFixed(digits) + unit : "—";
+  const capacity = (raw: unknown) => available ? formatCapacity(raw) : "—";
   const changeDefault = (key: string) => (value: string) => {
     if (act) void act("/api/system/policy", { [key]: value });
   };
@@ -375,6 +379,10 @@ export function PerformanceOverview({
       <div className="gauge-grid">
         {items.load !== false && (
           <Gauge
+            details={[
+              ...LOAD_OPTIONS.map(([key, title]): [string, string] => [title + "平均负载", value(current[key], 2)]),
+              ["负载 / 逻辑核心", value(metrics.load.percent, 1, "%")],
+            ]}
             metric="load"
             tone="purple"
             icon={<Activity size={18} />}
@@ -391,13 +399,18 @@ export function PerformanceOverview({
             caption={
               "1 / 5 / 15 分钟：" +
               [current.load1, current.load5, current.load15]
-                .map((v) => (v == null ? "—" : Number(v).toFixed(2)))
+                .map((v) => value(v, 2))
                 .join(" / ")
             }
           />
         )}
         {items.cpu !== false && (
           <Gauge
+            details={[
+              ["CPU 型号", text(current.cpu_model)],
+              ["逻辑核心", value(current.cores, 0)],
+              ...CPU_OPTIONS.map(([key, title]): [string, string] => [title, value(current[key], 1, "%")]),
+            ]}
             metric="cpu"
             tone="blue"
             icon={<Cpu size={18} />}
@@ -420,6 +433,12 @@ export function PerformanceOverview({
         )}
         {items.memory !== false && (
           <Gauge
+            details={[
+              ["总容量", capacity(current.memory_total)], ["已用", capacity(current.memory_used)],
+              ["空闲", capacity(current.memory_free)], ["可用", capacity(current.memory_available)],
+              ["共享", capacity(current.memory_shared)], ["缓存", capacity(current.memory_buff_cache)],
+              ["使用率", value(current.memory_percent, 1, "%")],
+            ]}
             metric="memory"
             tone="green"
             icon={<MemoryStick size={18} />}
@@ -435,13 +454,18 @@ export function PerformanceOverview({
             displayValue={memory !== "memory_percent" ? { amount: metrics.memory.value, unit: "" } : undefined}
             caption={
               memory === "memory_percent"
-                ? `${formatCapacity(current.memory_used)} / ${formatCapacity(current.memory_total)}`
+                ? `${capacity(current.memory_used)} / ${capacity(current.memory_total)}`
                 : `占总内存 ${memoryValue == null ? "—" : memoryValue.toFixed(1) + "%"} · ${formatCapacity(current.memory_total)}`
             }
           />
         )}
         {items.root !== false && (
           <Gauge
+            details={[
+              ["挂载点", partition], ["文件系统", text(mount?.filesystem)], ["设备", text(mount?.device)],
+              ["总容量", capacity(mount?.total)], ["已用", capacity(mount?.used)],
+              ["可用", capacity(mount?.available)], ["使用率", value(mount?.percent, 1, "%")],
+            ]}
             metric="root"
             tone="orange"
             icon={<HardDrive size={18} />}
@@ -462,7 +486,7 @@ export function PerformanceOverview({
               ]),
               <HardDrive size={18} />,
             )}
-            caption={`${formatCapacity(mount?.used)} / ${formatCapacity(mount?.total)}`}
+            caption={`${capacity(mount?.used)} / ${capacity(mount?.total)}`}
           />
         )}
       </div>
@@ -902,6 +926,16 @@ export const HostHistoryPage = memo(function HostHistoryPage({
       }),
     [history.data, disk],
   );
+  const liveDisks = record(system.data?.policy).enabled === false
+    ? [] : selected(list(current.disks), disk);
+  const readWriteLatency = diskLatency(liveDisks);
+  const operationsPerSecond = total(liveDisks, "total_iops");
+  const diskReadings = [
+    ["读取", formatRate(total(liveDisks, "read_bps"))],
+    ["写入", formatRate(total(liveDisks, "write_bps"))],
+    ["读写次数", operationsPerSecond == null ? "—" : `${operationsPerSecond.toFixed(1)} 次/s`],
+    ["读写延迟", readWriteLatency == null ? "—" : `${Number(readWriteLatency).toFixed(2)} ms`],
+  ];
   const domain: [number, number] = [
     Number(history.data?.start || Date.now() / 1000 - 86400),
     Number(history.data?.end || Date.now() / 1000),
@@ -1186,6 +1220,9 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 </>
               }
             />
+            <div className="host-chart-readings" aria-label="磁盘实时读数">
+              {diskReadings.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
+            </div>
             <DiskIOChart data={io} domain={domain} group={ioGroup} />
           </Panel>
         )}
