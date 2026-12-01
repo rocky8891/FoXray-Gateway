@@ -76,7 +76,7 @@
   gap: 4cqi;
   max-width: 100%;
   white-space: nowrap;
-  font-size: 10cqi;
+  font-size: clamp(11px, 8cqi, 15px);
   color: var(--muted);
 }
 .host-runtime-panel .host-gauge-name > svg { width: 10cqi; height: 10cqi; flex: none; color: var(--host-gauge-color); }
