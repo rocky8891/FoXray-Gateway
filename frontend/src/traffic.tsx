@@ -1,4 +1,4 @@
-import { FlowChart, flowBucketLabel, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, FlowViewControl, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange, type FlowView } from "./flow_chart";
 import { ResetFilters } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -85,6 +85,7 @@ export function TrafficPage({
   const [historySettings, setHistorySettings] = useState(false);
   const [statisticsQuery, setStatisticsQuery] = useState("");
   const [aggregation, setAggregation] = useState("auto");
+  const [flowView, setFlowView] = useState<FlowView>("average");
   const chartWindow = useTrafficWindow();
   const module =
     selectedModule ||
@@ -242,10 +243,10 @@ export function TrafficPage({
   const bucket = Number(history.data?.bucket_seconds || 0);
   const start = Number(history.data?.start);
   const end = Number(history.data?.end);
-  const plotSeries = useMemo(() => metric === "both" ? uploadDownload : chosen.map((row, index) => ({
+  const plotSeries = useMemo(() => metric === "both" || (metric === "total_rate" && flowView === "peak") ? uploadDownload : chosen.map((row, index) => ({
     key: String(row.id), id: String(row.id), label: String(row.name), color: colors[index % colors.length],
     direction: metric === "upload_bps" ? "upload" as const : metric === "download_bps" ? "download" as const : "total" as const,
-  })), [metric, idsKey, state.nodes]);
+  })), [metric, flowView, idsKey, state.nodes]);
   const points = useMemo(() => flowChartPoints(samples, bucket, [start, end], plotSeries), [samples, bucket, start, end, plotSeries]);
   const layout = useMonitorSections(module, "traffic", act, {
     trend: {
@@ -483,7 +484,6 @@ export function TrafficPage({
                     value={aggregation}
                     onChange={setAggregation}
                   />
-                  {bucket > 0 && <span className="small muted">实际汇总 {flowBucketLabel(bucket)}</span>}
                   <div className="inline-metrics traffic-overview traffic-inline-metrics">
                     <span>
                       <NodeManagementIcon size={16} className="traffic-total" />
@@ -558,17 +558,16 @@ export function TrafficPage({
                   </div>
                 </div>
               }
-              actions={
-                <Button onClick={() => setHistorySettings(true)}>
-                  记录间隔设置
-                </Button>
-              }
+              actions={<>
+                <FlowViewControl value={flowView} onChange={setFlowView} onReset={zoomRange ? () => setZoom(undefined) : undefined} />
+                <Button onClick={() => setHistorySettings(true)}>记录间隔设置</Button>
+              </>}
               icon={<ChartNoAxesCombined size={20} />}
-              description="实线为区间均速，短线为已记录采样峰值。多个目标合计时，峰值表示该区间内单个目标的最高采样速率。"
+              description={flowChartDescription(bucket) + (metric === "total_rate" ? "合计均速切到峰值时，分别显示上传和下载峰值。" : "")}
             />
             <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
             <FlowChart points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
-              onZoom={range => setZoom({ scope, range })} onReset={zoomRange ? () => setZoom(undefined) : undefined} />
+              view={flowView} onZoom={range => setZoom({ scope, range })} />
           </Panel>
         ),
         statistics: (
