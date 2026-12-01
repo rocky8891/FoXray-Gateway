@@ -178,19 +178,26 @@
 /* Reserve the same header and chart space even when readouts wrap. */
 .host-monitor-page .host-history-charts {
   container-type: inline-size;
-  --host-chart-header-height: 48px;
+  --host-chart-controls-height: var(--menu-button-height, 42px);
+  --host-chart-header-height: var(--host-chart-controls-height);
 }
 .host-monitor-page .host-history-charts :is(.host-load-panel, .host-cpu-panel, .host-memory-panel, .host-disk-panel, .host-network-panel, .server-connections-panel) > .page-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 12px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 0;
   height: var(--host-chart-header-height) !important;
   min-height: var(--host-chart-header-height) !important;
   flex: none;
 }
 .host-monitor-page .host-history-charts .page-heading > div:first-child {
-  display: block;
+  display: grid;
+  align-items: center;
+  align-self: stretch;
+  grid-column: 1;
+  grid-row: 1;
   width: 100%;
   min-width: 0;
   max-width: none !important;
@@ -198,19 +205,28 @@
 .host-monitor-page .host-history-charts .page-title-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   align-items: center;
-  gap: 10px;
+  gap: 0 10px;
 }
 .host-monitor-page .host-history-charts .page-heading h2 {
+  grid-column: 1;
+  grid-row: 1;
   align-self: center;
+  align-items: center;
   min-height: 0;
   margin: 0;
+  font-size: var(--card-title-size);
+  line-height: var(--card-title-line-height);
   white-space: nowrap;
 }
 .host-monitor-page .host-history-charts .page-heading > .actions {
   grid-column: 2;
   grid-row: 1;
   align-items: center;
+  align-self: center;
+  margin: 0;
 }
 .host-monitor-page .host-history-charts .page-title-row > .host-card-readings {
   grid-column: 2;
@@ -236,14 +252,16 @@
 }
 @container (width <= 599px) or (1000px <= width <= 1270px) {
   .host-monitor-page .host-history-charts :is(.host-load-panel, .host-cpu-panel, .host-memory-panel, .host-disk-panel, .host-network-panel, .server-connections-panel) > .page-heading {
-    --host-chart-header-height: 90px;
+    --host-chart-title-row-height: max(var(--host-chart-controls-height), 54px);
+    --host-chart-header-height: calc(var(--host-chart-title-row-height) + var(--host-chart-controls-height) + 6px);
+    row-gap: 6px;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 42px 42px;
+    grid-template-rows: var(--host-chart-title-row-height) var(--host-chart-controls-height);
   }
   .host-monitor-page .host-history-charts .page-heading > .actions {
     grid-column: 1;
     grid-row: 2;
-    justify-content: flex-start;
+    justify-content: flex-end;
     flex-wrap: nowrap;
   }
 }
@@ -258,4 +276,19 @@
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
+}
+
+.host-monitor-page .host-history-charts .page-heading h2 > .setting-info {
+  position: static;
+  align-self: center;
+  margin: 0;
+}
+.host-monitor-page .host-history-charts .page-heading h2:has(> .setting-info) {
+  padding-inline-end: 0;
+}
+.host-monitor-page .host-history-charts .page-heading > .actions :is(select, .metric-picker > summary) {
+  box-sizing: border-box;
+  block-size: var(--menu-button-height, 42px);
+  min-block-size: var(--menu-button-height, 42px);
+  margin: 0;
 }
