@@ -1121,7 +1121,11 @@ export const HostHistoryPage = memo(function HostHistoryPage({
             <PageHeader
               title="磁盘 I/O"
               titleExtra={<div className="inline-metrics host-card-readings host-disk-readings" aria-label="磁盘实时读数">
-                {diskReadings.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
+                {[diskReadings.slice(0, 2), diskReadings.slice(2)].map(group => (
+                  <div className="host-disk-reading-group" key={group[0][0]}>
+                    {group.map(([label, value]) => <span key={label}>{label}<strong>{value}</strong></span>)}
+                  </div>
+                ))}
               </div>}
               icon={<HardDrive size={20} />}
               tone="orange"
