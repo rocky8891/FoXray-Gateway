@@ -259,6 +259,18 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, displayTime(q.Get("source"), endpoint))
 	case path == "/api/system":
 		writeResponse(w, 200, a.host.snapshot())
+	case path == "/api/system/processes":
+		metric := q.Get("metric")
+		if metric != "cpu" && metric != "memory" {
+			writeResponse(w, http.StatusBadRequest, M{"error": "进程指标无效"})
+			return
+		}
+		items, err := hostTopProcesses(r.Context(), metric)
+		if err != nil {
+			writeResponse(w, http.StatusServiceUnavailable, M{"error": "进程统计暂不可用，请稍后重试"})
+			return
+		}
+		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
 		writeResponse(w, 200, a.host.history(q))
 	case path == "/api/rulesets/targets":
