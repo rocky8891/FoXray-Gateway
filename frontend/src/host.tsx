@@ -1,3 +1,4 @@
+import { FlowChart, flowBucketLabel, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import "./host_monitor.css";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
 import { hasChanges } from "./settings_save";
@@ -802,10 +803,21 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   useEffect(() => setLoads([defaultLoad]), [defaultLoad]);
   useEffect(() => setCPUs([defaultCPU]), [defaultCPU]);
   useEffect(() => setMemories([defaultMemory]), [defaultMemory]);
-  const query = "?" + timeRange.query;
+  const query = "?view=charts&" + timeRange.query;
   const history = useResource<Dict>("/api/system/history" + query, 60000),
     items = list(history.data?.items),
     current = record(system.data?.current);
+  const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
+  const networkScope = `${nic}|${timeRange.query}`;
+  const zoomRange = networkZoom?.scope === networkScope ? networkZoom.range : undefined;
+  const networkQuery = zoomRange ? `start=${zoomRange[0]}&end=${zoomRange[1]}` : timeRange.query;
+  const network = useResource<Dict>(`/api/system/history?view=network&device=${encodeURIComponent(nic)}&${networkQuery}`, 60000, enabledItems.network !== false);
+  const networkBucket = Number(network.data?.bucket_seconds || 0);
+  const networkStart = Number(network.data?.start);
+  const networkEnd = Number(network.data?.end);
+  const networkPoints = useMemo(() => network.data?.complete === true
+    ? flowChartPoints(list(network.data.items), networkBucket, [networkStart, networkEnd], uploadDownload)
+    : [], [network.data, networkBucket, networkStart, networkEnd]);
   const net = useMemo(
     () =>
       items.map((r) => {
@@ -972,6 +984,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   onClick={() => {
                     void system.refresh();
                     void history.refresh();
+                    void network.refresh();
                   }}
                 >
                   <RefreshCw size={15} />
@@ -1211,12 +1224,11 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               }
             />
 
-            <HostChart
-              data={net}
-              fields={["download", "upload"]}
-              labels={["下载", "上传"]}
-              domain={domain}
-            />
+            {networkBucket > 0 && <span className="small muted">实际汇总 {flowBucketLabel(networkBucket)}</span>}
+            <ErrorLine error={network.error || (network.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
+            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
+              onZoom={range => setNetworkZoom({ scope: networkScope, range })}
+              onReset={zoomRange ? () => setNetworkZoom(undefined) : undefined} />
           </Panel>
         )}
         {enabledItems.connections !== false && (

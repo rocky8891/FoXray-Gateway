@@ -216,7 +216,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 200, row)
 		}
 	case path == "/api/latency-history":
-		writeResponse(w, 200, a.latencyHistory(q))
+		writeHistoryResponse(w, r, a.latencyHistory(q))
 	case path == "/api/switches":
 		writeResponse(w, 200, a.switchLogs())
 	case path == "/api/updates":
@@ -272,7 +272,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
-		writeResponse(w, 200, a.host.history(q))
+		writeHistoryResponse(w, r, a.host.history(q))
 	case path == "/api/rulesets/targets":
 		writeResponse(w, 200, a.ruleTargets(q.Get("ref")))
 	case path == "/api/rulesets/builtin":

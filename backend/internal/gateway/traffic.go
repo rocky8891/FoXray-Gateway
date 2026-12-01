@@ -366,9 +366,20 @@ func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
 	if module := q.Get("module"); module != "" {
 		query += " AND (" + monitorScope(module) + ")"
 	}
-	if node := q.Get("node"); node != "" && node != "all" {
-		query += " AND node=?"
-		args = append(args, node)
+	selected := map[string]bool{}
+	for _, node := range append(q["nodes"], q.Get("node")) {
+		if node != "" && node != "all" {
+			selected[node] = true
+		}
+	}
+	if len(selected) > 500 {
+		return M{"error": "查询目标过多", "complete": false}
+	}
+	if len(selected) > 0 {
+		query += " AND node IN (" + strings.TrimSuffix(strings.Repeat("?,", len(selected)), ",") + ")"
+		for node := range selected {
+			args = append(args, node)
+		}
 	}
 	query += " GROUP BY node,2 ORDER BY node,2"
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
@@ -406,7 +417,10 @@ func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
 	}
 	t.mu.Lock()
 	for _, r := range t.rows {
-		if !trafficModuleMatches(q.Get("module"), r.ID) || !r.Available || r.At < start || r.At > end || q.Get("node") != "" && q.Get("node") != "all" && q.Get("node") != r.ID {
+		if q.Get("live") == "0" {
+			break
+		}
+		if !trafficModuleMatches(q.Get("module"), r.ID) || !r.Available || r.At < start || r.At > end || len(selected) > 0 && !selected[r.ID] {
 			continue
 		}
 		items = append(items, M{"id": r.ID, "time": r.At, "upload_bps": r.UploadRate, "download_bps": r.DownloadRate, "upload": 0, "download": 0, "seconds": 0, "live_tail": true})
