@@ -472,7 +472,7 @@ export function TrafficPage({
       </Panel>
       {layout.render({
         trend: (
-          <Panel className="traffic-history">
+          <Panel className="traffic-history monitor-chart-card">
             <PageHeader
               title="流量趋势"
               titleExtra={
