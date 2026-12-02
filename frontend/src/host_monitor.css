@@ -1,3 +1,15 @@
+.host-runtime-panel > .host-status > .page-heading {
+  min-height: var(--menu-button-height, 42px);
+  align-items: center;
+}
+.host-runtime-panel > .host-status .page-title-row > h2:has(> .setting-info) {
+  padding-inline-end: 0;
+}
+.host-runtime-panel > .host-status .page-title-row > h2 > .setting-info {
+  position: static;
+  align-self: center;
+}
+
 .host-runtime-panel .performance-overview .gauge-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding-block: 18px 22px;
@@ -178,7 +190,6 @@
 /* Reserve the same header and chart space even when readouts wrap. */
 .host-monitor-page .host-history-charts {
   container-type: inline-size;
-  --panel-padding: 14px;
   --host-chart-controls-height: var(--menu-button-height, 42px);
   --host-chart-header-height: var(--host-chart-controls-height);
 }

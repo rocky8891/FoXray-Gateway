@@ -370,7 +370,7 @@ export function History({
       </Panel>
       {layout.render({
         trend: (
-          <Panel>
+          <Panel className="monitor-chart-card">
             <PageHeader
               title={kind === "https" ? "真连接延迟" : "ICMP 延迟"}
               icon={

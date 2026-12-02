@@ -320,7 +320,7 @@ export function ConnectionsPage({
       </Panel>
       {layout.render({
         trend: (
-          <Panel className="connections-chart-panel">
+          <Panel className="connections-chart-panel monitor-chart-card">
             <PageHeader
               title="活动连接"
               titleExtra={
