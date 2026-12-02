@@ -2007,7 +2007,7 @@ export function NodeBackups({ act }: { act: Act }) {
               <>
                 <Button onClick={() => setRestore(r)}>恢复</Button>
                 <Button variant="danger" onClick={() => setRemove(r)}>
-                  删除备份
+                  删除
                 </Button>
               </>
             ),
