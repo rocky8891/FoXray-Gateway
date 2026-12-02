@@ -512,6 +512,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return a.proxyControl(d, uiAction)
 		})
 		return M{"ok": e == nil, "id": identity}, e
+	case "/api/rulesets/update-preview":
+		return a.previewRuleSetUpdate(r.Context(), d)
 	case "/api/rulesets/update":
 		identity, e := a.submitUI(uiAction, "更新规则集", "rules.update", func(ctx context.Context, j *Job) error { return a.updateRuleSet(ctx, j, str(d["id"])) })
 		return M{"ok": e == nil, "id": identity}, e

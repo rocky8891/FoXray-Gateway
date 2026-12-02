@@ -13,7 +13,6 @@ import {
   useResource,
 } from "./ui";
 import { api, errorMessage, list, timestamp, type Dict } from "./api";
-import type { Act } from "./nodes";
 function newSetID() {
   const values = new Uint32Array(4);
   globalThis.crypto.getRandomValues(values);
@@ -34,9 +33,13 @@ const freshRule = (): Dict => ({
 export function CustomRulesEditor({
   value,
   onChange,
+  onSave,
+  saveDisabled,
 }: {
   value: Dict[];
   onChange: (v: Dict[]) => void;
+  onSave: () => void;
+  saveDisabled: boolean;
 }) {
   const [editing, setEditing] = useState<{ index: number; row: Dict; priority?: number } | null>(
       null,
@@ -152,10 +155,11 @@ export function CustomRulesEditor({
         <Button onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
           新增规则
         </Button>
+        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
+        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
+        <Button variant="danger" disabled={!visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>删除</Button>
         <input type="search" aria-label="搜索规则目标" placeholder="搜索域名或 IP" value={query} onChange={event => setQuery(event.target.value)} />
-        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(true)}>批量启用</Button>
-        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(false)}>批量停用</Button>
-        <Button variant="danger" disabled={!visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>批量删除</Button>
+        <Button variant="primary" disabled={saveDisabled} onClick={onSave}>保存并应用</Button>
         {searchStatus && <span role="status" className="small muted">{searchStatus}</span>}
       </div>
       <Table
@@ -576,7 +580,6 @@ export function RuleSetsEditor({
   onChange,
   legacy,
   profile,
-  act,
   saved,
   onSave,
   readOnly,
@@ -586,7 +589,6 @@ export function RuleSetsEditor({
   onChange: (sets: Dict[], active: string) => void;
   legacy: Dict[];
   profile: string;
-  act: Act;
   saved: Dict[];
   onSave: () => void;
   readOnly: boolean;
@@ -611,7 +613,46 @@ export function RuleSetsEditor({
     [presets, setPresets] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
   const templates = ruleSetPresets();
-  const hasMissingTemplate = templates.some(template => !sets.some(set => set.id === template.id));
+  const [updatePending, setUpdatePending] = useState(false);
+  const [updateError, setUpdateError] = useState("");
+  const [updateMessage, setUpdateMessage] = useState("");
+  const latestRules = useRef({ sets, activeID, onChange });
+  latestRules.current = { sets, activeID, onChange };
+  const updateable = (set: Dict) => !readOnly && !updatePending && Boolean(set.source) && (
+    templates.some(template => template.id === set.id && template.source === set.source && template.source_format === set.source_format) ||
+    saved.some(existing => existing.id === set.id && existing.source === set.source)
+  );
+  const openDetails = (id: string) => {
+    setUpdateError("");
+    setUpdateMessage("");
+    setSelected(id);
+  };
+  const previewUpdate = async (id: string) => {
+    const set = sets.find(row => row.id === id);
+    if (!set || !updateable(set)) return;
+    setUpdatePending(true);
+    setUpdateError("");
+    setUpdateMessage("");
+    try {
+      const result = await api<Dict>("/api/rulesets/update-preview", {
+        id, source: set.source, source_format: set.source_format, profile: set.profile,
+      });
+      if (!Array.isArray(result.rules)) throw new Error(String(result.error || "未能读取更新规则"));
+      const latest = latestRules.current;
+      const current = latest.sets.find(row => row.id === id);
+      if (!current || stableJSON(current) !== stableJSON(set)) {
+        throw new Error("下载期间规则集已修改，请重新更新。");
+      }
+      latest.onChange(latest.sets.map(row => row.id === id
+        ? { ...row, rules: result.rules, updated: result.updated }
+        : row), latest.activeID);
+      setUpdateMessage(`已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
+    } catch (error) {
+      setUpdateError(errorMessage(error));
+    } finally {
+      setUpdatePending(false);
+    }
+  };
   const savedChosen = saved.find(set => set.id === chosen?.id);
   const change = (id: unknown, k: string, v: unknown) =>
     onChange(
@@ -657,7 +698,7 @@ export function RuleSetsEditor({
         >
           新增规则集
         </Button>
-        {hasMissingTemplate && <Button onClick={() => setPresets(true)}>从内置模板添加</Button>}
+        <Button onClick={() => setPresets(true)}>从内置模板添加</Button>
         <span className="table-width-slot" data-table-width-slot="xray-rule-sets" />
       </div>
       <div className="rule-set-list">
@@ -737,20 +778,10 @@ export function RuleSetsEditor({
                   >
                     编辑
                   </Button>
-                  <Button
-                    disabled={
-                      !r.source ||
-                      !saved.some(
-                        (s) => s.id === r.id && stableJSON(s) === stableJSON(r),
-                      )
-                    }
-                    title={
-                      !r.source
-                        ? "请先配置规则源 URL"
-                        : "有未保存修改时，请先保存并应用；更新会替换自定义优先规则"
-                    }
-                    onClick={() => setUpdating(String(r.id))}
-                  >
+                  <Button disabled={!updateable(r)} onClick={() => {
+                    openDetails(String(r.id));
+                    setUpdating(String(r.id));
+                  }}>
                     更新
                   </Button>
                   <Button
@@ -801,11 +832,13 @@ export function RuleSetsEditor({
               <Button onClick={() => setEdit(structuredClone(chosen))}>
                 配置规则集
               </Button>
-              <span className="small muted">
-                修改规则后先保存并应用，再使用更新按钮；远程更新替换下表规则，基础模式保持不变。
-              </span>
+              {Boolean(chosen.source) && <Button disabled={!updateable(chosen)} onClick={() => setUpdating(String(chosen.id))}>
+                {updatePending ? "正在更新" : "手动更新"}
+              </Button>}
             </div>
           </div>
+          <ErrorLine error={updateError} />
+          {updateMessage && <p className="small" role="status">{updateMessage}</p>}
           <BuiltinRuleTable
             key={String(chosen.id) + chosen.profile}
             profile={String(chosen.profile)}
@@ -815,12 +848,9 @@ export function RuleSetsEditor({
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v) => change(chosen.id, "rules", v)}
+            onSave={onSave}
+            saveDisabled={readOnly || updatePending || stableJSON(chosen) === stableJSON(savedChosen)}
           />
-          <div className="modal-actions">
-            <Button variant="primary" disabled={readOnly || stableJSON(chosen) === stableJSON(savedChosen)} onClick={onSave}>
-              保存并应用
-            </Button>
-          </div>
         </Modal>
       )}
       {presets && (
@@ -866,7 +896,7 @@ export function RuleSetsEditor({
                   return (
                     <Button disabled={!exists && readOnly} onClick={() => {
                       if (!exists) onChange([...sets, r], activeID);
-                      setSelected(String(r.id));
+                      openDetails(String(r.id));
                       setPresets(false);
                     }}>
                       {exists ? "查看" : "添加"}
@@ -975,10 +1005,10 @@ export function RuleSetsEditor({
       {updating && (
         <Confirm
           title="更新规则集"
-          message="下载并校验规则源，成功后替换此规则集的规则；如果它是活动规则集，将重新应用代理规则，已有连接可能短暂中断。"
+          message="下载并校验规则源，成功后替换此规则集草稿中的规则。点击「保存并应用」后生效。"
           onClose={() => setUpdating(null)}
           onConfirm={() => {
-            void act("/api/rulesets/update", { id: updating });
+            void previewUpdate(updating);
             setUpdating(null);
           }}
         />

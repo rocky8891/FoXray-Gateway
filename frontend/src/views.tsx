@@ -1249,7 +1249,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             saved={list(state.config.rule_sets)}
             readOnly={Boolean(state.read_only)}
             onSave={() => setConfirm("rules")}
-            act={act}
             onChange={(sets, active) => {
               update("rule_sets", sets);
               update("active_rule_set", active);
