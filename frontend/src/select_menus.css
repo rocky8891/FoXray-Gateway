@@ -43,7 +43,9 @@
 /* An open filter's choices take up space above its action row. */
 .list-filter-popup .app-select-menu.filter-inline-options {
   position: static;
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
+  max-width: 100%;
   max-height: min(220px, 28dvh);
   box-sizing: border-box;
   margin-block-start: 6px;
@@ -52,7 +54,8 @@
 .list-filter-popup:has(.filter-inline-options) {
   display: flex;
   flex-direction: column;
-  width: 240px;
+  width: max-content;
+  min-width: min(240px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   overflow: hidden;
 }
@@ -222,4 +225,30 @@ main[data-module-page] :is(.settings-section, .compact-settings-card, .module-se
   min-height: var(--settings-control-height, 42px);
   min-width: 0;
   width: 100%;
+}
+
+/* Size the popup from its longest visible option, then wrap within the viewport. */
+:is(.app-select-menu, .managed-icon-select-menu, .firewall-service-menu,
+    .multi-select-popup, .action-menu-popup, .metric-picker-menu,
+    .detection-options-popup, .list-filter-popup, .service-theme-menu) {
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.managed-icon-select-menu { min-width: min(160px, calc(100vw - 24px)); }
+.multi-select-popup { min-width: min(200px, calc(100vw - 24px)); }
+.detection-options-popup { min-width: min(240px, calc(100vw - 24px)); }
+.list-filter-popup { min-width: min(230px, calc(100vw - 24px)); }
+.metric-picker-menu { min-width: min(200px, calc(100vw - 24px)); }
+:is(.multi-select-popup, .metric-picker-menu, .detection-options-popup) label.check,
+.firewall-service-options button,
+.service-theme-menu :is(.theme-branch-title, [role="treeitem"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.action-menu-popup .action-menu-item > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

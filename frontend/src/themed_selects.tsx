@@ -30,7 +30,7 @@ export function ThemedSelects() {
   const [query, setQuery] = useState("");
   const [typedSearch, setTypedSearch] = useState(false);
   const [, refresh] = useState(0);
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 200, maxHeight: 320 });
+  const [position, setPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const active = useRef<SelectTarget | null>(null), menu = useRef<HTMLDivElement>(null);
   const selecting = useRef(false), arrowFocus = useRef(false);
   const id = useId();
@@ -193,10 +193,8 @@ export function ThemedSelects() {
       const r = target.getBoundingClientRect(), m = menu.current;
       if (!m) return;
       if (r.bottom < 0 || r.top > innerHeight) { close(); return; }
-      const width = Math.min(Math.max(r.width, search ? 240 : 160), document.documentElement.clientWidth - 24);
       const height = Math.min(m.scrollHeight, 320, innerHeight - 24);
       const top = r.bottom + height + 6 <= innerHeight - 12 ? r.bottom + 6 : Math.max(12, r.top - height - 6);
-      const left = Math.max(12, Math.min(r.left, document.documentElement.clientWidth - width - 12));
       const box = m.getBoundingClientRect();
       const css = getComputedStyle(m);
       const measuredX = box.width / (parseFloat(css.width) || box.width || 1);
@@ -205,7 +203,12 @@ export function ThemedSelects() {
       const scaleY = Math.abs(measuredY - 1) < 0.01 ? 1 : measuredY;
       const originX = box.left - (parseFloat(m.style.left) || 0) * scaleX;
       const originY = box.top - (parseFloat(m.style.top) || 0) * scaleY;
-      setPosition({ top: (top - originY) / scaleY, left: (left - originX) / scaleX, width: width / scaleX, maxHeight: Math.min(320, innerHeight - top - 12) / scaleY });
+      const availableWidth = Math.max(0, document.documentElement.clientWidth - 24);
+      m.style.maxWidth = `${availableWidth / scaleX}px`;
+      m.style.minWidth = `${Math.min(availableWidth, Math.max(Math.min(r.width, 480), search ? 240 : 160)) / scaleX}px`;
+      const width = m.getBoundingClientRect().width;
+      const left = Math.max(12, Math.min(r.left, document.documentElement.clientWidth - width - 12));
+      setPosition({ top: (top - originY) / scaleY, left: (left - originX) / scaleX, maxHeight: Math.min(320, innerHeight - top - 12) / scaleY });
     };
     place();
     if (isSelect(target)) {

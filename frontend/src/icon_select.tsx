@@ -41,7 +41,6 @@ export function IconSelect({
     [position, setPosition] = useState({
       top: 0,
       left: 0,
-      width: 160,
       maxHeight: 280,
     });
   const trigger = useRef<HTMLButtonElement>(null),
@@ -62,22 +61,8 @@ export function IconSelect({
         close();
         return;
       }
-      const context = document.createElement("canvas").getContext("2d"),
-        style = getComputedStyle(m);
-      if (context)
-        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const width = Math.min(
-          Math.max(
-            160,
-            ...options.map(
-              (row) =>
-                (context?.measureText(row.label).width ||
-                  row.label.length * 13) + (showIcon ? 72 : 40),
-            ),
-          ),
-          document.documentElement.clientWidth - 24,
-        ),
-        height = Math.min(m.scrollHeight, 280, innerHeight - 24);
+      const width = m.getBoundingClientRect().width;
+      const height = Math.min(m.scrollHeight, 280, innerHeight - 24);
       const top =
         r.bottom + 6 + height <= innerHeight - 12
           ? r.bottom + 6
@@ -88,7 +73,6 @@ export function IconSelect({
           12,
           Math.min(r.left, document.documentElement.clientWidth - width - 12),
         ),
-        width,
         maxHeight: Math.min(280, innerHeight - top - 12),
       });
     };
@@ -109,10 +93,13 @@ export function IconSelect({
       buttons.find((b) => b.getAttribute("aria-selected") === "true") ||
       buttons[0]
     )?.focus();
+    const observer = new ResizeObserver(place);
+    if (menu.current) observer.observe(menu.current);
     addEventListener("resize", place);
     addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", outside);
     return () => {
+      observer.disconnect();
       removeEventListener("resize", place);
       removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", outside);
