@@ -10,7 +10,7 @@ export function FirewallServiceSelect({ value, services, onChange, label = "é¢„å
   label?: string;
 }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 260, maxHeight: 320 });
+  const [position, setPosition] = useState({ top: 0, left: 0, maxHeight: 320 });
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const id = useId();
   const options = useMemo(() => [...new Set(services.map(name => name.trim()).filter(Boolean))]
@@ -29,10 +29,11 @@ export function FirewallServiceSelect({ value, services, onChange, label = "é¢„å
       const r = trigger.current?.getBoundingClientRect(), m = menu.current;
       if (!r || !m) return;
       if (r.bottom < 0 || r.top > innerHeight) { close(); return; }
-      const width = Math.min(Math.max(r.width, 260), document.documentElement.clientWidth - 24);
+      m.style.minWidth = `min(${Math.max(Math.min(r.width, 480), 260)}px, calc(100vw - 24px))`;
+      const width = m.getBoundingClientRect().width;
       const height = Math.min(m.scrollHeight, 320, innerHeight - 24);
       const top = r.bottom + height + 6 <= innerHeight - 12 ? r.bottom + 6 : Math.max(12, r.top - height - 6);
-      setPosition({ top, left: Math.max(12, Math.min(r.left, document.documentElement.clientWidth - width - 12)), width, maxHeight: Math.min(320, innerHeight - top - 12) });
+      setPosition({ top, left: Math.max(12, Math.min(r.left, document.documentElement.clientWidth - width - 12)), maxHeight: Math.min(320, innerHeight - top - 12) });
     };
     const outside = (event: PointerEvent) => {
       if (!trigger.current?.contains(event.target as Node) && !menu.current?.contains(event.target as Node)) close();

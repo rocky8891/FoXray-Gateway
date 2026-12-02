@@ -85,7 +85,6 @@ export function ServiceThemePicker({
     [position, setPosition] = useState({
       top: 0,
       left: 0,
-      width: 480,
       maxHeight: 640,
     });
   const trigger = useRef<HTMLButtonElement>(null),
@@ -145,19 +144,15 @@ export function ServiceThemePicker({
         close();
         return;
       }
-      const width = Math.min(
-        Math.max(t.width, 480),
-        760,
-        document.documentElement.clientWidth - 24,
-      );
+      panel.style.width = "max-content";
+      panel.style.minWidth = `min(${Math.max(Math.min(t.width, 480), 260)}px, calc(100vw - 24px))`;
+      const width = panel.getBoundingClientRect().width;
       const below = Math.max(0, innerHeight - t.bottom - 18),
         above = Math.max(0, t.top - 18);
       const down = below >= Math.min(600, innerHeight * 0.55) || below >= above;
       const maxHeight = Math.min(640, down ? below : above);
-      panel.style.width = width + "px";
       panel.style.maxHeight = maxHeight + "px";
       setPosition({
-        width,
         maxHeight,
         left: Math.max(
           12,
