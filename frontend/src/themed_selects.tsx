@@ -207,7 +207,7 @@ export function ThemedSelects() {
       m.style.maxWidth = `${availableWidth / scaleX}px`;
       m.style.minWidth = `${Math.min(availableWidth, Math.max(Math.min(r.width, 480), search ? 240 : 160)) / scaleX}px`;
       const width = m.getBoundingClientRect().width;
-      const left = Math.max(12, Math.min(r.left, document.documentElement.clientWidth - width - 12));
+      const left = Math.max(12, Math.min(r.right - width, document.documentElement.clientWidth - width - 12));
       setPosition({ top: (top - originY) / scaleY, left: (left - originX) / scaleX, maxHeight: Math.min(320, innerHeight - top - 12) / scaleY });
     };
     place();

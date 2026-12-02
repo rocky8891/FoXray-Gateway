@@ -156,7 +156,7 @@ export function ServiceThemePicker({
         maxHeight,
         left: Math.max(
           12,
-          Math.min(t.left, document.documentElement.clientWidth - width - 12),
+          Math.min(t.right - width, document.documentElement.clientWidth - width - 12),
         ),
         top: down ? t.bottom + 6 : Math.max(12, t.top - panel.offsetHeight - 6),
       });

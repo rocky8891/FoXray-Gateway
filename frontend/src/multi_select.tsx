@@ -43,7 +43,7 @@ export function MultiSelect({
           8,
           Math.min(a.bottom + 6, innerHeight - m.offsetHeight - 8),
         ),
-        left: Math.max(8, Math.min(a.left, innerWidth - m.offsetWidth - 8)),
+        left: Math.max(8, Math.min(a.right - m.offsetWidth, document.documentElement.clientWidth - m.offsetWidth - 8)),
       });
     };
     const outside = (e: PointerEvent) => {
