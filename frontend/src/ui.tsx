@@ -221,9 +221,9 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     void refresh();
     const onHostChanged = () => void refresh(true);
     if (path === "/api/system") window.addEventListener(hostSnapshotChanged, onHostChanged);
-    const timer = setInterval(() => {
+    const timer = interval > 0 ? setInterval(() => {
       if (!document.hidden) void refresh();
-    }, interval);
+    }, interval) : undefined;
     return () => {
       clearInterval(timer);
       if (path === "/api/system") window.removeEventListener(hostSnapshotChanged, onHostChanged);
@@ -945,6 +945,7 @@ export function RowActions({
 export type Column<T> = {
   width?: string;
   fixedWidth?: number;
+  inlineAction?: boolean;
   maxWidth?: number;
   fitContent?: boolean;
   key: string;
@@ -1106,18 +1107,18 @@ export function Table<T>({
                       style={sizing.fixed(c) ? { "--fixed-column-width": sizing.width(c) + "px" } as React.CSSProperties : undefined}
                     >
                       {sizing.enabled ? <div className="adaptive-cell-content" ref={element => { if (element && sizing.fixed(c)) element.title = element.textContent?.trim() || ""; }} title={typeof row === "object" && row !== null ? undefined : String(row)}>
-                        {c.label === "操作" || c.key === "actions" ? rowActions(c.render(row,index),"第"+(index+1)+"行") : c.render(row,index)}
+                        {!c.inlineAction && (c.label === "操作" || c.key === "actions") ? rowActions(c.render(row,index),"第"+(index+1)+"行") : c.render(row,index)}
                       </div> : <>
                       {columnIndex === 0 ? (
                         <span className="first-cell-content">
-                          {c.label === "操作" || c.key === "actions"
+                          {!c.inlineAction && (c.label === "操作" || c.key === "actions")
                             ? rowActions(
                                 c.render(row, index),
                                 "第" + (index + 1) + "行",
                               )
                             : c.render(row, index)}
                         </span>
-                      ) : c.label === "操作" || c.key === "actions" ? (
+                      ) : !c.inlineAction && (c.label === "操作" || c.key === "actions") ? (
                         rowActions(
                           c.render(row, index),
                           "第" + (index + 1) + "行",

@@ -1,7 +1,7 @@
 import { SettingInfo } from "./ui";
 import { Globe } from "lucide-react";
 import { NumberInput } from "./ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pagination, usePagination } from "./resource_controls";
 import {
   Button,
@@ -21,6 +21,7 @@ function newSetID() {
     "set_" + Array.from(values, (n) => n.toString(16).padStart(8, "0")).join("")
   );
 }
+const emptyRules: Dict[] = [];
 const freshRule = (): Dict => ({
   name: "",
   enabled: true,
@@ -37,7 +38,7 @@ export function CustomRulesEditor({
   value: Dict[];
   onChange: (v: Dict[]) => void;
 }) {
-  const [editing, setEditing] = useState<{ index: number; row: Dict } | null>(
+  const [editing, setEditing] = useState<{ index: number; row: Dict; priority?: number } | null>(
       null,
     ),
     [deleting, setDeleting] = useState<number | null>(null),
@@ -50,7 +51,9 @@ export function CustomRulesEditor({
   const [targetError, setTargetError] = useState("");
   const [query, setQuery] = useState("");
   const [searchStatus, setSearchStatus] = useState("");
-  const [targetMatches, setTargetMatches] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState<{ query: string; matches: Record<string, string> }>({ query: "", matches: {} });
+  const [selectedRows, setSelectedRows] = useState<Set<Dict>>(new Set());
+  const [bulkDelete, setBulkDelete] = useState<Dict[] | null>(null);
   const targetCache = useRef(new Map<string, string[]>());
   const normalizedQuery = query.trim().toLowerCase();
   const targetPage = usePagination(targetsView?.targets ?? [], String(targetsView?.index ?? ""), 100, 100);
@@ -78,10 +81,14 @@ export function CustomRulesEditor({
       setTargetError(errorMessage(error));
     }
   };
+  const referenceKey = useMemo(() => [...new Set(value.flatMap(row => row.targets_ref ? [String(row.targets_ref)] : []))].sort().join(","), [value]);
   useEffect(() => {
-    setTargetMatches({});
-    if (!normalizedQuery) { setSearchStatus(""); return; }
-    const refs = [...new Set(value.flatMap(row => row.targets_ref ? [String(row.targets_ref)] : []))];
+    if (!normalizedQuery) {
+      setSearch({ query: "", matches: {} });
+      setSearchStatus("");
+      return;
+    }
+    const refs = referenceKey ? referenceKey.split(",") : [];
     const controller = new AbortController();
     let cursor = 0;
     let incomplete = false;
@@ -106,16 +113,33 @@ export function CustomRulesEditor({
       };
       await Promise.all(Array.from({ length: Math.min(4, refs.length) }, worker));
       if (!controller.signal.aborted) {
-        setTargetMatches(matches);
+        setSearch({ query: normalizedQuery, matches });
         setSearchStatus(incomplete ? "部分规则目标无法读取，可重新搜索" : "");
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [normalizedQuery, value]);
+  }, [normalizedQuery, referenceKey]);
   const findTarget = (row: Dict) => (Array.isArray(row.targets) ? row.targets as string[] : [])
-    .find(target => target.toLowerCase().includes(normalizedQuery)) ?? targetMatches[String(row.targets_ref ?? "")];
-  const filteredRows = value.map((row, index) => ({ row, index })).filter(({row}) =>
-    !normalizedQuery || !!findTarget(row) || String(row.targets_preview ?? "").toLowerCase().includes(normalizedQuery));
+    .find(target => target.toLowerCase().includes(search.query)) ?? search.matches[String(row.targets_ref ?? "")];
+  const filteredRows = value.map((row, index) => ({ row, index })).filter(({ row }) =>
+    !search.query || !!findTarget(row) || String(row.targets_preview ?? "").toLowerCase().includes(search.query));
+  const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(row)).map(({ row }) => row);
+  const allSelected = filteredRows.length > 0 && visibleSelection.length === filteredRows.length;
+  const selectRows = (rows: Dict[], checked: boolean) => {
+    setSelectedRows(previous => {
+      const next = new Set(previous);
+      for (const row of rows) checked ? next.add(row) : next.delete(row);
+      return next;
+    });
+  };
+  const applyBulkEnabled = (enabled: boolean) => {
+    const selected = new Set(visibleSelection);
+    onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row));
+    setSelectedRows(new Set());
+  };
+  const validPriority = editing?.index !== -1 || (
+    Number.isInteger(editing.priority) && editing.priority! >= 1 && editing.priority! <= value.length + 1
+  );
   const move = (i: number, step: number) => {
     const rows = [...value];
     [rows[i], rows[i + step]] = [rows[i + step], rows[i]];
@@ -125,19 +149,33 @@ export function CustomRulesEditor({
     <div className="rules-table-editor">
       <ErrorLine error={targetError} />
       <div className="toolbar rules-search-toolbar">
-        <Button onClick={() => setEditing({ index: -1, row: freshRule() })}>
+        <Button onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
           新增规则
         </Button>
         <input type="search" aria-label="搜索规则目标" placeholder="搜索域名或 IP" value={query} onChange={event => setQuery(event.target.value)} />
+        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(true)}>批量启用</Button>
+        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(false)}>批量停用</Button>
+        <Button variant="danger" disabled={!visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>批量删除</Button>
         {searchStatus && <span role="status" className="small muted">{searchStatus}</span>}
       </div>
       <Table
         rows={filteredRows.map(({row}) => row)}
         rowKey={(row) => String(value.indexOf(row))}
-        paginationResetKey={normalizedQuery}
+        paginationResetKey={search.query}
         keepHeaders
+        selectedCount={visibleSelection.length}
         columns={[
-          { key: "order", label: "序号", render: (_, i) => filteredRows[i].index + 1 },
+          {
+            key: "selected",
+            label: "选择",
+            heading: <input type="checkbox" aria-label="全选当前筛选规则" checked={allSelected}
+              disabled={!filteredRows.length}
+              ref={input => { if (input) input.indeterminate = !allSelected && visibleSelection.length > 0; }}
+              onChange={event => selectRows(filteredRows.map(({ row }) => row), event.target.checked)} />,
+            render: (row, i) => <input type="checkbox" aria-label={`选择优先级 ${filteredRows[i].index + 1} 的规则`}
+              checked={selectedRows.has(row)} onChange={event => selectRows([row], event.target.checked)} />,
+          },
+          { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: (_, i) => filteredRows[i].index + 1 },
           {
             key: "enabled",
             label: "启用",
@@ -197,7 +235,7 @@ export function CustomRulesEditor({
                 <Globe size={14} />
                 <span>
                   {String(
-                    (normalizedQuery && findTarget(r)) || (Array.isArray(r.targets) && r.targets[0]) ||
+                    (search.query && findTarget(r)) || (Array.isArray(r.targets) && r.targets[0]) ||
                       r.targets_preview ||
                       "查看目标",
                   )}
@@ -368,6 +406,12 @@ export function CustomRulesEditor({
           wide
         >
           <div className="form-grid">
+            {editing.index < 0 && (
+              <Field label="优先级" info={`可选位置 1～${value.length + 1}，数字越小越先匹配。`}>
+                <NumberInput min={1} max={value.length + 1} value={editing.priority ?? value.length + 1}
+                  onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
+              </Field>
+            )}
             {["name", "action", "type", "targets", "port", "network"].map(
               (k) => {
                 const labels: Record<string, string> = {
@@ -442,7 +486,7 @@ export function CustomRulesEditor({
             <Button
               variant="primary"
               disabled={
-                !String(
+                !validPriority || !String(
                   editing.row.targets_text ?? listText(editing.row.targets),
                 ).trim()
               }
@@ -454,11 +498,10 @@ export function CustomRulesEditor({
                     .split(/\s+/)
                     .filter(Boolean),
                 };
-                onChange(
-                  editing.index < 0
-                    ? [...value, row]
-                    : value.map((r, i) => (i === editing.index ? row : r)),
-                );
+                const rows = [...value];
+                if (editing.index < 0) rows.splice(editing.priority! - 1, 0, row);
+                else rows[editing.index] = row;
+                onChange(rows);
                 setEditing(null);
               }}
             >
@@ -466,6 +509,17 @@ export function CustomRulesEditor({
             </Button>
           </div>
         </Modal>
+      )}
+      {bulkDelete && (
+        <Confirm title="批量删除规则" danger
+          message={`从草稿删除所选的 ${bulkDelete.length} 条规则？保存并应用后生效。`}
+          onClose={() => setBulkDelete(null)}
+          onConfirm={() => {
+            const selected = new Set(bulkDelete);
+            onChange(value.filter(row => !selected.has(row)));
+            setSelectedRows(new Set());
+            setBulkDelete(null);
+          }} />
       )}
       {deleting !== null && (
         <Confirm
@@ -524,6 +578,8 @@ export function RuleSetsEditor({
   profile,
   act,
   saved,
+  onSave,
+  readOnly,
 }: {
   value: Dict[];
   active: string;
@@ -532,6 +588,8 @@ export function RuleSetsEditor({
   profile: string;
   act: Act;
   saved: Dict[];
+  onSave: () => void;
+  readOnly: boolean;
 }) {
   const defaults: Dict[] = [
     {
@@ -552,6 +610,9 @@ export function RuleSetsEditor({
     [updating, setUpdating] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
+  const templates = ruleSetPresets();
+  const hasMissingTemplate = templates.some(template => !sets.some(set => set.id === template.id));
+  const savedChosen = saved.find(set => set.id === chosen?.id);
   const change = (id: unknown, k: string, v: unknown) =>
     onChange(
       sets.map((r) => (r.id === id ? { ...r, [k]: v } : r)),
@@ -596,7 +657,7 @@ export function RuleSetsEditor({
         >
           新增规则集
         </Button>
-        <Button onClick={() => setPresets(true)}>从内置模板添加</Button>
+        {hasMissingTemplate && <Button onClick={() => setPresets(true)}>从内置模板添加</Button>}
         <span className="table-width-slot" data-table-width-slot="xray-rule-sets" />
       </div>
       <div className="rule-set-list">
@@ -605,7 +666,7 @@ export function RuleSetsEditor({
           columnSizingKey="xray-rule-sets"
           rowKey={(r) => String(r.id)}
           columns={[
-            { key: "order", label: "序号", render: (_, i) => i + 1 },
+            { key: "serial", label: "序号", fixedWidth: 72, render: (_, i) => i + 1 },
             {
               key: "active",
               label: "活动",
@@ -751,9 +812,15 @@ export function RuleSetsEditor({
           />
           <h4>自定义优先规则（可编辑）</h4>
           <CustomRulesEditor
-            value={list(chosen.rules)}
+            key={String(chosen.id)}
+            value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v) => change(chosen.id, "rules", v)}
           />
+          <div className="modal-actions">
+            <Button variant="primary" disabled={readOnly || stableJSON(chosen) === stableJSON(savedChosen)} onClick={onSave}>
+              保存并应用
+            </Button>
+          </div>
         </Modal>
       )}
       {presets && (
@@ -764,11 +831,13 @@ export function RuleSetsEditor({
             </>
           }
           title="从内置模板添加"
+          className="rule-template-dialog"
           wide
           onClose={() => setPresets(false)}
         >
           <Table
-            rows={ruleSetPresets()}
+            rows={templates}
+            paginate={false}
             rowKey={(r) => String(r.id)}
             columns={[
               { key: "name", label: "规则集", render: (r) => String(r.name) },
@@ -783,22 +852,27 @@ export function RuleSetsEditor({
                       : "直连标记优先排除，其余代理",
               },
               {
+                key: "status",
+                label: "状态",
+                render: r => sets.some(set => set.id === r.id) ? "已添加" : "可添加",
+              },
+              {
                 key: "actions",
                 label: "操作",
-                render: (r) => (
-                  <Button
-                    onClick={() => {
-                      if (!sets.some((v) => v.id === r.id))
-                        onChange([...sets, r], activeID);
+                width: "110px",
+                inlineAction: true,
+                render: (r) => {
+                  const exists = sets.some(set => set.id === r.id);
+                  return (
+                    <Button disabled={!exists && readOnly} onClick={() => {
+                      if (!exists) onChange([...sets, r], activeID);
                       setSelected(String(r.id));
                       setPresets(false);
-                    }}
-                  >
-                    {sets.some((v) => v.id === r.id)
-                      ? "查看已添加规则"
-                      : "添加并查看"}
-                  </Button>
-                ),
+                    }}>
+                      {exists ? "查看" : "添加"}
+                    </Button>
+                  );
+                },
               },
             ]}
           />
@@ -973,10 +1047,20 @@ function BuiltinRuleRows({
   setPage: (v: number) => void;
   setPageSize: (v: number | null) => void;
 }) {
-  const offset = (page - 1) * pageSize;
+  const [request, setRequest] = useState({ query: query.trim(), page });
+  useEffect(() => {
+    const next = { query: query.trim(), page };
+    if (next.query === request.query) {
+      if (next.page !== request.page) setRequest(next);
+      return;
+    }
+    const timer = window.setTimeout(() => setRequest(next), 250);
+    return () => window.clearTimeout(timer);
+  }, [query, page, request]);
+  const offset = (request.page - 1) * pageSize;
   const r = useResource<Dict>(
-    `/api/rulesets/builtin?profile=${encodeURIComponent(profile)}&query=${encodeURIComponent(query)}&offset=${offset}&limit=${pageSize}`,
-    60000, true, true,
+    `/api/rulesets/builtin?profile=${encodeURIComponent(profile)}&query=${encodeURIComponent(request.query)}&offset=${offset}&limit=${pageSize}`,
+    0, true, true,
   );
   const total = Number(r.data?.total || 0);
   const displayedSize = Number(r.data?.limit || pageSize);

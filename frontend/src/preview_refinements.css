@@ -1872,3 +1872,16 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
 .peer-icmp-table :is(th, td).peer-icmp-toggle { text-align: left; }
 .peer-icmp-table td.peer-icmp-toggle input[type="checkbox"] { margin-inline: 0; }
 .peer-icmp-table td :is(select, input:not([type="checkbox"])) { width: 100%; min-width: 0; }
+
+.rules-table-editor .rule-priority-cell {
+  white-space: nowrap !important;
+  font-variant-numeric: tabular-nums;
+}
+.rule-template-dialog .table-wrap > table.content-width-table {
+  width: 100% !important;
+  min-width: max(100%, var(--table-min-width)) !important;
+}
+.rule-template-dialog .table-wrap :is(th, td)[data-column="actions"] {
+  position: static;
+  padding-inline: 8px !important;
+}
