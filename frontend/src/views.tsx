@@ -17,6 +17,7 @@ import {
   useDiagnosticRunner,
   DiagnosticProgress,
   DiagnosticReport,
+  diagnosticDisplayMessage,
 } from "./diagnostic_result";
 import { LogRetentionSettings } from "./log_settings";
 import { NumberInput } from "./ui";
@@ -599,7 +600,7 @@ export function Operations({
   const isLogRead = (row: Operation) => isWithinReadState(logScope(), row.time, logReadKeys(row));
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const status = (row: Operation) => row.status === "partial" ? "部分成功" : row.status === "error" ? "失败" : "成功";
-  const table = useLogTable(rows, { time: row => row.time, message: row => row.message, read, status }, "time");
+  const table = useLogTable(rows, { time: row => row.time, message: diagnosticDisplayMessage, read, status }, "time");
   return (
     <Panel className="log-table-panel">
       <PageHeader
@@ -1246,6 +1247,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             legacy={list(draft.custom_rules)}
             profile={draft.route_profile}
             saved={list(state.config.rule_sets)}
+            readOnly={Boolean(state.read_only)}
+            onSave={() => setConfirm("rules")}
             act={act}
             onChange={(sets, active) => {
               update("rule_sets", sets);
@@ -1679,7 +1682,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       {confirm && (
         <Confirm
           title={
-            confirm === "save" || confirm === "proxy"
+            confirm === "rules"
+              ? "保存并应用规则集"
+              : confirm === "save" || confirm === "proxy"
               ? "应用 Xray 配置"
               : confirm === "enable"
                 ? "启用 Xray 代理"
@@ -1687,7 +1692,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           }
           message={
             <p>
-              {confirm === "proxy"
+              {confirm === "rules"
+                ? "应用白名单与规则集。已有代理连接可能短暂中断。"
+                : confirm === "proxy"
                 ? "应用本卡片的代理开关、分流模式、接管范围与规则集；已有代理连接可能短暂中断。"
                 : confirm === "save"
                   ? "将统一保存并应用代理、节点选择、检测、评分、入口直连和 ICMP 配置；已有代理连接可能短暂中断。"
@@ -1706,12 +1713,14 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             const action = confirm;
             setConfirm("");
             void act(
-              action === "save" || action === "proxy"
+              action === "save" || action === "proxy" || action === "rules"
                 ? "/api/config"
                 : "/api/proxy",
               action === "save"
                 ? { ...draft, icmp_policy: icmpDraft }
-                : action === "proxy"
+                : action === "rules"
+                  ? { rule_sets: draft.rule_sets, active_rule_set: draft.active_rule_set, route_profile: draft.route_profile }
+                  : action === "proxy"
                   ? Object.fromEntries(
                       [
                         "enabled",
@@ -1864,7 +1873,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
   const table = useLogTable(rows, { time: row => row.time, type, message: row => row.message, read, status }, "time");
   const exportColumns: [string, (row: Operation) => unknown][] = [["时间", row => timestamp(row.time)]];
   if (!scope) exportColumns.push(["诊断类型", type]);
-  exportColumns.push(["内容", row => row.message], ["阅读状态", read], ["结果", status]);
+  exportColumns.push(["内容", diagnosticDisplayMessage], ["阅读状态", read], ["结果", status]);
   return (
     <>
       {" "}
@@ -1907,7 +1916,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
               ),
               render: type,
             }] : []),
-            { key: "message", label: "内容", render: (r) => r.message },
+            { key: "message", label: "内容", render: diagnosticDisplayMessage },
             { key: "read", label: "阅读状态", render: (row) => <ReadBadge read={isLogRead(row)} /> },
             {
               key: "status",

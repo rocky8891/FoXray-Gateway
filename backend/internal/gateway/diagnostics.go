@@ -49,7 +49,7 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 		a.jobs.mu.RLock()
 		result["steps"] = append([]string{}, j.Details...)
 		a.jobs.mu.RUnlock()
-		if err := a.audit("diagnostic.result", diagnosticResultSummary(result), diagnosticError == nil && yes(result["ok"]), result, uiActionFromContext(ctx)); err != nil {
+		if err := a.audit("diagnostic.result", diagnosticLogMessage(result), diagnosticError == nil && yes(result["ok"]), result, uiActionFromContext(ctx)); err != nil {
 			diagnosticError = fmt.Errorf("诊断已执行，但结果保存失败：%w", err)
 		}
 	}()
@@ -299,6 +299,26 @@ func (a *App) expectedDiagnosticPath(scope, protocol, host, target string) (stri
 }
 
 var _ = filepath.Separator
+
+func diagnosticLogMessage(result M) string {
+	summary := label(diagnosticResultSummary(result))
+	if summary != "未命名" && summary != "" {
+		return summary
+	}
+	params := obj(result["parameters"])
+	name := "路径探测"
+	if str(params["kind"]) == "firewall" {
+		name = "防火墙规则诊断"
+	}
+	target := firstNonempty(str(params["target"]), str(params["host"]), str(params["destination"]))
+	if target != "" && label(target) != "未命名" && !strings.ContainsAny(target, "@/?# \r\n\t") {
+		name += " · " + target
+	}
+	if !yes(result["ok"]) {
+		name += " · 未通过"
+	}
+	return name
+}
 
 func diagnosticResultSummary(result M) string {
 	p := obj(result["parameters"])

@@ -205,6 +205,17 @@ function FirewallDiagnosticFacts({ data, onRefresh }: { data: Dict; onRefresh?: 
   </>;
 }
 
+export function diagnosticDisplayMessage(operation: Operation): string {
+  const details = record(operation.details);
+  const params = record(details.parameters || record(details.legacy_result).parameters);
+  if (operation.message?.trim() && operation.message.trim() !== "未命名") return operation.message;
+  const firewall = params.kind === "firewall";
+  const target = String(params.target || params.host || params.destination || "");
+  const safeTarget = /^[\p{L}\p{N}_.:%[\]-]+$/u.test(target) ? target : "";
+  const name = firewall ? "防火墙规则诊断" : "路径探测";
+  return safeTarget ? name + " · " + safeTarget : name;
+}
+
 export function DiagnosticReport({
   operation,
   embedded = false,
@@ -239,7 +250,7 @@ export function DiagnosticReport({
       />
       <p className={passed ? tcpOnly ? "fair" : "good" : "poor"} role="status">
         <strong>{firewall ? d.firewall ? "规则推演完成" : "规则推演未完成" : resultTitle}</strong> ·{" "}
-        {operation.message}
+        {diagnosticDisplayMessage(operation)}
       </p>
       {firewall ? <FirewallDiagnosticFacts data={d} onRefresh={onRefresh} /> : <dl className="diagnostic-facts">
         <div>
