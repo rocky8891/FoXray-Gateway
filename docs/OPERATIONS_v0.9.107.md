@@ -1,4 +1,4 @@
-# FoXray Gateway v0.9.97 运维与排障
+# FoXray Gateway v0.9.107 运维与排障
 
 ## 日常检查
 

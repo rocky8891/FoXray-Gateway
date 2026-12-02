@@ -1,8 +1,7 @@
 import { FlowChart, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
-import { ResetFilters } from "./list_controls";
+import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
-import { SortHeading } from "./list_controls";
 import { NodeManagementIcon, TrafficRangeIcon } from "./requirement_icons";
 import { useMonitorSections } from "./monitor_sections";
 import {
@@ -84,12 +83,14 @@ export function TrafficPage({
 }) {
   const [historySettings, setHistorySettings] = useState(false);
   const [statisticsQuery, setStatisticsQuery] = useState("");
+  const [statisticsProtocol, setStatisticsProtocol] = useState("all");
   const [aggregation, setAggregation] = useState("auto");
   const module =
     selectedModule ||
     (state.nodes.some((n) => n.id === "warp") ? "warp" : "xray");
   const chartWindow = useTrafficWindow(module);
   const isWireGuard = module === "wireguard";
+  const isXray = module === "xray";
   const defaults = {
     ...filterDefaults,
     status: module === "xray" ? "enabled" : "all",
@@ -189,17 +190,20 @@ export function TrafficPage({
     }
     return totals;
   }, [history.data, history.loading, history.error]);
+  const protocolByID = new Map(state.nodes.map((node) => [node.id, node.protocol]));
   const rows = chosen
     .map((row): Dict => {
       const totals = rangeByID.get(String(row.id));
       return {
         ...row,
+        protocol: protocolByID.get(String(row.id)) || "",
         total_upload: totals?.upload ?? null,
         total_download: totals?.download ?? null,
       };
     })
     .sort((a, b) => {
       const value = (r: Dict): string | number | null => {
+        if (sort.key === "source" && isXray) return String(r.protocol);
         if (["name", "source", "status"].includes(sort.key))
           return String(r[sort.key] || "");
         if (["upload_bps", "download_bps"].includes(sort.key) && !r.available)
@@ -226,6 +230,14 @@ export function TrafficPage({
         compared * sort.direction || String(a.id).localeCompare(String(b.id))
       );
     });
+  const statisticsProtocols = [...new Set(rows.map(row => String(row.protocol)).filter(Boolean))].sort();
+  const selectedStatisticsProtocol = statisticsProtocols.includes(statisticsProtocol) ? statisticsProtocol : "all";
+  const statisticsTerms = statisticsQuery.trim().toLowerCase().split(/\s+/);
+  const statisticsRows = rows.filter(row => {
+    if (isXray && selectedStatisticsProtocol !== "all" && row.protocol !== selectedStatisticsProtocol) return false;
+    const searchable = [row.name, isXray ? row.protocol : row.source, row.available ? "可读取" : "不可读取", row.status].join(" ").toLowerCase();
+    return statisticsTerms.every(term => searchable.includes(term));
+  });
   const samples = useMemo(() => {
     if (history.error || history.data?.complete === false) return [];
     const selected = new Set(idsKey.split(","));
@@ -282,24 +294,28 @@ export function TrafficPage({
           <strong className="node-name-full" title={String(r.name)}>
             {text(r.name)}
           </strong>
-          <small>
-            {state.nodes.find((n) => n.id === r.id)?.protocol ||
-              String(r.source)}
-            {r.id === current && (
-              <>
-                {" "}
-                · <span className="current-exit-marker">当前出口</span>
-              </>
-            )}
-          </small>
+          {r.id === current && <small className="current-exit-marker">当前出口</small>}
         </>
       ),
     },
     {
       key: "source",
-      label: "类型",
-      heading: headings("source", "类型"),
-      render: (r) => text(r.source),
+      label: isXray ? "协议" : "类型",
+      heading: isXray ? (
+        <>
+          {headings("source", "协议")}
+          <ListFilter label="流量统计协议筛选" active={selectedStatisticsProtocol !== "all"} column>
+            <Field label="协议">
+              <select value={selectedStatisticsProtocol} onChange={event => setStatisticsProtocol(event.target.value)}>
+                <option value="all">全部协议</option>
+                {statisticsProtocols.map(protocol => <option key={protocol} value={protocol}>{protocol}</option>)}
+              </select>
+            </Field>
+            <Button onClick={() => setStatisticsProtocol("all")}>重置</Button>
+          </ListFilter>
+        </>
+      ) : headings("source", "类型"),
+      render: (r) => text(isXray ? r.protocol : r.source),
     },
     {
       key: "upload",
@@ -351,7 +367,6 @@ export function TrafficPage({
           <span className={r.available ? "accent" : "muted"}>
             {r.available ? "可读取" : "不可读取"}
           </span>
-          <small>{text(r.status)}</small>
         </>
       ),
     },
@@ -587,8 +602,25 @@ export function TrafficPage({
             <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
             <Table
               columnSizingKey={"traffic-" + module}
-              toolbar={<div className="statistics-detail-tools"><AdaptiveSearch tableWidthKey={"traffic-" + module}><Search size={18} /><input aria-label="搜索流量统计" placeholder={isWireGuard ? "搜索接口、类型或状态" : "搜索节点、类型或状态"} value={statisticsQuery} onChange={e=>setStatisticsQuery(e.target.value)} /></AdaptiveSearch><ResetFilters active={!!statisticsQuery} summary="流量统计搜索" onClick={()=>setStatisticsQuery("")} /></div>}
-              rows={rows.filter(row => statisticsQuery.trim().toLowerCase().split(/\s+/).every(term => [row.name,row.source,row.status].join(" ").toLowerCase().includes(term)))}
+              toolbar={
+                <div className="statistics-detail-tools">
+                  <AdaptiveSearch tableWidthKey={"traffic-" + module}>
+                    <Search size={18} />
+                    <input
+                      aria-label="搜索流量统计"
+                      placeholder={isXray ? "搜索节点、协议或状态" : isWireGuard ? "搜索接口、类型或状态" : "搜索节点、类型或状态"}
+                      value={statisticsQuery}
+                      onChange={event => setStatisticsQuery(event.target.value)}
+                    />
+                  </AdaptiveSearch>
+                  <ResetFilters
+                    active={!!statisticsQuery || (isXray && selectedStatisticsProtocol !== "all")}
+                    summary="流量统计筛选"
+                    onClick={() => { setStatisticsQuery(""); setStatisticsProtocol("all"); }}
+                  />
+                </div>
+              }
+              rows={statisticsRows}
               total={all.length}
               columns={columns}
               rowKey={(r) => String(r.id)}
