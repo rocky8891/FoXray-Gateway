@@ -178,6 +178,7 @@
 /* Reserve the same header and chart space even when readouts wrap. */
 .host-monitor-page .host-history-charts {
   container-type: inline-size;
+  --panel-padding: 14px;
   --host-chart-controls-height: var(--menu-button-height, 42px);
   --host-chart-header-height: var(--host-chart-controls-height);
 }

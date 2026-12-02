@@ -1,6 +1,6 @@
-# FoXray Gateway v0.9.91 配置备份与恢复
+# FoXray Gateway v0.9.101 配置备份与恢复
 
-适用于 `foxray_v0.9.91` 及该版本的在线安装包。
+适用于 `foxray_v0.9.101` 及该版本的在线安装包。
 
 ## 首次设置和导出
 
@@ -23,7 +23,7 @@ HTTP 和 HTTPS 页面都可操作。HTTP 页面会提示传输风险。服务器
 
    ```bash
    umask 077
-   ./foxray_v0.9.91 --stage-config-backup ./foxray-config.foxbackup \
+   ./foxray_v0.9.101 --stage-config-backup ./foxray-config.foxbackup \
      --backup-dest ./foxray-restore
    ```
 
