@@ -1,4 +1,4 @@
-"""Build FoXray Gateway v0.9.95; see build_release_v0.9.95_README.md."""
+"""Build FoXray Gateway v0.9.105; see build_release_v0.9.105_README.md."""
 import argparse
 import hashlib
 import io
@@ -10,7 +10,7 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.9.95"
+VERSION = "0.9.105"
 
 
 def command(*args):
@@ -93,7 +93,7 @@ def main():
         versioned = re.search(r"v(0\.9\.[0-9]+)", name)
         if versioned and versioned.group(1) != VERSION:
             continue
-        if name.endswith(".md") or name == "LICENSE" or name.startswith(("docs/", "release-notes/", "rules/", "third_party/")) or name in ["install_v0.9.95.sh", "upgrade_v0.9.95.py", "prepare_offline_v0.9.95.sh"]:
+        if name.endswith(".md") or name == "LICENSE" or name.startswith(("docs/", "release-notes/", "rules/", "third_party/")) or name in ["install_v0.9.105.sh", "upgrade_v0.9.105.py", "prepare_offline_v0.9.105.sh"]:
             files[name] = raw
     for path in (ROOT / "frontend/dist").rglob("*"):
         if path.is_file():

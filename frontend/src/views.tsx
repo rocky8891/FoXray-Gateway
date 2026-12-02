@@ -1960,7 +1960,8 @@ export function LogSettings({ act }: { state: State; act: Act }) {
 }
 export function NodeBackups({ act }: { act: Act }) {
   const backups = useResource<{ items: Dict[] }>("/api/backups", 10000),
-    [restore, setRestore] = useState<Dict | null>(null);
+    [restore, setRestore] = useState<Dict | null>(null),
+    [remove, setRemove] = useState<Dict | null>(null);
   return (
     <Panel>
       <PageHeader
@@ -2002,10 +2003,32 @@ export function NodeBackups({ act }: { act: Act }) {
           {
             key: "action",
             label: "操作",
-            render: (r) => <Button onClick={() => setRestore(r)}>恢复</Button>,
+            render: (r) => (
+              <>
+                <Button onClick={() => setRestore(r)}>恢复</Button>
+                <Button variant="danger" onClick={() => setRemove(r)}>
+                  删除备份
+                </Button>
+              </>
+            ),
           },
         ]}
       />
+      {remove && (
+        <Confirm
+          title="删除节点与订阅备份"
+          message={<p>永久删除「{text(remove.name)}」（{timestamp(remove.created)}）这份备份？</p>}
+          danger
+          onClose={() => setRemove(null)}
+          onConfirm={() => {
+            const id = remove.id;
+            setRemove(null);
+            void act("/api/backups/delete", { id }).then((ok) => {
+              if (ok) return backups.refresh();
+            });
+          }}
+        />
+      )}
       {restore && (
         <Confirm
           title="恢复节点与订阅"
