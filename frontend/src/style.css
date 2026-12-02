@@ -6857,8 +6857,7 @@ html{scrollbar-color:var(--line) transparent}
 .overview-side-tools :is(button.button,button.icon-select-trigger):not(:disabled):is(:hover,:focus-visible) svg{color:var(--accent)!important}
 
 .overview-view-menu>button{transition:background-color .15s,color .15s;outline-offset:-2px}
-.overview-view-menu>button:not(:disabled):is(:hover,:focus-visible){background:var(--accent-bg);color:var(--accent);outline:1px solid var(--accent)}
-.overview-view-menu>button:not(:disabled):is(:hover,:focus-visible) svg{color:var(--accent)!important}
+.overview-view-menu>button:not(:disabled):not([aria-selected=true]):is(:hover,:focus-visible){background:var(--button);color:var(--text)}
 .overview-view-menu>button[aria-selected=true]{background:var(--accent-bg);color:var(--accent)}
 
 /* identify the node only in the current-exit view. */

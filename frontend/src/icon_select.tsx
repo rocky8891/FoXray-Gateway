@@ -71,7 +71,7 @@ export function IconSelect({
         top,
         left: Math.max(
           12,
-          Math.min(r.left, document.documentElement.clientWidth - width - 12),
+          Math.min(r.right - width, document.documentElement.clientWidth - width - 12),
         ),
         maxHeight: Math.min(280, innerHeight - top - 12),
       });

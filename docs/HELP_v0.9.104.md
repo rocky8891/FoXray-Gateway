@@ -1,10 +1,10 @@
-# FoXray 帮助中心与使用指南 v0.9.94
+# FoXray 帮助中心与使用指南 v0.9.104
 
-适用版本：FoXray v0.9.94。入口：设置 → 全局设置 → 帮助中心。在线手册见 [帮助中心](HELP.md)。
+适用版本：FoXray v0.9.104。入口：设置 → 全局设置 → 帮助中心。在线手册见 [帮助中心](HELP.md)。
 
 ## 部署前检查与在线安装
 
-适用 FoXray v0.9.94，Linux x86_64。先确认发行包与操作系统、CPU 架构和依赖兼容；不同大版本的 RPM 不能混用。
+适用 FoXray v0.9.104，Linux x86_64。先确认发行包与操作系统、CPU 架构和依赖兼容；不同大版本的 RPM 不能混用。
 ### 部署前检查
 ```sh
 cat /etc/os-release
@@ -19,8 +19,8 @@ getenforce
 下载对应发行包与 SHA256SUMS.txt，核对校验后解压。在解压目录执行：
 ```sh
 sha256sum -c SHA256SUMS.txt
-sudo bash install_v0.9.94.sh --plan
-sudo bash install_v0.9.94.sh --non-interactive --with-xray --with-wireguard --with-warp --accept-warp-tos --without-komari --listen 0.0.0.0:18880
+sudo bash install_v0.9.104.sh --plan
+sudo bash install_v0.9.104.sh --non-interactive --with-xray --with-wireguard --with-warp --accept-warp-tos --without-komari --listen 0.0.0.0:18880
 ```
 按需要选择组件，安装前阅读随包同版本手册。Komari 为独立部署实例。正式开放管理入口前配置账号认证和 HTTPS。
 ### 验收
@@ -37,7 +37,7 @@ ss -ltnp 'sport = :18880'
 ### 准备流程
 在与目标系统大版本、架构相同的联网环境中运行同版本依赖准备工具，先查看可用参数：
 ```sh
-bash prepare_offline_v0.9.94.sh --help
+bash prepare_offline_v0.9.104.sh --help
 ```
 根据同版本 prepare_offline 手册准备所选组件及传递依赖；目标使用 Rocky 9 时不能直接使用 Rocky 10 的 RPM。内核模块必须匹配目标内核，WireGuard 可用性还需检查内核支持。
 将依赖、程序、脚本、手册和 SHA256 文件一起传入目标机；先校验，再按离线手册安装。禁止安装过程中因依赖缺失悄悄转为联网下载。

@@ -66,7 +66,7 @@
 .list-filter-popup:has(.filter-inline-options) .filter-fields { min-height: 0; overflow: auto; }
 .list-filter-popup:has(.filter-inline-options) .filter-actions { flex: none; }
 
-/* Use the same selected surface in single and multiple choice menus. */
+/* Keep the selected row visually stable across pointer and keyboard states. */
 :root {
   --menu-selected-fill: rgba(145, 235, 189, .18);
   --menu-selected-edge: rgba(170, 247, 207, .20);
@@ -80,14 +80,21 @@
   --menu-selected-nav-text: #00634d;
   --menu-selected-nav-fill: #d5f3e7;
 }
-:is(.app-select-options, .firewall-service-options, .managed-icon-select-menu .menu-scroll-content, .icon-select-menu, .overview-view-menu) > button[aria-selected="true"],
-.service-theme-menu button[aria-selected="true"],
-:is(.multi-select-options, .metric-picker-menu) label:has(> input:checked) {
+:is(.app-select-options, .firewall-service-options, .managed-icon-select-menu .menu-scroll-content, .icon-select-menu, .overview-view-menu, .service-theme-menu [role="group"]) button[aria-selected="true"],
+.service-theme-menu button[aria-selected="true"] {
   background: var(--menu-selected-fill);
+  color: var(--text);
   box-shadow: inset 0 0 0 1px var(--menu-selected-edge);
   border-radius: var(--radius-xs);
-  -webkit-backdrop-filter: var(--menu-selected-glass);
-  backdrop-filter: var(--menu-selected-glass);
+  outline: none;
+  transition: none;
+}
+:is(.app-select-options, .firewall-service-options, .managed-icon-select-menu .menu-scroll-content, .icon-select-menu, .overview-view-menu, .service-theme-menu [role="group"]) button[aria-selected="true"]:is(:hover, :focus-visible, :active),
+.service-theme-menu button[aria-selected="true"]:is(:hover, :focus-visible, :active) {
+  background: var(--menu-selected-fill);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--menu-selected-edge);
+  outline: none;
 }
 
 :root :is(
