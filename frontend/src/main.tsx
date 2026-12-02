@@ -359,7 +359,9 @@ function App() {
   const act: Act = useCallback(
     async (path, data, receive) => {
       const route = path.split("?")[0];
-      const operation = route.includes("diagnostic")
+      const operation = route === "/api/backups/delete"
+        ? "删除节点与订阅备份"
+        : route.includes("diagnostic")
         ? "诊断任务"
         : route.includes("probe") && !route.includes("interval")
           ? "节点检测"

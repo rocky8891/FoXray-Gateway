@@ -673,8 +673,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	case "/api/backups/create":
 		return a.createBackup(str(d["name"]), "manual", uiAction)
 	case "/api/backups/delete":
-		err := a.deleteBackup(str(d["id"]), uiAction)
-		return M{"ok": err == nil}, err
+		message, err := a.deleteBackup(str(d["id"]), uiAction)
+		return M{"ok": err == nil, "message": message}, err
 	case "/api/backups/restore":
 		j, e := a.submitUI(uiAction, "恢复节点与订阅", "backup.restore", func(ctx context.Context, j *Job) error { return a.restoreBackup(str(d["id"]), uiAction) })
 		return M{"ok": e == nil, "id": j}, e
