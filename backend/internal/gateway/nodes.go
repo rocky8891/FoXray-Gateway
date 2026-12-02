@@ -607,6 +607,45 @@ func (a *App) createBackup(name, reason string, uiAction ...string) (M, error) {
 	a.audit("backup.create", "已创建节点订阅备份", true, M{"id": identity}, uiAction...)
 	return record, nil
 }
+func (a *App) deleteBackup(identity string, uiAction ...string) error {
+	if !regexpID(identity) {
+		return errors.New("备份标识无效")
+	}
+	root, err := os.OpenRoot(filepath.Join(a.base, "private", "node-backups"))
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("备份不存在")
+	}
+	if err != nil {
+		return errors.New("无法打开备份目录")
+	}
+	defer root.Close()
+
+	name := identity + ".json"
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("备份不存在")
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("无法读取备份文件")
+	}
+	data, err := root.ReadFile(name)
+	if err != nil {
+		return errors.New("无法读取备份文件")
+	}
+	var record M
+	if json.Unmarshal(data, &record) != nil || str(record["format"]) != "foxray-node-backup" || str(record["id"]) != identity {
+		return errors.New("备份文件格式或标识无效")
+	}
+	if err := root.Remove(name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("备份不存在")
+		}
+		return errors.New("无法删除备份文件")
+	}
+	a.audit("backup.delete", "已删除节点订阅备份", true, M{"id": identity}, uiAction...)
+	return nil
+}
+
 func (a *App) restoreBackup(identity string, uiAction ...string) error {
 	if !regexpID(identity) {
 		return errors.New("备份标识无效")
