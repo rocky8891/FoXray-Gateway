@@ -89,25 +89,7 @@ func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
 	_ = writeJSON(filepath.Join(a.base, "ruleset-update-attempts.json"), attempts)
 	a.mu.Unlock()
 	a.stage(j, "正在下载并校验规则集")
-	child, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, e := http.NewRequestWithContext(child, "GET", str(previous["source"]), nil)
-	if e != nil {
-		return errors.New("规则源地址无效")
-	}
-	res, e := a.httpClient().Do(req)
-	if e != nil {
-		return errors.New("规则源下载失败，保留原规则")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return errors.New("规则源响应异常，保留原规则")
-	}
-	raw, e := io.ReadAll(io.LimitReader(res.Body, 8*1024*1024+1))
-	if e != nil || len(raw) > 8*1024*1024 {
-		return errors.New("规则源超过8MiB或未完整下载")
-	}
-	rules, e := decodeRuleSource(raw, previous)
+	rules, e := a.downloadRuleSet(ctx, previous)
 	if e != nil {
 		return e
 	}
@@ -138,6 +120,58 @@ func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
 	a.audit("rules.update", "规则集已更新", true, M{"id": id, "name": previous["name"], "count": len(rules)}, uiActionFromContext(ctx))
 	return nil
 }
+func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
+	id, profile, source, format := str(draft["id"]), str(draft["profile"]), str(draft["source"]), str(draft["source_format"])
+	builtin := format == "domain-list" && ((id == "preset_bypass_cn" && source == communityDirect) || (id == "preset_gfwlist" && source == communityProxy))
+	if source == "" || (profile != "bypass_cn" && profile != "gfwlist" && profile != "global") {
+		return nil, errors.New("规则集来源或基础模式无效")
+	}
+	if !builtin {
+		a.mu.RLock()
+		for _, value := range arr(a.cfg["rule_sets"]) {
+			saved := obj(value)
+			if str(saved["id"]) == id && str(saved["source"]) == source {
+				builtin = true
+				break
+			}
+		}
+		a.mu.RUnlock()
+		if !builtin {
+			return nil, errors.New("请先保存自定义规则源地址")
+		}
+	}
+	if format != "" && format != "json" && format != "domain-list" {
+		return nil, errors.New("规则源格式无效")
+	}
+	rules, err := a.downloadRuleSet(ctx, M{"source": source, "source_format": format, "profile": profile})
+	if err != nil {
+		return nil, err
+	}
+	return M{"ok": true, "rules": rules, "updated": now()}, nil
+}
+
+func (a *App) downloadRuleSet(ctx context.Context, previous M) ([]any, error) {
+	child, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, e := http.NewRequestWithContext(child, "GET", str(previous["source"]), nil)
+	if e != nil {
+		return nil, errors.New("规则源地址无效")
+	}
+	res, e := a.httpClient().Do(req)
+	if e != nil {
+		return nil, errors.New("规则源下载失败，保留原规则")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, errors.New("规则源响应异常，保留原规则")
+	}
+	raw, e := io.ReadAll(io.LimitReader(res.Body, 8*1024*1024+1))
+	if e != nil || len(raw) > 8*1024*1024 {
+		return nil, errors.New("规则源超过8MiB或未完整下载")
+	}
+	return decodeRuleSource(raw, previous)
+}
+
 func (a *App) ruleSetLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

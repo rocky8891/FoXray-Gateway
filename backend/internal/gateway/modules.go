@@ -32,7 +32,7 @@ func (a *App) moduleRequestAllowed(path string, data M) error {
 	if strings.HasPrefix(path, "/api/warp/") {
 		name = "warp"
 	}
-	for _, prefix := range []string{"/api/native/", "/api/subscriptions/", "/api/nodes/import/", "/api/backups/"} {
+	for _, prefix := range []string{"/api/native/", "/api/subscriptions/", "/api/nodes/import/", "/api/backups/", "/api/rulesets/"} {
 		if strings.HasPrefix(path, prefix) {
 			name = "xray"
 		}
