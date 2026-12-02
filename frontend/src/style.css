@@ -5956,7 +5956,6 @@ main{width:var(--content-width,95%)!important}
 .host-history-charts .host-inline-metric-panel>.page-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center}
 .host-history-charts .host-inline-metric-panel>.page-heading>div:first-child{max-width:none!important;min-width:0;width:100%}
 .host-history-charts .host-inline-metric-panel .page-title-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;min-height:42px;width:100%;flex-wrap:nowrap}
-.host-history-charts .host-inline-metric-panel .page-title-row>h2{white-space:nowrap;min-width:0;line-height:26px}
 .host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics){position:static!important;inset:auto!important;max-width:none!important;min-width:0;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:0;line-height:16px}
 .host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics)>span{white-space:nowrap}
 .host-history-charts .host-inline-metric-panel>.page-heading>.actions{min-height:42px;align-items:center}
@@ -5968,15 +5967,6 @@ main{width:var(--content-width,95%)!important}
 @media(max-width:599px){
 .host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics){justify-content:flex-start}
 .host-history-charts .host-inline-metric-panel :is(.device-picker,.server-protocol-picker){width:124px}
-.host-history-charts .host-inline-metric-panel .page-title-row>h2{font-size:16px}
-}
-
-@media(max-width:599px){
-.host-history-charts .host-inline-metric-panel>.page-heading{row-gap:6px}
-.host-history-charts .host-inline-metric-panel>.page-heading>div:first-child,.host-history-charts .host-inline-metric-panel .page-title-row{display:contents}
-.host-history-charts .host-inline-metric-panel .page-title-row>h2{grid-column:1;grid-row:1;min-height:42px;align-items:center}
-.host-history-charts .host-inline-metric-panel>.page-heading>.actions{grid-column:2;grid-row:1}
-.host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics){grid-column:1/-1;grid-row:2}
 }
 
 @media(min-width:1000px) and (max-width:1399px){.host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics),.host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics) strong{font-size:10px!important}}
@@ -6785,7 +6775,6 @@ html{scrollbar-color:var(--line) transparent}
 
 /* consistent history headings and a footer outside the home surface. */
 .host-history-charts>.panel>.page-heading,.host-history-charts>.host-connections-wrap>.panel>.page-heading{height:auto!important;min-height:42px!important;align-items:center;margin:0 0 12px}
-.host-history-charts .host-inline-metric-panel .page-title-row{min-height:42px}
 .host-runtime-panel .host-status .page-title-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .host-runtime-panel .host-status .page-title-row>h2{margin:0;line-height:28px}
 .host-runtime-panel .host-runtime-uptime{display:inline-flex;align-items:center;line-height:18px;font-size:11px}
@@ -6802,7 +6791,6 @@ html{scrollbar-color:var(--line) transparent}
 @media(max-width:999px){.overview-page:has(>.overview-footer){padding-bottom:0}.overview-footer>.data-freshness{flex-basis:auto}}
 @media(max-width:599px){.traffic-history .traffic-inline-metrics>.range-flow-totals{margin-left:0;padding-left:8px}.overview-footer{gap:4px 6px}}
 
-.host-history-charts .host-inline-metric-panel .page-title-row>h2{line-height:30px}
 
 .overview-page .service-status-dot.fair{color:var(--metric-orange);background:var(--metric-orange)}
 
@@ -6818,9 +6806,8 @@ html{scrollbar-color:var(--line) transparent}
 
 .modal{border-radius:var(--radius-modal)}
 
-.host-history-charts>.panel>.page-heading,.host-history-charts>.host-connections-wrap>.panel>.page-heading,.monitor-view-layout>.panel>.page-heading{align-items:flex-start}
-.host-history-charts .host-inline-metric-panel .page-title-row>h2,.monitor-view-layout>.panel .page-title-row>h2{align-self:start}
-.host-history-charts .host-inline-metric-panel :is(.host-network-metrics,.server-connection-metrics){align-self:start;padding-top:6px}
+.monitor-view-layout>.panel>.page-heading{align-items:flex-start}
+.monitor-view-layout>.panel .page-title-row>h2{align-self:start}
 
 .vpn-interface-heading>.field-title{padding-inline-start:13px}
 .task-center-panel .task-detail-heading{margin:0 2px 12px;padding:12px 0;min-height:48px;gap:12px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
