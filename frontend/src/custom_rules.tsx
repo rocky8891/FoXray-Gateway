@@ -41,7 +41,7 @@ export function CustomRulesEditor({
   onSave: () => void;
   saveDisabled: boolean;
 }) {
-  const [editing, setEditing] = useState<{ index: number; row: Dict; priority?: number } | null>(
+  const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number } | null>(
       null,
     ),
     [deleting, setDeleting] = useState<number | null>(null),
@@ -78,7 +78,7 @@ export function CustomRulesEditor({
     try {
       const targets = await loadTargets(row);
       const { targets_ref, targets_count, ...rest } = row;
-      setEditing({ index, row: { ...rest, targets } });
+      setEditing({ index, row: { ...rest, targets }, priority: index + 1 });
       setTargetError("");
     } catch (error) {
       setTargetError(errorMessage(error));
@@ -140,9 +140,9 @@ export function CustomRulesEditor({
     onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row));
     setSelectedRows(new Set());
   };
-  const validPriority = editing?.index !== -1 || (
-    Number.isInteger(editing.priority) && editing.priority! >= 1 && editing.priority! <= value.length + 1
-  );
+  const maxPriority = value.length + (editing?.index === -1 ? 1 : 0);
+  const validPriority = editing !== null && Number.isInteger(editing.priority) &&
+    editing.priority >= 1 && editing.priority <= maxPriority;
   const move = (i: number, step: number) => {
     const rows = [...value];
     [rows[i], rows[i + step]] = [rows[i + step], rows[i]];
@@ -410,16 +410,17 @@ export function CustomRulesEditor({
           wide
         >
           <div className="form-grid">
-            {editing.index < 0 && (
-              <Field label="优先级" info={`可选位置 1～${value.length + 1}，数字越小越先匹配。`}>
-                <NumberInput min={1} max={value.length + 1} value={editing.priority ?? value.length + 1}
-                  onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
-              </Field>
-            )}
-            {["name", "action", "type", "targets", "port", "network"].map(
+            <Field label="名称">
+              <input value={String(editing.row.name || "")}
+                onChange={event => setEditing({ ...editing, row: { ...editing.row, name: event.target.value } })} />
+            </Field>
+            <Field label="优先级" info={`可选位置 1～${maxPriority}，数字越小越先匹配。`}>
+              <NumberInput min={1} max={maxPriority} value={editing.priority}
+                onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
+            </Field>
+            {["action", "type", "targets", "port", "network"].map(
               (k) => {
                 const labels: Record<string, string> = {
-                  name: "名称",
                   action: "动作",
                   type: "目标类型",
                   targets: "目标（每行一个）",
@@ -503,8 +504,8 @@ export function CustomRulesEditor({
                     .filter(Boolean),
                 };
                 const rows = [...value];
-                if (editing.index < 0) rows.splice(editing.priority! - 1, 0, row);
-                else rows[editing.index] = row;
+                if (editing.index >= 0) rows.splice(editing.index, 1);
+                rows.splice(editing.priority - 1, 0, row);
                 onChange(rows);
                 setEditing(null);
               }}
