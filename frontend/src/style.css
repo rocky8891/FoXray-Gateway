@@ -1551,9 +1551,6 @@ td .sort-heading {
 .traffic-page {
   overflow-anchor: none;
 }
-.traffic-page td {
-  height: 90px;
-}
 .traffic-chart-slot {
   height: 360px;
   min-height: 360px;
@@ -7043,7 +7040,25 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
   background-color: var(--table-row-highlight, transparent);
 }
 .management-panel .table-wrap th{height:40px;padding:8px 10px;white-space:nowrap}
-.management-panel .table-wrap td{padding:10px;height:44px;box-sizing:border-box}
+.management-panel .table-wrap td,
+.traffic-statistics .table-wrap tbody td {
+  padding: 10px;
+  height: 44px;
+  box-sizing: border-box;
+}
+.traffic-statistics .traffic-node-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.traffic-statistics .traffic-node-name > .node-name-full {
+  min-width: 0;
+}
+.traffic-statistics .traffic-node-name > .current-exit-marker {
+  flex: none;
+  white-space: nowrap;
+}
 .resource-name{border:0;background:none;padding:0;color:var(--metric-blue);font:inherit;cursor:pointer;text-align:left}.resource-name:hover{text-decoration:underline}
 .warp-candidates-panel>.checks{margin:10px 0}.warp-candidates-panel .management-toolbar{margin-top:8px}
 @media(max-width:760px){.management-toolbar{gap:6px}.management-query-tools{flex-basis:100%;order:2;min-width:0}.management-query-tools>.search{max-width:none}.management-view-switch{margin-left:auto}.management-panel .table-wrap{margin-top:10px}}

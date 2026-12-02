@@ -290,12 +290,12 @@ export function TrafficPage({
       label: isWireGuard ? "接口" : "节点",
       heading: headings("name", isWireGuard ? "接口" : "节点"),
       render: (r) => (
-        <>
+        <span className="traffic-node-name">
           <strong className="node-name-full" title={String(r.name)}>
             {text(r.name)}
           </strong>
-          {r.id === current && <small className="current-exit-marker">当前出口</small>}
-        </>
+          {r.id === current && <span className="current-exit-marker">· 当前出口</span>}
+        </span>
       ),
     },
     {
