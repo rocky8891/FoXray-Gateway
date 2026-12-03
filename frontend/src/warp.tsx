@@ -83,6 +83,7 @@ export function WarpPage({ act }: { act: Act }) {
   const [feedURLsDraft, setFeedURLsDraft] = useState<string | null>(null);
   const [feedIntervalDraft, setFeedIntervalDraft] = useState<number | null>(null);
   const [feedSaving, setFeedSaving] = useState(false);
+  const [feedResult, setFeedResult] = useState<{ message: string; failed: boolean } | null>(null);
   const feedURLs = feedURLsDraft ?? savedURLs;
   const savedInterval = Number(candidateFeeds.data?.interval_hours ?? 0);
   const feedInterval = feedIntervalDraft ?? savedInterval;
@@ -95,6 +96,7 @@ export function WarpPage({ act }: { act: Act }) {
     [pendingTask, setPendingTask] = useState<string | null>(null);
   const [runningOperation, setRunningOperation] = useState("");
   const busy = submitting || pendingTask !== null;
+  const feedUpdating = busy && runningOperation === "refresh-feeds";
   const [runningScope, setRunningScope] = useState<
       "current" | "candidate" | null
     >(null),
@@ -128,9 +130,17 @@ export function WarpPage({ act }: { act: Act }) {
         const task = data.tasks.find((task) => task.id === pendingTask);
         setPendingTaskData(task || null);
         if (task && !["running", "queued"].includes(task.status)) {
-          await scout.refreshLatest();
+          if (runningOperation === "refresh-feeds") {
+            await candidateFeeds.refreshLatest();
+            if (cancelled) return;
+            setFeedResult(task.status === "success"
+              ? { message: "清单已更新", failed: false }
+              : { message: task.message || "清单更新未完成，请查看任务详情", failed: true });
+          } else {
+            await scout.refreshLatest();
+          }
           if (cancelled) return;
-          if (!["success", "partial"].includes(task.status))
+          if (runningOperation !== "refresh-feeds" && !["success", "partial"].includes(task.status))
             setFailure(task.message || "任务未完成，请查看任务详情");
           setPendingTask(null);
           setRunningScope(null);
@@ -142,7 +152,11 @@ export function WarpPage({ act }: { act: Act }) {
         timer = setTimeout(check, 500);
       } catch (e) {
         if (!cancelled && !controller.signal.aborted) {
-          setFailure(errorMessage(e));
+          if (runningOperation === "refresh-feeds") {
+            setFeedResult({ message: `无法读取更新状态。${errorMessage(e)}`, failed: true });
+          } else {
+            setFailure(errorMessage(e));
+          }
           setPendingTask(null);
           setRunningScope(null);
           setPendingTaskData(null);
@@ -156,7 +170,7 @@ export function WarpPage({ act }: { act: Act }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [pendingTask, scout.refreshLatest]);
+  }, [pendingTask, runningOperation, scout.refreshLatest, candidateFeeds.refreshLatest]);
   const current = record(scout.data?.current),
     sourceRows = list(record(scout.data?.collections)[protocol]).map(
       (r, index) => ({ ...r, rank: index + 1 }),
@@ -239,8 +253,10 @@ export function WarpPage({ act }: { act: Act }) {
   }, [protocol]);
   const runAction = async (path: string, data: Dict) => {
     if (busy) return;
+    const refreshingFeeds = path === "/api/warp/candidate-feeds" && data.operation === "refresh";
     setSubmitting(true);
-    setRunningOperation(String(data.operation || ""));
+    setRunningOperation(refreshingFeeds ? "refresh-feeds" : String(data.operation || ""));
+    if (refreshingFeeds) setFeedResult(null);
     setFailure("");
     setRunningScope(
       data.operation === "test-current"
@@ -261,9 +277,12 @@ export function WarpPage({ act }: { act: Act }) {
       });
       if (ok) {
         if (taskId) setPendingTask(taskId);
-        else await scout.refreshLatest();
+        else if (!refreshingFeeds) await scout.refreshLatest();
       }
-      if (!ok || !taskId) setRunningScope(null);
+      if (!ok || !taskId) {
+        setRunningScope(null);
+        if (refreshingFeeds) setFeedResult({ message: "未能启动清单更新，请重试", failed: true });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -496,7 +515,12 @@ export function WarpPage({ act }: { act: Act }) {
                       }
                     } finally { setFeedSaving(false); }
                   }}>保存清单设置</Button>
-                  <Button disabled={feedDirty || !savedFeeds.length || feedSaving || busy} onClick={() => void runAction("/api/warp/candidate-feeds", { operation: "refresh" })}>立即更新清单</Button>
+                  <Button disabled={feedDirty || !savedFeeds.length || feedSaving || busy} onClick={() => void runAction("/api/warp/candidate-feeds", { operation: "refresh" })}>{feedUpdating ? "更新中…" : "立即更新清单"}</Button>
+                </div>
+                <div role="status" aria-live="polite">
+                  {feedUpdating ? <p>正在更新在线清单…</p> : feedResult && (
+                    <p className={feedResult.failed ? "poor" : "accent"}>{feedResult.message}</p>
+                  )}
                 </div>
                 <ErrorLine error={candidateFeeds.error} />
                 {!!savedFeeds.length && <ul>{savedFeeds.map((feed) => <li key={String(feed.url)}>
