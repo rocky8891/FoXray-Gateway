@@ -326,6 +326,9 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 			}
 		}
 		if matched {
+			if r["action"] == "warp" {
+				return "proxy", false
+			}
 			return str(r["action"]), false
 		}
 	}
