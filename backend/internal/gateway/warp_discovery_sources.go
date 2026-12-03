@@ -1,0 +1,161 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+)
+
+// Limit discovery to known WARP ingress networks and the selected service port.
+var warpDiscoveryNetworks = map[string][]string{
+	"wg":        {"162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"},
+	"masque":    {"162.159.198.0/24", "162.159.197.0/24"},
+	"masque-h2": {"162.159.198.0/24", "162.159.197.0/24"},
+}
+
+const bestCFWarpList = "https://bestcf.pages.dev/WARP/WARP-MINI-443.txt"
+
+type warpDiscoveryOptions struct {
+	source   string
+	networks []netip.Prefix
+	entries  string
+}
+
+func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscoveryOptions, error) {
+	source := str(data["candidate_source"])
+	if source == "" {
+		return nil, nil
+	}
+	switch source {
+	case "builtin", "bestcf", "manual", "online":
+	default:
+		return nil, errors.New("候选来源无效")
+	}
+	if source == "bestcf" && (protocol == "wg" || port != 443) {
+		return nil, errors.New("BestCF 迷你清单仅支持 MASQUE 443 候选")
+	}
+	ranges := strings.FieldsFunc(str(data["candidate_ranges"]), func(c rune) bool { return c == ',' || c == '，' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
+	if len(ranges) > 8 {
+		return nil, errors.New("一次最多选择 8 个候选网段")
+	}
+	options := &warpDiscoveryOptions{source: source, entries: str(data["candidate_entries"])}
+	if len(options.entries) > 16384 {
+		return nil, errors.New("候选清单超过 16 KiB")
+	}
+	if len(ranges) == 0 {
+		ranges = warpDiscoveryNetworks[protocol]
+		if source == "builtin" {
+			ranges = ranges[:1]
+		}
+	}
+	for _, raw := range ranges {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil || !prefix.Addr().Is4() {
+			return nil, fmt.Errorf("无效的 IPv4 候选网段：%s", raw)
+		}
+		prefix = prefix.Masked()
+		supported := false
+		for _, known := range warpDiscoveryNetworks[protocol] {
+			allowed := netip.MustParsePrefix(known)
+			if prefix.Bits() >= allowed.Bits() && allowed.Contains(prefix.Addr()) {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			return nil, fmt.Errorf("该协议的 WARP 候选网段不包含 %s", prefix)
+		}
+		options.networks = append(options.networks, prefix)
+	}
+	if source == "manual" && len(options.listTargets(options.entries, port)) == 0 {
+		return nil, errors.New("清单中没有符合所选协议、端口和网段的 IPv4 候选")
+	}
+	return options, nil
+}
+
+func (o *warpDiscoveryOptions) matches(address string, port int) bool {
+	host, value, err := net.SplitHostPort(address)
+	if err != nil || value != strconv.Itoa(port) {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	for _, prefix := range o.networks {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *warpDiscoveryOptions) listTargets(content string, port int) []string {
+	results := []string{}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(content, "\n") {
+		line, _, _ = strings.Cut(strings.TrimPrefix(line, "\ufeff"), "#")
+		fields := strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' || c == '\r' })
+		if len(fields) == 0 {
+			continue
+		}
+		address := strings.Trim(fields[0], `"`)
+		if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
+			address = net.JoinHostPort(ip.String(), strconv.Itoa(port))
+		}
+		if o.matches(address, port) && !seen[address] {
+			results = append(results, address)
+			seen[address] = true
+			if len(results) == 64 {
+				break
+			}
+		}
+	}
+	return results
+}
+
+func (o *warpDiscoveryOptions) targets(ctx context.Context, port, seed int) ([]string, error) {
+	switch o.source {
+	case "manual":
+		return o.listTargets(o.entries, port), nil
+	case "bestcf":
+		content, err := downloadWarpFeed(ctx, bestCFWarpList)
+		if err != nil {
+			return nil, fmt.Errorf("BestCF：%w", err)
+		}
+		return o.listTargets(content, port), nil
+	}
+	// Interleave ranges so a large first range cannot consume the sample budget.
+	pools := make([][]netip.Addr, len(o.networks))
+	for i, prefix := range o.networks {
+		for ip := prefix.Addr(); prefix.Contains(ip); ip = ip.Next() {
+			bytes := ip.As4()
+			if bytes[3] != 0 && bytes[3] != 255 {
+				pools[i] = append(pools[i], ip)
+			}
+		}
+	}
+	result := []string{}
+	seen := map[string]bool{}
+	for round := 0; round < 1024 && len(result) < 64; round++ {
+		for _, pool := range pools {
+			if round >= len(pool) {
+				continue
+			}
+			address := net.JoinHostPort(pool[(seed+round)%len(pool)].String(), strconv.Itoa(port))
+			if seen[address] {
+				continue
+			}
+			result = append(result, address)
+			seen[address] = true
+			if len(result) == 64 {
+				break
+			}
+		}
+	}
+	return result, nil
+}

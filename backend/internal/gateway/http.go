@@ -241,6 +241,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.services())
 	case path == "/api/warp":
 		writeResponse(w, 200, a.warp())
+	case path == "/api/warp/candidate-feeds":
+		writeResponse(w, 200, a.warpFeedView())
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":
@@ -684,6 +686,13 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	case "/api/backups/restore":
 		j, e := a.submitUI(uiAction, "恢复节点与订阅", "backup.restore", func(ctx context.Context, j *Job) error { return a.restoreBackup(str(d["id"]), uiAction) })
 		return M{"ok": e == nil, "id": j}, e
+	case "/api/warp/candidate-feeds":
+		if str(d["operation"]) == "refresh" {
+			job, err := a.submitUI(uiAction, "更新 WARP 候选清单", "warp.feeds", func(ctx context.Context, _ *Job) error { return a.refreshWarpFeeds(ctx, false) })
+			return M{"id": job}, err
+		}
+		err := a.saveWarpFeeds(d)
+		return M{"ok": err == nil}, err
 	case "/api/warp/action", "/api/warp/scout", "/api/warp/policy":
 		return a.warpAction(r.URL.Path, d, uiAction)
 	case "/api/diagnostics":

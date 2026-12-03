@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -70,7 +71,7 @@ func scoutQuality(r M) float64 {
 	return score
 }
 
-func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port int) error {
+func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port int, selected ...*warpDiscoveryOptions) error {
 	if !a.scoutOperate.TryLock() {
 		return errors.New("已有候选发现或检测进行中")
 	}
@@ -93,6 +94,29 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		return err
 	}
 	targets := discoveryTargets(protocol, port, pinned, previous, int(seed.Int64()))
+	source := "builtin"
+	if len(selected) > 0 && selected[0] != nil {
+		options := selected[0]
+		source = options.source
+		if source == "online" {
+			var lists []string
+			for _, feed := range a.readWarpFeeds().Feeds {
+				lists = append(lists, feed.Content)
+			}
+			targets = options.listTargets(strings.Join(lists, "\n"), port)
+		} else {
+			targets, err = options.targets(ctx, port, int(seed.Int64()))
+		}
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return errors.New("所选来源没有符合协议、端口和网段的候选，原候选保留")
+		}
+		if !options.matches(pinned, port) {
+			pinned = ""
+		}
+	}
 	a.jobDetail(j, fmt.Sprintf("扩大采样 %d 个端点；使用官方同域名口径，原隧道保持连接", len(targets)))
 	type reachable struct {
 		target string
@@ -204,14 +228,14 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		return errors.New("端点发现已取消，原候选列表保留")
 	}
 	sort.SliceStable(rows, func(i, k int) bool { return scoutQuality(obj(rows[i])) > scoutQuality(obj(rows[k])) })
-	if len(rows) == 0 {
+	if passed == 0 {
 		return errors.New("本轮未发现通过官方同域名隧道验证的端点；原候选与原隧道保留")
 	}
 	backup := obj(state["previous"])
 	backup[protocol] = clone(previous)
 	collections[protocol] = rows
 	state["collections"], state["previous"] = collections, backup
-	state["discovery"] = M{"sampled": len(targets), "reachable": len(ready), "verified": passed, "finished": now(), "profile": scoutProbeProfile}
+	state["discovery"] = M{"sampled": len(targets), "reachable": len(ready), "verified": passed, "finished": now(), "profile": scoutProbeProfile, "source": source}
 	if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 		return err
 	}
