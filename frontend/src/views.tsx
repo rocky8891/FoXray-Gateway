@@ -115,7 +115,7 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div ref={ref} className="dots" aria-label="最近检测记录">
+    <div ref={ref} className="dots" style={{ marginInlineEnd: CHART_MARGIN.right }} aria-label="最近检测记录">
       {(capacity ? rows.slice(-capacity) : []).map((r, i) => (
         <span
           key={String(r.time) + "-" + i}
@@ -471,7 +471,7 @@ export function History({
           </Panel>
         ),
         recent: (
-          <Panel>
+          <Panel className="monitor-chart-card">
             <h3 className="metric-heading tone-blue">
               <Timer size={20} />
               最近检测
