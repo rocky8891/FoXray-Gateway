@@ -524,7 +524,7 @@ export function WarpPage({ act }: { act: Act }) {
                 </div>
                 <ErrorLine error={candidateFeeds.error} />
                 {!!savedFeeds.length && <ul>{savedFeeds.map((feed) => <li key={String(feed.url)}>
-                  {String(feed.url)} · {feed.updated ? `上次成功 ${timestamp(feed.updated)}` : "尚未下载"}
+                  {String(feed.url)} · {feed.updated ? `上次成功 ${timestamp(feed.updated)}` : feed.error ? "无可用缓存" : "尚未下载"}
                   {feed.error ? ` · ${String(feed.error)}` : ""}
                 </li>)}</ul>}
               </SettingsSection>}

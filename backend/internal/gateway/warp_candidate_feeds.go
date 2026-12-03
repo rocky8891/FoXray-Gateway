@@ -202,7 +202,7 @@ func (a *App) refreshWarpFeeds(ctx context.Context, automatic bool) error {
 		feed := &settings.Feeds[i]
 		content, err := downloadWarpFeed(ctx, feed.URL)
 		if err == nil && !warpFeedHasCandidates(content) {
-			err = errors.New("清单没有可识别的 WARP IPv4 候选")
+			err = errors.New("清单已下载，但没有匹配已支持 WARP 网段和端口的 IPv4 地址")
 		}
 		if err != nil {
 			feed.Error = err.Error()
