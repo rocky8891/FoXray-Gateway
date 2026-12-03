@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -68,29 +69,42 @@ func warpFeedURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
+// A safe stage error can be shown without exposing the URL or raw transport error.
+type warpFeedDownloadError string
+
+func (e warpFeedDownloadError) Error() string { return string(e) }
+
 func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
 	address, err := warpFeedURL(rawURL)
 	if err != nil {
 		return "", err
 	}
+	// A feed is an HTTPS download. Use the host's network path while still
+	// dialing only public addresses validated from the DNS lookup.
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, err
 		}
-		ips, err := directResolver().LookupNetIP(ctx, "ip4", host)
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
 		if err != nil {
-			return nil, err
+			return nil, warpFeedDownloadError("清单域名解析失败")
 		}
+		publicAddress := false
 		for _, ip := range ips {
 			if publicWarpFeedIP(ip) {
-				conn, err := directDialer().DialContext(ctx, "tcp4", net.JoinHostPort(ip.Unmap().String(), port))
+				publicAddress = true
+				conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ip.Unmap().String(), port))
 				if err == nil {
 					return conn, nil
 				}
 			}
 		}
-		return nil, errors.New("无法连接到公网清单")
+		if !publicAddress {
+			return nil, warpFeedDownloadError("清单域名没有可用的公网 IPv4 地址")
+		}
+		return nil, warpFeedDownloadError("无法建立清单服务器的 TCP 连接")
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -100,13 +114,26 @@ func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("清单下载失败")
+		var stage warpFeedDownloadError
+		if errors.As(err, &stage) {
+			return "", stage
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", errors.New("等待清单 HTTPS 响应超时")
+		}
+		return "", errors.New("清单 HTTPS 请求失败，请检查 TLS 和服务器连通性")
 	}
 	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("清单服务器返回 HTTP %d", response.StatusCode)
+	}
 	const limit = 64 << 10
 	b, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if response.StatusCode != http.StatusOK || err != nil || len(b) > limit || len(b) == 0 {
-		return "", errors.New("清单响应无效")
+	if err != nil {
+		return "", errors.New("读取清单响应失败")
+	}
+	if len(b) > limit || len(b) == 0 {
+		return "", errors.New("清单为空或超过 64 KiB")
 	}
 	return string(b), nil
 }
