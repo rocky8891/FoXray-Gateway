@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Limit discovery to known WARP ingress networks and the selected service port.
+// Built-in discovery samples known WARP ingress networks.
 var warpDiscoveryNetworks = map[string][]string{
 	"wg":        {"162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"},
 	"masque":    {"162.159.198.0/24", "162.159.197.0/24"},
@@ -46,11 +46,8 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 	if len(options.entries) > 16384 {
 		return nil, errors.New("候选清单超过 16 KiB")
 	}
-	if len(ranges) == 0 {
-		ranges = warpDiscoveryNetworks[protocol]
-		if source == "builtin" {
-			ranges = ranges[:1]
-		}
+	if len(ranges) == 0 && source == "builtin" {
+		ranges = warpDiscoveryNetworks[protocol][:1]
 	}
 	for _, raw := range ranges {
 		prefix, err := netip.ParsePrefix(raw)
@@ -58,16 +55,18 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 			return nil, fmt.Errorf("无效的 IPv4 候选网段：%s", raw)
 		}
 		prefix = prefix.Masked()
-		supported := false
-		for _, known := range warpDiscoveryNetworks[protocol] {
-			allowed := netip.MustParsePrefix(known)
-			if prefix.Bits() >= allowed.Bits() && allowed.Contains(prefix.Addr()) {
-				supported = true
-				break
+		if source == "builtin" {
+			supported := false
+			for _, known := range warpDiscoveryNetworks[protocol] {
+				allowed := netip.MustParsePrefix(known)
+				if prefix.Bits() >= allowed.Bits() && allowed.Contains(prefix.Addr()) {
+					supported = true
+					break
+				}
 			}
-		}
-		if !supported {
-			return nil, fmt.Errorf("该协议的 WARP 候选网段不包含 %s", prefix)
+			if !supported {
+				return nil, fmt.Errorf("该协议的 WARP 候选网段不包含 %s", prefix)
+			}
 		}
 		options.networks = append(options.networks, prefix)
 	}
@@ -83,8 +82,11 @@ func (o *warpDiscoveryOptions) matches(address string, port int) bool {
 		return false
 	}
 	ip, err := netip.ParseAddr(host)
-	if err != nil {
+	if err != nil || !ip.Is4() || !publicWarpFeedIP(ip) {
 		return false
+	}
+	if len(o.networks) == 0 {
+		return true
 	}
 	for _, prefix := range o.networks {
 		if prefix.Contains(ip) {

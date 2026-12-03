@@ -202,7 +202,7 @@ func (a *App) refreshWarpFeeds(ctx context.Context, automatic bool) error {
 		feed := &settings.Feeds[i]
 		content, err := downloadWarpFeed(ctx, feed.URL)
 		if err == nil && !warpFeedHasCandidates(content) {
-			err = errors.New("清单已下载，但没有匹配已支持 WARP 网段和端口的 IPv4 地址")
+			err = errors.New("清单已下载，但没有使用受支持端口的公网 IPv4 地址")
 		}
 		if err != nil {
 			feed.Error = err.Error()
@@ -236,12 +236,9 @@ func (a *App) warpFeedLoop() {
 }
 
 func warpFeedHasCandidates(content string) bool {
-	for protocol, ranges := range warpDiscoveryNetworks {
-		options := warpDiscoveryOptions{}
-		for _, raw := range ranges {
-			options.networks = append(options.networks, netip.MustParsePrefix(raw))
-		}
-		for _, port := range scoutProtocols[protocol] {
+	options := warpDiscoveryOptions{}
+	for _, ports := range scoutProtocols {
+		for _, port := range ports {
 			if len(options.listTargets(content, port)) > 0 {
 				return true
 			}

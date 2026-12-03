@@ -484,8 +484,8 @@ export function WarpPage({ act }: { act: Act }) {
                     <option value="online">在线清单 URL</option>
                   </select>
                 </Field>
-                <Field label="候选网段" hint="可输入多个 IPv4 CIDR，用逗号或换行分隔。留空时使用所选来源的默认范围。">
-                  <textarea rows={2} value={candidateRanges} placeholder={discoveryRanges[0]} onChange={(e) => setCandidateRanges(e.target.value)} />
+                <Field label="候选网段" hint={candidateSource === "builtin" ? "留空使用内置默认网段。可输入多个 IPv4 CIDR，用逗号或换行分隔。" : "留空接受清单中的公网 IPv4。填写 IPv4 CIDR 可进一步筛选，用逗号或换行分隔。"}>
+                  <textarea rows={2} value={candidateRanges} placeholder={candidateSource === "builtin" ? discoveryRanges[0] : "留空不按网段筛选"} onChange={(e) => setCandidateRanges(e.target.value)} />
                 </Field>
               </div>
               <div className="actions">

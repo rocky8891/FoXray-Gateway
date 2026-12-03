@@ -23,6 +23,29 @@ func TestWarpDiscoverySourceFilters(t *testing.T) {
 	}
 }
 
+func TestWarpDiscoveryListAcceptsPublicAddressesOutsideBuiltInRanges(t *testing.T) {
+	const list = "172.64.229.10:443#edge\n104.16.88.166\n172.64.229.10:443\n104.16.0.109:8443\n127.0.0.1:443\n169.254.169.254:443\n"
+	for _, source := range []string{"online", "manual", "bestcf"} {
+		options, err := parseWarpDiscoveryOptions(M{"candidate_source": source, "candidate_entries": list}, "masque-h2", 443)
+		if err != nil {
+			t.Fatalf("%s: %v", source, err)
+		}
+		if got := options.listTargets(list, 443); !reflect.DeepEqual(got, []string{"172.64.229.10:443", "104.16.88.166:443"}) {
+			t.Fatalf("%s: unexpected candidates %v", source, got)
+		}
+	}
+	options, err := parseWarpDiscoveryOptions(M{"candidate_source": "online", "candidate_ranges": "104.16.0.0/16"}, "masque-h2", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.listTargets(list, 443); !reflect.DeepEqual(got, []string{"104.16.88.166:443"}) {
+		t.Fatalf("optional CIDR did not filter candidates: %v", got)
+	}
+	if !warpFeedHasCandidates("172.64.229.10:443#edge") || warpFeedHasCandidates("127.0.0.1:443") {
+		t.Fatal("online refresh must accept public candidates and reject local addresses")
+	}
+}
+
 func TestWarpFeedRestrictedDestinations(t *testing.T) {
 	for _, raw := range []string{"127.0.0.1", "10.20.1.1", "100.100.100.200", "169.254.169.254", "240.0.0.1", "::1"} {
 		if publicWarpFeedIP(netip.MustParseAddr(raw)) {
