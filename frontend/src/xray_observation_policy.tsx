@@ -43,7 +43,7 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
     <textarea aria-label="代理DNS上游" rows={5} disabled={disabled || value.lan_dns_intercept===false} value={proxyText} onFocus={()=>{proxyEditing.current=true}} onBlur={()=>{proxyEditing.current=false;setProxyText(proxyServers.join("\n"))}} onChange={e=>{setProxyText(e.target.value);onChange("dns_proxy_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
    </Field>
   </div>
-   <Field label="域名识别" info={<ul>
+   <Field checkboxGroup label="域名识别" info={<ul>
     <li><strong>识别来源：</strong>HTTP Host、TLS / QUIC SNI 和 Xray 核心提供的目标域名。ECH 连接可能只暴露外层域名。</li>
     <li><strong>显示结果：</strong>将域名关联到对应连接。无法识别时显示「未观测」。</li>
     <li><strong>关闭后：</strong>停止新增识别并清除内存缓存，已有历史与分流所需的嗅探继续保留。</li>

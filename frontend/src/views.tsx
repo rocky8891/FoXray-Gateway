@@ -1217,6 +1217,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </select>
             </Field>
             <Field
+              checkboxGroup
               label="接管范围"
               hint="可以只接管本机、只接管 LAN，或同时接管"
             >

@@ -418,13 +418,22 @@ header .header-tools .task-count {
   margin: 0 !important;
   justify-content: flex-start;
 }
-.selectable-card.is-selected,
-.selectable-card.is-selected > .node-card,
-.selectable-card.is-selected .subscription-card {
-  background: color-mix(in srgb, var(--card) 94%, var(--text) 6%) !important;
+/* Xray node and subscription grids share the same card and detail highlights. */
+:is(.selectable-card > .node-card, .subscription-card.selectable-card) {
+  transition: background-color .18s, border-color .18s, box-shadow .18s;
 }
-.selectable-card.is-selected .node-metric-surface {
-  background: color-mix(in srgb, var(--panel) 94%, var(--text) 6%) !important;
+.selectable-card:is(:hover, .is-selected) > .node-card,
+.subscription-card.selectable-card:is(:hover, .is-selected) {
+  background-color: color-mix(in srgb, var(--card) 94%, var(--text) 6%);
+  box-shadow: none;
+}
+.selectable-card:is(:hover, .is-selected) > .node-card .node-metric-surface,
+.subscription-card.selectable-card:is(:hover, .is-selected) > .subscription-meta {
+  background-color: color-mix(in srgb, var(--panel) 94%, var(--text) 6%);
+}
+.selectable-card.is-selected > .node-card,
+.subscription-card.selectable-card.is-selected {
+  border-color: color-mix(in srgb, var(--line) 85%, var(--text) 15%);
 }
 .table-wrap table.content-width-table {
   table-layout: auto !important;

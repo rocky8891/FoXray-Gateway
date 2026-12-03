@@ -630,6 +630,9 @@ input[type="checkbox"] {
   font-size: 12px;
   color: var(--text);
   line-height: 1.7;
+  cursor: default;
+}
+.check input[type="checkbox"]:not(:disabled) {
   cursor: pointer;
 }
 .checks {
@@ -7084,7 +7087,7 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 .resource-pagination .page-arrow{padding:3px;min-width:26px}.page-number{border:0;background:transparent;color:var(--text);min-width:26px;padding:3px;border-radius:var(--radius-xs);cursor:pointer}
 .page-number.active{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);font-weight:700}.page-number:hover{background:var(--button)}.page-gap{padding:0 3px}
 .resource-export{display:inline-flex;align-items:center;gap:6px}.management-view-switch:has(.resource-export){gap:6px}.management-view-switch>.resource-export{border-radius:var(--radius-xs)}
-.selectable-card{cursor:pointer}.selectable-card.is-selected{outline:2px solid var(--metric-blue);outline-offset:-2px;border-radius:var(--radius)}
+.selectable-card{cursor:pointer;border-radius:var(--radius)}
 .selectable-card:focus-visible{outline:2px solid var(--accent)}.selectable-card input[type=checkbox]{accent-color:var(--accent)}
 .details-with-copy>.copy-details{display:flex;margin:0 0 8px auto}.copy-details{min-height:28px;font-size:12px;gap:5px}.details-with-copy .json-details{margin-top:0}
 .task-detail-heading .copy-details{margin-left:auto;flex:none}.resource-batch-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.resource-batch-bar .check{margin:0}

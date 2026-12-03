@@ -152,7 +152,7 @@ export function ManagementUserSettings() {
         </div>
         <div className="form-grid">
           <Field label="登录会话保持时间（小时）" hint="1～168 小时。下次登录时生效。"><input type="number" min={1} max={168} step={1} value={hours} disabled={busy} onChange={e => setDraft(d => ({ ...d, hours: e.target.value }))} /></Field>
-          <Field label="首页常驻监控" hint="管理会话到期后，已打开的首页继续显示只读指标。"><label className="check"><input type="checkbox" checked={homeMonitor} disabled={busy} onChange={e => setDraft(d => ({ ...d, homeMonitor: e.target.checked }))} />启用首页常驻监控</label></Field>
+          <Field checkboxGroup label="首页常驻监控" hint="管理会话到期后，已打开的首页继续显示只读指标。"><label className="check"><input type="checkbox" checked={homeMonitor} disabled={busy} onChange={e => setDraft(d => ({ ...d, homeMonitor: e.target.checked }))} />启用首页常驻监控</label></Field>
         </div>
         {userChanged && !userValid && <p className="hint">请填写有效的用户名。新增用户时还须填写密码。</p>}
         <ErrorLine error={error || status.error} />

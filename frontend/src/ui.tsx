@@ -709,6 +709,7 @@ export function Field({
   info,
   error,
   validateNumber = false,
+  checkboxGroup = false,
 }: {
   label: string;
   icon?: ReactNode;
@@ -718,9 +719,12 @@ export function Field({
   info?: ReactNode;
   error?: string;
   validateNumber?: boolean;
+  checkboxGroup?: boolean;
 }) {
   const errorId = useId();
-  const field = useRef<HTMLLabelElement>(null);
+  const titleId = useId();
+  const field = useRef<HTMLElement>(null);
+  const Container = checkboxGroup ? "div" : "label";
   useLayoutEffect(() => {
     const root = field.current;
     const title = root?.querySelector<HTMLElement>(":scope > .field-title");
@@ -800,9 +804,11 @@ export function Field({
       : child,
   );
   return (
-    <label
+    <Container
       className="field"
-      ref={field}
+      role={checkboxGroup ? "group" : undefined}
+      aria-labelledby={checkboxGroup ? titleId : undefined}
+      ref={(element: HTMLElement | null) => { field.current = element; }}
       onFocusCapture={(event) => {
         if (
           event.target instanceof HTMLInputElement ||
@@ -818,7 +824,7 @@ export function Field({
           setEditing(false);
       }}
     >
-      <span className="field-title">
+      <span className="field-title" id={checkboxGroup ? titleId : undefined}>
         {icon}
         {label}
         {(info || hint) && (
@@ -842,7 +848,7 @@ export function Field({
         )}
       </span>
       {controls}
-    </label>
+    </Container>
   );
 }
 export function Metric({
