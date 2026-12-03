@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.118
+
+WARP 保留 Cloudflare 云朵轮廓，使用与 Xray 一致的单色主题样式。
+
 ## v0.9.117
 
 使用双色 Cloudflare 图标替换 FoXray 界面中的 WARP 标识。
