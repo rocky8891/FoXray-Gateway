@@ -62,6 +62,7 @@ type App struct {
 	warpMu                                  sync.Mutex
 	warpOperate                             sync.Mutex
 	scoutOperate                            sync.Mutex
+	warpFeedMu                              sync.Mutex
 	warpCache                               M
 	warpAt                                  time.Time
 	warpConnectedSince                      float64
@@ -498,6 +499,7 @@ func (a *App) Start() {
 			go a.network.wgPeerMonitorLoop()
 			go a.warpAutomatic()
 			go a.warpMonitorLoop()
+			go a.warpFeedLoop()
 			go a.ruleSetLoop()
 			go a.versionCheckLoop()
 			go a.geoAutomatic()

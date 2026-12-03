@@ -121,8 +121,12 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		return nil, errors.New("该协议的端口不支持")
 	}
 	if op == "discover" || op == "refresh" {
+		options, err := parseWarpDiscoveryOptions(d, protocol, p)
+		if err != nil {
+			return nil, err
+		}
 		job, err := a.submitUI(uiActionID(uiAction...), "WARP 优选端点发现", "warp.discover", func(ctx context.Context, j *Job) error {
-			return a.discoverWarp(ctx, j, protocol, p)
+			return a.discoverWarp(ctx, j, protocol, p, options)
 		})
 		return M{"ok": err == nil, "id": job}, err
 	}
