@@ -19,7 +19,7 @@ export function WireGuardProtectionDialog({ rows, act, onSaved, onClose }: {
  }
  return <Modal title={rows.length>1?"批量设置接口保护":"接口保护"} onClose={()=>{if(!busy)onClose();}}>
   <p>所选接口：{rows.map(row=>String(row.name)+"（"+(row.protected===true?"已开启":"已关闭")+"）").join("、")}</p>
-  <Field label="接口保护" info={<ul>
+  <Field checkboxGroup label="接口保护" info={<ul>
    <li><strong>开启：</strong>接口启停、配置变更和相关受保护路由变更需要额外确认。</li>
    <li><strong>关闭：</strong>取消该接口的额外保护确认；常规参数校验、运行中配置变更确认和 VPN 模块归属限制仍保留。</li>
    <li><strong>保存：</strong>只修改 FoXray 元数据，不启停接口，不改地址、Peer、路由、SNAT 或开机自启。重启管理服务后继续保留。</li>

@@ -1917,35 +1917,17 @@ export function Nodes({
           {visible.map((n) => (
             <div
               key={n.id}
-              role="checkbox"
-              aria-label={"选择 " + n.name}
-              aria-checked={selection.has(n.id)}
-              tabIndex={0}
-              className={
-                "selectable-card" + (selection.has(n.id) ? " is-selected" : "")
-              }
-              onClick={(e) => {
-                if (
-                  !(e.target as Element).closest(
-                    "button,a,input,select,textarea,.setting-info",
-                  )
-                )
-                  select(n.id, !selection.has(n.id));
-              }}
-              onKeyDown={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  (e.key === " " || e.key === "Enter")
-                ) {
-                  e.preventDefault();
-                  select(n.id, !selection.has(n.id));
-                }
-              }}
+              className={"selectable-card" + (selection.has(n.id) ? " is-selected" : "")}
             >
               <NodeCard
                 node={overviewNode(state, n)}
                 connectedSince={n.active ? state.state.active_since : undefined}
-                actions={actions(n)}
+                actions={<>
+                  <input className="card-selection-checkbox" type="checkbox"
+                    aria-label={"选择 " + n.name} checked={selection.has(n.id)}
+                    onChange={(event) => select(n.id, event.target.checked)} />
+                  {actions(n)}
+                </>}
                 management
                 overview
               />
@@ -2564,38 +2546,15 @@ export function Subscriptions({
               }
               key={s.id}
               data-subscription-id={s.id}
-              role="checkbox"
-              aria-label={"选择 " + s.name}
-              aria-checked={selectedIDs.includes(s.id)}
-              tabIndex={0}
-              onClick={(e) => {
-                if (
-                  !(e.target as Element).closest(
-                    "button,a,input,select,textarea,.setting-info",
-                  )
-                )
-                  setSelected(
-                    selectedIDs.includes(s.id)
-                      ? selected.filter((id) => id !== s.id)
-                      : [...selected, s.id],
-                  );
-              }}
-              onKeyDown={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  (e.key === " " || e.key === "Enter")
-                ) {
-                  e.preventDefault();
-                  setSelected(
-                    selectedIDs.includes(s.id)
-                      ? selected.filter((id) => id !== s.id)
-                      : [...selected, s.id],
-                  );
-                }
-              }}
             >
               <div className="subscription-card-heading">
                 <div className="subscription-title-copy">
+                  <input className="card-selection-checkbox" type="checkbox"
+                    aria-label={"选择 " + s.name} checked={selectedIDs.includes(s.id)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSelected((current) => checked ? [...new Set([...current, s.id])] : current.filter((id) => id !== s.id));
+                    }} />
                   <h3 title={s.name}>{s.name}</h3>
                 </div>
                 <span

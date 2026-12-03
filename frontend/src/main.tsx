@@ -1,4 +1,5 @@
 import { ManagementGate, ManagementUserMenu } from "./management_security";
+import { preventCheckboxLabelActivation } from "./checkbox_activation";
 import { applyPageBackground } from "./page_background";
 import { SettingsIcon } from "./requirement_icons";
 import { ThemedSelects } from "./themed_selects";
@@ -785,4 +786,5 @@ function App() {
   );
 }
 applyPageBackground();
+document.addEventListener("click", preventCheckboxLabelActivation, { capture: true });
 createRoot(document.getElementById("root")!).render(<ManagementGate><App /></ManagementGate>);
