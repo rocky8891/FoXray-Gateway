@@ -1978,7 +1978,7 @@ table td:first-child {
 .dot {
   width: var(--dot-width);
   min-width: var(--dot-width);
-  flex-basis: var(--dot-width);
+  flex: 1 0 var(--dot-width);
 }
 
 .host-history-charts {

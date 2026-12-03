@@ -90,6 +90,8 @@ import {
   type Act,
   type Filters,
 } from "./nodes";
+const recentLatencyFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+
 function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(0);
@@ -103,7 +105,7 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
       setCapacity(
         Math.max(
           0,
-          Math.min(120, Math.floor((element.clientWidth + gap) / (size + gap))),
+          Math.floor((element.clientWidth + gap) / (size + gap)),
         ),
       );
     };
@@ -127,7 +129,7 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
               ? ""
               : "bad")
           }
-          title={timestamp(r.time) + " · " + text(r.latency) + " ms"}
+          title={timestamp(r.time) + " · " + (validMonitorLatency(r.latency) ? recentLatencyFormat.format(r.latency) + " ms" : "检测失败")}
         />
       ))}
     </div>
@@ -173,21 +175,22 @@ export function History({
     module +
     "&kind=" +
     (kind === "https" ? "https" : "icmp") +
-    "&" +
-    timeRange.query + (!isWireGuard && target !== "all" ? "&node=" + encodeURIComponent(target) : "");
+    (!isWireGuard && target !== "all" ? "&node=" + encodeURIComponent(target) : "");
   const { data, error, refresh } = useResource<{
     series: Record<string, Dict[]>;
     start: number;
     end: number;
-  }>(query, 10000);
+  }>(query + "&" + timeRange.query, 10000);
+  const recent = useResource<{ series: Record<string, Dict[]> }>(query + "&recent=1", 10000);
   const series = data?.series || {};
+  const recentSeries = recent.data?.series || {};
   const peerGroups = new Map<string, string>();
   const peerLabels = new Map<string, string>();
   const wireGuardSeries: Node[] = [];
   if (isWireGuard) {
     for (const iface of state.nodes) {
       const peers = wireGuardPeers?.[iface.id] || [];
-      const ids = new Set(Object.keys(series).filter(id => id.startsWith(iface.id + "|") && id.endsWith("|icmp")));
+      const ids = new Set([...Object.keys(series), ...Object.keys(recentSeries)].filter(id => id.startsWith(iface.id + "|") && id.endsWith("|icmp")));
       for (const peer of peers) {
         const key = String(peer.public_key || "");
         if (!key) continue;
@@ -239,7 +242,13 @@ export function History({
   if (usesMonitorLatencyOrder) {
     nodes.sort((a, b) => compareMonitorLatency(a, b, filters.direction));
   }
-  const recentNodes = isWireGuard ? [...nodes].sort(compareRecentWireGuard) : nodes;
+  const recentNodes = isWireGuard
+    ? nodes.map((node) => {
+        const sample = recentSeries[node.id]?.at(-1);
+        const latency = sample ? (validMonitorLatency(sample.latency) ? sample.latency : -1) : null;
+        return { ...node, metrics: { ...node.metrics, latency_ms: latency } };
+      }).sort(compareRecentWireGuard)
+    : nodes;
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
@@ -280,7 +289,7 @@ export function History({
           tone="blue"
           description={isWireGuard
             ? "排序控件调整曲线图例。最近检测按有效延迟升序排列，检测失败与待检测随后，未启用排最后。"
-            : "下方最近检测与多节点曲线共用指标、查询、筛选、排序和时间范围"}
+            : "最近检测显示最新记录，时间范围用于历史曲线。"}
         />
         <FilterBar
           state={state}
@@ -298,7 +307,7 @@ export function History({
           interfaceMode={isWireGuard}
           rangeControl={<TimeRangeControl range={timeRange} />}
           refreshControl={
-            <Button onClick={() => void refresh()}>
+            <Button onClick={() => { void refresh(); void recent.refresh(); }}>
               <RefreshCw size={14} /> 刷新
             </Button>
           }
@@ -467,15 +476,13 @@ export function History({
               <Timer size={20} />
               最近检测
             </h3>
+            <ErrorLine error={recent.error} />
             <PaginatedCards
               className="recent-node-list"
               resetKey={(isWireGuard ? nodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
             >
               {recentNodes.map((n) => {
-                const rows =
-                  kind === "https"
-                    ? state.state.history[n.id] || []
-                    : data?.series[n.id] || [];
+                const rows = recentSeries[n.id] || [];
                 const status = isWireGuard
                   ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
                     : !rows.length ? "待检测"
