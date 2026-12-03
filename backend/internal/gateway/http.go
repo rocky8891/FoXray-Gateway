@@ -216,7 +216,11 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 200, row)
 		}
 	case path == "/api/latency-history":
-		writeHistoryResponse(w, r, a.latencyHistory(q))
+		if q.Get("recent") == "1" {
+			writeHistoryResponse(w, r, a.recentLatency(r.Context(), q))
+		} else {
+			writeHistoryResponse(w, r, a.latencyHistory(q))
+		}
 	case path == "/api/switches":
 		writeResponse(w, 200, a.switchLogs())
 	case path == "/api/updates":
