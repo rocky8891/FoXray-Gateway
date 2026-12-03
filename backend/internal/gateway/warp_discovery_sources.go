@@ -47,7 +47,10 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 		return nil, errors.New("候选清单超过 16 KiB")
 	}
 	if len(ranges) == 0 && source == "builtin" {
-		ranges = warpDiscoveryNetworks[protocol][:1]
+		ranges = warpDiscoveryNetworks[protocol]
+		if protocol == "wg" {
+			ranges = ranges[:1]
+		}
 	}
 	for _, raw := range ranges {
 		prefix, err := netip.ParsePrefix(raw)

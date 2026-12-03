@@ -75,7 +75,7 @@ export function WarpPage({ act }: { act: Act }) {
     [failure, setFailure] = useState("");
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [candidateSource, setCandidateSource] = useState("builtin");
-  const [candidateRanges, setCandidateRanges] = useState("");
+  const [candidateRangesDraft, setCandidateRanges] = useState<string | null>(null);
   const [candidateEntries, setCandidateEntries] = useState("");
   const candidateFeeds = useResource<Dict>("/api/warp/candidate-feeds", 5000, discoveryOpen && candidateSource === "online");
   const savedFeeds = list(candidateFeeds.data?.feeds);
@@ -89,9 +89,10 @@ export function WarpPage({ act }: { act: Act }) {
   const feedInterval = feedIntervalDraft ?? savedInterval;
   const feedDirty = feedURLs.trim() !== savedURLs || feedInterval !== savedInterval;
   const bestCFAvailable = protocol !== "wg" && port === 443;
-  const discoveryRanges = protocol === "wg"
-    ? ["162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"]
-    : ["162.159.198.0/24", "162.159.197.0/24"];
+  const defaultDiscoveryRanges = protocol === "wg"
+    ? "162.159.192.0/24"
+    : "162.159.198.0/24, 162.159.197.0/24";
+  const candidateRanges = candidateRangesDraft ?? (candidateSource === "builtin" ? defaultDiscoveryRanges : "");
   const [submitting, setSubmitting] = useState(false),
     [pendingTask, setPendingTask] = useState<string | null>(null);
   const [runningOperation, setRunningOperation] = useState("");
@@ -248,7 +249,7 @@ export function WarpPage({ act }: { act: Act }) {
   );
   useEffect(() => {
     setSelected(new Set());
-    setCandidateRanges("");
+    setCandidateRanges(null);
     setPort(protocol === "wg" ? 2408 : 443);
   }, [protocol]);
   const runAction = async (path: string, data: Dict) => {
@@ -477,22 +478,19 @@ export function WarpPage({ act }: { act: Act }) {
             <Modal title="发现 WARP 候选端点" onClose={() => setDiscoveryOpen(false)} wide>
               <div className="form-grid">
                 <Field label="候选来源">
-                  <select value={candidateSource} onChange={(e) => setCandidateSource(e.target.value)}>
+                  <select value={candidateSource} onChange={(e) => {
+                    setCandidateSource(e.target.value);
+                    setCandidateRanges(null);
+                  }}>
                     <option value="builtin">内置网段</option>
                     <option value="bestcf" disabled={!bestCFAvailable}>BestCF WARP · MASQUE 443</option>
                     <option value="manual">粘贴 IP 或 CSV 清单</option>
                     <option value="online">在线清单 URL</option>
                   </select>
                 </Field>
-                <Field label="候选网段" hint={candidateSource === "builtin" ? "留空使用内置默认网段。可输入多个 IPv4 CIDR，用逗号或换行分隔。" : "留空接受清单中的公网 IPv4。填写 IPv4 CIDR 可进一步筛选，用逗号或换行分隔。"}>
-                  <textarea rows={2} value={candidateRanges} placeholder={candidateSource === "builtin" ? discoveryRanges[0] : "留空不按网段筛选"} onChange={(e) => setCandidateRanges(e.target.value)} />
+                <Field label="候选网段" hint={candidateSource === "builtin" ? "留空使用内置默认网段。可输入多个 IPv4 CIDR，用逗号分隔。" : "留空接受清单中的公网 IPv4。填写 IPv4 CIDR 可进一步筛选，用逗号分隔。"}>
+                  <input type="text" value={candidateRanges} placeholder={candidateSource === "builtin" ? defaultDiscoveryRanges : "留空不按网段筛选"} onChange={(e) => setCandidateRanges(e.target.value)} />
                 </Field>
-              </div>
-              <div className="actions">
-                {discoveryRanges.map((range) => <Button key={range} onClick={() => setCandidateRanges((value) => {
-                  const selected = value.split(/[\s,，]+/).filter(Boolean);
-                  return (selected.includes(range) ? selected.filter((item) => item !== range) : [...selected, range]).join(", ");
-                })}>{range}</Button>)}
               </div>
               {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4 或 IPv4:端口。省略端口时使用当前选定端口。">
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
