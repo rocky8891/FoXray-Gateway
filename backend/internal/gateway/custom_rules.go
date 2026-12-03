@@ -21,7 +21,7 @@ func validateCustomRules(c M) error {
 			return errors.New("规则启用状态无效")
 		}
 		action := str(r["action"])
-		if action != "direct" && action != "proxy" && action != "block" {
+		if action != "direct" && action != "proxy" && action != "block" && action != "warp" {
 			return errors.New("规则动作无效")
 		}
 		kind := str(r["type"])
@@ -95,6 +95,8 @@ func customEngineRules(c M, selected string) []any {
 			tag = "out-direct"
 		} else if str(r["action"]) == "block" {
 			tag = "out-block"
+		} else if str(r["action"]) == "warp" {
+			tag = "out-warp"
 		}
 		rule := M{"type": "field", "inboundTag": []string{"tun"}, "network": r["network"], "outboundTag": tag}
 		if str(r["port"]) != "" {

@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.115
+
+Xray 自定义优先规则新增 WARP 动作。匹配的流量经 FoXray 的 WARP 隔离接口发出。全局代理模式下，其余已接管流量继续使用当前 Xray 节点。
+
 ## v0.9.114
 
 Xray、WARP 和 WireGuard 的最近检测记录与延迟图 X 轴右端对齐。

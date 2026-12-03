@@ -208,7 +208,7 @@ export function CustomRulesEditor({
             key: "action",
             label: "动作",
             render: (r) =>
-              ({ direct: "直连", proxy: "代理", block: "阻断" })[
+              ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[
                 String(r.action)
               ] || "直连",
           },
@@ -457,6 +457,7 @@ export function CustomRulesEditor({
                           ? [
                               ["direct", "直连（白名单）"],
                               ["proxy", "代理"],
+                              ["warp", "WARP"],
                               ["block", "阻断"],
                             ]
                           : k === "type"

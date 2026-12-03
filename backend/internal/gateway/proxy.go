@@ -130,9 +130,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		tag := "out-" + identity
 		var out M
 		var er error
-		if identity == "warp" {
-			out = M{"tag": tag, "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": M{"interface": "CloudflareWARP"}}}
-		} else if str(e["kind"]) == "native" {
+		if str(e["kind"]) == "native" {
 			var node M
 			for _, v := range arr(native["nodes"]) {
 				if obj(v)["id"] == identity {
@@ -232,6 +230,16 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		tags := map[string]bool{}
 		for _, v := range outs {
 			tags[str(obj(v)["tag"])] = true
+		}
+		for _, rule := range custom {
+			if obj(rule)["outboundTag"] == "out-warp" && !tags["out-warp"] {
+				outs = append(outs, M{
+					"tag": "out-warp", "protocol": "freedom",
+					"settings":       M{"domainStrategy": "UseIPv4"},
+					"streamSettings": M{"sockopt": M{"interface": "CloudflareWARP"}},
+				})
+				break
+			}
 		}
 		if !tags["out-direct"] {
 			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
