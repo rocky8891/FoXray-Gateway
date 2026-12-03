@@ -567,6 +567,27 @@ header .header-tools .task-count {
   flex: none;
   flex-wrap: nowrap;
 }
+.monitor-search-row:has(.time-range-custom) {
+  height: auto;
+  align-items: flex-end;
+}
+.monitor-search-row:has(.time-range-custom) > .actions,
+.monitor-search-row .time-range-control:has(.time-range-custom) {
+  align-items: flex-end;
+}
+.monitor-search-row .time-range-custom > [role="alert"] {
+  order: -1;
+  flex-basis: 100%;
+}
+@media (max-width: 1000px) {
+  .monitor-search-row:has(.time-range-custom) {
+    flex-wrap: wrap !important;
+  }
+  .monitor-search-row:has(.time-range-custom) > .actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
 .management-toolbar > .management-view-switch {
   flex-shrink: 1;
   min-width: 0;
