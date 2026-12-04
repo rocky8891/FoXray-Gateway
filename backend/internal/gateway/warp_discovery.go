@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,7 +94,10 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if err != nil {
 		return err
 	}
-	targets := discoveryTargets(protocol, port, pinned, previous, int(seed.Int64()))
+	var targets []string
+	if port != 0 {
+		targets = discoveryTargets(protocol, port, pinned, previous, int(seed.Int64()))
+	}
 	source := "builtin"
 	if len(selected) > 0 && selected[0] != nil {
 		options := selected[0]
@@ -118,9 +122,12 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			return err
 		}
 		if len(targets) == 0 {
+			if port == 0 {
+				return errors.New("清单没有符合网段条件且带端口的公网 IPv4 候选，原候选保留")
+			}
 			return errors.New("所选来源没有符合协议、端口和网段的候选，原候选保留")
 		}
-		if !options.matches(pinned, port) {
+		if !options.matches(pinned, port) || (port == 0 && !slices.Contains(targets, pinned)) {
 			pinned = ""
 		}
 	}

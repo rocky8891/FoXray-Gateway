@@ -69,6 +69,16 @@ export function Tasks({
     [page, setPage] = useState(0);
   const [detail, setDetail] = useState<Detail | null>(null),
     [toast, setToast] = useState<OperationNotice | null>(null);
+  const [warpDialog, setWarpDialog] = useState<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const update = () => setWarpDialog(document.querySelector<HTMLDialogElement>(".warp-discovery-modal:modal"));
+    update();
+    const observer = new MutationObserver((changes) => {
+      if (changes.some((change) => change.type === "childList" || (change.target as Element).matches(".warp-discovery-modal"))) update();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    return () => observer.disconnect();
+  }, []);
   const [toastPosition, setToastPosition] = useState<
     { top: number; left: number; maxWidth: number } | undefined
   >();
@@ -210,7 +220,10 @@ export function Tasks({
         setOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        if (warpDialog) e.preventDefault();
+        setOpen(false);
+      }
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
@@ -218,7 +231,7 @@ export function Tasks({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open]);
+  }, [open, warpDialog]);
   useEffect(() => {
     if (tab !== "history") return;
     const controller = new AbortController();
@@ -338,7 +351,7 @@ export function Tasks({
             className="task-center-panel"
             aria-label="任务中心"
             ref={panelRoot}
-            style={panelPosition}
+            style={warpDialog ? undefined : panelPosition}
           >
             {detail ? (
               <div className="task-inline-detail">
@@ -522,14 +535,14 @@ export function Tasks({
               </>
             )}
           </section>,
-          document.body,
+          warpDialog || document.body,
         )}
       {toast &&
         createPortal(
           <aside
             className={"task-toast " + toastStatus}
             ref={toastRoot}
-            style={toastPosition}
+            style={warpDialog ? undefined : toastPosition}
             aria-live="polite"
             role={toastStatus === "error" ? "alert" : "status"}
           >
@@ -564,7 +577,7 @@ export function Tasks({
               <X size={16} />
             </Button>
           </aside>,
-          document.body,
+          warpDialog || document.body,
         )}
     </div>
   );

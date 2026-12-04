@@ -52,10 +52,29 @@ func TestWarpFeedRestrictedDestinations(t *testing.T) {
 			t.Fatalf("accepted %s", raw)
 		}
 	}
-	for _, raw := range []string{"http://example.com/list", "https://example.com:8080/list", "https://example.com/list?secret=fixture"} {
+	for _, raw := range []string{"http://example.com/list", "https://example.com:8080/list", "https://example.com/list?secret=fixture", "https://example.com/list?port=%zz", "https://example.com/list#fragment"} {
 		if _, err := warpFeedURL(raw); err == nil {
 			t.Fatal("accepted unsupported URL")
 		}
+	}
+}
+
+func TestWarpFeedQueryAndPerEntryPorts(t *testing.T) {
+	const address = "https://example.com/?ips=50&level=198&port=random"
+	if got, err := warpFeedURL(address); err != nil || got != address {
+		t.Fatalf("expected URL query to be preserved: %v", err)
+	}
+	const content = "162.159.198.10:443#one\n162.159.198.10:8443#two\n162.159.198.10:12345\n162.159.198.20\n162.159.198.30:65536\n127.0.0.1:8443\n"
+	options := warpDiscoveryOptions{}
+	want := []string{"162.159.198.10:443", "162.159.198.10:8443", "162.159.198.10:12345"}
+	if got := options.listTargets(content, 0); !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected per-entry endpoints: %v", got)
+	}
+	if got := options.listTargets(content, 12345); !reflect.DeepEqual(got, []string{"162.159.198.10:12345", "162.159.198.20:12345"}) {
+		t.Fatalf("unexpected fixed-port endpoints: %v", got)
+	}
+	if !warpFeedHasCandidates("162.159.198.10:12345") || !warpFeedHasCandidates("162.159.198.10") {
+		t.Fatal("expected both custom-port and bare-IP lists to be cacheable")
 	}
 }
 

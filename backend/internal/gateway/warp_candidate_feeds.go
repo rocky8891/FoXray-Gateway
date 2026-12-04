@@ -77,8 +77,18 @@ func publicWarpFeedIP(ip netip.Addr) bool {
 
 func warpFeedURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 1024 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || (u.Port() != "" && u.Port() != "443") {
-		return "", errors.New("请输入公开的 HTTPS 清单 URL（443，无账号或查询参数）")
+	if err != nil || len(raw) > 1024 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") {
+		return "", errors.New("请输入公开的 HTTPS 清单 URL（443，无账号或片段）")
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", errors.New("清单 URL 的查询参数格式无效")
+	}
+	for key := range query {
+		switch strings.ToLower(key) {
+		case "password", "passwd", "token", "access_token", "auth_token", "authorization", "cookie", "api_key", "apikey", "secret", "signature", "sig", "key", "private_key", "x-amz-signature", "x-goog-signature":
+			return "", errors.New("请使用无需凭据的公开清单 URL")
+		}
 	}
 	return u.String(), nil
 }
@@ -219,7 +229,7 @@ func (a *App) refreshWarpFeeds(ctx context.Context, source string, automatic boo
 		feed := &settings.Feeds[i]
 		content, err := downloadWarpFeed(ctx, feed.URL)
 		if err == nil && !warpFeedHasCandidates(content) {
-			err = errors.New("清单已下载，但没有使用受支持端口的公网 IPv4 地址")
+			err = errors.New("清单已下载，但没有可识别的公网 IPv4 候选")
 		}
 		if err != nil {
 			feed.Error = err.Error()
@@ -255,12 +265,6 @@ func (a *App) warpFeedLoop() {
 
 func warpFeedHasCandidates(content string) bool {
 	options := warpDiscoveryOptions{}
-	for _, ports := range scoutProtocols {
-		for _, port := range ports {
-			if len(options.listTargets(content, port)) > 0 {
-				return true
-			}
-		}
-	}
-	return false
+	// Check syntax and public address scope here. Discovery filters by the selected port.
+	return len(options.listTargets(content, 0)) > 0 || len(options.listTargets(content, 443)) > 0
 }

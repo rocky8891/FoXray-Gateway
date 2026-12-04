@@ -7213,3 +7213,13 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 
 .flow-view-control { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .flow-view-control > select { min-height: 32px; width: auto; padding-block: 4px; font-size: 12px; }
+
+/* Native modal dialogs paint above body portals. Keep WARP task feedback inside the dialog. */
+.warp-discovery-modal > :is(.task-toast, .task-center-panel) {
+  position: absolute;
+  inset: 56px 12px auto auto;
+  max-width: calc(100% - 24px);
+}
+.warp-discovery-modal > .task-center-panel {
+  max-height: calc(100% - 68px);
+}

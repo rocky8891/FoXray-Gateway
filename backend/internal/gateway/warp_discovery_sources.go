@@ -78,7 +78,11 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 
 func (o *warpDiscoveryOptions) matches(address string, port int) bool {
 	host, value, err := net.SplitHostPort(address)
-	if err != nil || value != strconv.Itoa(port) {
+	if err != nil {
+		return false
+	}
+	candidatePort, err := strconv.Atoi(value)
+	if err != nil || candidatePort < 1 || candidatePort > 65535 || value != strconv.Itoa(candidatePort) || (port != 0 && candidatePort != port) {
 		return false
 	}
 	ip, err := netip.ParseAddr(host)
@@ -107,6 +111,9 @@ func (o *warpDiscoveryOptions) listTargets(content string, port int) []string {
 		}
 		address := strings.Trim(fields[0], `"`)
 		if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
+			if port == 0 {
+				continue
+			}
 			address = net.JoinHostPort(ip.String(), strconv.Itoa(port))
 		}
 		if o.matches(address, port) && !seen[address] {

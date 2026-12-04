@@ -75,12 +75,17 @@ export function WarpPage({ act }: { act: Act }) {
     [failure, setFailure] = useState("");
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [discoveryProtocol, setDiscoveryProtocol] = useState(protocol);
-  const [discoveryPort, setDiscoveryPort] = useState(port);
+  const [discoveryPort, setDiscoveryPort] = useState(String(port || ""));
   const [candidateSource, setCandidateSource] = useState("builtin");
   const [candidateRangesDraft, setCandidateRanges] = useState<string | null>(null);
   const [candidateEntries, setCandidateEntries] = useState("");
   const isBestCF = candidateSource === "bestcf";
   const usesFeed = isBestCF || candidateSource === "online";
+  const canUseListPorts = discoveryProtocol === "masque-h2" && usesFeed;
+  const useListPorts = canUseListPorts && discoveryPort === "";
+  const selectedPort = Number(discoveryPort);
+  const discoveryPortValid = useListPorts ||
+    (/^[0-9]+$/.test(discoveryPort) && selectedPort >= 1 && selectedPort <= 65535);
   const feedPath = "/api/warp/candidate-feeds";
   const bestCFPath = feedPath + "?source=bestcf";
   const onlineFeeds = useResource<Dict>(feedPath, 5000, discoveryOpen && candidateSource === "online");
@@ -298,7 +303,7 @@ export function WarpPage({ act }: { act: Act }) {
     runAction("/api/warp/scout", {
       operation,
       protocol,
-      port,
+      port: port || undefined,
       count: 10,
       ...extra,
     });
@@ -320,7 +325,7 @@ export function WarpPage({ act }: { act: Act }) {
         <select value={discoveryProtocol} disabled={busy} onChange={(e) => {
           const next = e.target.value;
           setDiscoveryProtocol(next);
-          setDiscoveryPort(next === "wg" ? 2408 : 443);
+          setDiscoveryPort(next === "wg" ? "2408" : "443");
           setCandidateRanges(null);
         }}>
           <option value="masque-h2">MASQUE TCP</option>
@@ -328,14 +333,17 @@ export function WarpPage({ act }: { act: Act }) {
           <option value="wg">WireGuard UDP</option>
         </select>
       </Field>
-      <Field label="端口">
-        <select value={discoveryPort} disabled={busy} onChange={(e) => setDiscoveryPort(Number(e.target.value))}>
-          {discoveryPorts.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+      <Field label="端口" hint={discoveryProtocol === "masque-h2" ? (canUseListPorts
+        ? "留空按清单中的 IP:端口 逐条探测，只有 IP 的条目将跳过。输入端口则按该端口筛选。"
+        : "默认 443，可输入 1～65535。") : undefined}>
+        {discoveryProtocol === "masque-h2" ? (
+          <input type="text" inputMode="numeric" value={discoveryPort} placeholder={canUseListPorts ? "留空使用清单端口" : "443"} disabled={busy} onChange={(e) => setDiscoveryPort(e.target.value)} />
+        ) : (
+          <select value={discoveryPort} disabled={busy} onChange={(e) => setDiscoveryPort(e.target.value)}>
+            {discoveryPorts.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        )}
+        {!discoveryPortValid && <ErrorLine error="请输入 1～65535 之间的整数端口" />}
       </Field>
     </div>
   );
@@ -486,12 +494,14 @@ export function WarpPage({ act }: { act: Act }) {
       {tab === "tunnel" && (
         <>
           {discoveryOpen && (
-            <Modal title="发现 WARP 候选端点" onClose={() => setDiscoveryOpen(false)} wide>
+            <Modal title="发现 WARP 候选端点" className="warp-discovery-modal" onClose={() => setDiscoveryOpen(false)} wide>
               {protocolFields}
               <div className="form-grid">
                 <Field label="候选来源">
                   <select value={candidateSource} disabled={busy || feedSaving} onChange={(e) => {
-                    setCandidateSource(e.target.value);
+                    const nextSource = e.target.value;
+                    setCandidateSource(nextSource);
+                    if (!discoveryPort && nextSource !== "online" && nextSource !== "bestcf") setDiscoveryPort("443");
                     setCandidateRanges(null);
                     setFeedURLsDraft(null);
                     setFeedIntervalDraft(null);
@@ -511,7 +521,7 @@ export function WarpPage({ act }: { act: Act }) {
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
               {usesFeed && <SettingsSection>
-                <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "填写一个公开 HTTPS 清单地址。默认清单面向 MASQUE 443。" : "每行一个公开 HTTPS 地址，最多 4 个。支持 TXT 或以地址为首列的 CSV。"}>
+                <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "填写一个公开 HTTPS 清单地址。默认清单面向 MASQUE 443。" : "每行一个公开 HTTPS 地址，最多 4 个，可带查询参数。支持 TXT 或以地址为首列的 CSV。"}>
                   {isBestCF ? <input type="url" value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
                     : <textarea rows={4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />}
                 </Field>
@@ -547,15 +557,15 @@ export function WarpPage({ act }: { act: Act }) {
                   {feed.error ? ` · ${String(feed.error)}` : ""}
                 </li>)}</ul>}
               </SettingsSection>}
-              <p className="hint">按当前协议和端口复测，应用端点仍需单独确认。</p>
+              <p className="hint">{useListPorts ? "按当前协议和清单端口复测，应用端点仍需单独确认。" : "按当前协议和所选端口复测，应用端点仍需单独确认。"}</p>
               <div className="modal-actions">
                 <Button onClick={() => setDiscoveryOpen(false)}>取消</Button>
-                <Button variant="primary" disabled={busy || (candidateSource === "online" && (feedDirty || feedSaving || !savedFeeds.some((feed) => feed.updated))) || (isBestCF && (!candidateFeeds.data || feedDirty || feedSaving)) || (candidateSource === "manual" && !candidateEntries.trim())} onClick={() => {
+                <Button variant="primary" disabled={busy || !discoveryPortValid || (candidateSource === "online" && (feedDirty || feedSaving || !savedFeeds.some((feed) => feed.updated))) || (isBestCF && (!candidateFeeds.data || feedDirty || feedSaving)) || (candidateSource === "manual" && !candidateEntries.trim())} onClick={() => {
                   setDiscoveryOpen(false);
                   setProtocol(discoveryProtocol);
-                  setPort(discoveryPort);
+                  setPort(selectedPort);
                   setSelected(new Set());
-                  void action("discover", { protocol: discoveryProtocol, port: discoveryPort, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
+                  void action("discover", { protocol: discoveryProtocol, port: selectedPort || undefined, use_list_ports: useListPorts, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
                 }}>开始发现</Button>
               </div>
             </Modal>
@@ -579,7 +589,7 @@ export function WarpPage({ act }: { act: Act }) {
                 disabled={busy}
                 onClick={() => {
                   setDiscoveryProtocol(protocol);
-                  setDiscoveryPort(port);
+                  setDiscoveryPort(String(port || ""));
                   setCandidateRanges(null);
                   setDiscoveryOpen(true);
                 }}
@@ -912,7 +922,7 @@ export function WarpPage({ act }: { act: Act }) {
               });
               return;
             }
-            void runAction("/api/warp/scout", { ...c, protocol, port });
+            void runAction("/api/warp/scout", { ...c, protocol, port: port || undefined });
           }}
         />
       )}

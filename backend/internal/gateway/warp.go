@@ -109,11 +109,15 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 	if _, ok := scoutProtocols[protocol]; !ok {
 		return nil, errors.New("隧道类型无效")
 	}
-	p := int(num(d["port"]))
-	if p == 0 {
-		p = scoutProtocols[protocol][0]
+	p := scoutProtocols[protocol][0]
+	if rawPort := d["port"]; rawPort != nil {
+		var err error
+		p, err = integer(rawPort, 1, 65535)
+		if err != nil {
+			return nil, errors.New("端口须为 1～65535 之间的整数")
+		}
 	}
-	validPort := false
+	validPort := protocol == "masque-h2"
 	for _, v := range scoutProtocols[protocol] {
 		validPort = validPort || v == p
 	}
@@ -121,6 +125,13 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		return nil, errors.New("该协议的端口不支持")
 	}
 	if op == "discover" || op == "refresh" {
+		if yes(d["use_list_ports"]) {
+			source := str(d["candidate_source"])
+			if protocol != "masque-h2" || (source != "online" && source != "bestcf") {
+				return nil, errors.New("仅 MASQUE TCP 在线清单支持按清单端口探测")
+			}
+			p = 0
+		}
 		options, err := parseWarpDiscoveryOptions(d, protocol, p)
 		if err != nil {
 			return nil, err

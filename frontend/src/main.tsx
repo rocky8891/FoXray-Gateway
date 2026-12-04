@@ -362,6 +362,8 @@ function App() {
       const route = path.split("?")[0];
       const operation = route === "/api/backups/delete"
         ? "删除节点与订阅备份"
+        : route === "/api/warp/candidate-feeds"
+          ? record(data).operation === "refresh" ? "更新 WARP 候选清单" : "保存 WARP 候选清单"
         : route.includes("diagnostic")
         ? "诊断任务"
         : route.includes("probe") && !route.includes("interval")
