@@ -758,6 +758,7 @@ export function RuleSetsEditor({
   const chosen = sets.find((r) => r.id === selected);
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
   const templates = ruleSetPresets();
+  const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const [updateMessage, setUpdateMessage] = useState("");
@@ -828,7 +829,7 @@ export function RuleSetsEditor({
           text={
             <ul>
               <li><strong>匹配顺序：</strong>规则从上到下匹配已接管的 TCP / UDP 流量。VPN、私网、DNS 与入口直连优先排除。</li>
-              <li><strong>新增规则集：</strong>可创建空白规则集，也可从内置模板选择大陆白名单、GFWList 或全局代理。已存在的模板只定位查看。</li>
+              <li><strong>新增规则集：</strong>可创建空白规则集。缺少内置规则集时，可从模板补齐。</li>
               <li><strong>保存与更新：</strong>
                 <ol>
                   <li>修改先保存到草稿，再点击「保存并应用」。</li>
@@ -859,7 +860,7 @@ export function RuleSetsEditor({
         >
           新增规则集
         </Button>
-        <Button onClick={() => setPresets(true)}>从内置模板添加</Button>
+        {!readOnly && missingTemplates.length > 0 && <Button onClick={() => setPresets(true)}>从内置模板添加</Button>}
         <span className="table-width-slot" data-table-width-slot="xray-rule-sets" />
       </div>
       <div className="rule-set-list">
@@ -1008,7 +1009,7 @@ export function RuleSetsEditor({
           <ErrorLine error={updateError} />
           {updateMessage && <p className="small" role="status">{updateMessage}</p>}
       </Modal>}
-      {presets && (
+      {presets && !readOnly && missingTemplates.length > 0 && (
         <Modal
           description={
             <>
@@ -1021,7 +1022,7 @@ export function RuleSetsEditor({
           onClose={() => setPresets(false)}
         >
           <Table
-            rows={templates}
+            rows={missingTemplates}
             paginate={false}
             rowKey={(r) => String(r.id)}
             columns={[
@@ -1037,27 +1038,17 @@ export function RuleSetsEditor({
                       : "直连标记优先排除，其余代理",
               },
               {
-                key: "status",
-                label: "状态",
-                render: r => sets.some(set => set.id === r.id) ? "已添加" : "可添加",
-              },
-              {
                 key: "actions",
                 label: "操作",
                 width: "110px",
                 inlineAction: true,
-                render: (r) => {
-                  const exists = sets.some(set => set.id === r.id);
-                  return (
-                    <Button disabled={!exists && readOnly} onClick={() => {
-                      if (!exists) onChange(explicitRoutingSets([...sets, r], activeID, profile, legacy), activeID);
-                      openDetails(String(r.id));
-                      setPresets(false);
-                    }}>
-                      {exists ? "查看" : "添加"}
-                    </Button>
-                  );
-                },
+                render: (r) => (
+                  <Button onClick={() => {
+                    onChange(explicitRoutingSets([...sets, r], activeID, profile, legacy), activeID);
+                    openDetails(String(r.id));
+                    setPresets(false);
+                  }}>添加</Button>
+                ),
               },
             ]}
           />
