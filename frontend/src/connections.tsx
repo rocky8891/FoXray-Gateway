@@ -274,7 +274,7 @@ export function ConnectionsPage({
                 setStatus("all");
               }}
             >
-              <option value="business">时间范围内的业务连接</option>
+              <option value="business">业务连接</option>
               <option value="transport">隧道传输诊断</option>
             </select>
           </Field>
