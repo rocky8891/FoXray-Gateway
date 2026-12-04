@@ -195,7 +195,16 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
 		}
 	}
-	if str(c["route_profile"]) == "gfwlist" {
+	if explicitRuleSet(c) {
+		hasDirect := false
+		for _, outbound := range outs {
+			hasDirect = hasDirect || obj(outbound)["tag"] == "out-direct"
+		}
+		if !hasDirect && selected != "direct" {
+			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
+		}
+		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct"})
+	} else if str(c["route_profile"]) == "gfwlist" {
 		data := M{}
 		if e := readJSON(filepath.Join(a.base, "rules", "gfwlist_domains.json"), &data); e != nil {
 			return nil, errors.New("GFWList 规则不存在")

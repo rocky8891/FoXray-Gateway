@@ -166,3 +166,44 @@ func TestXrayUnconnectedUDPCorrelatesSocketAndTrackedPeer(t *testing.T) {
 		t.Fatal("different socket port attributed")
 	}
 }
+
+func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
+	app, _ := fixture(t)
+	rule := func(layer, action, host string) M {
+		return M{"layer": layer, "action": action, "targets": []any{host}, "network": "tcp,udp", "type": "domain", "enabled": true}
+	}
+	manual := rule("", "warp", "youtube.com")
+	exception := rule("direct_exception", "direct", "fonts.googleapis.com")
+	oldPublic := rule("public_list", "proxy", "obsolete.example")
+	fresh := []any{rule("", "proxy", "youtube.com"), rule("", "proxy", "googleapis.com")}
+	rules := mergePublicRules([]any{oldPublic, exception, manual}, fresh)
+	set := M{"profile": "gfwlist", "id": "test", "name": "test", "rules": rules, "explicit_rules": true, "source_format": "domain-list"}
+	cfg := clone(app.cfg)
+	cfg["route_profile"], cfg["rule_sets"], cfg["active_rule_set"] = "gfwlist", []any{set}, "test"
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	if err := validateRuleSetRules(set); err != nil {
+		t.Fatal(err)
+	}
+	app.cfg = cfg
+	engine, err := app.buildEngine(cfg, M{}, "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{"out-warp", "out-direct", "out-n1", "out-n1"}
+	var tags []string
+	for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
+		row := obj(item)
+		if len(arr(row["domain"])) > 0 {
+			tags = append(tags, str(row["outboundTag"]))
+		}
+	}
+	if strings.Join(tags, ",") != strings.Join(expected, ",") {
+		t.Fatal(tags)
+	}
+	policy := app.lanDNS.policySnapshot()
+	for domain, want := range map[string]string{"fonts.googleapis.com": "direct", "youtube.com": "proxy", "foo.googleapis.com": "proxy", "obsolete.example": "direct"} {
+		if got := app.lanDNSAction(policy, domain, "", "udp"); got != want {
+			t.Errorf("%s got %s want %s", domain, got, want)
+		}
+	}
+}

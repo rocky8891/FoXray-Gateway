@@ -57,12 +57,14 @@ func (d *LANResolver) policySnapshot() M {
 		return cached
 	}
 	d.app.mu.RLock()
-	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg))}
+	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg)}
 	d.app.mu.RUnlock()
-	domains := M{}
-	_ = readJSON(filepath.Join(d.app.base, "rules", "gfwlist_domains.json"), &domains)
-	c["_direct_domains"] = domains["direct"]
-	c["_proxy_domains"] = domains["proxy"]
+	if !yes(c["_explicit_rules"]) {
+		domains := M{}
+		_ = readJSON(filepath.Join(d.app.base, "rules", "gfwlist_domains.json"), &domains)
+		c["_direct_domains"] = domains["direct"]
+		c["_proxy_domains"] = domains["proxy"]
+	}
 	d.mu.Lock()
 	if d.policyGeneration != generation {
 		d.mu.Unlock()
@@ -306,7 +308,7 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 		r := obj(v)
 		// Generic IP bypass rules describe the original resolver's transport, not
 		// the queried name. Only explicitly scoped DNS IP rules override smart DNS.
-		if r["type"] == "ip" && str(r["port"]) == "" {
+		if r["type"] == "ip" && str(r["port"]) == "" && r["layer"] != "fallback" {
 			continue
 		}
 		if !yes(r["enabled"]) || !dnsRulePort(str(r["port"])) {
@@ -315,7 +317,7 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 		if n := str(r["network"]); n != "tcp,udp" && n != network {
 			continue
 		}
-		matched := false
+		matched := yes(c["_explicit_rules"]) && r["layer"] == "fallback"
 		for _, value := range arr(r["targets"]) {
 			if r["type"] == "domain" {
 				matched = matched || dnsDomainMatches(domain, str(value))
@@ -337,6 +339,9 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 	}
 	if yes(c["dns_force_proxy"]) {
 		return "proxy", false
+	}
+	if yes(c["_explicit_rules"]) {
+		return "direct", true
 	}
 	if strings.HasSuffix(domain, ".cn") || domain == "cn" {
 		return "direct", true

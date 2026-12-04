@@ -1,18 +1,46 @@
 import { SettingInfo } from "./ui";
-import { Globe } from "lucide-react";
+import { Download, Globe } from "lucide-react";
 import { NumberInput } from "./ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pagination, usePagination } from "./resource_controls";
+import { downloadFile, usePagination, Pagination } from "./resource_controls";
 import {
   Button,
   Field,
   Modal,
   Confirm,
   Table,
+  type Column,
   ErrorLine,
-  useResource,
 } from "./ui";
 import { api, errorMessage, list, timestamp, type Dict } from "./api";
+import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import directExceptions from "./gfwlist_direct_exceptions.json";
+
+const ruleLayers = ["", "direct_exception", "public_list", "fallback"];
+const layerNames: Record<string,string> = { "": "自定义规则", direct_exception: "直连例外", public_list: "公共列表", fallback: "全部流量规则" };
+const ruleLayer = (row: Dict) => String(row.layer || "");
+export function orderRoutingRules(rules: Dict[]) {
+  return ruleLayers.flatMap(layer => rules.filter(rule => ruleLayer(rule) === layer));
+}
+export function explicitRoutingSets(sets: Dict[], active: string, profile: string, legacy: Dict[]) {
+  const current: Dict = { id: "current", name: "当前规则", profile, rules: legacy, source: "", auto_update: false, interval_hours: 24 };
+  const existing = active ? sets : [current, ...sets.filter(set => set.id !== "current")];
+  const available = [...existing, ...ruleSetPresets().filter(preset => !existing.some(set => set.id === preset.id))];
+  const publicProxy = list(available.find(set => set.id === "preset_gfwlist")?.rules).filter(row => row.layer === "public_list" || row.name === "公共域名列表");
+  return available.map(set => {
+    if (set.explicit_rules) return set;
+    const rules = list(set.rules).map(row => row.name === "公共域名列表" ? { ...row, layer: "public_list" } : row);
+    if (set.profile === "gfwlist") {
+      rules.push({ ...freshRule(), name: "GFWList 直连例外", layer: "direct_exception", targets: directExceptions });
+      if (!rules.some(row => row.layer === "public_list")) {
+        rules.push(...publicProxy.map(row => ({ ...row, layer: "public_list" })));
+      }
+    } else {
+      rules.push({ ...freshRule(), name: "其余已接管流量走代理", layer: "fallback", type: "ip", action: "proxy", targets: ["0.0.0.0/0"] });
+    }
+    return { ...set, explicit_rules: true, rules: orderRoutingRules(rules) };
+  });
+}
 function newSetID() {
   const values = new Uint32Array(4);
   globalThis.crypto.getRandomValues(values);
@@ -35,11 +63,13 @@ export function CustomRulesEditor({
   onChange,
   onSave,
   saveDisabled,
+  readOnly = false,
 }: {
   value: Dict[];
   onChange: (v: Dict[]) => void;
   onSave: () => void;
   saveDisabled: boolean;
+  readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number } | null>(
       null,
@@ -52,13 +82,29 @@ export function CustomRulesEditor({
       text?: string;
     } | null>(null);
   const [targetError, setTargetError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [query, setQuery] = useState("");
+  const [columnFilters, setColumnFilters] = useState<Record<string,string>>({});
+  const [sort, setSort] = useState<{key: string; direction: number}>();
+  const viewValue = (row: Dict, key: string) => {
+    if (key === "priority") return value.indexOf(row) + 1;
+    if (key === "layer") return layerNames[ruleLayer(row)];
+    if (key === "enabled") return row.enabled ? "启用" : "停用";
+    if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
+    if (key === "type") return row.type === "ip" ? "IP / CIDR" : "域名";
+    if (key === "targets") return String(row.targets_preview || listText(row.targets));
+    return String(row[key] || (key === "port" ? "全部" : ""));
+  };
+  const resetView = () => { setQuery(""); setColumnFilters({}); setSort(undefined); setSelectedRows(new Set()); };
   const [searchStatus, setSearchStatus] = useState("");
   const [search, setSearch] = useState<{ query: string; matches: Record<string, string> }>({ query: "", matches: {} });
   const [selectedRows, setSelectedRows] = useState<Set<Dict>>(new Set());
   const [bulkDelete, setBulkDelete] = useState<Dict[] | null>(null);
   const targetCache = useRef(new Map<string, string[]>());
+  const targetFilter = columnFilters.targets || "";
   const normalizedQuery = query.trim().toLowerCase();
+  const normalizedTarget = targetFilter.trim().toLowerCase();
+  const searchKey = JSON.stringify([normalizedQuery, normalizedTarget]);
   const targetPage = usePagination(targetsView?.targets ?? [], String(targetsView?.index ?? ""), 100, 100);
   const [position, setPosition] = useState<{
     index: number;
@@ -86,8 +132,8 @@ export function CustomRulesEditor({
   };
   const referenceKey = useMemo(() => [...new Set(value.flatMap(row => row.targets_ref ? [String(row.targets_ref)] : []))].sort().join(","), [value]);
   useEffect(() => {
-    if (!normalizedQuery) {
-      setSearch({ query: "", matches: {} });
+    if (!normalizedQuery && !normalizedTarget) {
+      setSearch({ query: searchKey, matches: {} });
       setSearchStatus("");
       return;
     }
@@ -109,23 +155,40 @@ export function CustomRulesEditor({
               targets = data.items as string[];
               targetCache.current.set(ref, targets);
             }
-            const match = targets.find(target => target.toLowerCase().includes(normalizedQuery));
-            if (match) matches[ref] = match;
+            for (const term of new Set([normalizedQuery, normalizedTarget])) {
+              if (!term) continue;
+              const match = targets.find(target => target.toLowerCase().includes(term));
+              if (match) matches[JSON.stringify([ref, term])] = match;
+            }
           } catch { incomplete = true; }
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, refs.length) }, worker));
       if (!controller.signal.aborted) {
-        setSearch({ query: normalizedQuery, matches });
+        setSearch({ query: searchKey, matches });
         setSearchStatus(incomplete ? "部分规则目标无法读取，可重新搜索" : "");
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [normalizedQuery, referenceKey]);
-  const findTarget = (row: Dict) => (Array.isArray(row.targets) ? row.targets as string[] : [])
-    .find(target => target.toLowerCase().includes(search.query)) ?? search.matches[String(row.targets_ref ?? "")];
+  }, [normalizedQuery, normalizedTarget, referenceKey, searchKey]);
+  const findTarget = (row: Dict, term: string) => {
+    if (!term) return undefined;
+    return (Array.isArray(row.targets) ? row.targets as string[] : [])
+      .find(target => target.toLowerCase().includes(term))
+      ?? (search.query === searchKey ? search.matches[JSON.stringify([String(row.targets_ref ?? ""), term])] : undefined);
+  };
+  const matchesTarget = (row: Dict, term: string) =>
+    !term || Boolean(findTarget(row, term)) || String(row.targets_preview ?? "").toLowerCase().includes(term);
   const filteredRows = value.map((row, index) => ({ row, index })).filter(({ row }) =>
-    !search.query || !!findTarget(row) || String(row.targets_preview ?? "").toLowerCase().includes(search.query));
+    (matchesTarget(row, normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery))
+    && matchesTarget(row, normalizedTarget)
+    && Object.entries(columnFilters).every(([key, filter]) =>
+      key === "targets" || !filter || String(viewValue(row,key)).toLowerCase().includes(filter.trim().toLowerCase())));
+  if (sort) filteredRows.sort((a,b) => {
+    const left = viewValue(a.row, sort.key), right = viewValue(b.row, sort.key);
+    const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right), "zh-CN", { numeric: true });
+    return compared * sort.direction || a.index - b.index;
+  });
   const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(row)).map(({ row }) => row);
   const allSelected = filteredRows.length > 0 && visibleSelection.length === filteredRows.length;
   const selectRows = (rows: Dict[], checked: boolean) => {
@@ -148,27 +211,52 @@ export function CustomRulesEditor({
     [rows[i], rows[i + step]] = [rows[i + step], rows[i]];
     onChange(rows);
   };
-  return (
-    <div className="rules-table-editor">
-      <ErrorLine error={targetError} />
+  const exportRules = async () => {
+    setExporting(true);
+    setTargetError("");
+    try {
+      const rows = visibleSelection.length ? visibleSelection : filteredRows.map(({row}) => row);
+      const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议"]];
+      for (const row of rows) {
+        const targets = await loadTargets(row);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), String(row.name || ""), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(row.network || "")]);
+      }
+      const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
+      downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+    } catch (error) {
+      setTargetError(errorMessage(error));
+    } finally {
+      setExporting(false);
+    }
+  };
+  const toolbar = (
       <div className="toolbar rules-search-toolbar">
-        <Button onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
+        <Button disabled={readOnly} onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
           新增规则
         </Button>
-        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
-        <Button disabled={!visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
-        <Button variant="danger" disabled={!visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>删除</Button>
+        <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
+        <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
+        <Button variant="danger" disabled={readOnly || !visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>删除</Button>
         <input type="search" aria-label="搜索规则目标" placeholder="搜索域名或 IP" value={query} onChange={event => setQuery(event.target.value)} />
+        <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
+        <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
         <Button variant="primary" disabled={saveDisabled} onClick={onSave}>保存并应用</Button>
         {searchStatus && <span role="status" className="small muted">{searchStatus}</span>}
       </div>
-      <Table
+  );
+  return (
+    <div className="rules-table-editor">
+      <ErrorLine error={targetError} />
+      <Table<Dict>
+        columnSizingKey="xray-routing-rules"
+        resizeInModal
+        toolbar={toolbar}
         rows={filteredRows.map(({row}) => row)}
         rowKey={(row) => String(value.indexOf(row))}
-        paginationResetKey={search.query}
+        paginationResetKey={JSON.stringify([search.query, columnFilters, sort])}
         keepHeaders
         selectedCount={visibleSelection.length}
-        columns={[
+        columns={([
           {
             key: "selected",
             label: "选择",
@@ -180,12 +268,14 @@ export function CustomRulesEditor({
               checked={selectedRows.has(row)} onChange={event => selectRows([row], event.target.checked)} />,
           },
           { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: (_, i) => filteredRows[i].index + 1 },
+          { key: "layer", label: "分组", render: row => layerNames[ruleLayer(row)] },
           {
             key: "enabled",
             label: "启用",
             render: (r, i) => (
               <input
                 type="checkbox"
+                disabled={readOnly}
                 checked={r.enabled !== false}
                 onChange={(e) =>
                   onChange(
@@ -239,7 +329,7 @@ export function CustomRulesEditor({
                 <Globe size={14} />
                 <span>
                   {String(
-                    (search.query && findTarget(r)) || (Array.isArray(r.targets) && r.targets[0]) ||
+                    findTarget(r, normalizedTarget || normalizedQuery) || (Array.isArray(r.targets) && r.targets[0]) ||
                       r.targets_preview ||
                       "查看目标",
                   )}
@@ -267,33 +357,46 @@ export function CustomRulesEditor({
             label: "操作",
             render: (r, i) => (
               <div className="actions">
-                <Button onClick={() => void editRule(filteredRows[i].index, r)}>
+                <Button disabled={readOnly} onClick={() => void editRule(filteredRows[i].index, r)}>
                   编辑
                 </Button>
                 <Button
-                  disabled={filteredRows[i].index === 0}
+                  disabled={readOnly || filteredRows[i].index === 0 || ruleLayer(value[filteredRows[i].index - 1]) !== ruleLayer(r)}
                   onClick={() => move(filteredRows[i].index, -1)}
                 >
                   上移
                 </Button>
                 <Button
-                  disabled={filteredRows[i].index === value.length - 1}
+                  disabled={readOnly || filteredRows[i].index === value.length - 1 || ruleLayer(value[filteredRows[i].index + 1]) !== ruleLayer(r)}
                   onClick={() => move(filteredRows[i].index, 1)}
                 >
                   下移
                 </Button>
                 <Button
+                  disabled={readOnly}
                   onClick={() =>
                     setPosition({ index: filteredRows[i].index, value: filteredRows[i].index + 1 })
                   }
                 >
                   优先级
                 </Button>
-                <Button onClick={() => setDeleting(filteredRows[i].index)}>删除</Button>
+                <Button disabled={readOnly} onClick={() => setDeleting(filteredRows[i].index)}>删除</Button>
               </div>
             ),
           },
-        ]}
+        ] satisfies Column<Dict>[]).map(column => {
+          if (column.key === "selected" || column.key === "actions") return column;
+          const key = column.key;
+          const filter = columnFilters[key] || "";
+          const direction = sort?.key === key ? sort.direction : undefined;
+          return { ...column, sortDirection: direction === 1 ? "ascending" : direction === -1 ? "descending" : "none", heading: <span className="table-heading-tools">
+            <SortHeading label={column.label} direction={direction} onClick={() => setSort({ key, direction: direction === 1 ? -1 : 1 })} />
+            <ListFilter column label={column.label + "筛选"} active={!!filter}>
+              <Field label={column.label}><input aria-label={column.label + "筛选值"} value={filter} onChange={event => setColumnFilters(old => ({ ...old, [key]: event.target.value }))} /></Field>
+              <Button onClick={() => setColumnFilters(old => ({ ...old, [key]: "" }))}>清除此列筛选</Button>
+            </ListFilter>
+          </span> };
+        })}
       />
       {position && (
         <Modal title="设置规则优先级" onClose={() => setPosition(null)}>
@@ -394,7 +497,7 @@ export function CustomRulesEditor({
               <pre className="rule-target-full">{targetPage.items.join("\n")}</pre>
               <Pagination value={targetPage} />
               <div className="modal-actions">
-                <Button onClick={() => setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") })}>
+                <Button disabled={readOnly} onClick={() => setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") })}>
                   编辑 IP &amp; 域名
                 </Button>
               </div>
@@ -417,6 +520,11 @@ export function CustomRulesEditor({
             <Field label="优先级" info={`可选位置 1～${maxPriority}，数字越小越先匹配。`}>
               <NumberInput min={1} max={maxPriority} value={editing.priority}
                 onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
+            </Field>
+            <Field label="规则分组">
+              <select value={ruleLayer(editing.row)} onChange={event => setEditing({ ...editing, row: { ...editing.row, layer: event.target.value } })}>
+                {ruleLayers.map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
+              </select>
             </Field>
             {["action", "type", "targets", "port", "network"].map(
               (k) => {
@@ -569,6 +677,7 @@ export function ruleSetPresets(): Dict[] {
               {
                 ...freshRule(),
                 name: "常用境外服务",
+                layer: "public_list",
                 action: "proxy",
                 targets: ["google.com", "youtube.com", "github.com"],
               },
@@ -646,7 +755,10 @@ export function RuleSetsEditor({
         throw new Error("下载期间规则集已修改，请重新更新。");
       }
       latest.onChange(latest.sets.map(row => row.id === id
-        ? { ...row, rules: result.rules, updated: result.updated }
+        ? { ...row, rules: orderRoutingRules([
+          ...list(row.rules).filter(rule => rule.layer !== "public_list"),
+          ...list(result.rules).map(rule => ({ ...rule, layer: "public_list" })),
+        ]), updated: result.updated }
         : row), latest.activeID);
       setUpdateMessage(`已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
     } catch (error) {
@@ -658,11 +770,11 @@ export function RuleSetsEditor({
   const savedChosen = saved.find(set => set.id === chosen?.id);
   const change = (id: unknown, k: string, v: unknown) =>
     onChange(
-      sets.map((r) => (r.id === id ? { ...r, [k]: v } : r)),
+      sets.map((r) => (r.id === id ? { ...r, [k]: k === "rules" ? orderRoutingRules(list(v)) : v } : r)),
       activeID,
     );
   return (
-    <details className="custom-routing settings-section">
+    <details className="custom-routing" open>
       <summary>
         白名单与规则集 · 活动：
         {String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
@@ -676,7 +788,7 @@ export function RuleSetsEditor({
                 <ol>
                   <li>修改先保存到草稿，再点击「保存并应用」。</li>
                   <li>规则源可使用公共域名列表或 JSON。预定义规则源由上游项目维护。</li>
-                  <li>自动更新会替换该规则集的规则。本地专用规则适合单独保存。</li>
+                  <li>更新只替换公共列表中的规则。本地编辑若要在更新后保留，请将该规则移入自定义规则组。</li>
                 </ol>
               </li>
             </ul>
@@ -688,6 +800,7 @@ export function RuleSetsEditor({
         <Button
           onClick={() =>
             setEdit({
+              explicit_rules: true,
               id: newSetID(),
               name: "自定义规则集",
               profile: "bypass_cn",
@@ -748,16 +861,6 @@ export function RuleSetsEditor({
               render: (r) => list(r.rules).length,
             },
             {
-              key: "mode",
-              label: "基础模式",
-              render: (r) =>
-                ({
-                  bypass_cn: "大陆白名单",
-                  gfwlist: "GFWList",
-                  global: "全局代理",
-                })[String(r.profile)] || "大陆白名单",
-            },
-            {
               key: "auto",
               label: "更新方式",
               render: (r) =>
@@ -800,21 +903,7 @@ export function RuleSetsEditor({
       </div>
       {chosen && (
         <Modal
-          description={
-            <>
-              <p>
-                基础模式：
-                {chosen.profile === "global"
-                  ? "全局代理：已接管的公网 TCP/UDP 通过所选节点转发。"
-                  : chosen.profile === "gfwlist"
-                    ? "GFWList：命中代理域名走代理，直连域名及未匹配流量直连。"
-                    : "大陆白名单：已标记为直连的流量优先排除，其余已接管的公网 TCP/UDP 走代理。"}
-              </p>
-              <p>
-                VPN、私网、DNS和节点入口优先排除。下表列出可编辑的自定义优先规则；这些规则先于基础模式匹配，未匹配时使用基础模式。
-              </p>
-            </>
-          }
+          description="依次匹配自定义规则、直连例外、公共列表和显式全部流量规则，未命中则直连。点击目标可查看和编辑完整列表。"
           title={String(chosen.name) + " · 规则明细"}
           onClose={() => setSelected("")}
           wide
@@ -841,16 +930,13 @@ export function RuleSetsEditor({
           </div>
           <ErrorLine error={updateError} />
           {updateMessage && <p className="small" role="status">{updateMessage}</p>}
-          <BuiltinRuleTable
-            key={String(chosen.id) + chosen.profile}
-            profile={String(chosen.profile)}
-          />
-          <h4>自定义优先规则（可编辑）</h4>
+          <p className="small muted">未命中任何规则时直连。</p>
           <CustomRulesEditor
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v) => change(chosen.id, "rules", v)}
             onSave={onSave}
+            readOnly={readOnly}
             saveDisabled={readOnly || updatePending || stableJSON(chosen) === stableJSON(savedChosen)}
           />
         </Modal>
@@ -875,7 +961,7 @@ export function RuleSetsEditor({
               { key: "name", label: "规则集", render: (r) => String(r.name) },
               {
                 key: "description",
-                label: "基础行为",
+                label: "模板用途",
                 render: (r) =>
                   r.profile === "global"
                     ? "公网流量代理"
@@ -918,16 +1004,6 @@ export function RuleSetsEditor({
                 value={String(edit.name)}
                 onChange={(e) => setEdit({ ...edit, name: e.target.value })}
               />
-            </Field>
-            <Field label="基础分流模式">
-              <select
-                value={String(edit.profile)}
-                onChange={(e) => setEdit({ ...edit, profile: e.target.value })}
-              >
-                <option value="bypass_cn">大陆白名单</option>
-                <option value="gfwlist">GFWList</option>
-                <option value="global">全局代理</option>
-              </select>
             </Field>
             <Field label="规则源 URL" hint="可选">
               <input
@@ -1007,7 +1083,7 @@ export function RuleSetsEditor({
       {updating && (
         <Confirm
           title="更新规则集"
-          message="下载并校验规则源，成功后替换此规则集草稿中的规则。点击「保存并应用」后生效。"
+          message="下载并校验规则源，成功后仅替换草稿中的公共列表规则。点击「保存并应用」后生效。"
           onClose={() => setUpdating(null)}
           onConfirm={() => {
             void previewUpdate(updating);
@@ -1021,105 +1097,4 @@ export function RuleSetsEditor({
 
 function stableJSON(value: unknown): string {
   return JSON.stringify(value);
-}
-
-function BuiltinRuleTable({ profile }: { profile: string }) {
-  const [open, setOpen] = useState(false),
-    [query, setQuery] = useState(""),
-    [page, setPage] = useState(1),
-    [pageSize, setPageSize] = useState(50);
-  return (
-    <details
-      className="builtin-rules"
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>
-        查看基础模式规则（系统规则，只读）
-        <SettingInfo
-          label="基础分流匹配"
-          text={
-            <>
-              基础模式规则在自定义优先规则之后匹配；VPN、私网、DNS和节点入口优先排除。需要改变某个目标的动作时，在自定义优先规则中添加覆盖。
-            </>
-          }
-        />
-      </summary>
-      {open && (
-        <BuiltinRuleRows
-          profile={profile}
-          query={query}
-          setQuery={(v) => {
-            setQuery(v);
-            setPage(1);
-          }}
-          page={page}
-          pageSize={pageSize}
-          setPage={setPage}
-          setPageSize={size => { setPageSize(size ?? 50); setPage(1); }}
-        />
-      )}
-    </details>
-  );
-}
-function BuiltinRuleRows({
-  profile,
-  query,
-  setQuery,
-  page,
-  pageSize,
-  setPage,
-  setPageSize,
-}: {
-  profile: string;
-  query: string;
-  setQuery: (v: string) => void;
-  page: number;
-  pageSize: number;
-  setPage: (v: number) => void;
-  setPageSize: (v: number | null) => void;
-}) {
-  const [request, setRequest] = useState({ query: query.trim(), page });
-  useEffect(() => {
-    const next = { query: query.trim(), page };
-    if (next.query === request.query) {
-      if (next.page !== request.page) setRequest(next);
-      return;
-    }
-    const timer = window.setTimeout(() => setRequest(next), 250);
-    return () => window.clearTimeout(timer);
-  }, [query, page, request]);
-  const offset = (request.page - 1) * pageSize;
-  const r = useResource<Dict>(
-    `/api/rulesets/builtin?profile=${encodeURIComponent(profile)}&query=${encodeURIComponent(request.query)}&offset=${offset}&limit=${pageSize}`,
-    0, true, true,
-  );
-  const total = Number(r.data?.total || 0);
-  const displayedSize = Number(r.data?.limit || pageSize);
-  const displayedOffset = Number(r.data?.offset || 0);
-  const pageCount = Math.max(1, Math.ceil(total / displayedSize));
-  const current = Math.min(Math.floor(displayedOffset / displayedSize) + 1, pageCount);
-  return (
-    <>
-      <div className="toolbar rules-search-toolbar">
-        <span className="table-width-slot" data-table-width-slot="builtin-rules" />
-        <input type="search" aria-label="搜索基础规则" placeholder="搜索基础规则目标"
-          value={query} onChange={event => setQuery(event.target.value)} />
-      </div>
-      <ErrorLine error={r.error || String(r.data?.error || "")} />
-      <div className="builtin-rules-results" data-multipage={pageCount > 1 || undefined} aria-busy={r.loading}>
-      <Table columnSizingKey="builtin-rules" paginate={false} keepHeaders
-        rows={list(r.data?.items)} rowKey={row => String(row.type) + row.target}
-        columns={[
-          { key: "type", label: "匹配类型", render: row => String(row.type) },
-          { key: "target", label: "目标", render: row => <span className="rules-builtin-target" title={String(row.target)}>{String(row.target)}</span> },
-          { key: "action", label: "动作", render: row => row.action === "direct" ? "直连" : "代理" },
-        ]}
-      />
-      </div>
-      <Pagination value={{ automatic: false, autoPageSize: undefined, items: [], page: current, pageSize: displayedSize,
-        pageCount, start: displayedOffset, end: Math.min(total, displayedOffset + displayedSize), count: total,
-        setPage, setPageSize }} />
-    </>
-  );
 }

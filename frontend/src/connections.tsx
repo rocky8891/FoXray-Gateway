@@ -1,10 +1,11 @@
+import { Pagination } from "./resource_controls";
 import { ResetFilters } from "./list_controls";
 import { useConnectionTableControls } from "./connection_table_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { useMonitorSections } from "./monitor_sections";
 import type { Act } from "./nodes";
 import { ConnectionIcon } from "./monitor_icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ArrowDown,
@@ -64,7 +65,9 @@ export function ConnectionsPage({
     [detail, setDetail] = useState<Dict | null>(null),
     [detailRequest, setDetailRequest] = useState(false),
     [detailError, setDetailError] = useState(""),
-    [historyPage, setHistoryPage] = useState<{ key: string; cursors: string[] }>({ key: "", cursors: [] });
+    [historyPage, setHistoryPage] = useState({ key: "", number: 1 }),
+    [historyPageSize, setHistoryPageSize] = useState(10),
+    [historyCount, setHistoryCount] = useState<{ key: string; count: number }>();
   useEffect(() => {
     setNode("all");
     setIface("all");
@@ -83,8 +86,8 @@ export function ConnectionsPage({
     encodeURIComponent(node);
   const historyMode = scope === "history";
   const queryKey = filters + "&" + range.query + "&query=" + encodeURIComponent(query);
-  const cursors = historyPage.key === queryKey ? historyPage.cursors : [];
-  const cursor = cursors.at(-1) || "";
+  const page = historyPage.key === queryKey ? historyPage.number : 1;
+  const start = (page - 1) * historyPageSize;
   const fetchDetail = async (row: Dict) => {
     if (!historyMode) { setDetail(row); return; }
     setDetailRequest(true);
@@ -97,9 +100,24 @@ export function ConnectionsPage({
     finally { setDetailRequest(false); }
   };
   const r = useResource<Dict>(
-    "/api/connections?" + filters + "&scope=" + scope + "&" + range.query + (historyMode ? "&limit=50&query=" + encodeURIComponent(query) + "&cursor=" + encodeURIComponent(cursor) : ""),
+    "/api/connections?" + filters + "&scope=" + scope + "&" + range.query + (historyMode ? `&limit=${historyPageSize}&page=${page}&query=${encodeURIComponent(query)}` : ""),
     historyMode ? 60000 : 2000,
   );
+  const lastHistoryResponse = useRef<Dict | null>(null);
+  useEffect(() => {
+    if (!r.data || r.data === lastHistoryResponse.current) return;
+    lastHistoryResponse.current = r.data;
+    if (!historyMode) return;
+    const reportedCount = r.data.total;
+    if (typeof reportedCount !== "number") {
+      setHistoryCount(undefined);
+      return;
+    }
+    setHistoryCount({ key: queryKey, count: reportedCount });
+    const last = Math.max(1, Math.ceil(reportedCount / historyPageSize));
+    if (page > last) setHistoryPage({ key: queryKey, number: last });
+  }, [historyMode, r.data, queryKey, historyPageSize, page]);
+  const count = historyCount?.key === queryKey ? historyCount.count : undefined;
   const chart = useResource<Dict>(
     "/api/connections/business-history?" + filters + "&" + range.query,
     10000,
@@ -231,7 +249,7 @@ export function ConnectionsPage({
               }}
             >
               <option value="active">当前业务连接</option>
-              <option value="history">范围内观测连接</option>
+              <option value="history">历史连接记录</option>
               <option value="transport">隧道传输诊断</option>
             </select>
           </Field>
@@ -380,7 +398,7 @@ export function ConnectionsPage({
         ),
         details: (
           <Panel className="connections-table-panel">
-            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史关键词搜索覆盖所选时间范围。列头筛选仅作用于当前页。历史明细最长保留 7 天，本页字节数为该页各连接的观测累计值。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
+            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史关键词搜索覆盖所选时间范围。列头筛选仅作用于当前页。历史明细最长保留 7 天。开始与结束时间分别取首次观测和最后观测到数据包的时间。本页字节数为该页各连接的观测累计值。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
             <Table
               columnSizingKey={"connections-" + module}
               toolbar={detailsTable.toolbar}
@@ -393,7 +411,7 @@ export function ConnectionsPage({
                 {
                   key: "serial",
                   label: "序号",
-                  render: (_, i) => i + 1,
+                  render: (_, i) => (historyMode ? start : 0) + i + 1,
                 },
                 {
                   key: "source",
@@ -472,6 +490,18 @@ export function ConnectionsPage({
                     </>
                   ),
                 },
+                ...(historyMode ? [
+                  {
+                    key: "first_seen",
+                    label: "开始时间",
+                    render: (row: Dict) => <time title="首次观测时间">{timestamp(row.first_seen)}</time>,
+                  },
+                  {
+                    key: "last_packet",
+                    label: "结束时间",
+                    render: (row: Dict) => <time title="最后观测到数据包的时间">{timestamp(row.last_packet)}</time>,
+                  },
+                ] : []),
                 {
                   key: "age",
                   label: "观测时长",
@@ -488,13 +518,23 @@ export function ConnectionsPage({
               ])}
             />
 
-            {historyMode && <div className="save-card-footer">
-              <Button disabled={r.loading || cursors.length === 0} onClick={() => setHistoryPage({ key: queryKey, cursors: cursors.slice(0, -1) })}>上一页</Button>
-              <span>{typeof r.data?.total === "number"
-                ? `${r.data.total.toLocaleString()} 项 · ${r.data.total_pages ? `第 ${cursors.length + 1} / ${r.data.total_pages} 页` : "0 页"}`
-                : `第 ${cursors.length + 1} 页${r.data ? " · 总数暂不可用" : ""}`}</span>
-              <Button disabled={r.loading || !r.data?.next_cursor} onClick={() => setHistoryPage({ key: queryKey, cursors: [...cursors, String(r.data?.next_cursor)] })}>下一页</Button>
-            </div>}
+            {historyMode && count !== undefined && <Pagination value={{
+              automatic: false,
+              autoPageSize: undefined,
+              items: [],
+              page,
+              pageSize: historyPageSize,
+              pageCount: Math.max(1, Math.ceil(count / historyPageSize)),
+              start: Math.min(start, Math.max(0, count - 1)),
+              end: Math.min(start + historyPageSize, count),
+              count,
+              setPage: (number) => setHistoryPage({ key: queryKey, number }),
+              setPageSize: (size) => {
+                setHistoryPageSize(size ?? 10);
+                setHistoryPage({ key: queryKey, number: 1 });
+              },
+            }} />}
+            {historyMode && count === undefined && !r.loading && !r.data?.error && <ErrorLine error="历史连接总数暂不可用，请刷新或缩小时间范围。" />}
             <ErrorLine error={detailError} />
             {detail && (
               <Modal
@@ -503,6 +543,12 @@ export function ConnectionsPage({
                 onClose={() => setDetail(null)}
                 wide
               >
+                {detail.state === "历史观测" && <dl>
+                  <dt>开始时间（首次观测）</dt>
+                  <dd>{timestamp(detail.first_seen)}</dd>
+                  <dt>结束时间（最后观测到数据包）</dt>
+                  <dd>{timestamp(detail.last_packet)}</dd>
+                </dl>}
                 <JsonDetails data={detail} />
               </Modal>
             )}

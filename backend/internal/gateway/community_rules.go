@@ -30,7 +30,41 @@ func migratePresetSources(c M) {
 		}
 	}
 }
+func mergePublicRules(existing, downloaded []any) []any {
+	merged := make([]any, 0, len(existing)+len(downloaded))
+	for _, rule := range existing {
+		if obj(rule)["layer"] != "public_list" {
+			merged = append(merged, rule)
+		}
+	}
+	for _, rule := range downloaded {
+		row := clone(obj(rule))
+		row["layer"] = "public_list"
+		merged = append(merged, row)
+	}
+	return orderedRoutingRules(merged)
+}
+
 func validateRuleSetRules(r M) error {
+	if yes(r["explicit_rules"]) {
+		for _, rule := range arr(r["rules"]) {
+			row := obj(rule)
+			switch str(row["layer"]) {
+			case "", "public_list":
+			case "direct_exception":
+				if row["action"] != "direct" {
+					return errors.New("直连例外的动作必须为直连")
+				}
+			case "fallback":
+				targets := arr(row["targets"])
+				if row["type"] != "ip" || len(targets) != 1 || targets[0] != "0.0.0.0/0" || row["port"] != "" || row["network"] != "tcp,udp" {
+					return errors.New("兜底规则须匹配全部已接管的 IPv4 TCP/UDP")
+				}
+			default:
+				return errors.New("规则分组无效")
+			}
+		}
+	}
 	rules := arr(r["rules"])
 	if str(r["source_format"]) != "domain-list" {
 		return validateCustomRules(M{"custom_rules": rules})
@@ -74,7 +108,7 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 		}
 		rules := []any{}
 		for start := 0; start < len(targets); start += 500 {
-			rules = append(rules, M{"name": "公共域名列表", "enabled": true, "action": action, "type": "domain", "targets": targets[start:min(start+500, len(targets))], "network": "tcp,udp", "port": ""})
+			rules = append(rules, M{"name": "公共域名列表", "layer": "public_list", "enabled": true, "action": action, "type": "domain", "targets": targets[start:min(start+500, len(targets))], "network": "tcp,udp", "port": ""})
 		}
 		r := clone(previous)
 		r["rules"] = rules

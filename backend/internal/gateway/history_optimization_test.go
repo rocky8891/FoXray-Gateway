@@ -28,7 +28,15 @@ func TestHistoryPageSearchAndStableCursor(t *testing.T) {
 	if len(items) != 1 || items[0]["id"] != "a" || second["next_cursor"] != "" || second["total"] != 3 {
 		t.Fatalf("unexpected second page: %v", second)
 	}
-	if obj(app.connections.historicalConnectionDetail(context.Background(), "xray", "a")["item"])["extra"] != "detail only" {
+	q.Del("cursor")
+	q.Set("page", "2")
+	jumped := app.connections.historicalConnectionPage(context.Background(), q, stamp-10, stamp+10)
+	items = jumped["items"].([]M)
+	if len(items) != 1 || items[0]["id"] != "a" || jumped["total"] != 3 || items[0]["first_seen"] != stamp-5 || items[0]["last_packet"] != stamp {
+		t.Fatalf("unexpected page jump or observation times: %v", jumped)
+	}
+	detail := obj(app.connections.historicalConnectionDetail(context.Background(), "xray", "a")["item"])
+	if detail["first_seen"] != stamp-5 || detail["last_packet"] != stamp || detail["extra"] != "detail only" {
 		t.Fatal("missing full detail")
 	}
 }

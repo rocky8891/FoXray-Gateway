@@ -27,14 +27,14 @@ import { GlobalPreferencesCards } from "./monitoring_settings";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { ModuleSettings } from "./modules";
-import { RuleSetsEditor } from "./custom_rules";
+import { explicitRoutingSets, RuleSetsEditor } from "./custom_rules";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import {
   AlignedAxisTick,
   CHART_AXIS_WIDTH,
   CHART_MARGIN,
 } from "./chart_layout";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   LineChart,
   Line,
@@ -1070,9 +1070,19 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     setDirty(true);
   };
   const proxySave = useRef<((ok: boolean) => void) | null>(null);
+  const routingSets = useMemo(() => explicitRoutingSets(list(draft.rule_sets), String(draft.active_rule_set || ""), String(draft.route_profile), list(draft.custom_rules)), [draft.rule_sets, draft.active_rule_set, draft.route_profile, draft.custom_rules]);
+  const routingSetID = String(draft.active_rule_set || "current");
+  const chooseRoutingSet = (sets: Dict[], active: string, enabled?: boolean) => {
+    const chosen = sets.find(set => set.id === active);
+    setDraft(previous => ({ ...previous, rule_sets: sets, active_rule_set: active,
+      route_profile: String(chosen?.profile ?? previous.route_profile), enabled: enabled ?? previous.enabled }));
+    setDirty(true);
+  };
   const proxyDefaults = {
     enabled: false,
     custom_rules: [],
+    rule_sets: [],
+    active_rule_set: "",
     route_profile: "bypass_cn",
     capture_host: true,
     capture_lan: true,
@@ -1187,33 +1197,19 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               <strong>{scope}</strong>
             </div>
           </div>
-          <div className="form-grid settings-section" aria-label="分流与接管">
+          <SettingsSection title="分流模式"><div className="form-grid" aria-label="分流与接管">
             <Field label="分流模式">
               <select
-                value={draft.enabled ? draft.route_profile : "off"}
+                value={draft.enabled ? routingSetID : "off"}
                 disabled={state.read_only}
-                onChange={(e) => {
-                  update("enabled", e.target.value !== "off");
-                  if (e.target.value !== "off") {
-                    update("route_profile", e.target.value);
-                    if (draft.active_rule_set)
-                      update(
-                        "rule_sets",
-                        list(draft.rule_sets).map((r) =>
-                          r.id === draft.active_rule_set
-                            ? { ...r, profile: e.target.value }
-                            : r,
-                        ),
-                      );
-                  }
+                onChange={event => {
+                  const id = event.target.value;
+                  if (id === "off") update("enabled", false);
+                  else chooseRoutingSet(routingSets, id, true);
                 }}
               >
                 <option value="off">关闭代理</option>
-                <option value="bypass_cn">
-                  大陆白名单 · 国内直连／境外代理
-                </option>
-                <option value="gfwlist">GFWList 分流</option>
-                <option value="global">全局代理 · 公网 TCP／UDP</option>
+                {routingSets.map(set => <option key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
               </select>
             </Field>
             <Field
@@ -1243,27 +1239,83 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
             </Field>
           </div>
+            <RuleSetsEditor
+              value={routingSets}
+              active={routingSetID}
+              legacy={list(draft.custom_rules)}
+              profile={draft.route_profile}
+              saved={list(state.config.rule_sets)}
+              readOnly={Boolean(state.read_only)}
+              onSave={() => setConfirm("rules")}
+              onChange={chooseRoutingSet}
+            />
+          </SettingsSection>
           <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} />
           <VPNExclusionsEditor
             value={draft.vpn_exclusions}
             onChange={(v) => update("vpn_exclusions", v)}
             disabled={state.read_only}
           />
-          <RuleSetsEditor
-            value={list(draft.rule_sets)}
-            active={String(draft.active_rule_set || "")}
-            legacy={list(draft.custom_rules)}
-            profile={draft.route_profile}
-            saved={list(state.config.rule_sets)}
-            readOnly={Boolean(state.read_only)}
-            onSave={() => setConfirm("rules")}
-            onChange={(sets, active) => {
-              update("rule_sets", sets);
-              update("active_rule_set", active);
-              const chosen = sets.find((r) => r.id === active);
-              if (chosen) update("route_profile", chosen.profile);
-            }}
-          />
+
+          <SettingsSection
+            title="入口直连"
+            info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
+          >
+            <details className="xray-advanced">
+              <summary>查看与编辑直连地址</summary>
+              <div className="form-grid">
+                <Field
+                  label="手动直连地址"
+                  hint="每行一个 IPv4 或 CIDR；不会被自动项覆盖"
+                >
+                  <textarea
+                    rows={6}
+                    disabled={state.read_only}
+                    value={draft.bypass_ips.join("\n")}
+                    onChange={(e) =>
+                      update(
+                        "bypass_ips",
+                        e.target.value.split(/\s+/).filter(Boolean),
+                      )
+                    }
+                  />
+                </Field>
+                <Field label="自动识别入口（只读）" hint="域名保留并独立解析">
+                  <textarea
+                    readOnly
+                    rows={6}
+                    value={(bypass.data?.targets || [])
+                      .map(
+                        (target) =>
+                          text(target.host) +
+                          " → " +
+                          text(target.ips) +
+                          " · " +
+                          text(target.status),
+                      )
+                      .join("\n")}
+                  />
+                </Field>
+              </div>
+              <ErrorLine error={bypass.error} />
+            </details>
+            <SaveCard
+              dirty={hasChanges({ bypass_ips: draft.bypass_ips }, state.config)}
+              title="入口直连"
+              defaults={() => restoreCard({ bypass_ips: [] })}
+              discard={() => restoreCard({ bypass_ips: [] }, true)}
+              disabled={state.read_only}
+              save={() =>
+                act(
+                  "/api/config",
+                  Object.fromEntries(
+                    ["bypass_ips"].map((key) => [key, draft[key]]),
+                  ),
+                )
+              }
+            />
+          </SettingsSection>
+
           {dirty && !state.proxy.enabled && (
             <p className="small muted">有待保存配置，请先保存，再启用代理。</p>
           )}
@@ -1568,65 +1620,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             }
           />
         </Panel>
-        <Panel className="xray-bypass-panel">
-          <PageHeader
-            title="入口直连"
-            description="VPS／隧道入口必须直连，避免代理循环；手动项与自动项分开维护"
-          />
-          <details className="xray-advanced settings-section">
-            <summary>查看与编辑直连地址</summary>
-            <div className="form-grid">
-              <Field
-                label="手动直连地址"
-                hint="每行一个 IPv4 或 CIDR；不会被自动项覆盖"
-              >
-                <textarea
-                  rows={6}
-                  disabled={state.read_only}
-                  value={draft.bypass_ips.join("\n")}
-                  onChange={(e) =>
-                    update(
-                      "bypass_ips",
-                      e.target.value.split(/\s+/).filter(Boolean),
-                    )
-                  }
-                />
-              </Field>
-              <Field label="自动识别入口（只读）" hint="域名保留并独立解析">
-                <textarea
-                  readOnly
-                  rows={6}
-                  value={(bypass.data?.targets || [])
-                    .map(
-                      (target) =>
-                        text(target.host) +
-                        " → " +
-                        text(target.ips) +
-                        " · " +
-                        text(target.status),
-                    )
-                    .join("\n")}
-                />
-              </Field>
-            </div>
-            <ErrorLine error={bypass.error} />
-          </details>
-          <SaveCard
-            dirty={hasChanges({ bypass_ips: draft.bypass_ips }, state.config)}
-            title="入口直连"
-            defaults={() => restoreCard({ bypass_ips: [] })}
-            discard={() => restoreCard({ bypass_ips: [] }, true)}
-            disabled={state.read_only}
-            save={() =>
-              act(
-                "/api/config",
-                Object.fromEntries(
-                  ["bypass_ips"].map((key) => [key, draft[key]]),
-                ),
-              )
-            }
-          />
-        </Panel>
         <div
           className="save-all-footer xray-savebar"
           role="region"
@@ -1726,7 +1719,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               action === "save"
                 ? { ...draft, icmp_policy: icmpDraft }
                 : action === "rules"
-                  ? { rule_sets: draft.rule_sets, active_rule_set: draft.active_rule_set, route_profile: draft.route_profile }
+                  ? { rule_sets: routingSets, active_rule_set: routingSetID, route_profile: draft.route_profile }
                   : action === "proxy"
                   ? Object.fromEntries(
                       [
@@ -1747,7 +1740,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                     )
                   : { ...state.config, enabled: action === "enable" },
             ).then((ok) => {
-              if (ok && action === "save") setDirty(false);
+              if (ok && (action === "save" || action === "proxy" || action === "rules")) setDirty(false);
               if (action === "proxy") {
                 proxySave.current?.(ok);
                 proxySave.current = null;

@@ -13,10 +13,35 @@ import (
 	"time"
 )
 
+func explicitRuleSet(c M) bool {
+	for _, v := range arr(c["rule_sets"]) {
+		set := obj(v)
+		if str(set["id"]) == str(c["active_rule_set"]) {
+			return yes(set["explicit_rules"])
+		}
+	}
+	return false
+}
+
+func orderedRoutingRules(rules []any) []any {
+	ordered := make([]any, 0, len(rules))
+	for _, layer := range []string{"", "direct_exception", "public_list", "fallback"} {
+		for _, rule := range rules {
+			if str(obj(rule)["layer"]) == layer {
+				ordered = append(ordered, rule)
+			}
+		}
+	}
+	return ordered
+}
+
 func activeRules(c M) []any {
 	for _, v := range arr(c["rule_sets"]) {
 		r := obj(v)
 		if str(r["id"]) == str(c["active_rule_set"]) {
+			if yes(r["explicit_rules"]) {
+				return orderedRoutingRules(arr(r["rules"]))
+			}
 			return arr(r["rules"])
 		}
 	}
@@ -40,7 +65,7 @@ func validateRuleSets(c M) error {
 		}
 		ids[id] = true
 		if p := str(r["profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
-			return errors.New("规则集基础分流模式无效")
+			return errors.New("规则集分流模式无效")
 		}
 		if e := validateRuleSetRules(r); e != nil {
 			return e
@@ -66,6 +91,7 @@ func validateRuleSets(c M) error {
 func routingComparable(c M) M {
 	out := clone(c)
 	out["custom_rules"] = activeRules(c)
+	out["explicit_rules"] = explicitRuleSet(c)
 	delete(out, "rule_sets")
 	delete(out, "active_rule_set")
 	return out
@@ -105,6 +131,12 @@ func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
 		if str(r["id"]) == id {
 			if fingerprint(r) != fingerprint(previous) {
 				return errors.New("规则集已被编辑，取消过期更新")
+			}
+			if yes(r["explicit_rules"]) {
+				rules = mergePublicRules(arr(r["rules"]), rules)
+				if err := validateRuleSetRules(M{"source_format": r["source_format"], "explicit_rules": true, "rules": rules}); err != nil {
+					return err
+				}
 			}
 			r["rules"], r["updated"] = rules, now()
 			sets[i] = r

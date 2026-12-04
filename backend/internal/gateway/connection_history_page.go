@@ -47,6 +47,13 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	}
 	countWhere := where
 	countArgs := append([]any(nil), args...)
+	var page int64
+	if q.Has("page") {
+		page, err = strconv.ParseInt(q.Get("page"), 10, 32)
+		if err != nil || page < 1 || q.Get("cursor") != "" {
+			return M{"items": []M{}, "error": "分页参数无效"}
+		}
+	}
 	if encoded := q.Get("cursor"); encoded != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
 		var cursor connectionHistoryCursor
@@ -58,8 +65,13 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
+	query := "SELECT id,first,last,payload FROM business_flows WHERE " + where + " ORDER BY last DESC,id DESC LIMIT ?"
 	args = append(args, limit+1)
-	rows, err := m.app.historyReader().QueryContext(ctx, "SELECT id,last,payload FROM business_flows WHERE "+where+" ORDER BY last DESC,id DESC LIMIT ?", args...)
+	if page > 0 {
+		query += " OFFSET ?"
+		args = append(args, (page-1)*int64(limit))
+	}
+	rows, err := m.app.historyReader().QueryContext(ctx, query, args...)
 	items := []M{}
 	next := ""
 	if err == nil {
@@ -68,7 +80,8 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		for rows.Next() {
 			var cursor connectionHistoryCursor
 			var raw string
-			if err = rows.Scan(&cursor.ID, &cursor.Last, &raw); err != nil {
+			var first float64
+			if err = rows.Scan(&cursor.ID, &first, &cursor.Last, &raw); err != nil {
 				break
 			}
 			if len(items) == limit {
@@ -81,9 +94,10 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				continue
 			}
 			summary := M{"id": cursor.ID, "state": "历史观测"}
-			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "last_packet", "first_seen", "node_id", "node_name", "routing_classification", "routing_note"} {
+			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
 				summary[key] = row[key]
 			}
+			summary["first_seen"], summary["last_packet"] = first, cursor.Last
 			items = append(items, summary)
 			last = cursor
 		}
@@ -110,13 +124,15 @@ func (m *ConnectionMonitor) historicalConnectionDetail(ctx context.Context, modu
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
 	var raw string
-	if id == "" || len(id) > 512 || m.app.historyReader().QueryRowContext(ctx, "SELECT payload FROM business_flows WHERE id=? AND module=?", id, module).Scan(&raw) != nil {
+	var first, last float64
+	if id == "" || len(id) > 512 || m.app.historyReader().QueryRowContext(ctx, "SELECT first,last,payload FROM business_flows WHERE id=? AND module=?", id, module).Scan(&first, &last, &raw) != nil {
 		return M{"error": "连接详情不可用或已清理"}
 	}
 	var row M
 	if json.Unmarshal([]byte(raw), &row) != nil {
 		return M{"error": "连接详情不可用"}
 	}
+	row["first_seen"], row["last_packet"] = first, last
 	row["state"] = "历史观测"
 	return M{"item": row}
 }
