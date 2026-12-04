@@ -142,3 +142,56 @@ func TestHistorySortFilterAndTotalsAcrossPages(t *testing.T) {
 		}
 	}
 }
+
+func TestBusinessConnectionViewMergesBeforeFilteringAndPaging(t *testing.T) {
+	app, _ := fixture(t)
+	stamp := now()
+	app.connections.saveBusinessHistory(nil, stamp)
+	for _, module := range []string{"xray", "warp", "wireguard"} {
+		for _, row := range []struct {
+			id, state   string
+			first, last float64
+			down        int
+		}{
+			{"shared", "ESTABLISHED", stamp - 60, stamp - 30, 1},
+			{"reused", "CLOSE", stamp - 60, stamp - 45, 800},
+			{"quiet", "ESTABLISHED", stamp - 50, stamp - 20, 200},
+			{"ended", "TIME_WAIT", stamp - 20, stamp - 1, 1000},
+		} {
+			if _, err := app.histdb.Exec(`INSERT INTO business_flows VALUES(?,?,?,?,json_object('domain','www.example.org','protocol','tcp','state',?,'download',?))`, module+row.id, module, row.first, row.last, row.state, row.down); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := app.connections
+		m.mu.Lock()
+		m.summaries[module] = M{"available": true, "time": stamp}
+		m.rows = []M{
+			{"id": module + "shared", "module": module, "first_seen": stamp - 60, "last_packet": stamp - 15, "state": "ESTABLISHED", "domain": "www.example.org", "download": 30},
+			{"id": module + "reused", "module": module, "first_seen": stamp - 10, "last_packet": stamp - 5, "domain": "www.example.org", "download": 40},
+			{"id": module + "live", "module": module, "first_seen": stamp - 20, "last_packet": stamp - 10, "domain": "www.example.org", "download": 50, "interface": "live-only"},
+			{"id": module + "outside", "module": module, "first_seen": stamp - 100, "last_packet": stamp - 90, "domain": "www.example.org", "download": 5000},
+		}
+		m.mu.Unlock()
+		q := url.Values{"scope": {"business"}, "module": {module}, "page": {"1"}, "limit": {"3"}, "query": {"example.org"}, "hours": {"0.02"}}
+		result := m.query(q)
+		items := result["items"].([]M)
+		if result["total"] != 6 || num(obj(result["totals"])["download"]) != 2120 || len(items) != 3 || items[0]["id"] != module+"reused" || items[1]["id"] != module+"live" || items[2]["state"] != "ESTABLISHED" || items[1]["live_snapshot"] != true {
+			t.Fatalf("unexpected merged page: %v", result)
+		}
+		q.Set("page", "2")
+		result = m.query(q)
+		items = result["items"].([]M)
+		if result["total"] != 6 || num(obj(result["totals"])["download"]) != 2120 || len(items) != 3 || items[0]["state"] != "结束未确认" || items[1]["id"] != module+"ended" || items[2]["id"] != module+"reused" || items[2]["state"] != "Closed" {
+			t.Fatalf("unexpected merged page 2: %v", result)
+		}
+		q.Set("page", "1")
+		q.Set("sort", "download")
+		q.Set("direction", "desc")
+		q.Set("status", "Closed")
+		result = m.query(q)
+		items = result["items"].([]M)
+		if result["total"] != 2 || len(items) != 2 || items[0]["id"] != module+"ended" || num(obj(result["totals"])["download"]) != 1800 {
+			t.Fatalf("unexpected explicit sort: %v", result)
+		}
+	}
+}

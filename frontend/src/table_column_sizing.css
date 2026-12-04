@@ -146,3 +146,14 @@
 .wg-probe-target-table { min-width: 0; margin-top: 16px; }
 .wg-probe-target-table .settings-section-title { margin-bottom: 8px; }
 @media (max-width: 479px) { .log-detail-heading > .page-heading { flex-wrap: wrap; } }
+
+/* Sticky cells cover the scrolled columns even with translucent theme tokens. */
+@media (min-width:721px) {
+  .connections-table-panel .table-wrap table :is(th, td)[data-column="actions"] {
+    background-color: var(--table-row-highlight, var(--card));
+    background-image: linear-gradient(var(--table-row-highlight, var(--card)), var(--table-row-highlight, var(--card))), linear-gradient(var(--connection-table-solid, #151c28), var(--connection-table-solid, #151c28));
+    z-index: 2;
+  }
+  [data-theme="light"] .connections-table-panel { --connection-table-solid: #fff; }
+  .connections-table-panel .table-wrap table th[data-column="actions"] { z-index: 3; }
+}

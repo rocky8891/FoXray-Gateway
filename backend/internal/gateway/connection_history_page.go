@@ -34,18 +34,18 @@ func (m *ConnectionMonitor) historyLiveRows(module string) map[string]M {
 
 func historyConnectionStatus(saved, live M, first, last float64) (string, string) {
 	raw := str(saved["state"])
+	if strings.EqualFold(str(saved["protocol"]), "tcp") {
+		switch raw {
+		case "CLOSE", "CLOSED", "TIME_WAIT":
+			return "Closed", "已观测到 TCP 终止状态：" + raw
+		}
+	}
 	if live != nil && first > 0 && num(live["first_seen"]) == first && num(live["last_packet"]) >= last {
 		state := str(live["state"])
 		if state == "ESTABLISHED" {
 			return "ESTABLISHED", "当前采集确认已建立连接"
 		}
 		return "Active", "当前采集仍观测到活动流量" + " · " + state
-	}
-	if strings.EqualFold(str(saved["protocol"]), "tcp") {
-		switch raw {
-		case "CLOSE", "CLOSED", "TIME_WAIT":
-			return "Closed", "已观测到 TCP 终止状态：" + raw
-		}
 	}
 	return "结束未确认", "最后观测状态：" + raw + "；没有确认连接结束的证据"
 }
@@ -63,8 +63,34 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	if err != nil || limit < 1 || limit > 100 {
 		return M{"items": []M{}, "error": "分页大小必须为 1～100"}
 	}
+	business := q.Get("scope") == "business"
+	live := m.historyLiveRows(q.Get("module"))
+	source := "business_flows"
+	prefix := "WITH "
+	var sourceArgs []any
+	if business {
+		encoded, err := json.Marshal(live)
+		if err != nil {
+			return M{"items": []M{}, "error": "无法读取实时连接快照"}
+		}
+		prefix += `live_flows AS MATERIALIZED (
+			SELECT key AS id, ? AS module, json_extract(value,'$.first_seen') AS first,
+			json_extract(value,'$.last_packet') AS last, value AS payload FROM json_each(?)
+		), combined AS (
+			SELECT id,module,first,last,payload FROM business_flows AS saved
+			WHERE module=? AND last>=? AND first<=? AND NOT EXISTS (
+				SELECT 1 FROM live_flows AS live WHERE live.id=saved.id AND live.first=saved.first AND live.last>=saved.last
+			)
+			UNION ALL SELECT id,module,first,last,payload FROM live_flows AS live
+			WHERE NOT EXISTS (SELECT 1 FROM business_flows AS saved WHERE saved.id=live.id
+				AND saved.module=live.module AND saved.first=live.first AND saved.last>live.last AND json_valid(saved.payload))
+		), `
+		source = "combined"
+		sourceArgs = []any{q.Get("module"), string(encoded), q.Get("module"), start, end}
+	}
 	where := "module=? AND last>=? AND first<=? AND json_valid(payload)"
-	args := []any{q.Get("module"), start, end}
+	rangeArgs := append(append([]any(nil), sourceArgs...), q.Get("module"), start, end)
+	args := append([]any(nil), rangeArgs...)
 	for key, field := range map[string]string{"protocol": "protocol", "interface": "interface", "node": "node_id"} {
 		if value := q.Get(key); value != "" && value != "all" {
 			where += " AND json_extract(payload,'$." + field + "')=?"
@@ -81,26 +107,21 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		where += " AND " + match
 		args = append(args, query)
 	}
-	live := m.historyLiveRows(q.Get("module"))
-	cte := "WITH ranged AS (SELECT * FROM business_flows WHERE " + where + "), matched AS (SELECT * FROM ranged"
-	if (q.Get("status") != "" && q.Get("status") != "all") || q.Get("sort") == "state" || q.Get("f_state") != "" {
-		type observation struct {
-			First float64 `json:"first"`
-			Last  float64 `json:"last"`
-			State string  `json:"state"`
+	const closed = "lower(json_extract(flows.payload,'$.protocol'))='tcp' AND json_extract(flows.payload,'$.state') IN ('CLOSE','CLOSED','TIME_WAIT')"
+	cte := prefix + "ranged AS (SELECT * FROM " + source + " WHERE " + where + "), matched AS (SELECT * FROM ranged"
+	if business || (q.Get("status") != "" && q.Get("status") != "all") || q.Get("sort") == "state" || q.Get("f_state") != "" {
+		join, first, last, state := "", "live.first", "live.last", "json_extract(live.payload,'$.state')"
+		if business {
+			join = " LEFT JOIN live_flows AS live USING(id)"
+		} else {
+			encodedLive, _ := json.Marshal(live)
+			prefix += "live AS MATERIALIZED (SELECT key AS id, value AS payload FROM json_each(?)), "
+			join, first, last = " LEFT JOIN live USING(id)", "json_extract(live.payload,'$.first_seen')", "json_extract(live.payload,'$.last_packet')"
+			args = append([]any{string(encodedLive)}, args...)
 		}
-		observations := make(map[string]observation, len(live))
-		for id, row := range live {
-			observations[id] = observation{num(row["first_seen"]), num(row["last_packet"]), str(row["state"])}
-		}
-		encodedLive, _ := json.Marshal(observations)
-		cte = `WITH live AS MATERIALIZED (SELECT key AS id, value FROM json_each(?)), ranged AS (
-	 SELECT business_flows.*, CASE WHEN first>0 AND json_extract(live.value,'$.first')=first AND json_extract(live.value,'$.last')>=last THEN
-	 CASE WHEN json_extract(live.value,'$.state')='ESTABLISHED' THEN 'ESTABLISHED' ELSE 'Active' END
-	 WHEN lower(json_extract(payload,'$.protocol'))='tcp' AND json_extract(payload,'$.state') IN ('CLOSE','CLOSED','TIME_WAIT') THEN 'Closed'
-	 ELSE '结束未确认' END AS display_state
-	 FROM business_flows LEFT JOIN live USING(id) WHERE ` + where + `), matched AS (SELECT * FROM ranged`
-		args = append([]any{string(encodedLive)}, args...)
+		cte = prefix + "ranged AS (SELECT flows.*, CASE WHEN " + closed + " THEN 'Closed' " +
+			"WHEN flows.first>0 AND " + first + "=flows.first AND " + last + ">=flows.last THEN CASE WHEN " + state + "='ESTABLISHED' THEN 'ESTABLISHED' ELSE 'Active' END " +
+			"ELSE '结束未确认' END AS display_state FROM (SELECT * FROM " + source + " WHERE " + where + ") AS flows" + join + "), matched AS (SELECT * FROM ranged"
 	}
 
 	predicates, filterArgs, order, valid := historyTableClauses(q)
@@ -122,7 +143,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 	}
 	if encoded := q.Get("cursor"); encoded != "" {
-		if q.Get("sort") != "" {
+		if business || q.Get("sort") != "" {
 			return M{"items": []M{}, "error": "自定义排序请使用页码"}
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
@@ -140,7 +161,10 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		return M{"items": []M{}, "error": "连接历史查询超时或不可用，请缩小查询时间范围"}
 	}
 	defer tx.Rollback()
-	query := cte + "SELECT id,first,last,payload FROM matched WHERE " + where + " ORDER BY " + order + "last DESC,id DESC LIMIT ?"
+	if business && order == "" {
+		order = "CASE display_state WHEN 'ESTABLISHED' THEN 0 WHEN 'Active' THEN 0 WHEN 'Closed' THEN 2 ELSE 1 END, "
+	}
+	query := cte + "SELECT id,first,last,payload FROM matched WHERE " + where + " ORDER BY " + order + "last DESC,id DESC,first DESC LIMIT ?"
 	args = append(args, limit+1)
 	if page > 0 {
 		query += " OFFSET ?"
@@ -160,8 +184,10 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				break
 			}
 			if len(items) == limit {
-				encoded, _ := json.Marshal(last)
-				next = base64.RawURLEncoding.EncodeToString(encoded)
+				if !business {
+					encoded, _ := json.Marshal(last)
+					next = base64.RawURLEncoding.EncodeToString(encoded)
+				}
 				break
 			}
 			var row M
@@ -172,6 +198,10 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 			summary := M{"id": cursor.ID, "state": state, "state_note": note}
 			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
 				summary[key] = row[key]
+			}
+			if snapshot := live[cursor.ID]; business && num(snapshot["first_seen"]) == first && num(snapshot["last_packet"]) == cursor.Last {
+				summary = publicBusinessRow(snapshot)
+				summary["id"], summary["state"], summary["state_note"], summary["live_snapshot"] = cursor.ID, state, note, true
 			}
 			summary["first_seen"], summary["last_packet"] = first, cursor.Last
 			items = append(items, summary)
@@ -201,11 +231,15 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				obj(result["totals"])["download"] = down.Float64
 			}
 			var interfaces, nodes string
-			err = tx.QueryRowContext(ctx, `WITH options AS (
+			optionsPrefix := "WITH "
+			if business {
+				optionsPrefix = prefix
+			}
+			err = tx.QueryRowContext(ctx, optionsPrefix+`options AS (
               SELECT json_extract(payload,'$.interface') AS iface, json_extract(payload,'$.node_id') AS node, json_extract(payload,'$.node_name') AS name
-              FROM business_flows WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
+              FROM `+source+` WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
             ) SELECT (SELECT json_group_array(iface) FROM (SELECT DISTINCT iface FROM options WHERE iface<>'' ORDER BY iface)),
-              (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, q.Get("module"), start, end).Scan(&interfaces, &nodes)
+              (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, rangeArgs...).Scan(&interfaces, &nodes)
 			if err == nil {
 				var ifaceList []string
 				var nodeNames map[string]string

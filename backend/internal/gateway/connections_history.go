@@ -255,6 +255,9 @@ func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 		}
 		return M{"items": rows, "summaries": m.currentSummaries(), "time": m.at, "note": "仅用于隧道传输诊断；不代表业务连接，不提供传输历史。"}
 	}
+	if q.Get("scope") == "business" {
+		return m.historicalConnectionPage(ctx, q, start, end)
+	}
 	if q.Get("scope") != "history" {
 		snapshot := m.snapshot(q.Get("module"))
 		rows := []M{}

@@ -165,7 +165,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
   const liveRefresh = useContext(LiveRefreshContext);
   if (
     ["/api/traffic", "/api/system"].includes(path) ||
-    (/^\/api\/connections(?:\?|$)/.test(path) && !path.includes("scope=history"))
+    (/^\/api\/connections(?:\?|$)/.test(path) && !/[?&]scope=(history|business)(?:&|$)/.test(path))
   )
     interval = liveRefresh;
   if (
@@ -177,6 +177,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
   const [data, setData] = useState<T | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
+  const [dataPath, setDataPath] = useState("");
   const previousScope = useRef("");
   const previousTraffic = useRef<{ path: string; result: Dict; refreshed: number } | null>(null);
   const seq = useRef(0),
@@ -200,6 +201,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             : api<T>(path, undefined, controller.signal));
         if (current === seq.current) {
           setData(next);
+          setDataPath(path);
           setError("");
           const value = next as unknown as Dict;
           if (trafficHistory && value.complete === true) {
@@ -265,6 +267,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
   }, [refresh, interval, enabled, keepPreviousData, path]);
   return {
     data,
+    dataPath,
     error,
     loading,
     refresh: useCallback(() => refresh(), [refresh]),

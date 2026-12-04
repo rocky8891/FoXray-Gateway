@@ -41,7 +41,7 @@ export function ConnectionsPage({
   range: TimeRange;
   viewControl?: ReactNode;
 }) {
-  const [scope, setScope] = useState("active"),
+  const [scope, setScope] = useState("business"),
     [iface, setIface] = useState("all"),
     [node, setNode] = useState("all"),
     [status, setStatus] = useState("all"),
@@ -86,8 +86,13 @@ export function ConnectionsPage({
     encodeURIComponent(iface) +
     "&node=" +
     encodeURIComponent(node);
-  const historyMode = scope === "history";
-  const historyParams = new URLSearchParams({ query, status });
+  const historyMode = scope === "business";
+  const [settledQuery, setSettledQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSettledQuery(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const historyParams = new URLSearchParams({ query: settledQuery, status });
   if (historyMode) {
     for (const [key, filter] of Object.entries(historyTableView.filters)) {
       if (filter.text?.trim()) historyParams.set(`f_${key}`, filter.text.trim());
@@ -108,7 +113,7 @@ export function ConnectionsPage({
   const page = historyPage.key === queryKey ? historyPage.number : 1;
   const start = (page - 1) * historyPageSize;
   const fetchDetail = async (row: Dict) => {
-    if (!historyMode) { setDetail({ ...row, historyDetail: false }); return; }
+    if (!historyMode || row.live_snapshot) { setDetail({ ...row, historyDetail: historyMode }); return; }
     setDetailRequest(true);
     setDetailError("");
     try {
@@ -118,34 +123,34 @@ export function ConnectionsPage({
     } catch (error) { setDetailError(String(error)); }
     finally { setDetailRequest(false); }
   };
-  const r = useResource<Dict>(
-    "/api/connections?" + filters + "&scope=" + scope + "&" + range.query + (historyMode ? `&limit=${historyPageSize}&page=${page}&${historyParams}` : ""),
-    historyMode ? 60000 : 2000,
-  );
+  const path = `/api/connections?${filters}&scope=${scope}&${range.query}` + (historyMode ? `&limit=${historyPageSize}&page=${page}&${historyParams}` : "");
+  const r = useResource<Dict>(path, historyMode ? 10000 : 2000, true, true);
+  const pageData = r.dataPath === path ? r.data : null;
   const lastHistoryResponse = useRef<Dict | null>(null);
   useEffect(() => {
-    if (!r.data || r.data === lastHistoryResponse.current) return;
-    lastHistoryResponse.current = r.data;
+    if (!pageData || pageData === lastHistoryResponse.current) return;
+    lastHistoryResponse.current = pageData;
     if (!historyMode) return;
-    const reportedCount = r.data.total;
+    const reportedCount = pageData.total;
     if (typeof reportedCount !== "number") {
       setHistoryCount(undefined);
       return;
     }
-    setHistoryCount({ key: queryKey, count: reportedCount, totals: record(r.data.totals), options: record(r.data.filter_options) });
+    setHistoryCount({ key: queryKey, count: reportedCount, totals: record(pageData.totals), options: record(pageData.filter_options) });
     const last = Math.max(1, Math.ceil(reportedCount / historyPageSize));
     if (page > last) setHistoryPage({ key: queryKey, number: last });
-  }, [historyMode, r.data, queryKey, historyPageSize, page]);
+  }, [historyMode, pageData, queryKey, historyPageSize, page]);
   const historyStats = historyCount?.key === queryKey ? historyCount : undefined;
   const count = historyStats?.count;
-  const filterOptions = record(r.data?.filter_options ?? historyCount?.options);
+  const filterOptions = record(pageData?.filter_options ?? historyStats?.options);
   const chart = useResource<Dict>(
     "/api/connections/business-history?" + filters + "&" + range.query,
     10000,
   );
   const summary = record(record(r.data?.summaries)[module]);
-  const proxyReady = module !== "xray" || scope === "transport" || summary.count_scope === "confirmed-proxy-v2";
-  const rows = list(r.data?.items).filter(
+  const legacyProxyScope = module === "xray" && historyMode && summary.available === true && summary.count_scope !== "confirmed-proxy-v2";
+  const proxyReady = !legacyProxyScope;
+  const rows = list(pageData?.items).filter(
     (v) => historyMode || (
       (status === "all" || v.state === status) &&
       (protocol === "all" || v.protocol === protocol) &&
@@ -206,13 +211,12 @@ export function ConnectionsPage({
         <ErrorLine
           error={
             r.error ||
-            String(r.data?.error || "") ||
-            (scope === "active" ? String(summary.error || "") : "")
-            || (!proxyReady ? "当前采集端仍为入口统计口径；需配套更新后端，才能显示剔除直连后的代理业务连接数。" : "")
+            String(pageData?.error || "") ||
+            (!proxyReady ? "当前采集端仍为入口统计口径；需配套更新后端，才能显示剔除直连后的代理业务连接数。" : "")
           }
         />
         <div className="monitor-search-row">
-          {!historyMode && <AdaptiveSearch>
+          <AdaptiveSearch>
             <Search size={18} />
             <input
               aria-label="查询连接"
@@ -220,7 +224,7 @@ export function ConnectionsPage({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="查询源、目标、域名、接口或节点"
             />
-          </AdaptiveSearch>}
+          </AdaptiveSearch>
           <TimeRangeControl range={range} />
           <ResetFilters
             active={
@@ -229,7 +233,7 @@ export function ConnectionsPage({
               iface !== "all" ||
               node !== "all" ||
               status !== "all" ||
-              scope !== "active" ||
+              scope !== "business" ||
               range.isChanged
             }
             summary={[
@@ -247,7 +251,7 @@ export function ConnectionsPage({
               setNode("all");
               setStatus("all");
               setMetric("count");
-              setScope("active");
+              setScope("business");
             }}
           />
           <Button
@@ -270,8 +274,7 @@ export function ConnectionsPage({
                 setStatus("all");
               }}
             >
-              <option value="active">当前业务连接</option>
-              <option value="history">历史连接记录</option>
+              <option value="business">时间范围内的业务连接</option>
               <option value="transport">隧道传输诊断</option>
             </select>
           </Field>
@@ -281,7 +284,7 @@ export function ConnectionsPage({
               {[
                 ...new Set([
                   ...(iface !== "all" ? [iface] : []),
-                  ...(historyMode ? (Array.isArray(filterOptions.interfaces) ? filterOptions.interfaces.map(String) : []) : list(r.data?.items)
+                  ...(historyMode ? (Array.isArray(filterOptions.interfaces) ? filterOptions.interfaces.map(String) : []) : list(pageData?.items)
                     .map((v) => String(v.interface || ""))
                     .filter(Boolean)),
                 ]),
@@ -294,7 +297,7 @@ export function ConnectionsPage({
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">全部状态</option>
               {[
-                ...new Set(historyMode ? ["Active", "ESTABLISHED", "Closed", "结束未确认"] : list(r.data?.items).map((v) => String(v.state))),
+                ...new Set(historyMode ? ["Active", "ESTABLISHED", "Closed", "结束未确认"] : list(pageData?.items).map((v) => String(v.state))),
               ].map((v) => (
                 <option key={v} value={v}>
                   {v === "近期有流量" ? "Active" : v}
@@ -334,7 +337,7 @@ export function ConnectionsPage({
               {[
                 ...new Map<string, string>([
                   ...(node !== "all" ? [[node, node] as [string, string]] : []),
-                  ...(historyMode ? Object.entries(record(filterOptions.nodes)).map(([id,name]): [string,string] => [id,String(name)]) : list(r.data?.items)
+                  ...(historyMode ? Object.entries(record(filterOptions.nodes)).map(([id,name]): [string,string] => [id,String(name)]) : list(pageData?.items)
                     .filter((v) => v.node_id)
                     .map((v): [string,string] => [
                       String(v.node_id),
@@ -375,13 +378,12 @@ export function ConnectionsPage({
                         ? "传输连接"
                         : module === "xray" ? "已确认代理" : "活动连接"}{" "}
                     <strong>
-                      {historyMode ? (count ?? "—") : proxyReady && (scope !== "active" || summary.available)
+                      {historyMode ? (count ?? "—") : proxyReady && (scope !== "business" || summary.available)
                         ? rows.filter(v => module !== "xray" || scope === "transport" || v.routing_classification === "proxy").length
                         : "—"}
                       {!historyMode && summary.partial ? "（部分）" : ""}
                     </strong>
                   </span>
-                  {module === "xray" && scope === "active" && <span>未确认 <strong>{proxyReady ? Number(summary.unclassified_count || 0) : rows.length}</strong> · 已排除直连 <strong>{proxyReady ? Number(summary.direct_excluded || 0) : "—"}</strong></span>}
                   <span>
                     <ArrowUp size={14} className="traffic-up" />
                     {historyMode ? "范围内观测上传" : "上传字节"} <strong>{total("upload")}</strong>
@@ -430,8 +432,8 @@ export function ConnectionsPage({
               keepHeaders
               paginate={!historyMode}
               paginationResetKey={detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
-              total={list(r.data?.items).length}
-              rowKey={(v) => String(v.id)}
+              total={list(pageData?.items).length}
+              rowKey={(v) => `${v.id}:${v.first_seen ?? ""}`}
               columns={detailsTable.columns([
                 {
                   key: "serial",
@@ -559,7 +561,7 @@ export function ConnectionsPage({
                 setHistoryPage({ key: queryKey, number: 1 });
               },
             }} />}
-            {historyMode && count === undefined && !r.loading && !r.data?.error && <ErrorLine error="历史连接总数暂不可用，请刷新或缩小时间范围。" />}
+            {historyMode && count === undefined && pageData && !pageData.error && <ErrorLine error="历史连接总数暂不可用，请刷新或缩小时间范围。" />}
             <ErrorLine error={detailError} />
             {detail && (
               <Modal
