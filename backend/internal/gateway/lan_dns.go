@@ -32,6 +32,7 @@ type LANResolver struct {
 	policy                      M
 	policyGeneration            uint64
 	cooldown                    map[string]time.Time
+	connectionDNS               dnsConnectionCache
 	exchange                    func(context.Context, string, string, []byte) ([]byte, error)
 }
 
@@ -148,6 +149,7 @@ func (d *LANResolver) serveUDP(conn *net.UDPConn) {
 				response = dnsErrorReply(raw, 0, true)
 			}
 			if len(response) > 0 {
+				d.connectionDNS.remember(endpointAddress(peer.String()), response, time.Now())
 				writeDNSReplyUDP(conn, response, peer, local)
 			}
 		}(append([]byte{}, raw[:n]...), peer, original, local)
@@ -192,6 +194,7 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 				if len(response) == 0 {
 					return
 				}
+				d.connectionDNS.remember(endpointAddress(conn.RemoteAddr().String()), response, time.Now())
 				binary.BigEndian.PutUint16(size, uint16(len(response)))
 				if _, err := conn.Write(append(size, response...)); err != nil {
 					return

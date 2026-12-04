@@ -36,6 +36,7 @@ export const MONITOR_ITEMS: Record<string, string[][]> = {
     ["traffic", "流量监控"],
     ["latency", "延迟监控"],
     ["connections", "活动连接"],
+    ["connection_details", "历史连接明细"],
   ],
   warp: [
     ["traffic", "流量监控"],
@@ -101,7 +102,7 @@ export function MonitorItemsSettings({
               {"默认全部开启。关闭后隐藏对应卡片并将监控菜单置灰，历史数据保留；不修改代理、自动选路、探测策略或网络连接。连接监控关闭后停止该模块的连接采集。" +
                 (module === "host"
                   ? "各指标开关控制卡片显示，隐藏卡片不会关闭服务器指标采集；下方“采集服务器指标”决定是否采集，默认指标决定首次显示内容。采集频率、保留和历史写入间隔在监控数据卡片中管理。磁盘使用率仅在服务器运行状态和服务总览显示，不生成历史图，也不参与历史卡片排序。"
-                  : "")}
+                  : module === "xray" ? "关闭历史连接明细后，实时连接和历史趋势继续采集，已有明细按保留策略清理。" : "")}
               <p>
                 {layoutEditor &&
                   layoutEditorHelp(

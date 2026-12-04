@@ -75,6 +75,7 @@ export function TimeAxisTick({
   index = 0,
   visibleTicksCount = 0,
   includeDate = false,
+  dateOnly = false,
 }: {
   x?: number;
   y?: number;
@@ -82,10 +83,11 @@ export function TimeAxisTick({
   index?: number;
   visibleTicksCount?: number;
   includeDate?: boolean;
+  dateOnly?: boolean;
 }) {
   const label = new Date(Number(payload?.value || 0) * 1000).toLocaleString("zh-CN", {
-    ...(includeDate ? { month: "numeric", day: "numeric" } as const : {}),
-    hour: "2-digit", minute: "2-digit",
+    ...(includeDate || dateOnly ? { month: "numeric", day: "numeric" } as const : {}),
+    ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit" } as const),
   });
   return (
     <text

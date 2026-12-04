@@ -54,16 +54,24 @@ func (t *Traffic) pruneModulesLocked() error {
 	for _, s := range []string{"xray", "warp", "wireguard"} {
 		p := t.modulePolicyLocked(s)
 		scope := monitorScope(s)
-		if _, e := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE ("+scope+") AND t<?", now()-num(p["retention_days"])*86400); e != nil {
-			return e
+		cutoff := now() - num(p["retention_days"])*86400
+		for {
+			result, err := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", cutoff)
+			if err != nil {
+				return err
+			}
+			if deleted, _ := result.RowsAffected(); deleted < 1000 {
+				break
+			}
 		}
 		var count int
 		_ = t.app.histdb.QueryRow("SELECT COUNT(*) FROM traffic_samples WHERE " + scope).Scan(&count)
 		excess := count - int(num(p["max_storage_mb"])*1024*1024/256)
-		if excess > 0 {
-			if _, e := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", excess); e != nil {
+		for excess > 0 {
+			if _, e := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", min(excess, 1000)); e != nil {
 				return e
 			}
+			excess -= 1000
 		}
 	}
 	return nil

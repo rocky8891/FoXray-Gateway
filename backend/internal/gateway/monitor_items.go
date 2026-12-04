@@ -7,7 +7,7 @@ import (
 
 var monitorItems = map[string][]string{
 	"host":      {"load", "cpu", "memory", "network", "disk", "connections"},
-	"xray":      {"traffic", "latency", "connections"},
+	"xray":      {"traffic", "latency", "connections", "connection_details"},
 	"warp":      {"traffic", "latency", "connections"},
 	"wireguard": {"traffic", "latency", "connections"},
 }
@@ -99,6 +99,13 @@ func (a *App) saveMonitorItems(module string, input M) error {
 		if input["root"] == nil {
 			input["root"] = a.monitorEnabled("host", "root")
 		}
+	}
+	if module == "xray" && input["connection_details"] == nil {
+		input = clone(input)
+		a.monitorMu.RLock()
+		value, exists := obj(a.monitoringItems[module])["connection_details"].(bool)
+		a.monitorMu.RUnlock()
+		input["connection_details"] = !exists || value
 	}
 	keys, ok := monitorItems[module]
 	if !ok {

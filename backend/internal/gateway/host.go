@@ -27,6 +27,9 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 	if _, e := a.histdb.Exec("CREATE TABLE IF NOT EXISTS host_samples(t REAL PRIMARY KEY,payload TEXT)"); e != nil {
 		return nil, e
 	}
+	if err := installHostNetworkSeries(a.histdb); err != nil {
+		return nil, err
+	}
 	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256}
 	_ = readJSON(filepath.Join(a.base, "host-monitor-policy.json"), &policy)
 	return &HostMonitor{app: a, current: M{"supported": false, "status": "等待采样"}, policy: policy, lastFlush: time.Now(), done: make(chan struct{}), wake: make(chan struct{}, 1)}, nil

@@ -47,23 +47,24 @@ type trafficReading struct {
 	pendingUploadPeak, pendingDownloadPeak float64
 }
 type Traffic struct {
-	lastCleanup    time.Time
-	historyPolicy  M
-	modulePolicies M
-	wgNames        []string
-	wgNamesAt      time.Time
-	app            *App
-	mu             sync.Mutex
-	rows           map[string]*trafficReading
-	client         *http.Client
-	started        bool
-	policy         M
-	wake           chan struct{}
-	storageBytes   int64
-	storageMethod  string
-	storageChecked float64
-	cleanupError   string
-	done           chan struct{}
+	historyPolicy        M
+	modulePolicies       M
+	wgNames              []string
+	wgNamesAt            time.Time
+	app                  *App
+	mu                   sync.Mutex
+	rows                 map[string]*trafficReading
+	client               *http.Client
+	started              bool
+	policy               M
+	wake                 chan struct{}
+	storageBytes         int64
+	storageMethod        string
+	storageChecked       float64
+	cleanupError         string
+	done                 chan struct{}
+	writeWait, queryTime monitorDuration
+	historyCache         monitorHistoryCache
 }
 
 func NewTraffic(a *App) (*Traffic, error) {
@@ -83,6 +84,9 @@ func NewTraffic(a *App) (*Traffic, error) {
 				return nil, err
 			}
 		}
+	}
+	if err := installTrafficRollups(a.histdb); err != nil {
+		return nil, err
 	}
 	t := &Traffic{app: a, rows: map[string]*trafficReading{}, done: make(chan struct{}), client: &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil, MaxIdleConns: 2, MaxIdleConnsPerHost: 2}}}
 	t.policy, t.wake = defaultTrafficPolicy(), make(chan struct{}, 1)
@@ -181,9 +185,14 @@ func (t *Traffic) collect() {
 	}
 	stamp := time.Now()
 	meta := map[string]M{}
+	disabledNodes := map[string]bool{}
 	for _, v := range nodes {
 		n := obj(v)
 		identity := str(n["id"])
+		if n["enabled"] == false {
+			disabledNodes[identity] = true
+			continue
+		}
 		meta[identity] = M{"name": n["name"], "source": "Xray"}
 		if _, ok := counters[identity]; !ok {
 			if counters == nil {
@@ -202,7 +211,16 @@ func (t *Traffic) collect() {
 	}
 	t.wireguardCounters(counters, meta)
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	for identity := range disabledNodes {
+		if row := t.rows[identity]; row != nil {
+			row.Available = false
+			row.Status = "已停用"
+			row.UploadRate, row.DownloadRate = 0, 0
+			row.previousAt = time.Time{}
+			row.pendingUp, row.pendingDown, row.pendingSeconds = 0, 0, 0
+			row.pendingUploadPeak, row.pendingDownloadPeak = 0, 0
+		}
+	}
 	for identity, m := range meta {
 		current := counters[identity]
 		row := t.rows[identity]
@@ -248,20 +266,26 @@ func (t *Traffic) collect() {
 		row.previous, row.previousAt = current, stamp
 		row.previousInterval = moduleInterval
 	}
-	_ = t.flushDueLocked(stamp, false)
+	t.mu.Unlock()
+	_ = t.flushDue(stamp, false)
 }
-func (t *Traffic) flushLocked() error { return t.flushDueLocked(time.Now(), true) }
-func (t *Traffic) flushDueLocked(at time.Time, force bool) error {
-	due := []*trafficReading{}
+func (t *Traffic) flushLocked() error { return t.flushDue(time.Now(), true) }
+
+func (t *Traffic) flushDue(at time.Time, force bool) error {
+	t.mu.Lock()
+	due := []trafficReading{}
 	for _, r := range t.rows {
-		if force || r.pendingSeconds > 0 && at.Sub(r.lastStoredAt).Seconds() >= t.historyIntervalLocked(trafficModule(r.ID)) {
-			due = append(due, r)
+		if r.pendingSeconds > 0 && (force || at.Sub(r.lastStoredAt).Seconds() >= t.historyIntervalLocked(trafficModule(r.ID))) {
+			due = append(due, *r)
 		}
 	}
+	t.mu.Unlock()
 	if len(due) == 0 {
 		return nil
 	}
+	queued := time.Now()
 	tx, e := t.app.histdb.Begin()
+	t.writeWait.observe(time.Since(queued))
 	if e != nil {
 		return e
 	}
@@ -269,7 +293,7 @@ func (t *Traffic) flushDueLocked(at time.Time, force bool) error {
 	stamp := now()
 	for _, r := range due {
 		if r.pendingSeconds > 0 {
-			if _, e = tx.Exec("INSERT OR REPLACE INTO traffic_samples(node,t,up,down,seconds,up_peak,down_peak) VALUES(?,?,?,?,?,?,?)", r.ID, stamp, r.pendingUp, r.pendingDown, r.pendingSeconds, r.pendingUploadPeak, r.pendingDownloadPeak); e != nil {
+			if _, e = tx.Exec("INSERT INTO traffic_samples(node,t,up,down,seconds,up_peak,down_peak) VALUES(?,?,?,?,?,?,?) ON CONFLICT(node,t) DO UPDATE SET up=excluded.up,down=excluded.down,seconds=excluded.seconds,up_peak=excluded.up_peak,down_peak=excluded.down_peak", r.ID, stamp, r.pendingUp, r.pendingDown, r.pendingSeconds, r.pendingUploadPeak, r.pendingDownloadPeak); e != nil {
 				return e
 			}
 		}
@@ -280,21 +304,41 @@ func (t *Traffic) flushDueLocked(at time.Time, force bool) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	for _, r := range due {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, persisted := range due {
+		r := t.rows[persisted.ID]
 		r.pendingUp, r.pendingDown, r.pendingSeconds = 0, 0, 0
 		r.pendingUploadPeak, r.pendingDownloadPeak = 0, 0
 		r.lastStoredAt = at
 	}
-	t.cleanupError = ""
-	if force || at.Sub(t.lastCleanup) >= time.Minute {
-		if err := t.pruneLocked(); err != nil {
-			t.cleanupError = err.Error()
-		} else {
-			t.lastCleanup = at
-		}
-	}
 	return nil
 }
+func (t *Traffic) historyMaintenance() {
+	backfill := time.NewTicker(10 * time.Second)
+	defer backfill.Stop()
+	cleanup := time.NewTicker(time.Minute)
+	defer cleanup.Stop()
+	for {
+		select {
+		case <-t.app.ctx.Done():
+			return
+		case <-backfill.C:
+			_ = t.backfillTrafficRollups()
+		case <-cleanup.C:
+			err := t.pruneModulesLocked()
+			bytes, method, _ := t.storageLocked()
+			t.mu.Lock()
+			t.storageBytes, t.storageMethod, t.storageChecked = bytes, method, now()
+			t.cleanupError = ""
+			if err != nil {
+				t.cleanupError = err.Error()
+			}
+			t.mu.Unlock()
+		}
+	}
+}
+
 func (t *Traffic) run() {
 	for {
 		t.collect()
@@ -337,6 +381,15 @@ func (t *Traffic) snapshot() M {
 }
 func (t *Traffic) history(q url.Values) M { return t.historyContext(context.Background(), q) }
 func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
+	if end, err := strconv.ParseFloat(q.Get("end"), 64); err == nil && q.Get("start") != "" && q.Get("live") == "0" && end < now()-120 {
+		return t.historyCache.read(ctx, q.Encode(), 30*time.Second, func(ctx context.Context) M { return t.queryHistory(ctx, q) })
+	}
+	return t.queryHistory(ctx, q)
+}
+
+func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
+	started := time.Now()
+	defer func() { t.queryTime.observe(time.Since(started)) }()
 	end := now()
 	hours := 24.
 	if h, e := strconv.ParseFloat(q.Get("hours"), 64); e == nil && h >= 1./60 && h <= 8760 {
@@ -361,10 +414,10 @@ func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
 	if window, err := strconv.Atoi(q.Get("window")); err == nil && window >= 1 && window <= 365*86400 {
 		width = max(width, float64(window))
 	}
-	args := []any{width, start, end}
-	query := "SELECT node,CAST(t/? AS INTEGER),MIN(t),SUM(up),SUM(down),SUM(seconds),MAX(up_peak),MAX(down_peak) FROM traffic_samples WHERE t>=? AND t<=?"
+	scope := ""
+	var filters []any
 	if module := q.Get("module"); module != "" {
-		query += " AND (" + monitorScope(module) + ")"
+		scope += " AND (" + monitorScope(module) + ")"
 	}
 	selected := map[string]bool{}
 	for _, node := range append(q["nodes"], q.Get("node")) {
@@ -376,14 +429,24 @@ func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
 		return M{"error": "查询目标过多", "complete": false}
 	}
 	if len(selected) > 0 {
-		query += " AND node IN (" + strings.TrimSuffix(strings.Repeat("?,", len(selected)), ",") + ")"
+		scope += " AND node IN (" + strings.TrimSuffix(strings.Repeat("?,", len(selected)), ",") + ")"
 		for node := range selected {
-			args = append(args, node)
+			filters = append(filters, node)
 		}
 	}
-	query += " GROUP BY node,2 ORDER BY node,2"
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
+	resolution := 0
+	if width >= 900 {
+		resolution = 900
+	} else if end-start >= 86400 && width >= 60 {
+		resolution = 60
+	}
+	var covered int64
+	if resolution > 0 && t.app.historyReader().QueryRowContext(ctx, "SELECT since FROM traffic_rollup_cursor WHERE width=?", resolution).Scan(&covered) != nil {
+		resolution = 0
+	}
+	query, args, width := trafficHistoryQuery(width, start, end, scope, filters, resolution, covered)
 	rows, e := t.app.historyReader().QueryContext(ctx, query, args...)
 	items := []M{}
 	if e == nil {
@@ -426,7 +489,7 @@ func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
 		items = append(items, M{"id": r.ID, "time": r.At, "upload_bps": r.UploadRate, "download_bps": r.DownloadRate, "upload": 0, "download": 0, "seconds": 0, "live_tail": true})
 	}
 	t.mu.Unlock()
-	return M{"items": items, "start": start, "end": end, "bucket_seconds": width, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil}
+	return M{"items": items, "start": start, "end": end, "bucket_seconds": width, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}
 }
 func (a *App) enableTraffic(ctx context.Context, j *Job, enabled bool) error {
 	a.mutate.Lock()
@@ -486,7 +549,13 @@ func (t *Traffic) start() {
 	}
 	t.started = true
 	t.mu.Unlock()
-	go func() { defer close(t.done); t.run() }()
+	go func() {
+		defer close(t.done)
+		var workers sync.WaitGroup
+		workers.Go(t.historyMaintenance)
+		t.run()
+		workers.Wait()
+	}()
 }
 func (t *Traffic) close() {
 	t.mu.Lock()
@@ -495,8 +564,6 @@ func (t *Traffic) close() {
 	if started {
 		<-t.done
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	_ = t.flushLocked()
+	_ = t.flushDue(time.Now(), true)
 	t.client.CloseIdleConnections()
 }

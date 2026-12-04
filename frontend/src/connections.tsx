@@ -123,7 +123,7 @@ export function ConnectionsPage({
   );
   const total = (key: string) => {
     const valid = rows.filter((v) => v[key] != null);
-    if (!proxyReady) return "—";
+    if (!historyMode && !proxyReady) return "—";
     return valid.length
       ? formatCapacity(valid.reduce((n, v) => n + Number(v[key]), 0))
       : "—";
@@ -328,30 +328,30 @@ export function ConnectionsPage({
                   <span>
                     <ConnectionIcon size={14} className="traffic-total" />
                     {scope === "history"
-                      ? "观测连接"
+                      ? "本页观测连接"
                       : scope === "transport"
                         ? "传输连接"
                         : module === "xray" ? "已确认代理" : "活动连接"}{" "}
                     <strong>
-                      {proxyReady && (scope !== "active" || summary.available)
+                      {historyMode ? rows.length : proxyReady && (scope !== "active" || summary.available)
                         ? rows.filter(v => module !== "xray" || scope === "transport" || v.routing_classification === "proxy").length
                         : "—"}
-                      {summary.partial ? "（部分）" : ""}
+                      {!historyMode && summary.partial ? "（部分）" : ""}
                     </strong>
                   </span>
                   {module === "xray" && scope === "active" && <span>未确认 <strong>{proxyReady ? Number(summary.unclassified_count || 0) : rows.length}</strong> · 已排除直连 <strong>{proxyReady ? Number(summary.direct_excluded || 0) : "—"}</strong></span>}
                   <span>
                     <ArrowUp size={14} className="traffic-up" />
-                    上传字节 <strong>{total("upload")}</strong>
+                    {historyMode ? "本页观测上传" : "上传字节"} <strong>{total("upload")}</strong>
                   </span>
                   <span>
                     <ArrowDown size={14} className="traffic-down" />
-                    下载字节 <strong>{total("download")}</strong>
+                    {historyMode ? "本页观测下载" : "下载字节"} <strong>{total("download")}</strong>
                   </span>
-                  <span>
+                  {!historyMode && <span>
                     <Clock size={14} className="traffic-total" />
                     采集时间 {timestamp(r.data?.time)}
-                  </span>
+                  </span>}
                 </div>
               }
               icon={<ChartNoAxesCombined size={20} />}
@@ -363,6 +363,7 @@ export function ConnectionsPage({
                 />
                 {proxyReady ? <HostChart
                   data={list(chart.data?.items)}
+                  adaptiveTimeLabels
                   fields={
                     metric === "count" ? ["count"] : ["upload", "download"]
                   }
@@ -379,7 +380,7 @@ export function ConnectionsPage({
         ),
         details: (
           <Panel className="connections-table-panel">
-            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史关键词搜索覆盖所选时间范围，列头操作作用于当前页，不改变上方历史曲线。</li></ul>} />
+            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史关键词搜索覆盖所选时间范围。列头筛选仅作用于当前页。历史明细最长保留 7 天，本页字节数为该页各连接的观测累计值。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
             <Table
               columnSizingKey={"connections-" + module}
               toolbar={detailsTable.toolbar}
@@ -414,7 +415,7 @@ export function ConnectionsPage({
                   label: "域名",
                   render: (v) => (
                     <span className="connection-domain" title={[String(v.domain || "未观测"), String(v.domain_note || "")].filter(Boolean).join("\n")}>
-                      {String(v.domain || "未观测")}
+                      {String(v.domain || "未观测")}{v.domain_basis === "DNS 推断" && "（DNS 推断）"}
                     </span>
                   ),
                 },
@@ -489,7 +490,9 @@ export function ConnectionsPage({
 
             {historyMode && <div className="save-card-footer">
               <Button disabled={r.loading || cursors.length === 0} onClick={() => setHistoryPage({ key: queryKey, cursors: cursors.slice(0, -1) })}>上一页</Button>
-              <span>第 {cursors.length + 1} 页</span>
+              <span>{typeof r.data?.total === "number"
+                ? `${r.data.total.toLocaleString()} 项 · ${r.data.total_pages ? `第 ${cursors.length + 1} / ${r.data.total_pages} 页` : "0 页"}`
+                : `第 ${cursors.length + 1} 页${r.data ? " · 总数暂不可用" : ""}`}</span>
               <Button disabled={r.loading || !r.data?.next_cursor} onClick={() => setHistoryPage({ key: queryKey, cursors: [...cursors, String(r.data?.next_cursor)] })}>下一页</Button>
             </div>}
             <ErrorLine error={detailError} />

@@ -55,6 +55,17 @@ func (a *App) historyIntervalLocked(module, kind string) float64 {
 	if n >= 1 && n <= 3600 {
 		return n
 	}
+	return a.moduleHistoryDefaultLocked(module, kind)
+}
+func (a *App) moduleHistoryDefaultLocked(module, kind string) float64 {
+	if module == "xray" || module == "warp" || module == "wireguard" {
+		if kind == "latency" {
+			return 300
+		}
+		if kind == "traffic" || kind == "connections" {
+			return 60
+		}
+	}
 	return a.defaultHistoryIntervalLocked(kind)
 }
 func (a *App) defaultHistoryIntervalLocked(kind string) float64 {

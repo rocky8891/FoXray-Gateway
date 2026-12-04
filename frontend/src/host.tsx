@@ -458,6 +458,7 @@ export const HostChart = memo(
     domain,
     series,
     legend = true,
+    adaptiveTimeLabels = false,
   }: {
     data: Dict[];
     fields: string[];
@@ -466,8 +467,12 @@ export const HostChart = memo(
     domain?: [number, number];
     series?: { key: string; label: string; color: string; data: Dict[] }[];
     legend?: boolean;
+    adaptiveTimeLabels?: boolean;
   }) {
     const gradientId = useId().replace(/:/g, "");
+    const rangeSeconds = domain ? domain[1] - domain[0] : 0;
+    const showTickDate = adaptiveTimeLabels && rangeSeconds >= 86400;
+    const showTickDateOnly = adaptiveTimeLabels && rangeSeconds >= 7 * 86400;
     const colors = [
       "var(--accent)",
       unit === "rate" ? "var(--metric-orange)" : "#7888ef",
@@ -527,7 +532,7 @@ export const HostChart = memo(
                 interval={0}
                 tickFormatter={formatAxisTime}
                 allowDataOverflow={true}
-                tick={<TimeAxisTick />}
+                tick={<TimeAxisTick includeDate={showTickDate} dateOnly={showTickDateOnly} />}
                 tickMargin={6}
                 height={28}
               />

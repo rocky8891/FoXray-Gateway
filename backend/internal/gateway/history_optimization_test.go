@@ -19,17 +19,34 @@ func TestHistoryPageSearchAndStableCursor(t *testing.T) {
 	q := url.Values{"module": {"xray"}, "limit": {"2"}, "query": {"needle"}}
 	first := app.connections.historicalConnectionPage(context.Background(), q, stamp-10, stamp+10)
 	items := first["items"].([]M)
-	if len(items) != 2 || items[0]["id"] != "c" || items[1]["id"] != "b" || items[0]["extra"] != nil || first["next_cursor"] == "" {
+	if len(items) != 2 || items[0]["id"] != "c" || items[1]["id"] != "b" || items[0]["extra"] != nil || first["next_cursor"] == "" || first["total"] != 3 || first["total_pages"] != 2 {
 		t.Fatalf("unexpected first page: %v", first)
 	}
 	q.Set("cursor", str(first["next_cursor"]))
 	second := app.connections.historicalConnectionPage(context.Background(), q, stamp-10, stamp+10)
 	items = second["items"].([]M)
-	if len(items) != 1 || items[0]["id"] != "a" || second["next_cursor"] != "" {
+	if len(items) != 1 || items[0]["id"] != "a" || second["next_cursor"] != "" || second["total"] != 3 {
 		t.Fatalf("unexpected second page: %v", second)
 	}
 	if obj(app.connections.historicalConnectionDetail(context.Background(), "xray", "a")["item"])["extra"] != "detail only" {
 		t.Fatal("missing full detail")
+	}
+}
+
+func TestHistoryYouTubeIncludesVideoDomains(t *testing.T) {
+	app, _ := fixture(t)
+	stamp := now()
+	app.connections.saveBusinessHistory(nil, stamp)
+	for id, domain := range map[string]string{"web": "accounts.youtube.com", "video": "R1.GOOGLEVIDEO.COM.", "unrelated": "notgooglevideo.com", "unknown": ""} {
+		if _, err := app.histdb.Exec("INSERT INTO business_flows VALUES(?,?,?,?,json_object('domain',?))", id, "xray", stamp-5, stamp, domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := url.Values{"module": {"xray"}, "limit": {"50"}, "query": {"YouTube"}}
+	page := app.connections.historicalConnectionPage(context.Background(), q, stamp-10, stamp+10)
+	items := page["items"].([]M)
+	if page["total"] != 2 || len(items) != 2 || items[0]["id"] != "web" || items[1]["id"] != "video" {
+		t.Fatalf("unexpected YouTube records: %v", page)
 	}
 }
 

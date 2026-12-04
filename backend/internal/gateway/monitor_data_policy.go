@@ -54,7 +54,7 @@ func (a *App) loadMonitorData() {
 	}
 	legacyHistory := M{}
 	_ = readJSON(filepath.Join(a.base, "traffic-history-policy.json"), &legacyHistory)
-	history := M{"xray:traffic": 10, "warp:traffic": 60, "wireguard:traffic": 60}
+	history := M{}
 	for module, v := range legacyHistory {
 		if num(v) >= 1 && num(v) <= 3600 {
 			history[module+":traffic"] = v
@@ -92,7 +92,7 @@ func (a *App) monitorDataView(module, kind string) M {
 	if module == "all" {
 		return M{"policy": clone(obj(a.monitorData["defaults"])), "storage_interval": a.monitorData["history_default"]}
 	}
-	return M{"policy": policy, "independent": len(obj(obj(a.monitorData["overrides"])[module+":"+kind])) > 0, "global": clone(obj(a.monitorData["defaults"])), "storage_interval": a.historyIntervalLocked(module, kind), "storage_override": num(obj(a.monitorData["history_intervals"])[module+":"+kind]) > 0, "storage_default": a.defaultHistoryIntervalLocked(kind)}
+	return M{"policy": policy, "independent": len(obj(obj(a.monitorData["overrides"])[module+":"+kind])) > 0, "global": clone(obj(a.monitorData["defaults"])), "storage_interval": a.historyIntervalLocked(module, kind), "storage_override": num(obj(a.monitorData["history_intervals"])[module+":"+kind]) > 0, "storage_default": a.moduleHistoryDefaultLocked(module, kind)}
 }
 func (a *App) saveMonitorData(module, kind string, data M) error {
 	if module != "all" && !validMonitorData(module, kind) {

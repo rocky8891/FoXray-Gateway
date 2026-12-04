@@ -131,9 +131,8 @@ func TestTrafficStorageIntervalsIndependentAndDenseHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := time.Now()
-	m.lastCleanup = stamp
 	m.rows = map[string]*trafficReading{"n1": {ID: "n1", pendingSeconds: 5, pendingUp: 50, pendingDown: 100, lastStoredAt: stamp.Add(-5 * time.Second)}, "wg:test": {ID: "wg:test", pendingSeconds: 5, pendingUp: 70, pendingDown: 140, lastStoredAt: stamp.Add(-5 * time.Second)}}
-	if err := m.flushDueLocked(stamp, false); err != nil {
+	if err := m.flushDue(stamp, false); err != nil {
 		t.Fatal(err)
 	}
 	var count int

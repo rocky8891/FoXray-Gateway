@@ -1,0 +1,107 @@
+package gateway
+
+import (
+	"database/sql"
+	"fmt"
+	"math"
+	"time"
+)
+
+func installTrafficRollups(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS traffic_rollup_cursor (width INTEGER PRIMARY KEY, since INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS traffic_rollups (width INTEGER,t INTEGER,node TEXT,first REAL,up INTEGER,down INTEGER,seconds REAL,up_peak REAL,down_peak REAL,n INTEGER,PRIMARY KEY(width,t,node)) WITHOUT ROWID`); err != nil {
+		return err
+	}
+	for _, width := range []int{60, 900} {
+		boundary := time.Now().Unix()/int64(width)*int64(width) + int64(width)
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO traffic_rollup_cursor VALUES(?,?)`, width, boundary); err != nil {
+			return err
+		}
+		for _, event := range []string{"INSERT", "UPDATE", "DELETE"} {
+			var body string
+			if event != "INSERT" {
+				body += trafficRollupRebuildBucket("OLD", width)
+			}
+			if event != "DELETE" {
+				body += trafficRollupRebuildBucket("NEW", width)
+			}
+			script := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS traffic_rollup_%d_%s AFTER %s ON traffic_samples BEGIN %s END`, width, event, event, body)
+			if _, err := tx.Exec(script); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+func trafficRollupRebuildBucket(record string, width int) string {
+	bucket := fmt.Sprintf(`(CAST(%s.t/%d AS INTEGER)*%d)`, record, width, width)
+	key := fmt.Sprintf(`width=%d AND t=%s AND node=%s.node`, width, bucket, record)
+	return fmt.Sprintf(`DELETE FROM traffic_rollups WHERE %s;
+      INSERT INTO traffic_rollups SELECT %d,%s,node,MIN(t),SUM(up),SUM(down),SUM(seconds),MAX(up_peak),MAX(down_peak),COUNT(*) FROM traffic_samples
+      WHERE node=%s.node AND t>=%s AND t<%s+%d AND t>=(SELECT since FROM traffic_rollup_cursor WHERE width=%d) GROUP BY node;`, key, width, bucket, record, bucket, bucket, width, width)
+}
+
+// Backfill one aligned hour per transaction. Queries use original rows until
+// the transaction advances the coverage boundary, including after rollback.
+func (t *Traffic) backfillTrafficRollups() error {
+	for _, width := range []int{60, 900} {
+		if err := t.backfillTrafficRollup(width); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Traffic) backfillTrafficRollup(width int) error {
+	tx, err := t.app.histdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var since int64
+	if err := tx.QueryRow(`SELECT since FROM traffic_rollup_cursor WHERE width=?`, width).Scan(&since); err != nil {
+		return err
+	}
+	var earliest sql.NullFloat64
+	if err := tx.QueryRow(`SELECT MIN(t) FROM traffic_samples`).Scan(&earliest); err != nil {
+		return err
+	}
+	if !earliest.Valid || earliest.Float64 >= float64(since) {
+		return nil
+	}
+	start := max(since-3600, int64(earliest.Float64)/int64(width)*int64(width))
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO traffic_rollups SELECT ?,CAST(t/? AS INTEGER)*?,node,MIN(t),SUM(up),SUM(down),SUM(seconds),MAX(up_peak),MAX(down_peak),COUNT(*) FROM traffic_samples WHERE t>=? AND t<? GROUP BY 2,node`, width, width, width, start, since); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE traffic_rollup_cursor SET since=? WHERE width=?`, start, width); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func trafficHistoryQuery(width, start, end float64, scope string, filters []any, resolution int, covered int64) (string, []any, float64) {
+	const aggregate = `SELECT node,CAST(t/? AS INTEGER),MIN(first),SUM(up),SUM(down),SUM(seconds),MAX(up_peak),MAX(down_peak) FROM (`
+	const raw = `SELECT t,node,t AS first,up,down,seconds,up_peak,down_peak FROM traffic_samples WHERE t>=? AND t<=?`
+	suffix := `) GROUP BY node,2 ORDER BY node,2`
+	if resolution > 0 {
+		step := float64(resolution)
+		lo := max(float64(covered), math.Ceil(start/step)*step)
+		hi := math.Floor(end/step) * step
+		if hi-lo >= step {
+			width = math.Ceil(width/step) * step
+			query := aggregate + raw + ` AND t<?` + scope + ` UNION ALL ` + raw + scope + ` UNION ALL SELECT t,node,first,up,down,seconds,up_peak,down_peak FROM traffic_rollups WHERE width=? AND t>=? AND t<?` + scope + suffix
+			args := []any{width, start, end, lo}
+			args = append(args, filters...)
+			args = append(args, hi, end)
+			args = append(args, filters...)
+			args = append(args, resolution, lo, hi)
+			return query, append(args, filters...), width
+		}
+	}
+	return aggregate + raw + scope + suffix, append([]any{width, start, end}, filters...), width
+}

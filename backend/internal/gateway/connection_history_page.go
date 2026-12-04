@@ -17,7 +17,9 @@ type connectionHistoryCursor struct {
 func (m *ConnectionMonitor) historySummaries() M {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.currentSummaries()
+	summaries := m.currentSummaries()
+	summaries["performance"] = M{"collection": m.collectTime.snapshot(), "write_wait": m.writeWait.snapshot(), "rows": m.collectRows.Load()}
+	return summaries
 }
 
 func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.Values, start, end float64) M {
@@ -34,9 +36,17 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 	}
 	if query := strings.ToLower(strings.TrimSpace(q.Get("query"))); query != "" {
-		where += " AND instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'')), ?) > 0"
+		const keywordMatch = "instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'')), ?) > 0"
+		match := keywordMatch
+		if q.Get("module") == "xray" && query == "youtube" {
+			const domain = "lower(rtrim(json_extract(payload,'$.domain'),'.'))"
+			match = "(" + match + " OR " + domain + " LIKE '%.googlevideo.com' OR " + domain + "='googlevideo.com')"
+		}
+		where += " AND " + match
 		args = append(args, query)
 	}
+	countWhere := where
+	countArgs := append([]any(nil), args...)
 	if encoded := q.Get("cursor"); encoded != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
 		var cursor connectionHistoryCursor
@@ -71,7 +81,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				continue
 			}
 			summary := M{"id": cursor.ID, "state": "历史观测"}
-			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "last_packet", "first_seen", "node_id", "node_name", "routing_classification", "routing_note"} {
+			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "last_packet", "first_seen", "node_id", "node_name", "routing_classification", "routing_note"} {
 				summary[key] = row[key]
 			}
 			items = append(items, summary)
@@ -80,10 +90,18 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		if err == nil {
 			err = rows.Err()
 		}
+		_ = rows.Close()
 	}
 	result := M{"items": items, "next_cursor": next, "start": start, "end": end, "summaries": m.historySummaries()}
 	if err != nil {
 		result["error"] = "连接历史查询超时或不可用，请缩小查询时间范围"
+	}
+	if err == nil {
+		var count int
+		if m.app.historyReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM business_flows WHERE "+countWhere, countArgs...).Scan(&count) == nil {
+			result["total"] = count
+			result["total_pages"] = (count + limit - 1) / limit
+		}
 	}
 	return result
 }

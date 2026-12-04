@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func connectionRange(q url.Values) (float64, float64, bool) {
@@ -114,14 +115,20 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 	if stamp-m.lastPersist < 5 {
 		return
 	}
+	queued := time.Now()
 	tx, err := db.Begin()
+	m.writeWait.observe(time.Since(queued))
 	if err != nil {
 		m.setHistoryError("业务连接历史写入失败")
 		return
 	}
 	defer tx.Rollback()
 	signatures := map[string]string{}
+	saveXrayDetails := m.app.monitorEnabled("xray", "connection_details")
 	for _, r := range rows {
+		if !saveXrayDetails && str(r["module"]) == "xray" {
+			continue
+		}
 		key := str(r["id"])
 		signature := fmt.Sprint(r["last_packet"], "|", r["upload"], "|", r["download"], "|", r["state"], "|", r["active"], "|", r["domain"], "|", r["domain_basis"], "|", r["application"], "|", r["routing_classification"], "|", r["outbound_tag"], "|", r["proxy_counted"])
 		signatures[key] = signature
@@ -140,65 +147,6 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 		}
 		_, err = tx.Exec(`INSERT INTO business_samples VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(t,module,device,protocol,node) DO UPDATE SET count=MAX(count,excluded.count),upload=CASE WHEN upload IS NULL THEN excluded.upload WHEN excluded.upload IS NULL THEN upload ELSE MAX(upload,excluded.upload) END,download=CASE WHEN download IS NULL THEN excluded.download WHEN excluded.download IS NULL THEN download ELSE MAX(download,excluded.download) END`, g["_minute"], businessSampleModule(str(g["module"])), g["device"], g["protocol"], g["node"], g["count"], g["upload"], g["download"])
 	}
-	cleanupDue := m.lastBusinessCleanup == 0 || minute-m.lastBusinessCleanup >= 300
-	if err == nil && cleanupDue {
-		for _, module := range []string{"host", "xray", "warp", "wireguard"} {
-			policy := m.app.monitorDataPolicy(module, "connections")
-			cutoff := stamp - num(policy["retention_days"])*86400
-			detailCutoff := stamp - min(7, num(policy["retention_days"]))*86400
-			if _, err = tx.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? AND last<? ORDER BY last LIMIT 2000)", module, detailCutoff); err != nil {
-				break
-			}
-			if _, err = tx.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) AND t<? ORDER BY t LIMIT 2000)", module, businessSampleModule(module), cutoff); err != nil {
-				break
-			}
-			var bytes, count int64
-			err = tx.QueryRow("SELECT COALESCE(SUM(length(payload)+128),0),COUNT(*) FROM business_flows WHERE module=?", module).Scan(&bytes, &count)
-			if err != nil {
-				break
-			}
-			var samples int64
-			err = tx.QueryRow("SELECT COUNT(*) FROM business_samples WHERE module IN (?,?)", module, businessSampleModule(module)).Scan(&samples)
-			if err != nil {
-				break
-			}
-			nodeScope := "0=1"
-			if module != "host" {
-				nodeScope = monitorScope(module)
-			}
-			if _, err = tx.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE ("+nodeScope+") AND t<? ORDER BY t LIMIT 2000)", cutoff); err != nil {
-				break
-			}
-			var nodeCount int64
-			err = tx.QueryRow("SELECT COUNT(*) FROM business_node_samples WHERE " + nodeScope).Scan(&nodeCount)
-			if err != nil {
-				break
-			}
-			budget := int64(num(policy["max_storage_mb"]) * 1024 * 1024)
-			detailExcess := bytes - min(budget, 256*1024*1024)
-			if detailExcess > 0 && count > 0 {
-				drop := min(2000, count, (detailExcess*count/max(int64(1), bytes))+1)
-				_, err = tx.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? ORDER BY last LIMIT ?)", module, drop)
-				if err != nil {
-					break
-				}
-			}
-			if excess := samples*160 + nodeCount*96 - budget; excess > 0 {
-				drop := min(2000, samples, excess/160+1)
-				_, err = tx.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) ORDER BY t LIMIT ?)", module, businessSampleModule(module), drop)
-				if err != nil {
-					break
-				}
-				excess -= drop * 160
-				if excess > 0 {
-					_, err = tx.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE "+nodeScope+" ORDER BY t LIMIT ?)", min(int64(2000), excess/96+1))
-					if err != nil {
-						break
-					}
-				}
-			}
-		}
-	}
 
 	if err == nil {
 		err = tx.Commit()
@@ -210,10 +158,73 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 		m.lastPersist = stamp
 		m.persisted = signatures
 		m.pendingGroups = map[string]M{}
-		if cleanupDue {
-			m.lastBusinessCleanup = minute
+		if m.lastBusinessCleanup == 0 || minute-m.lastBusinessCleanup >= 300 {
+			if m.pruneBusinessHistory(db, stamp) == nil {
+				m.lastBusinessCleanup = minute
+			}
 		}
 	}
+}
+
+func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) error {
+	var err error
+	for _, module := range []string{"host", "xray", "warp", "wireguard"} {
+		policy := m.app.monitorDataPolicy(module, "connections")
+		cutoff := stamp - num(policy["retention_days"])*86400
+		detailCutoff := stamp - min(7, num(policy["retention_days"]))*86400
+		if _, err = db.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? AND last<? ORDER BY last LIMIT 2000)", module, detailCutoff); err != nil {
+			break
+		}
+		if _, err = db.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) AND t<? ORDER BY t LIMIT 2000)", module, businessSampleModule(module), cutoff); err != nil {
+			break
+		}
+		var bytes, count int64
+		err = db.QueryRow("SELECT COALESCE(SUM(length(payload)+128),0),COUNT(*) FROM business_flows WHERE module=?", module).Scan(&bytes, &count)
+		if err != nil {
+			break
+		}
+		var samples int64
+		err = db.QueryRow("SELECT COUNT(*) FROM business_samples WHERE module IN (?,?)", module, businessSampleModule(module)).Scan(&samples)
+		if err != nil {
+			break
+		}
+		nodeScope := "0=1"
+		if module != "host" {
+			nodeScope = monitorScope(module)
+		}
+		if _, err = db.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE ("+nodeScope+") AND t<? ORDER BY t LIMIT 2000)", cutoff); err != nil {
+			break
+		}
+		var nodeCount int64
+		err = db.QueryRow("SELECT COUNT(*) FROM business_node_samples WHERE " + nodeScope).Scan(&nodeCount)
+		if err != nil {
+			break
+		}
+		budget := int64(num(policy["max_storage_mb"]) * 1024 * 1024)
+		detailExcess := bytes - min(budget, 256*1024*1024)
+		if detailExcess > 0 && count > 0 {
+			drop := min(2000, count, (detailExcess*count/max(int64(1), bytes))+1)
+			_, err = db.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? ORDER BY last LIMIT ?)", module, drop)
+			if err != nil {
+				break
+			}
+		}
+		if excess := samples*160 + nodeCount*96 - budget; excess > 0 {
+			drop := min(2000, samples, excess/160+1)
+			_, err = db.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) ORDER BY t LIMIT ?)", module, businessSampleModule(module), drop)
+			if err != nil {
+				break
+			}
+			excess -= drop * 160
+			if excess > 0 {
+				_, err = db.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE "+nodeScope+" ORDER BY t LIMIT ?)", min(int64(2000), excess/96+1))
+				if err != nil {
+					break
+				}
+			}
+		}
+	}
+	return err
 }
 
 func connectionMatches(r M, q url.Values) bool {

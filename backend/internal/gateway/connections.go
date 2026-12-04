@@ -12,18 +12,21 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type ConnectionMonitor struct {
-	metadataAt         float64
-	domainHintStatus   string
-	domainHints        map[string]string
-	routeHints         map[string]string
-	applicationAt      float64
-	applicationSockets string
-	wake               chan struct{}
-	hosts              map[string]struct {
+	collectTime, writeWait monitorDuration
+	collectRows            atomic.Int64
+	metadataAt             float64
+	domainHintStatus       string
+	domainHints            map[string]string
+	routeHints             map[string]string
+	applicationAt          float64
+	applicationSockets     string
+	wake                   chan struct{}
+	hosts                  map[string]struct {
 		at  float64
 		ips []string
 	}
@@ -157,6 +160,8 @@ func parseTrackedConnections(raw, module string) []M {
 	return rows
 }
 func (m *ConnectionMonitor) collect() {
+	started := time.Now()
+	defer func() { m.collectTime.observe(time.Since(started)) }()
 	ctx, cancel := context.WithTimeout(m.app.ctx, 8*time.Second)
 	defer cancel()
 	a := m.app
@@ -430,7 +435,20 @@ func (m *ConnectionMonitor) collect() {
 	counts := map[string]int{}
 	for _, r := range rows {
 		if !yes(r["_deferred"]) {
-			updateBusinessRates(r, m.previous[str(r["id"])], stamp)
+			old := m.previous[str(r["id"])]
+			updateBusinessRates(r, old, stamp)
+			if domainEnabled && str(r["module"]) == "xray" && str(r["domain"]) == "" {
+				evidence := ""
+				if a.lanDNS != nil && old == nil {
+					evidence = a.lanDNS.connectionDNS.infer(str(r["source"]), str(r["destination"]), time.UnixMilli(int64(num(r["first_seen"])*1000)))
+				} else if str(old["domain_basis"]) == "DNS 推断" && num(old["first_seen"]) == num(r["first_seen"]) {
+					evidence = str(old["domain"])
+				}
+				if evidence != "" {
+					r["domain"], r["domain_basis"] = evidence, "DNS 推断"
+					r["domain_note"] = "同一客户端在连接首次观测前收到仍有效的唯一 DNS 域名应答"
+				}
+			}
 		}
 
 		node := str(r["node_id"])
@@ -476,13 +494,16 @@ func (m *ConnectionMonitor) collect() {
 		}
 	}
 	m.mu.Unlock()
+	m.collectRows.Store(int64(len(rows)))
 	m.saveBusinessHistory(rows, stamp)
 	minute := int64(stamp/60) * 60
 	if minute != m.lastHistory && m.app.histdb != nil {
 		if _, err := m.app.histdb.Exec("CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEGER,PRIMARY KEY(node,t))"); err == nil {
 			known := append([]string{}, knownWG...)
 			for _, v := range nodes {
-				known = append(known, str(obj(v)["id"]))
+				if obj(v)["enabled"] != false {
+					known = append(known, str(obj(v)["id"]))
+				}
 			}
 			if yes(components["warp"]) {
 				known = append(known, "warp")
