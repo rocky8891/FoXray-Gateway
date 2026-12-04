@@ -217,3 +217,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.management-toolbar.rule-details-toolbar {
+  align-items: flex-end;
+}
+.rule-details-default {
+  display: grid;
+  gap: 6px;
+  min-width: 130px;
+}
+.rule-details-toolbar :is(.rule-details-default select, .button) {
+  --control-height: var(--button-height-compact, 32px);
+  height: var(--control-height);
+  min-height: var(--control-height);
+  box-sizing: border-box;
+}

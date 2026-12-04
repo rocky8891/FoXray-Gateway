@@ -27,6 +27,15 @@ function withDefaultAction(set: Dict, action: string): Dict {
   return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
 }
 const directExceptionName = "GFWList 直连例外";
+const ruleDisplayName = (row: Dict) => {
+  if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
+  if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
+    if (row.action === "direct") return "直连域名列表";
+    if (row.action === "proxy") return "代理域名列表";
+  }
+  return String(row.name || "未命名规则");
+};
+const ruleSourceLabel = (set: Dict) => set.profile === "gfwlist" ? "代理规则源" : set.profile === "bypass_cn" && set.source_format === "domain-list" ? "直连规则源" : "规则源";
 const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
 const ruleLayers = ["", "direct_exception", "public_list", "fallback"];
@@ -97,6 +106,7 @@ export function CustomRulesEditor({
   const [columnFilters, setColumnFilters] = useState<Record<string,string>>({});
   const [sort, setSort] = useState<{key: string; direction: number}>();
   const viewValue = (row: Dict, key: string) => {
+    if (key === "name") return ruleDisplayName(row);
     if (key === "priority") return value.indexOf(row) + 1;
     if (key === "layer") return layerNames[ruleLayer(row)];
     if (key === "enabled") return row.enabled ? "启用" : "停用";
@@ -190,7 +200,7 @@ export function CustomRulesEditor({
   const matchesTarget = (row: Dict, term: string) =>
     !term || Boolean(findTarget(row, term)) || String(row.targets_preview ?? "").toLowerCase().includes(term);
   const filteredRows = value.map((row, index) => ({ row, index })).filter(({ row }) =>
-    (matchesTarget(row, normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery))
+    (matchesTarget(row, normalizedQuery) || (ruleDisplayName(row).toLowerCase().includes(normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery)))
     && matchesTarget(row, normalizedTarget)
     && Object.entries(columnFilters).every(([key, filter]) =>
       key === "targets" || !filter || String(viewValue(row,key)).toLowerCase().includes(filter.trim().toLowerCase())));
@@ -229,7 +239,7 @@ export function CustomRulesEditor({
       const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
-        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), String(row.name || ""), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(row.network || "")]);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(row.network || "")]);
       }
       const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
       downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
@@ -318,7 +328,7 @@ export function CustomRulesEditor({
           {
             key: "name",
             label: "名称",
-            render: (r) => String(r.name || "未命名规则"),
+            render: ruleDisplayName,
           },
           {
             key: "action",
@@ -948,9 +958,9 @@ export function RuleSetsEditor({
           onClose={() => { setSelected(""); setManageSources(false); }}
           wide
         >
-          <div className="management-toolbar">
-            <label className="checks">
-              未命中时
+          <div className="management-toolbar rule-details-toolbar">
+            <label className="rule-details-default">
+              <span>未命中时</span>
               <select aria-label="未命中时" disabled={readOnly} value={defaultAction(chosen)} onChange={event => {
                 onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, event.target.value) : set), activeID);
               }}>
@@ -974,7 +984,7 @@ export function RuleSetsEditor({
           <div className="rule-set-description">
             <p className="small muted">
               {chosen.source
-                ? "规则源：" + String(chosen.source)
+                ? ruleSourceLabel(chosen) + "：" + String(chosen.source)
                 : "本地规则集：手动编辑，无远程规则源。"}{" "}
               ·{" "}
               {chosen.auto_update
@@ -983,21 +993,21 @@ export function RuleSetsEditor({
               · 上次更新：{timestamp(chosen.updated)}
             </p>
             {chosen.profile === "gfwlist" && <p className="small muted">
-              直连例外来源：{exceptionSource(chosen)}
+              直连规则源：{exceptionSource(chosen)}
               {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
             </p>}
             <div className="actions">
               <Button onClick={() => setEdit(structuredClone(chosen))}>
-                配置规则源
+                配置{ruleSourceLabel(chosen)}
               </Button>
               {chosen.profile === "gfwlist" && <Button disabled={readOnly} onClick={() => setExceptionEdit({ id: String(chosen.id), url: exceptionSource(chosen) })}>
-                配置直连例外源
+                配置直连规则源
               </Button>}
               {Boolean(chosen.source) && <Button disabled={!updateable(chosen)} onClick={() => setUpdating(String(chosen.id))}>
-                更新规则集
+                更新{ruleSourceLabel(chosen)}
               </Button>}
               {chosen.profile === "gfwlist" && <Button disabled={readOnly || updatePending} onClick={() => setUpdatingExceptions(String(chosen.id))}>
-                更新直连例外
+                更新直连规则源
               </Button>}
               {updatePending && <span role="status" className="small muted">正在下载规则…</span>}
             </div>
@@ -1061,7 +1071,7 @@ export function RuleSetsEditor({
         </Modal>
       )}
       {edit && (
-        <Modal title="配置规则源" wide onClose={() => setEdit(null)}>
+        <Modal title={sets.some(row => row.id === edit.id) ? `配置${ruleSourceLabel(edit)}` : "新增规则集"} wide onClose={() => setEdit(null)}>
           <div className="form-grid">
             <Field label="名称">
               <input
@@ -1074,7 +1084,7 @@ export function RuleSetsEditor({
                 <option value="direct">直连</option><option value="proxy">代理</option>
               </select>
             </Field>}
-            <Field label="规则源 URL" hint="可选">
+            <Field label={`${ruleSourceLabel(edit)} URL`} hint="可选">
               <input
                 type="url"
                 value={String(edit.source || "")}
@@ -1149,8 +1159,8 @@ export function RuleSetsEditor({
           }}
         />
       )}
-      {exceptionEdit && <Modal title="配置直连例外源" onClose={() => setExceptionEdit(null)}>
-        <Field label="直连例外源 URL" hint="填写公开的 HTTPS 地址。清单须为 GFWList 格式。">
+      {exceptionEdit && <Modal title="配置直连规则源" onClose={() => setExceptionEdit(null)}>
+        <Field label="直连规则源 URL" hint="填写公开的 HTTPS 地址。清单须为 GFWList 格式。">
           <input type="url" value={exceptionEdit.url} onChange={event => setExceptionEdit({ ...exceptionEdit, url: event.target.value })} />
         </Field>
         <Field label="规则源格式">
@@ -1166,7 +1176,7 @@ export function RuleSetsEditor({
         </div>
       </Modal>}
       {updatingExceptions && <Confirm
-        title="更新 GFWList 直连例外"
+        title="更新直连规则源"
         message="从已配置的直连例外源提取域名并替换草稿中的「GFWList 直连例外」。单独建立的直连规则会保留。保存并应用后生效。"
         onClose={() => setUpdatingExceptions(null)}
         onConfirm={() => {
@@ -1176,7 +1186,7 @@ export function RuleSetsEditor({
       />}
       {updating && (
         <Confirm
-          title="更新规则集"
+          title={`更新${ruleSourceLabel(sets.find(row => row.id === updating) || {})}`}
           message="下载并校验规则源，成功后仅替换草稿中的公共列表规则。点击「保存并应用」后生效。"
           onClose={() => setUpdating(null)}
           onConfirm={() => {
