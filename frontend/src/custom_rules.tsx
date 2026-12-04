@@ -277,12 +277,12 @@ export function CustomRulesEditor({
         </AdaptiveSearch>
         <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
         <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
-        {searchStatus && <span role="status" className="small muted">{searchStatus}</span>}
       </div>
   );
   return (
     <div className="rules-table-editor">
       <ErrorLine error={targetError} />
+      <div role="status" className="small muted rule-search-status">{searchStatus}</div>
       <Table<Dict>
         columnSizingKey="xray-routing-rules"
         resizeInModal
