@@ -525,7 +525,7 @@ export function WarpPage({ act }: { act: Act }) {
               {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4:端口。若已指定探测端口，也可只填 IPv4。">
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
-              {usesFeed && <SettingsSection>
+              {usesFeed && <SettingsSection className="warp-candidate-feed-settings">
                 <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "填写一个公开 HTTPS 清单地址。默认清单面向 MASQUE 443。" : "每行一个公开 HTTPS 地址，最多 4 个，可带查询参数。支持 TXT 或以地址为首列的 CSV。"}>
                   {isBestCF ? <input type="url" value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
                     : <textarea rows={4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />}
@@ -557,10 +557,12 @@ export function WarpPage({ act }: { act: Act }) {
                   )}
                 </div>
                 <ErrorLine error={candidateFeeds.error} />
-                {!!savedFeeds.length && <ul>{savedFeeds.map((feed) => <li key={String(feed.url)}>
-                  {String(feed.url)} · {feed.updated ? `上次成功 ${timestamp(feed.updated)}` : feed.error ? "无可用缓存" : "尚未下载"}
-                  {feed.error ? ` · ${String(feed.error)}` : ""}
-                </li>)}</ul>}
+                {!!savedFeeds.length && <ul className="warp-feed-status" role="list">
+                  {savedFeeds.map((feed) => <li key={String(feed.url)}>
+                    <span>{String(feed.url)} · {feed.updated ? `上次成功 ${timestamp(feed.updated)}` : feed.error ? "无可用缓存" : "尚未下载"}
+                    {feed.error ? ` · ${String(feed.error)}` : ""}</span>
+                  </li>)}
+                </ul>}
               </SettingsSection>}
               <p className="hint">{useListPorts ? "按当前协议和清单端口复测，应用端点仍需单独确认。" : "按当前协议和所选端口复测，应用端点仍需单独确认。"}</p>
               <div className="modal-actions">

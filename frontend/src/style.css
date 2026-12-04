@@ -7223,3 +7223,27 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 .warp-discovery-modal > .task-center-panel {
   max-height: calc(100% - 68px);
 }
+
+.warp-candidate-feed-settings :is(.warp-feed-status, input[type="url"], textarea) {
+  font-size: 13px;
+  line-height: 20px;
+}
+.warp-feed-status {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.warp-feed-status > li {
+  display: grid;
+  grid-template-columns: 4px minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.warp-feed-status > li::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  margin-block-start: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
