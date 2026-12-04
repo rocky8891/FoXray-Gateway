@@ -297,7 +297,7 @@ export function ConnectionsPage({
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">全部状态</option>
               {[
-                ...new Set(historyMode ? ["Active", "ESTABLISHED", "Closed", "结束未确认"] : list(pageData?.items).map((v) => String(v.state))),
+                ...new Set(historyMode ? ["Active", "ESTABLISHED", "Closed", "未知"] : list(pageData?.items).map((v) => String(v.state))),
               ].map((v) => (
                 <option key={v} value={v}>
                   {v === "近期有流量" ? "Active" : v}

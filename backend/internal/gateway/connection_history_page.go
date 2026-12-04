@@ -47,7 +47,7 @@ func historyConnectionStatus(saved, live M, first, last float64) (string, string
 		}
 		return "Active", "当前采集仍观测到活动流量" + " · " + state
 	}
-	return "结束未确认", "最后观测状态：" + raw + "；没有确认连接结束的证据"
+	return "未知", "当前未观测到该连接，也未确认其已关闭"
 }
 
 func (m *ConnectionMonitor) historySummaries() M {
@@ -121,7 +121,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 		cte = prefix + "ranged AS (SELECT flows.*, CASE WHEN " + closed + " THEN 'Closed' " +
 			"WHEN flows.first>0 AND " + first + "=flows.first AND " + last + ">=flows.last THEN CASE WHEN " + state + "='ESTABLISHED' THEN 'ESTABLISHED' ELSE 'Active' END " +
-			"ELSE '结束未确认' END AS display_state FROM (SELECT * FROM " + source + " WHERE " + where + ") AS flows" + join + "), matched AS (SELECT * FROM ranged"
+			"ELSE '未知' END AS display_state FROM (SELECT * FROM " + source + " WHERE " + where + ") AS flows" + join + "), matched AS (SELECT * FROM ranged"
 	}
 
 	predicates, filterArgs, order, valid := historyTableClauses(q)
@@ -258,6 +258,13 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	return result
 }
 
+func normalizeHistoryState(state string) string {
+	if state == "结束未确认" {
+		return "未知"
+	}
+	return state
+}
+
 // SQL expressions are fixed; user inputs only bind values.
 func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 	expressions := map[string]string{
@@ -272,7 +279,7 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 	var args []any
 	if status := q.Get("status"); status != "" && status != "all" {
 		predicates = append(predicates, "display_state=?")
-		args = append(args, status)
+		args = append(args, normalizeHistoryState(status))
 	}
 	for key, expr := range expressions {
 		if text := strings.TrimSpace(q.Get("f_" + key)); text != "" {
@@ -280,6 +287,9 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 				predicates = append(predicates, "lower("+expr+")=?")
 			} else {
 				predicates = append(predicates, "instr(lower(CAST("+expr+" AS TEXT)),?)>0")
+			}
+			if key == "state" {
+				text = normalizeHistoryState(text)
 			}
 			args = append(args, strings.ToLower(text))
 		}

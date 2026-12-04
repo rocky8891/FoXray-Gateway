@@ -91,13 +91,13 @@ func TestHistoryConnectionStatusRequiresEvidence(t *testing.T) {
 		live          M
 		want          string
 	}{
-		{"ESTABLISHED", "tcp", nil, "结束未确认"},
+		{"ESTABLISHED", "tcp", nil, "未知"},
 		{"TIME_WAIT", "tcp", nil, "Closed"},
-		{"LAST_ACK", "tcp", nil, "结束未确认"},
-		{"CLOSE", "udp", nil, "结束未确认"},
+		{"LAST_ACK", "tcp", nil, "未知"},
+		{"CLOSE", "udp", nil, "未知"},
 		{"ESTABLISHED", "tcp", M{"first_seen": 1., "last_packet": 2., "state": "ESTABLISHED"}, "ESTABLISHED"},
 		{"近期有流量", "udp", M{"first_seen": 1., "last_packet": 2., "state": "近期有流量"}, "Active"},
-		{"ESTABLISHED", "tcp", M{"first_seen": 3., "last_packet": 4., "state": "ESTABLISHED"}, "结束未确认"},
+		{"ESTABLISHED", "tcp", M{"first_seen": 3., "last_packet": 4., "state": "ESTABLISHED"}, "未知"},
 	} {
 		got, _ := historyConnectionStatus(M{"state": tt.raw, "protocol": tt.protocol}, tt.live, 1., 2.)
 		if got != tt.want {
@@ -181,7 +181,7 @@ func TestBusinessConnectionViewMergesBeforeFilteringAndPaging(t *testing.T) {
 		q.Set("page", "2")
 		result = m.query(q)
 		items = result["items"].([]M)
-		if result["total"] != 6 || num(obj(result["totals"])["download"]) != 2120 || len(items) != 3 || items[0]["state"] != "结束未确认" || items[1]["id"] != module+"ended" || items[2]["id"] != module+"reused" || items[2]["state"] != "Closed" {
+		if result["total"] != 6 || num(obj(result["totals"])["download"]) != 2120 || len(items) != 3 || items[0]["state"] != "未知" || items[1]["id"] != module+"ended" || items[2]["id"] != module+"reused" || items[2]["state"] != "Closed" {
 			t.Fatalf("unexpected merged page 2: %v", result)
 		}
 		q.Set("page", "1")
