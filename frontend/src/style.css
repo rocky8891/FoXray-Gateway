@@ -7244,6 +7244,6 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
   width: 4px;
   height: 4px;
   margin-block-start: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: currentColor;
 }
