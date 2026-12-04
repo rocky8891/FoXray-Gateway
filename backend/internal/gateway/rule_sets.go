@@ -153,6 +153,9 @@ func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
 	return nil
 }
 func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
+	if str(draft["layer"]) == "direct_exception" {
+		return a.previewGFWListExceptions(ctx, draft)
+	}
 	id, profile, source, format := str(draft["id"]), str(draft["profile"]), str(draft["source"]), str(draft["source_format"])
 	builtin := format == "domain-list" && ((id == "preset_bypass_cn" && source == communityDirect) || (id == "preset_gfwlist" && source == communityProxy))
 	if source == "" || (profile != "bypass_cn" && profile != "gfwlist" && profile != "global") {
@@ -183,9 +186,17 @@ func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 }
 
 func (a *App) downloadRuleSet(ctx context.Context, previous M) ([]any, error) {
+	raw, err := a.downloadRuleSource(ctx, str(previous["source"]))
+	if err != nil {
+		return nil, err
+	}
+	return decodeRuleSource(raw, previous)
+}
+
+func (a *App) downloadRuleSource(ctx context.Context, source string) ([]byte, error) {
 	child, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, e := http.NewRequestWithContext(child, "GET", str(previous["source"]), nil)
+	req, e := http.NewRequestWithContext(child, "GET", source, nil)
 	if e != nil {
 		return nil, errors.New("规则源地址无效")
 	}
@@ -201,7 +212,7 @@ func (a *App) downloadRuleSet(ctx context.Context, previous M) ([]any, error) {
 	if e != nil || len(raw) > 8*1024*1024 {
 		return nil, errors.New("规则源超过8MiB或未完整下载")
 	}
-	return decodeRuleSource(raw, previous)
+	return raw, nil
 }
 
 func (a *App) ruleSetLoop() {

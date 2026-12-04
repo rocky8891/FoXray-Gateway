@@ -18,6 +18,9 @@ import { api, errorMessage, list, timestamp, type Dict } from "./api";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import directExceptions from "./gfwlist_direct_exceptions.json";
 
+const directExceptionSource = "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt";
+const directExceptionName = "GFWList 直连例外";
+
 const ruleLayers = ["", "direct_exception", "public_list", "fallback"];
 const layerNames: Record<string,string> = { "": "自定义规则", direct_exception: "直连例外", public_list: "公共列表", fallback: "全部流量规则" };
 const ruleLayer = (row: Dict) => String(row.layer || "");
@@ -33,7 +36,7 @@ export function explicitRoutingSets(sets: Dict[], active: string, profile: strin
     if (set.explicit_rules) return set;
     const rules = list(set.rules).map(row => row.name === "公共域名列表" ? { ...row, layer: "public_list" } : row);
     if (set.profile === "gfwlist") {
-      rules.push({ ...freshRule(), name: "GFWList 直连例外", layer: "direct_exception", targets: directExceptions });
+      rules.push({ ...freshRule(), name: directExceptionName, layer: "direct_exception", source: directExceptionSource, targets: directExceptions });
       if (!rules.some(row => row.layer === "public_list")) {
         rules.push(...publicProxy.map(row => ({ ...row, layer: "public_list" })));
       }
@@ -740,6 +743,7 @@ export function RuleSetsEditor({
     [edit, setEdit] = useState<Dict | null>(null),
     [remove, setRemove] = useState<string | null>(null),
     [updating, setUpdating] = useState<string | null>(null),
+    [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
   const templates = ruleSetPresets();
@@ -757,29 +761,40 @@ export function RuleSetsEditor({
     setUpdateMessage("");
     setSelected(id);
   };
-  const previewUpdate = async (id: string) => {
+  const previewUpdate = async (id: string, exceptions = false) => {
     const set = sets.find(row => row.id === id);
-    if (!set || !updateable(set)) return;
+    if (!set || (exceptions ? readOnly || updatePending || set.profile !== "gfwlist" : !updateable(set))) return;
     setUpdatePending(true);
     setUpdateError("");
     setUpdateMessage("");
     try {
-      const result = await api<Dict>("/api/rulesets/update-preview", {
-        id, source: set.source, source_format: set.source_format, profile: set.profile,
-      });
+      const result = await api<Dict>("/api/rulesets/update-preview", exceptions
+        ? { id, profile: set.profile, layer: "direct_exception" }
+        : { id, source: set.source, source_format: set.source_format, profile: set.profile });
       if (!Array.isArray(result.rules)) throw new Error(String(result.error || "未能读取更新规则"));
       const latest = latestRules.current;
       const current = latest.sets.find(row => row.id === id);
       if (!current || stableJSON(current) !== stableJSON(set)) {
         throw new Error("下载期间规则集已修改，请重新更新。");
       }
-      latest.onChange(latest.sets.map(row => row.id === id
-        ? { ...row, rules: orderRoutingRules([
-          ...list(row.rules).filter(rule => rule.layer !== "public_list"),
+      const changes = exceptions ? {
+        rules: orderRoutingRules([
+          ...list(current.rules).filter(rule => rule.layer !== "direct_exception" ||
+            (rule.source !== directExceptionSource && rule.name !== directExceptionName)),
+          ...list(result.rules),
+        ]),
+        direct_exceptions_updated: result.updated,
+      } : {
+        rules: orderRoutingRules([
+          ...list(current.rules).filter(rule => rule.layer !== "public_list"),
           ...list(result.rules).map(rule => ({ ...rule, layer: "public_list" })),
-        ]), updated: result.updated }
-        : row), latest.activeID);
-      setUpdateMessage(`已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
+        ]),
+        updated: result.updated,
+      };
+      latest.onChange(latest.sets.map(row => row.id === id ? { ...row, ...changes } : row), latest.activeID);
+      setUpdateMessage(exceptions
+        ? `已将 ${Number(result.domains)} 个直连域名写入草稿${Number(result.skipped) > 0 ? `，跳过 ${Number(result.skipped)} 条非纯域名例外` : ""}。保存并应用后生效。`
+        : `已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
     } catch (error) {
       setUpdateError(errorMessage(error));
     } finally {
@@ -938,13 +953,21 @@ export function RuleSetsEditor({
                 : "手动更新"}{" "}
               · 上次更新：{timestamp(chosen.updated)}
             </p>
+            {chosen.profile === "gfwlist" && <p className="small muted">
+              直连例外来源 <a href={directExceptionSource} target="_blank" rel="noreferrer">{directExceptionSource}</a>
+              {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
+            </p>}
             <div className="actions">
               <Button onClick={() => setEdit(structuredClone(chosen))}>
                 配置规则集
               </Button>
               {Boolean(chosen.source) && <Button disabled={!updateable(chosen)} onClick={() => setUpdating(String(chosen.id))}>
-                {updatePending ? "正在更新" : "手动更新"}
+                手动更新公共列表
               </Button>}
+              {chosen.profile === "gfwlist" && <Button disabled={readOnly || updatePending} onClick={() => setUpdatingExceptions(String(chosen.id))}>
+                更新直连例外
+              </Button>}
+              {updatePending && <span role="status" className="small muted">正在下载规则…</span>}
             </div>
           </div>
           <ErrorLine error={updateError} />
@@ -1099,6 +1122,15 @@ export function RuleSetsEditor({
           }}
         />
       )}
+      {updatingExceptions && <Confirm
+        title="更新 GFWList 直连例外"
+        message="从 GFWList 官方清单提取直连域名并替换草稿中的「GFWList 直连例外」。单独建立的直连规则会保留。保存并应用后生效。"
+        onClose={() => setUpdatingExceptions(null)}
+        onConfirm={() => {
+          void previewUpdate(updatingExceptions, true);
+          setUpdatingExceptions(null);
+        }}
+      />}
       {updating && (
         <Confirm
           title="更新规则集"

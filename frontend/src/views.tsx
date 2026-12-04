@@ -1180,66 +1180,67 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             title="代理模式"
             description="选择分流模式和接管范围；只接管 IPv4 公网 TCP／UDP"
           />
-          <div className="xray-runtime-summary settings-section" aria-label="当前代理状态">
-            <div>
-              <span>当前出口</span>
-              <strong title={current?.name}>
-                {current?.name || "未启用 Xray 出口"}
-              </strong>
-            </div>
-            <div>
-              <span>Xray 代理状态</span>
-              <strong className={state.proxy.enabled ? "accent" : "muted"}>
-                {state.proxy.enabled ? "已启用" : "未启用"}
-              </strong>
-            </div>
-            <div>
-              <span>已保存的接管范围</span>
-              <strong>{scope}</strong>
-            </div>
-          </div>
-          <SettingsSection title="分流模式"><div className="form-grid" aria-label="分流与接管">
-            <Field label="分流模式">
-              <select
-                value={draft.enabled ? routingSetID : "off"}
-                disabled={state.read_only}
-                onChange={event => {
-                  const id = event.target.value;
-                  if (id === "off") update("enabled", false);
-                  else chooseRoutingSet(routingSets, id, true);
-                }}
-              >
-                <option value="off">关闭代理</option>
-                {routingSets.map(set => <option key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
-              </select>
-            </Field>
-            <Field
-              checkboxGroup
-              label="接管范围"
-              hint="可以只接管本机、只接管 LAN，或同时接管"
-            >
-              <div className="checks xray-capture-options">
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    disabled={state.read_only}
-                    checked={draft.capture_host}
-                    onChange={(e) => update("capture_host", e.target.checked)}
-                  />
-                  本机流量
-                </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    disabled={state.read_only}
-                    checked={draft.capture_lan}
-                    onChange={(e) => update("capture_lan", e.target.checked)}
-                  />
-                  LAN 流量
-                </label>
+          <SettingsSection title="分流模式" className="xray-routing-section">
+            <div className="xray-runtime-summary" aria-label="当前代理状态">
+              <div>
+                <span>当前出口</span>
+                <strong title={current?.name}>
+                  {current?.name || "未启用 Xray 出口"}
+                </strong>
               </div>
-            </Field>
-          </div>
+              <div>
+                <span>Xray 代理状态</span>
+                <strong className={state.proxy.enabled ? "accent" : "muted"}>
+                  {state.proxy.enabled ? "已启用" : "未启用"}
+                </strong>
+              </div>
+              <div>
+                <span>已保存的接管范围</span>
+                <strong>{scope}</strong>
+              </div>
+            </div>
+            <div className="form-grid" aria-label="分流与接管">
+              <Field label="分流模式">
+                <select
+                  value={draft.enabled ? routingSetID : "off"}
+                  disabled={state.read_only}
+                  onChange={event => {
+                    const id = event.target.value;
+                    if (id === "off") update("enabled", false);
+                    else chooseRoutingSet(routingSets, id, true);
+                  }}
+                >
+                  <option value="off">关闭代理</option>
+                  {routingSets.map(set => <option key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
+                </select>
+              </Field>
+              <Field
+                checkboxGroup
+                label="接管范围"
+                hint="可以只接管本机、只接管 LAN，或同时接管"
+              >
+                <div className="checks xray-capture-options">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      disabled={state.read_only}
+                      checked={draft.capture_host}
+                      onChange={(e) => update("capture_host", e.target.checked)}
+                    />
+                    本机流量
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      disabled={state.read_only}
+                      checked={draft.capture_lan}
+                      onChange={(e) => update("capture_lan", e.target.checked)}
+                    />
+                    LAN 流量
+                  </label>
+                </div>
+              </Field>
+            </div>
             <RuleSetsEditor
               value={routingSets}
               active={routingSetID}

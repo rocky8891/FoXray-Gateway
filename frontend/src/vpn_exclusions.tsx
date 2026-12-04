@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, list, record, type Dict } from "./api";
-import { ErrorLine, Field } from "./ui";
+import { ErrorLine, Field, SettingsSection } from "./ui";
 
 function ExclusionLines({
   value,
@@ -86,11 +86,12 @@ export function VPNExclusionsEditor({
   }, [p.mode]);
   const set = (key: string, v: unknown) => onChange({ ...p, [key]: v });
   return (
-    <div className="vpn-exclusions-editor settings-section">
-      <Field
-        label="VPN排除模式"
-        info={<ul><li><strong>默认保护：</strong>保留 VONE、现有 WireGuard 接口、私网、节点入口和 IPv6 的原有路径。</li><li><strong>自定义排除：</strong>在默认保护之外增加直连目标，不覆盖默认保护项。</li></ul>}
-      >
+    <SettingsSection
+      className="vpn-exclusions-editor"
+      title="VPN排除模式"
+      info={<ul><li><strong>默认保护：</strong>保留 VONE、现有 WireGuard 接口、私网、节点入口和 IPv6 的原有路径。</li><li><strong>自定义排除：</strong>在默认保护之外增加直连目标，不覆盖默认保护项。</li></ul>}
+    >
+      <div className="field">
         <select
           aria-label="VPN排除模式"
           value={p.mode}
@@ -100,7 +101,7 @@ export function VPNExclusionsEditor({
           <option value="default">默认排除</option>
           <option value="custom">自定义排除</option>
         </select>
-      </Field>
+      </div>
 
       {p.mode === "custom" && (
         <>
@@ -161,6 +162,6 @@ export function VPNExclusionsEditor({
           <ErrorLine error={error} />
         </>
       )}
-    </div>
+    </SettingsSection>
   );
 }

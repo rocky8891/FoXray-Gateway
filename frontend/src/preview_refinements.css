@@ -1917,3 +1917,12 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   position: static;
   padding-inline: 8px !important;
 }
+
+.xray-routing-section > .xray-runtime-summary {
+  margin: 0 0 12px;
+}
+.xray-routing-section > .custom-routing {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: 0;
+}
