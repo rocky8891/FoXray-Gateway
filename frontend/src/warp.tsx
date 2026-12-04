@@ -74,10 +74,19 @@ export function WarpPage({ act }: { act: Act }) {
     [confirm, setConfirm] = useState<Dict | null>(null),
     [failure, setFailure] = useState("");
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
+  const [discoveryProtocol, setDiscoveryProtocol] = useState(protocol);
+  const [discoveryPort, setDiscoveryPort] = useState(port);
   const [candidateSource, setCandidateSource] = useState("builtin");
   const [candidateRangesDraft, setCandidateRanges] = useState<string | null>(null);
   const [candidateEntries, setCandidateEntries] = useState("");
-  const candidateFeeds = useResource<Dict>("/api/warp/candidate-feeds", 5000, discoveryOpen && candidateSource === "online");
+  const isBestCF = candidateSource === "bestcf";
+  const usesFeed = isBestCF || candidateSource === "online";
+  const feedPath = "/api/warp/candidate-feeds";
+  const bestCFPath = feedPath + "?source=bestcf";
+  const onlineFeeds = useResource<Dict>(feedPath, 5000, discoveryOpen && candidateSource === "online");
+  const bestCFFeeds = useResource<Dict>(bestCFPath, 5000, discoveryOpen && isBestCF);
+  const candidateFeeds = isBestCF ? bestCFFeeds : onlineFeeds;
+  const candidateFeedPath = isBestCF ? bestCFPath : feedPath;
   const savedFeeds = list(candidateFeeds.data?.feeds);
   const savedURLs = savedFeeds.map((feed) => String(feed.url)).join("\n");
   const [feedURLsDraft, setFeedURLsDraft] = useState<string | null>(null);
@@ -88,8 +97,7 @@ export function WarpPage({ act }: { act: Act }) {
   const savedInterval = Number(candidateFeeds.data?.interval_hours ?? 0);
   const feedInterval = feedIntervalDraft ?? savedInterval;
   const feedDirty = feedURLs.trim() !== savedURLs || feedInterval !== savedInterval;
-  const bestCFAvailable = protocol !== "wg" && port === 443;
-  const defaultDiscoveryRanges = protocol === "wg"
+  const defaultDiscoveryRanges = discoveryProtocol === "wg"
     ? "162.159.192.0/24"
     : "162.159.198.0/24, 162.159.197.0/24";
   const candidateRanges = candidateRangesDraft ?? (candidateSource === "builtin" ? defaultDiscoveryRanges : "");
@@ -177,9 +185,9 @@ export function WarpPage({ act }: { act: Act }) {
       (r, index) => ({ ...r, rank: index + 1 }),
     ),
     protocols = record(scout.data?.protocols),
-    ports = Array.isArray(protocols[protocol])
-      ? (protocols[protocol] as number[])
-      : [443];
+    discoveryPorts = Array.isArray(protocols[discoveryProtocol])
+      ? (protocols[discoveryProtocol] as number[])
+      : [discoveryProtocol === "wg" ? 2408 : 443];
   const rows: Dict[] = sourceRows
     .filter(
       (r: Dict) =>
@@ -249,12 +257,10 @@ export function WarpPage({ act }: { act: Act }) {
   );
   useEffect(() => {
     setSelected(new Set());
-    setCandidateRanges(null);
-    setPort(protocol === "wg" ? 2408 : 443);
   }, [protocol]);
   const runAction = async (path: string, data: Dict) => {
     if (busy) return;
-    const refreshingFeeds = path === "/api/warp/candidate-feeds" && data.operation === "refresh";
+    const refreshingFeeds = path.startsWith("/api/warp/candidate-feeds") && data.operation === "refresh";
     setSubmitting(true);
     setRunningOperation(refreshingFeeds ? "refresh-feeds" : String(data.operation || ""));
     if (refreshingFeeds) setFeedResult(null);
@@ -309,17 +315,22 @@ export function WarpPage({ act }: { act: Act }) {
         ? timestamp(r.tested_at)
         : "未记录";
   const protocolFields = (
-    <div className="warp-protocol-controls">
+    <div className="form-grid">
       <Field label="隧道类型">
-        <select value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+        <select value={discoveryProtocol} disabled={busy} onChange={(e) => {
+          const next = e.target.value;
+          setDiscoveryProtocol(next);
+          setDiscoveryPort(next === "wg" ? 2408 : 443);
+          setCandidateRanges(null);
+        }}>
           <option value="masque-h2">MASQUE TCP</option>
           <option value="masque">MASQUE UDP</option>
           <option value="wg">WireGuard UDP</option>
         </select>
       </Field>
       <Field label="端口">
-        <select value={port} onChange={(e) => setPort(Number(e.target.value))}>
-          {ports.map((p) => (
+        <select value={discoveryPort} disabled={busy} onChange={(e) => setDiscoveryPort(Number(e.target.value))}>
+          {discoveryPorts.map((p) => (
             <option key={p} value={p}>
               {p}
             </option>
@@ -476,14 +487,18 @@ export function WarpPage({ act }: { act: Act }) {
         <>
           {discoveryOpen && (
             <Modal title="发现 WARP 候选端点" onClose={() => setDiscoveryOpen(false)} wide>
+              {protocolFields}
               <div className="form-grid">
                 <Field label="候选来源">
-                  <select value={candidateSource} onChange={(e) => {
+                  <select value={candidateSource} disabled={busy || feedSaving} onChange={(e) => {
                     setCandidateSource(e.target.value);
                     setCandidateRanges(null);
+                    setFeedURLsDraft(null);
+                    setFeedIntervalDraft(null);
+                    setFeedResult(null);
                   }}>
                     <option value="builtin">内置网段</option>
-                    <option value="bestcf" disabled={!bestCFAvailable}>BestCF WARP · MASQUE 443</option>
+                    <option value="bestcf">BestCF WARP</option>
                     <option value="manual">粘贴 IP 或 CSV 清单</option>
                     <option value="online">在线清单 URL</option>
                   </select>
@@ -495,25 +510,31 @@ export function WarpPage({ act }: { act: Act }) {
               {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4 或 IPv4:端口。省略端口时使用当前选定端口。">
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
-              {candidateSource === "online" && <SettingsSection>
-                <Field label="在线清单 URL" hint="每行一个公开 HTTPS 地址，最多 4 个。支持 TXT 或以地址为首列的 CSV。">
-                  <textarea rows={4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
+              {usesFeed && <SettingsSection>
+                <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "填写一个公开 HTTPS 清单地址。默认清单面向 MASQUE 443。" : "每行一个公开 HTTPS 地址，最多 4 个。支持 TXT 或以地址为首列的 CSV。"}>
+                  {isBestCF ? <input type="url" value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
+                    : <textarea rows={4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />}
                 </Field>
                 <Field label="自动更新间隔（小时）" hint="设为 0 时只手动更新。">
                   <NumberInput min={0} max={168} step={1} value={feedInterval} onChange={(e) => setFeedIntervalDraft(Number(e.target.value))} />
                 </Field>
                 <div className="actions">
+                  {isBestCF && <Button disabled={feedSaving || busy} onClick={() => {
+                    setFeedURLsDraft("https://bestcf.pages.dev/WARP/WARP-MINI-443.txt");
+                    setFeedIntervalDraft(0);
+                    setFeedResult(null);
+                  }}>恢复默认</Button>}
                   <Button disabled={!candidateFeeds.data || !feedDirty || feedSaving || busy} onClick={async () => {
                     setFeedSaving(true);
                     try {
-                      if (await act("/api/warp/candidate-feeds", { urls: feedURLs, interval_hours: feedInterval })) {
+                      if (await act(candidateFeedPath, { urls: feedURLs, interval_hours: feedInterval })) {
                         await candidateFeeds.refresh();
                         setFeedURLsDraft(null);
                         setFeedIntervalDraft(null);
                       }
                     } finally { setFeedSaving(false); }
                   }}>保存清单设置</Button>
-                  <Button disabled={feedDirty || !savedFeeds.length || feedSaving || busy} onClick={() => void runAction("/api/warp/candidate-feeds", { operation: "refresh" })}>{feedUpdating ? "更新中…" : "立即更新清单"}</Button>
+                  <Button disabled={feedDirty || !savedFeeds.length || feedSaving || busy} onClick={() => void runAction(candidateFeedPath, { operation: "refresh" })}>{feedUpdating ? "更新中…" : "立即更新清单"}</Button>
                 </div>
                 <div role="status" aria-live="polite">
                   {feedUpdating ? <p>正在更新在线清单…</p> : feedResult && (
@@ -529,9 +550,12 @@ export function WarpPage({ act }: { act: Act }) {
               <p className="hint">按当前协议和端口复测，应用端点仍需单独确认。</p>
               <div className="modal-actions">
                 <Button onClick={() => setDiscoveryOpen(false)}>取消</Button>
-                <Button variant="primary" disabled={busy || (candidateSource === "online" && (feedDirty || feedSaving || !savedFeeds.some((feed) => feed.updated))) || (candidateSource === "bestcf" && !bestCFAvailable) || (candidateSource === "manual" && !candidateEntries.trim())} onClick={() => {
+                <Button variant="primary" disabled={busy || (candidateSource === "online" && (feedDirty || feedSaving || !savedFeeds.some((feed) => feed.updated))) || (isBestCF && (!candidateFeeds.data || feedDirty || feedSaving)) || (candidateSource === "manual" && !candidateEntries.trim())} onClick={() => {
                   setDiscoveryOpen(false);
-                  void action("discover", { candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
+                  setProtocol(discoveryProtocol);
+                  setPort(discoveryPort);
+                  setSelected(new Set());
+                  void action("discover", { protocol: discoveryProtocol, port: discoveryPort, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
                 }}>开始发现</Button>
               </div>
             </Modal>
@@ -550,11 +574,15 @@ export function WarpPage({ act }: { act: Act }) {
               }
             />
             <div className="management-toolbar">
-              {protocolFields}
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => setDiscoveryOpen(true)}
+                onClick={() => {
+                  setDiscoveryProtocol(protocol);
+                  setDiscoveryPort(port);
+                  setCandidateRanges(null);
+                  setDiscoveryOpen(true);
+                }}
               >
                 <RefreshCw size={15} />
                 {busy && runningOperation === "discover" ? "发现中…" : "重新发现"}

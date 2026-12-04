@@ -58,3 +58,22 @@ func TestWarpFeedRestrictedDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestWarpFeedBestCFSettingsAreIndependent(t *testing.T) {
+	a, _ := fixture(t)
+	settings := a.warpFeedView("bestcf")
+	if len(settings.Feeds) != 1 || settings.Feeds[0].URL != bestCFWarpList || settings.Interval != 0 {
+		t.Fatalf("unexpected BestCF defaults: %+v", settings)
+	}
+	if err := a.saveWarpFeeds("online", M{"urls": "https://example.com/online.txt", "interval_hours": 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveWarpFeeds("bestcf", M{"urls": "https://example.com/bestcf.txt", "interval_hours": 12}); err != nil {
+		t.Fatal(err)
+	}
+	best := a.warpFeedView("bestcf")
+	online := a.warpFeedView("online")
+	if len(best.Feeds) != 1 || best.Feeds[0].URL != "https://example.com/bestcf.txt" || best.Interval != 12 || len(online.Feeds) != 1 || online.Feeds[0].URL != "https://example.com/online.txt" || online.Interval != 3 {
+		t.Fatalf("feed settings crossed: BestCF=%+v online=%+v", best, online)
+	}
+}

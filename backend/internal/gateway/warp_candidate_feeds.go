@@ -26,14 +26,28 @@ type warpFeedSettings struct {
 	Feeds       []warpFeed `json:"feeds"`
 }
 
-func (a *App) warpFeedPath() string { return filepath.Join(a.base, "warp-candidate-feeds.json") }
-func (a *App) readWarpFeeds() warpFeedSettings {
+func (a *App) warpFeedPath(source string) string {
+	name := "warp-candidate-feeds.json"
+	if source == "bestcf" {
+		name = "warp-bestcf-feed.json"
+	}
+	return filepath.Join(a.base, name)
+}
+
+func (a *App) readWarpFeeds(source string) warpFeedSettings {
 	settings := warpFeedSettings{Feeds: []warpFeed{}}
-	_ = readJSON(a.warpFeedPath(), &settings)
+	if source == "bestcf" {
+		settings.Feeds = []warpFeed{{URL: bestCFWarpList}}
+	}
+	var stored warpFeedSettings
+	if readJSON(a.warpFeedPath(source), &stored) == nil {
+		return stored
+	}
 	return settings
 }
-func (a *App) warpFeedView() warpFeedSettings {
-	settings := a.readWarpFeeds()
+
+func (a *App) warpFeedView(source string) warpFeedSettings {
+	settings := a.readWarpFeeds(source)
 	for i := range settings.Feeds {
 		settings.Feeds[i].Content = ""
 	}
@@ -138,18 +152,21 @@ func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
 	return string(b), nil
 }
 
-func (a *App) saveWarpFeeds(d M) error {
+func (a *App) saveWarpFeeds(source string, d M) error {
 	interval, err := integer(d["interval_hours"], 0, 168)
 	if err != nil {
 		return errors.New("更新间隔须为 0～168 小时")
 	}
 	raw := strings.Fields(str(d["urls"]))
+	if source == "bestcf" && len(raw) != 1 {
+		return errors.New("BestCF 须填写一个清单 URL")
+	}
 	if len(raw) > 4 {
 		return errors.New("最多支持 4 个在线清单")
 	}
 	a.warpFeedMu.Lock()
 	defer a.warpFeedMu.Unlock()
-	current := a.readWarpFeeds()
+	current := a.readWarpFeeds(source)
 	updated := warpFeedSettings{Interval: interval, Feeds: []warpFeed{}}
 	if interval == current.Interval && len(raw) == len(current.Feeds) {
 		updated.LastAttempt = current.LastAttempt
@@ -178,15 +195,15 @@ func (a *App) saveWarpFeeds(d M) error {
 		feed.URL = address
 		updated.Feeds = append(updated.Feeds, feed)
 	}
-	return writeJSON(a.warpFeedPath(), updated)
+	return writeJSON(a.warpFeedPath(source), updated)
 }
 
-func (a *App) refreshWarpFeeds(ctx context.Context, automatic bool) error {
+func (a *App) refreshWarpFeeds(ctx context.Context, source string, automatic bool) error {
 	if !a.warpFeedMu.TryLock() {
 		return errors.New("在线清单正在更新")
 	}
 	defer a.warpFeedMu.Unlock()
-	settings := a.readWarpFeeds()
+	settings := a.readWarpFeeds(source)
 	if automatic && (settings.Interval == 0 || now()-settings.LastAttempt < float64(settings.Interval)*3600) {
 		return nil
 	}
@@ -211,7 +228,7 @@ func (a *App) refreshWarpFeeds(ctx context.Context, automatic bool) error {
 		}
 		feed.Content, feed.Updated, feed.Error = content, now(), ""
 	}
-	if err := writeJSON(a.warpFeedPath(), settings); err != nil {
+	if err := writeJSON(a.warpFeedPath(source), settings); err != nil {
 		return err
 	}
 	if failed {
@@ -229,7 +246,8 @@ func (a *App) warpFeedLoop() {
 			return
 		case <-ticker.C:
 			if a.moduleEnabled("warp") {
-				_ = a.refreshWarpFeeds(a.ctx, true)
+				_ = a.refreshWarpFeeds(a.ctx, "online", true)
+				_ = a.refreshWarpFeeds(a.ctx, "bestcf", true)
 			}
 		}
 	}

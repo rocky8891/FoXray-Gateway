@@ -35,9 +35,6 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 	default:
 		return nil, errors.New("候选来源无效")
 	}
-	if source == "bestcf" && (protocol == "wg" || port != 443) {
-		return nil, errors.New("BestCF 迷你清单仅支持 MASQUE 443 候选")
-	}
 	ranges := strings.FieldsFunc(str(data["candidate_ranges"]), func(c rune) bool { return c == ',' || c == '，' || c == ' ' || c == '\n' || c == '\r' || c == '\t' })
 	if len(ranges) > 8 {
 		return nil, errors.New("一次最多选择 8 个候选网段")
@@ -127,12 +124,6 @@ func (o *warpDiscoveryOptions) targets(ctx context.Context, port, seed int) ([]s
 	switch o.source {
 	case "manual":
 		return o.listTargets(o.entries, port), nil
-	case "bestcf":
-		content, err := downloadWarpFeed(ctx, bestCFWarpList)
-		if err != nil {
-			return nil, fmt.Errorf("BestCF：%w", err)
-		}
-		return o.listTargets(content, port), nil
 	}
 	// Interleave ranges so a large first range cannot consume the sample budget.
 	pools := make([][]netip.Addr, len(o.networks))

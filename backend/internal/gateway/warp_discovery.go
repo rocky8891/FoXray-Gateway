@@ -98,10 +98,17 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if len(selected) > 0 && selected[0] != nil {
 		options := selected[0]
 		source = options.source
-		if source == "online" {
+		if source == "online" || source == "bestcf" {
 			var lists []string
-			for _, feed := range a.readWarpFeeds().Feeds {
-				lists = append(lists, feed.Content)
+			for _, feed := range a.readWarpFeeds(source).Feeds {
+				content := feed.Content
+				if source == "bestcf" && content == "" {
+					content, err = downloadWarpFeed(ctx, feed.URL)
+					if err != nil {
+						return fmt.Errorf("BestCF：%w", err)
+					}
+				}
+				lists = append(lists, content)
 			}
 			targets = options.listTargets(strings.Join(lists, "\n"), port)
 		} else {
