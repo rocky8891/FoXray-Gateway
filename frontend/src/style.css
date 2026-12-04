@@ -5419,7 +5419,7 @@ header{padding-block:16px;align-items:center}
 
 /* consistent proxy labels, right-anchored results and fixed modal headings. */
 .xray-proxy-panel .vpn-exclusions-editor{border-top:0;margin-top:0;padding-top:0}
-.xray-proxy-panel :is(.vpn-exclusions-editor>.field>.field-title,.vpn-interface-heading>.field-title,.form-grid>.field>.field-title){font-size:15px;font-weight:700;color:var(--text)}
+.xray-proxy-panel :is(.vpn-exclusions-editor>.field>.field-title,.vpn-interface-heading>.field-title,.form-grid>.field>.field-title){font-size:var(--button-text-size);font-weight:var(--button-text-weight);color:var(--text)}
 .vpn-interface-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}
 .vpn-interface-heading>.field-title{font-size:15px;font-weight:700;white-space:nowrap}
 .vpn-interface-heading>select{--control-height:36px;width:clamp(180px,40%,260px);min-width:0;padding:6px 10px;min-height:36px;height:36px;font-size:12px}

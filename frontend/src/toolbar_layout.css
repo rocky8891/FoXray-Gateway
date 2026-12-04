@@ -247,7 +247,18 @@
   line-height: var(--button-line-height);
 }
 .custom-routing > summary > .rule-sets-caption {
-  display: inline;
-  margin: 0;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: var(--button-text-weight);
+  line-height: var(--button-line-height);
+}
+.custom-routing > summary > .rule-sets-active {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline: 8px 0;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--button);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: var(--button-line-height);
 }

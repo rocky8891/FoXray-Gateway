@@ -825,8 +825,9 @@ export function RuleSetsEditor({
   return (
     <details className="custom-routing" open>
       <summary>
-        <span className="settings-section-title rule-sets-caption">
-          白名单与规则集 · 活动：{String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
+        <span className="rule-sets-caption">规则集</span>
+        <span className="rule-sets-active" title="草稿中选定的规则集">
+          活动：{String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
         </span>
         <SettingInfo
           label="分流规则使用"

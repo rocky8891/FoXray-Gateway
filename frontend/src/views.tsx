@@ -1177,7 +1177,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       <div className="xray-config-form">
         <Panel className="xray-proxy-panel">
           <PageHeader
-            title="代理模式"
+            title="代理设置"
             description="选择分流模式和接管范围；只接管 IPv4 公网 TCP／UDP"
           />
           <SettingsSection title="分流模式" className="xray-routing-section">
@@ -1313,7 +1313,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               ),
               state.config,
             )}
-            title="代理模式"
+            title="代理设置"
             defaults={() => restoreCard(proxyDefaults)}
             discard={() => restoreCard(proxyDefaults, true)}
             disabled={state.read_only}
