@@ -768,10 +768,8 @@ export function RuleSetsEditor({
   const [updateMessage, setUpdateMessage] = useState("");
   const latestRules = useRef({ sets, activeID, onChange });
   latestRules.current = { sets, activeID, onChange };
-  const updateable = (set: Dict) => !readOnly && !updatePending && Boolean(set.source) && (
-    templates.some(template => template.id === set.id && template.source === set.source && template.source_format === set.source_format) ||
-    saved.some(existing => existing.id === set.id && existing.source === set.source)
-  );
+  const protectedSet = (set: Dict) => set.predefined === true || templates.some(template => template.id === set.id);
+  const updateable = (set: Dict) => !readOnly && !updatePending && Boolean(String(set.source || "").trim());
   const openDetails = (id: string) => {
     setUpdateError("");
     setUpdateMessage("");
@@ -786,7 +784,7 @@ export function RuleSetsEditor({
     try {
       const result = await api<Dict>("/api/rulesets/update-preview", exceptions
         ? { id, profile: set.profile, layer: "direct_exception", source: exceptionSource(set) }
-        : { id, source: set.source, source_format: set.source_format, profile: set.profile });
+        : { id, source: String(set.source).trim(), source_format: set.source === directExceptionSource ? "gfwlist-base64" : set.source_format, profile: set.profile });
       if (!Array.isArray(result.rules)) throw new Error(String(result.error || "未能读取更新规则"));
       const latest = latestRules.current;
       const current = latest.sets.find(row => row.id === id);
@@ -806,6 +804,7 @@ export function RuleSetsEditor({
           ...list(result.rules).map(rule => ({ ...rule, layer: "public_list" })),
         ]),
         updated: result.updated,
+        source_format: set.source === directExceptionSource ? "gfwlist-base64" : set.source_format,
       };
       latest.onChange(latest.sets.map(row => row.id === id ? { ...row, ...changes } : row), latest.activeID);
       setUpdateMessage(exceptions
@@ -942,7 +941,7 @@ export function RuleSetsEditor({
                     更新
                   </Button>
                   <Button
-                    disabled={r.id === activeID}
+                    disabled={readOnly || protectedSet(r) || r.id === activeID}
                     onClick={() => setRemove(String(r.id))}
                   >
                     删除
@@ -1087,7 +1086,7 @@ export function RuleSetsEditor({
               <input
                 type="url"
                 value={String(edit.source || "")}
-                onChange={(e) => setEdit({ ...edit, source: e.target.value })}
+                onChange={(e) => setEdit({ ...edit, source: e.target.value, ...(e.target.value.trim() === directExceptionSource ? { source_format: "gfwlist-base64" } : {}) })}
               />
             </Field>
             <Field label="规则源格式">
@@ -1099,6 +1098,7 @@ export function RuleSetsEditor({
               >
                 <option value="json">JSON规则集</option>
                 <option value="domain-list">公共域名列表</option>
+                <option value="gfwlist-base64">GFWList（Base64 编码）</option>
               </select>
             </Field>
             <Field label="更新间隔（小时，1～168）">
@@ -1124,6 +1124,10 @@ export function RuleSetsEditor({
             自动更新规则
           </label>
           <div className="modal-actions">
+            <Button disabled={readOnly} onClick={() => {
+              const preset = templates.find(row => row.id === edit.id);
+              setEdit({ ...edit, source: preset?.source ?? "", source_format: preset?.source_format ?? "json", auto_update: preset?.auto_update ?? false, interval_hours: preset?.interval_hours ?? 24 });
+            }}>恢复默认</Button>
             <Button onClick={() => setEdit(null)}>取消</Button>
             <Button
               variant="primary"
@@ -1131,7 +1135,7 @@ export function RuleSetsEditor({
               onClick={() => {
                 onChange(
                   sets.some((r) => r.id === edit.id)
-                    ? sets.map((r) => (r.id === edit.id ? edit : r))
+                    ? sets.map((r) => (r.id === edit.id ? { ...edit, source: String(edit.source || "").trim() } : r))
                     : [...sets, edit],
                   activeID,
                 );
@@ -1147,11 +1151,11 @@ export function RuleSetsEditor({
       {remove && (
         <Confirm
           title="删除规则集"
-          message="从草稿移除此规则集；在代理模式中保存并应用后生效。活动规则集不能删除。"
+          message="从草稿移除此规则集；在代理模式中保存并应用后生效。内置和活动规则集不能删除。"
           onClose={() => setRemove(null)}
           onConfirm={() => {
             onChange(
-              sets.filter((r) => r.id !== remove),
+              sets.filter((r) => r.id !== remove || protectedSet(r) || r.id === activeID),
               activeID,
             );
             setRemove(null);

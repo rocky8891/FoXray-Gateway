@@ -49,6 +49,9 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		return err
 	}
 	next["vpn_exclusions"] = policy
+	if err := validateProtectedRuleSets(oldConfig, next); err != nil {
+		return err
+	}
 	if err := hydrateRuleTargets(next, oldConfig); err != nil {
 		return err
 	}

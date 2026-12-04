@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +246,29 @@ func TestExplicitRoutingDefaultAction(t *testing.T) {
 		if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "example.test", "", "udp"); got != action {
 			t.Fatalf("DNS %s != %s", got, action)
 		}
+	}
+}
+
+func TestGFWListProxySourceExcludesExceptionsAndScopedRules(t *testing.T) {
+	raw := []byte(base64.StdEncoding.EncodeToString([]byte("[AutoProxy 0.2.9]\n||Example.com^\n||example.com\n@@||direct.example\n||scoped.example/path\n")))
+	rules, err := decodeRuleSource(raw, M{"source_format": "gfwlist-base64", "profile": "gfwlist"})
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("unexpected rules: %v %v", rules, err)
+	}
+	rule := obj(rules[0])
+	targets := arr(rule["targets"])
+	if len(targets) != 1 || targets[0] != "domain:example.com" || rule["action"] != "proxy" {
+		t.Fatal(rule)
+	}
+}
+
+func TestProtectedRuleSetsPreventDeletionButAllowSourceEdits(t *testing.T) {
+	previous := M{"rule_sets": []any{M{"id": "preset_gfwlist", "predefined": true}, M{"id": "custom"}}}
+	if err := validateProtectedRuleSets(previous, M{}); err == nil {
+		t.Fatal("removed preset")
+	}
+	next := M{"rule_sets": []any{M{"id": "preset_gfwlist", "predefined": true, "source": "https://example.com/rules"}}}
+	if err := validateProtectedRuleSets(previous, next); err != nil {
+		t.Fatal(err)
 	}
 }

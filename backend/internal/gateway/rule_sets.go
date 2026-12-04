@@ -57,6 +57,27 @@ func activeRules(c M) []any {
 	}
 	return arr(c["custom_rules"])
 }
+func validateProtectedRuleSets(previous, next M) error {
+	for _, item := range arr(previous["rule_sets"]) {
+		set := obj(item)
+		id := str(set["id"])
+		if !yes(set["predefined"]) && id != "preset_gfwlist" && id != "preset_bypass_cn" && id != "preset_global" {
+			continue
+		}
+		found := false
+		for _, candidate := range arr(next["rule_sets"]) {
+			if str(obj(candidate)["id"]) == id && (!yes(set["predefined"]) || yes(obj(candidate)["predefined"])) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("内置规则集不能删除")
+		}
+	}
+	return nil
+}
+
 func validateRuleSets(c M) error {
 	sets := arr(c["rule_sets"])
 	if len(sets) > 30 {
@@ -66,7 +87,7 @@ func validateRuleSets(c M) error {
 	for _, v := range sets {
 		r := obj(v)
 		format := str(r["source_format"])
-		if format != "" && format != "json" && format != "domain-list" {
+		if format != "" && format != "json" && format != "domain-list" && format != "gfwlist-base64" {
 			return errors.New("规则源格式无效")
 		}
 		id := str(r["id"])
@@ -187,6 +208,9 @@ func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 	if source == "" || (profile != "bypass_cn" && profile != "gfwlist" && profile != "global") {
 		return nil, errors.New("规则集来源或基础模式无效")
 	}
+	if source == gfwExceptionSource && format == "gfwlist-base64" {
+		builtin = true
+	}
 	if !builtin {
 		a.mu.RLock()
 		for _, value := range arr(a.cfg["rule_sets"]) {
@@ -197,14 +221,22 @@ func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 			}
 		}
 		a.mu.RUnlock()
-		if !builtin {
-			return nil, errors.New("请先保存自定义规则源地址")
-		}
 	}
-	if format != "" && format != "json" && format != "domain-list" {
+	if format != "" && format != "json" && format != "domain-list" && format != "gfwlist-base64" {
 		return nil, errors.New("规则源格式无效")
 	}
-	rules, err := a.downloadRuleSet(ctx, M{"source": source, "source_format": format, "profile": profile})
+	previous := M{"source": source, "source_format": format, "profile": profile}
+	var rules []any
+	var err error
+	if builtin {
+		rules, err = a.downloadRuleSet(ctx, previous)
+	} else {
+		var content string
+		content, err = downloadPublicFeed(ctx, source, 2048)
+		if err == nil {
+			rules, err = decodeRuleSource([]byte(content), previous)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

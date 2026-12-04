@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -66,7 +67,7 @@ func validateRuleSetRules(r M) error {
 		}
 	}
 	rules := arr(r["rules"])
-	if str(r["source_format"]) != "domain-list" {
+	if str(r["source_format"]) != "domain-list" && str(r["source_format"]) != "gfwlist-base64" {
 		return validateCustomRules(M{"custom_rules": rules})
 	}
 	if len(rules) > 500 {
@@ -80,9 +81,25 @@ func validateRuleSetRules(r M) error {
 	return nil
 }
 func decodeRuleSource(raw []byte, previous M) ([]any, error) {
-	if str(previous["source_format"]) == "domain-list" {
+	format := str(previous["source_format"])
+	if format == "gfwlist-base64" {
+		decoded, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(raw)))
+		if err != nil || !bytes.HasPrefix(bytes.TrimSpace(decoded), []byte("[AutoProxy")) {
+			return nil, errors.New("GFWList Base64 格式无效，保留原规则")
+		}
+		var domains []string
+		for _, line := range strings.Split(string(decoded), "\n") {
+			domain, ok := strings.CutPrefix(strings.TrimSpace(line), "||")
+			domain = strings.ToLower(strings.TrimSuffix(domain, "^"))
+			if ok && gfwExceptionDomain.MatchString(domain) && len(domain) <= 253 {
+				domains = append(domains, domain)
+			}
+		}
+		raw = []byte(strings.Join(domains, "\n"))
+	}
+	if format == "domain-list" || format == "gfwlist-base64" {
 		action := "proxy"
-		if str(previous["profile"]) == "bypass_cn" {
+		if format == "domain-list" && str(previous["profile"]) == "bypass_cn" {
 			action = "direct"
 		}
 		targets := []any{}

@@ -1314,7 +1314,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               state.config,
             )}
             title="代理设置"
-            defaults={() => restoreCard(proxyDefaults)}
+            defaults={() => restoreCard({ ...proxyDefaults, rule_sets: draft.rule_sets, active_rule_set: draft.active_rule_set, route_profile: draft.route_profile })}
             discard={() => restoreCard(proxyDefaults, true)}
             disabled={state.read_only}
             save={() =>
@@ -1626,6 +1626,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               onClick={() => {
                 restoreCard({
                   ...proxyDefaults,
+                  rule_sets: draft.rule_sets,
+                  active_rule_set: draft.active_rule_set,
+                  route_profile: draft.route_profile,
                   ...detectDefaults,
                   ...switchDefaults,
                 });
