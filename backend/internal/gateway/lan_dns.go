@@ -57,7 +57,7 @@ func (d *LANResolver) policySnapshot() M {
 		return cached
 	}
 	d.app.mu.RLock()
-	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg)}
+	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	d.app.mu.RUnlock()
 	if !yes(c["_explicit_rules"]) {
 		domains := M{}
@@ -341,6 +341,9 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 		return "proxy", false
 	}
 	if yes(c["_explicit_rules"]) {
+		if c["_default_action"] == "proxy" {
+			return "proxy", false
+		}
 		return "direct", true
 	}
 	if strings.HasSuffix(domain, ".cn") || domain == "cn" {

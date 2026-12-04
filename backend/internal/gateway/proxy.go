@@ -203,7 +203,11 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		if !hasDirect && selected != "direct" {
 			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
 		}
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct"})
+		tag := "out-direct"
+		if routingDefaultAction(c) == "proxy" {
+			tag = "out-" + selected
+		}
+		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag})
 	} else if str(c["route_profile"]) == "gfwlist" {
 		data := M{}
 		if e := readJSON(filepath.Join(a.base, "rules", "gfwlist_domains.json"), &data); e != nil {

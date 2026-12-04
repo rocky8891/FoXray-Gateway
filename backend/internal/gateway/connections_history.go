@@ -274,6 +274,7 @@ func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 	rows := []M{}
 	result, err := m.queryHistoricalFlows(ctx, q, start, end)
 	truncated := false
+	live := m.historyLiveRows(q.Get("module"))
 	if err == nil {
 		defer result.Close()
 		for result.Next() {
@@ -285,7 +286,7 @@ func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 						truncated = true
 						break
 					}
-					r["state"] = "历史观测"
+					r["state"], r["state_note"] = historyConnectionStatus(r, live[str(r["id"])], num(r["first_seen"]), num(r["last_packet"]))
 					rows = append(rows, r)
 				}
 			}

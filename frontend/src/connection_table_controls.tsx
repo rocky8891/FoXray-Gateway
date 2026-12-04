@@ -10,7 +10,7 @@ const numeric = new Set(["upload", "download", "age"]);
 const exact = new Set(["protocol", "state", "routing"]);
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
-export function useConnectionTableControls(rows: Dict[], resetKey: string, tableWidthKey: string) {
+export function useConnectionTableControls(rows: Dict[], resetKey: string, tableWidthKey: string, historyMode = false) {
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Record<string, Filter>>({});
   const [sort, setSort] = useState<{ key: string; direction: number } | null>(null);
@@ -28,7 +28,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
   };
   const filtered = rows.filter(row => {
     const haystack = [...["source", "destination", "domain", "protocol", "state", "node_name", "node_id", "interface", "upload", "download", "observed_seconds"].map(key => row[key]), value(row,"interface"), value(row,"routing"), value(row,"state")].join(" ").toLowerCase();
-    if (!query.trim().toLowerCase().split(/\s+/).every(term => haystack.includes(term))) return false;
+    if (!historyMode && !query.trim().toLowerCase().split(/\s+/).every(term => haystack.includes(term))) return false;
     return Object.entries(filters).every(([key, filter]) => {
       const v = value(row, key);
       if (numeric.has(key)) return (filter.min == null || filter.min === "" || v != null && Number(v) >= Number(filter.min)) && (filter.max == null || filter.max === "" || v != null && Number(v) <= Number(filter.max));
@@ -45,7 +45,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
   });
   const active = !!query || !!sort || Object.values(filters).some(f => f.text || f.min || f.max || f.rate);
   const toolbar = <div className="connections-detail-tools">
-    <AdaptiveSearch tableWidthKey={tableWidthKey}><Search size={18} /><input aria-label="搜索连接详情" placeholder="搜索源、目标、域名、接口或协议" value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>
+    {!historyMode && <AdaptiveSearch tableWidthKey={tableWidthKey}><Search size={18} /><input aria-label="搜索连接详情" placeholder="搜索源、目标、域名、接口或协议" value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>}
     <ResetFilters active={active} summary="连接详情排序、搜索和列筛选" onClick={reset} />
   </div>;
   const column = (c: Column<Dict>): Column<Dict> => {

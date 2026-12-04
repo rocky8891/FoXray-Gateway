@@ -19,6 +19,13 @@ import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import directExceptions from "./gfwlist_direct_exceptions.json";
 
 const directExceptionSource = "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt";
+function defaultAction(set: Dict) {
+  const legacy = list(set.rules).find(rule => rule.layer === "fallback" && rule.enabled === true);
+  return String(legacy?.action || set.default_action || (set.explicit_rules || set.profile === "gfwlist" ? "direct" : "proxy"));
+}
+function withDefaultAction(set: Dict, action: string): Dict {
+  return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
+}
 const directExceptionName = "GFWList 直连例外";
 const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
@@ -31,20 +38,21 @@ export function orderRoutingRules(rules: Dict[]) {
 export function explicitRoutingSets(sets: Dict[], active: string, profile: string, legacy: Dict[]) {
   const current: Dict = { id: "current", name: "当前规则", profile, rules: legacy, source: "", auto_update: false, interval_hours: 24 };
   const existing = active ? sets : [current, ...sets.filter(set => set.id !== "current")];
-  const available = [...existing, ...ruleSetPresets().filter(preset => !existing.some(set => set.id === preset.id))];
+  const available = [...existing].sort((a, b) => Number(a.id === "preset_global") - Number(b.id === "preset_global"));
   const publicProxy = list(available.find(set => set.id === "preset_gfwlist")?.rules).filter(row => row.layer === "public_list" || row.name === "公共域名列表");
   return available.map(set => {
-    if (set.explicit_rules) return set;
+    if (set.explicit_rules) {
+      const action = defaultAction(set);
+      return action === "direct" || action === "proxy" ? withDefaultAction(set, action) : set;
+    }
     const rules = list(set.rules).map(row => row.name === "公共域名列表" ? { ...row, layer: "public_list" } : row);
     if (set.profile === "gfwlist") {
       rules.push({ ...freshRule(), name: directExceptionName, layer: "direct_exception", source: directExceptionSource, targets: directExceptions });
       if (!rules.some(row => row.layer === "public_list")) {
         rules.push(...publicProxy.map(row => ({ ...row, layer: "public_list" })));
       }
-    } else {
-      rules.push({ ...freshRule(), name: "其余已接管流量走代理", layer: "fallback", type: "ip", action: "proxy", targets: ["0.0.0.0/0"] });
     }
-    return { ...set, explicit_rules: true, rules: orderRoutingRules(rules) };
+    return withDefaultAction({ ...set, rules: orderRoutingRules(rules) }, defaultAction(set));
   });
 }
 function newSetID() {
@@ -67,14 +75,10 @@ const freshRule = (): Dict => ({
 export function CustomRulesEditor({
   value,
   onChange,
-  onSave,
-  saveDisabled,
   readOnly = false,
 }: {
   value: Dict[];
   onChange: (v: Dict[]) => void;
-  onSave: () => void;
-  saveDisabled: boolean;
   readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number } | null>(
@@ -263,7 +267,6 @@ export function CustomRulesEditor({
         </AdaptiveSearch>
         <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
         <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
-        <Button variant="primary" disabled={saveDisabled} onClick={onSave}>保存并应用</Button>
         {searchStatus && <span role="status" className="small muted">{searchStatus}</span>}
       </div>
   );
@@ -546,7 +549,7 @@ export function CustomRulesEditor({
             </Field>
             <Field label="规则分组">
               <select value={ruleLayer(editing.row)} onChange={event => setEditing({ ...editing, row: { ...editing.row, layer: event.target.value } })}>
-                {ruleLayers.map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
+                {ruleLayers.filter(layer => layer !== "fallback" || ruleLayer(editing.row) === "fallback").map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
               </select>
             </Field>
             {["action", "type", "targets", "port", "network"].map(
@@ -742,6 +745,7 @@ export function RuleSetsEditor({
     activeID = active || String(sets[0]?.id || "current");
   const [selected, setSelected] = useState(""),
     [edit, setEdit] = useState<Dict | null>(null),
+    [manageSources, setManageSources] = useState(false),
     [exceptionEdit, setExceptionEdit] = useState<{ id: string; url: string } | null>(null),
     [remove, setRemove] = useState<string | null>(null),
     [updating, setUpdating] = useState<string | null>(null),
@@ -803,7 +807,6 @@ export function RuleSetsEditor({
       setUpdatePending(false);
     }
   };
-  const savedChosen = saved.find(set => set.id === chosen?.id);
   const change = (id: unknown, k: string, v: unknown) =>
     onChange(
       sets.map((r) => (r.id === id ? { ...r, [k]: k === "rules" ? orderRoutingRules(list(v)) : v } : r)),
@@ -837,6 +840,7 @@ export function RuleSetsEditor({
           onClick={() =>
             setEdit({
               explicit_rules: true,
+              default_action: "direct",
               id: newSetID(),
               name: "自定义规则集",
               profile: "bypass_cn",
@@ -939,11 +943,34 @@ export function RuleSetsEditor({
       </div>
       {chosen && (
         <Modal
-          description="依次匹配自定义规则、直连例外、公共列表和显式全部流量规则，未命中则直连。点击目标可查看和编辑完整列表。"
+          description="依次匹配自定义规则、直连例外和公共列表，未命中时执行所选动作。点击目标可查看和编辑完整列表。"
           title={String(chosen.name) + " · 规则明细"}
-          onClose={() => setSelected("")}
+          onClose={() => { setSelected(""); setManageSources(false); }}
           wide
         >
+          <div className="management-toolbar">
+            <label className="checks">
+              未命中时
+              <select aria-label="未命中时" disabled={readOnly} value={defaultAction(chosen)} onChange={event => {
+                onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, event.target.value) : set), activeID);
+              }}>
+                {!['direct', 'proxy'].includes(defaultAction(chosen)) && <option value={defaultAction(chosen)}>沿用旧版兜底动作</option>}
+                <option value="direct">直连</option>
+                <option value="proxy">代理</option>
+              </select>
+            </label>
+            <Button onClick={() => setManageSources(true)}>管理规则源</Button>
+            <Button variant="primary" disabled={readOnly || updatePending || stableJSON(sets) === stableJSON(saved)} onClick={onSave}>保存并应用</Button>
+          </div>
+          <CustomRulesEditor
+            key={String(chosen.id)}
+            value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
+            onChange={(v) => change(chosen.id, "rules", v)}
+            readOnly={readOnly}
+          />
+        </Modal>
+      )}
+      {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
           <div className="rule-set-description">
             <p className="small muted">
               {chosen.source
@@ -956,7 +983,7 @@ export function RuleSetsEditor({
               · 上次更新：{timestamp(chosen.updated)}
             </p>
             {chosen.profile === "gfwlist" && <p className="small muted">
-              直连例外来源 <a href={exceptionSource(chosen)} target="_blank" rel="noreferrer">{exceptionSource(chosen)}</a>
+              直连例外来源：{exceptionSource(chosen)}
               {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
             </p>}
             <div className="actions">
@@ -977,17 +1004,7 @@ export function RuleSetsEditor({
           </div>
           <ErrorLine error={updateError} />
           {updateMessage && <p className="small" role="status">{updateMessage}</p>}
-          <p className="small muted">未命中任何规则时直连。</p>
-          <CustomRulesEditor
-            key={String(chosen.id)}
-            value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
-            onChange={(v) => change(chosen.id, "rules", v)}
-            onSave={onSave}
-            readOnly={readOnly}
-            saveDisabled={readOnly || updatePending || stableJSON(chosen) === stableJSON(savedChosen)}
-          />
-        </Modal>
-      )}
+      </Modal>}
       {presets && (
         <Modal
           description={
@@ -1030,7 +1047,7 @@ export function RuleSetsEditor({
                   const exists = sets.some(set => set.id === r.id);
                   return (
                     <Button disabled={!exists && readOnly} onClick={() => {
-                      if (!exists) onChange([...sets, r], activeID);
+                      if (!exists) onChange(explicitRoutingSets([...sets, r], activeID, profile, legacy), activeID);
                       openDetails(String(r.id));
                       setPresets(false);
                     }}>
@@ -1052,6 +1069,11 @@ export function RuleSetsEditor({
                 onChange={(e) => setEdit({ ...edit, name: e.target.value })}
               />
             </Field>
+            {!sets.some(row => row.id === edit.id) && <Field label="未命中时">
+              <select value={defaultAction(edit)} onChange={event => setEdit(withDefaultAction(edit, event.target.value))}>
+                <option value="direct">直连</option><option value="proxy">代理</option>
+              </select>
+            </Field>}
             <Field label="规则源 URL" hint="可选">
               <input
                 type="url"
@@ -1116,7 +1138,7 @@ export function RuleSetsEditor({
       {remove && (
         <Confirm
           title="删除规则集"
-          message="仅删除此规则集；活动规则集不能删除。"
+          message="从草稿移除此规则集；在代理模式中保存并应用后生效。活动规则集不能删除。"
           onClose={() => setRemove(null)}
           onConfirm={() => {
             onChange(

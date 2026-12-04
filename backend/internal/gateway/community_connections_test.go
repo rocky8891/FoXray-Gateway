@@ -207,3 +207,43 @@ func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitRoutingDefaultAction(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := clone(a.cfg)
+	set := M{"id": "test", "name": "test", "profile": "gfwlist", "explicit_rules": true, "default_action": "proxy", "rules": []any{}}
+	cfg["route_profile"], cfg["rule_sets"], cfg["active_rule_set"] = "gfwlist", []any{set}, "test"
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	for _, action := range []string{"proxy", "direct"} {
+		set["default_action"] = action
+		if err := validateRuleSets(cfg); err != nil {
+			t.Fatal(err)
+		}
+		engine, err := a.buildEngine(cfg, M{}, "n1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "out-direct"
+		if action == "proxy" {
+			want = "out-n1"
+		}
+		gotTag := ""
+		for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
+			row := obj(item)
+			tags := arr(row["inboundTag"])
+			if len(tags) == 1 && tags[0] == "tun" && row["domain"] == nil && row["ip"] == nil && row["port"] == nil {
+				if gotTag == "" {
+					gotTag = str(row["outboundTag"])
+				}
+			}
+		}
+		if gotTag != want {
+			t.Fatalf("TUN fallback = %q, want %q", gotTag, want)
+		}
+		a.cfg = cfg
+		a.lanDNS.invalidate()
+		if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "example.test", "", "udp"); got != action {
+			t.Fatalf("DNS %s != %s", got, action)
+		}
+	}
+}

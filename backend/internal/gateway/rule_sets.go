@@ -23,6 +23,16 @@ func explicitRuleSet(c M) bool {
 	return false
 }
 
+func routingDefaultAction(c M) string {
+	for _, item := range arr(c["rule_sets"]) {
+		set := obj(item)
+		if str(set["id"]) == str(c["active_rule_set"]) && yes(set["explicit_rules"]) && set["default_action"] == "proxy" {
+			return "proxy"
+		}
+	}
+	return "direct"
+}
+
 func orderedRoutingRules(rules []any) []any {
 	ordered := make([]any, 0, len(rules))
 	for _, layer := range []string{"", "direct_exception", "public_list", "fallback"} {
@@ -67,6 +77,16 @@ func validateRuleSets(c M) error {
 		if p := str(r["profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
 			return errors.New("规则集分流模式无效")
 		}
+		if v, exists := r["default_action"]; exists {
+			if !yes(r["explicit_rules"]) || (str(v) != "direct" && str(v) != "proxy") {
+				return errors.New("未命中时仅支持直连或代理")
+			}
+			for _, rule := range arr(r["rules"]) {
+				if obj(rule)["layer"] == "fallback" {
+					return errors.New("未命中动作不能与旧版兜底规则同时配置")
+				}
+			}
+		}
 		if e := validateRuleSetRules(r); e != nil {
 			return e
 		}
@@ -97,6 +117,7 @@ func routingComparable(c M) M {
 	out := clone(c)
 	out["custom_rules"] = activeRules(c)
 	out["explicit_rules"] = explicitRuleSet(c)
+	out["default_action"] = routingDefaultAction(c)
 	delete(out, "rule_sets")
 	delete(out, "active_rule_set")
 	return out

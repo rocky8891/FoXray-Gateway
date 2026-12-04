@@ -89,13 +89,13 @@ export function ConnectionsPage({
   const page = historyPage.key === queryKey ? historyPage.number : 1;
   const start = (page - 1) * historyPageSize;
   const fetchDetail = async (row: Dict) => {
-    if (!historyMode) { setDetail(row); return; }
+    if (!historyMode) { setDetail({ ...row, historyDetail: false }); return; }
     setDetailRequest(true);
     setDetailError("");
     try {
       const result = await api<Dict>(`/api/connections/history-detail?module=${module}&id=${encodeURIComponent(String(row.id))}`);
       if (!result.item) throw new Error(String(result.error || "连接详情不可用"));
-      setDetail(record(result.item));
+      setDetail({ ...record(result.item), historyDetail: true });
     } catch (error) { setDetailError(String(error)); }
     finally { setDetailRequest(false); }
   };
@@ -146,7 +146,7 @@ export function ConnectionsPage({
       ? formatCapacity(valid.reduce((n, v) => n + Number(v[key]), 0))
       : "—";
   };
-  const detailsTable = useConnectionTableControls(rows, module + "|" + scope, "connections-" + module);
+  const detailsTable = useConnectionTableControls(rows, module + "|" + scope, "connections-" + module, historyMode);
   return (
     <div className="connections-page">
       <Panel className="connections-controls">
@@ -196,7 +196,7 @@ export function ConnectionsPage({
               aria-label="查询连接"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="查询源、目标、域名、接口或节点"
+              placeholder={historyMode ? "搜索所选时间范围内的全部历史连接" : "查询源、目标、域名、接口或节点"}
             />
           </AdaptiveSearch>
           <TimeRangeControl range={range} />
@@ -443,10 +443,10 @@ export function ConnectionsPage({
                   render: (v) =>
                     ["近期有流量", "Active"].includes(String(v.state)) ? (
                       <span className="connection-active-status">
-                        Active <SettingInfo label="Active" text="近期有流量" />
+                        Active <SettingInfo label="Active" text={String(v.state_note || "近期有流量")} />
                       </span>
                     ) : (
-                      String(v.state)
+                      <span title={String(v.state_note || "")}>{String(v.state)}</span>
                     ),
                 },
                 ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认（不计入代理数）"}</span>}] : []),
@@ -543,7 +543,7 @@ export function ConnectionsPage({
                 onClose={() => setDetail(null)}
                 wide
               >
-                {detail.state === "历史观测" && <dl>
+                {detail.historyDetail === true && <dl>
                   <dt>开始时间（首次观测）</dt>
                   <dd>{timestamp(detail.first_seen)}</dd>
                   <dt>结束时间（最后观测到数据包）</dt>

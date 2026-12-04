@@ -14,6 +14,40 @@ type connectionHistoryCursor struct {
 	ID   string  `json:"id"`
 }
 
+func (m *ConnectionMonitor) historyLiveRows(module string) map[string]M {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	summary := obj(m.summaries[module])
+	result := map[string]M{}
+	if !yes(summary["available"]) || now()-num(summary["time"]) > max(15., num(summary["stale_after"])) {
+		return result
+	}
+	for _, row := range m.rows {
+		if str(row["module"]) == module {
+			result[str(row["id"])] = row
+		}
+	}
+	return result
+}
+
+func historyConnectionStatus(saved, live M, first, last float64) (string, string) {
+	raw := str(saved["state"])
+	if live != nil && first > 0 && num(live["first_seen"]) == first && num(live["last_packet"]) >= last {
+		state := str(live["state"])
+		if state == "ESTABLISHED" {
+			return "ESTABLISHED", "当前采集确认已建立连接"
+		}
+		return "Active", "当前采集仍观测到活动流量" + " · " + state
+	}
+	if strings.EqualFold(str(saved["protocol"]), "tcp") {
+		switch raw {
+		case "CLOSE", "CLOSED", "TIME_WAIT":
+			return "Closed", "已观测到 TCP 终止状态：" + raw
+		}
+	}
+	return "结束未确认", "最后观测状态：" + raw + "；没有确认连接结束的证据"
+}
+
 func (m *ConnectionMonitor) historySummaries() M {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -72,6 +106,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		args = append(args, (page-1)*int64(limit))
 	}
 	rows, err := m.app.historyReader().QueryContext(ctx, query, args...)
+	live := m.historyLiveRows(q.Get("module"))
 	items := []M{}
 	next := ""
 	if err == nil {
@@ -93,7 +128,8 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 			if json.Unmarshal([]byte(raw), &row) != nil {
 				continue
 			}
-			summary := M{"id": cursor.ID, "state": "历史观测"}
+			state, note := historyConnectionStatus(row, live[cursor.ID], first, cursor.Last)
+			summary := M{"id": cursor.ID, "state": state, "state_note": note}
 			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
 				summary[key] = row[key]
 			}
@@ -133,6 +169,6 @@ func (m *ConnectionMonitor) historicalConnectionDetail(ctx context.Context, modu
 		return M{"error": "连接详情不可用"}
 	}
 	row["first_seen"], row["last_packet"] = first, last
-	row["state"] = "历史观测"
+	row["state"], row["state_note"] = historyConnectionStatus(row, m.historyLiveRows(module)[id], first, last)
 	return M{"item": row}
 }

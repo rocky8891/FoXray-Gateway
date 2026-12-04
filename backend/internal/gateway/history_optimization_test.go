@@ -84,3 +84,24 @@ func TestTrafficFlushPersistsObservedPeaks(t *testing.T) {
 		t.Fatalf("peak persisted as %v/%v: %v", up, down, err)
 	}
 }
+
+func TestHistoryConnectionStatusRequiresEvidence(t *testing.T) {
+	for _, tt := range []struct {
+		raw, protocol string
+		live          M
+		want          string
+	}{
+		{"ESTABLISHED", "tcp", nil, "结束未确认"},
+		{"TIME_WAIT", "tcp", nil, "Closed"},
+		{"LAST_ACK", "tcp", nil, "结束未确认"},
+		{"CLOSE", "udp", nil, "结束未确认"},
+		{"ESTABLISHED", "tcp", M{"first_seen": 1., "last_packet": 2., "state": "ESTABLISHED"}, "ESTABLISHED"},
+		{"近期有流量", "udp", M{"first_seen": 1., "last_packet": 2., "state": "近期有流量"}, "Active"},
+		{"ESTABLISHED", "tcp", M{"first_seen": 3., "last_packet": 4., "state": "ESTABLISHED"}, "结束未确认"},
+	} {
+		got, _ := historyConnectionStatus(M{"state": tt.raw, "protocol": tt.protocol}, tt.live, 1., 2.)
+		if got != tt.want {
+			t.Errorf("%s: got %s, want %s", tt.raw, got, tt.want)
+		}
+	}
+}
