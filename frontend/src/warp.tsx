@@ -499,7 +499,15 @@ export function WarpPage({ act }: { act: Act }) {
       {tab === "tunnel" && (
         <>
           {discoveryOpen && (
-            <Modal title="发现 WARP 候选端点" className="warp-discovery-modal" onClose={() => setDiscoveryOpen(false)} wide>
+            <Modal
+              title="发现 WARP 候选端点"
+              description={useListPorts
+                ? "按当前协议和清单端口复测，应用端点仍需单独确认。"
+                : "按当前协议和所选端口复测，应用端点仍需单独确认。"}
+              className="warp-discovery-modal"
+              onClose={() => setDiscoveryOpen(false)}
+              wide
+            >
               {protocolFields}
               <div className="form-grid">
                 <Field label="候选来源">
@@ -564,7 +572,6 @@ export function WarpPage({ act }: { act: Act }) {
                   </li>)}
                 </ul>}
               </SettingsSection>}
-              <p className="hint">{useListPorts ? "按当前协议和清单端口复测，应用端点仍需单独确认。" : "按当前协议和所选端口复测，应用端点仍需单独确认。"}</p>
               <div className="modal-actions">
                 <Button onClick={() => setDiscoveryOpen(false)}>取消</Button>
                 <Button variant="primary" disabled={busy || !discoveryPortValid || (candidateSource === "online" && (feedDirty || feedSaving || !savedFeeds.some((feed) => feed.updated))) || (isBestCF && (!candidateFeeds.data || feedDirty || feedSaving)) || (candidateSource === "manual" && !candidateEntries.trim())} onClick={() => {
