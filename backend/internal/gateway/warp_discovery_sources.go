@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,9 +21,10 @@ var warpDiscoveryNetworks = map[string][]string{
 const bestCFWarpList = "https://bestcf.pages.dev/WARP/WARP-MINI-443.txt"
 
 type warpDiscoveryOptions struct {
-	source   string
-	networks []netip.Prefix
-	entries  string
+	source       string
+	networks     []netip.Prefix
+	entries      string
+	allowedPorts []int
 }
 
 func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscoveryOptions, error) {
@@ -40,6 +42,9 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 		return nil, errors.New("一次最多选择 8 个候选网段")
 	}
 	options := &warpDiscoveryOptions{source: source, entries: str(data["candidate_entries"])}
+	if port == 0 && protocol != "masque-h2" {
+		options.allowedPorts = scoutProtocols[protocol]
+	}
 	if len(options.entries) > 16384 {
 		return nil, errors.New("候选清单超过 16 KiB")
 	}
@@ -83,6 +88,9 @@ func (o *warpDiscoveryOptions) matches(address string, port int) bool {
 	}
 	candidatePort, err := strconv.Atoi(value)
 	if err != nil || candidatePort < 1 || candidatePort > 65535 || value != strconv.Itoa(candidatePort) || (port != 0 && candidatePort != port) {
+		return false
+	}
+	if len(o.allowedPorts) != 0 && !slices.Contains(o.allowedPorts, candidatePort) {
 		return false
 	}
 	ip, err := netip.ParseAddr(host)

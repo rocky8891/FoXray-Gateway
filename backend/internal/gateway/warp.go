@@ -127,8 +127,8 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 	if op == "discover" || op == "refresh" {
 		if yes(d["use_list_ports"]) {
 			source := str(d["candidate_source"])
-			if protocol != "masque-h2" || (source != "online" && source != "bestcf") {
-				return nil, errors.New("仅 MASQUE TCP 在线清单支持按清单端口探测")
+			if source != "online" && source != "bestcf" && source != "manual" {
+				return nil, errors.New("仅清单来源支持按条目端口探测")
 			}
 			p = 0
 		}

@@ -81,7 +81,7 @@ export function WarpPage({ act }: { act: Act }) {
   const [candidateEntries, setCandidateEntries] = useState("");
   const isBestCF = candidateSource === "bestcf";
   const usesFeed = isBestCF || candidateSource === "online";
-  const canUseListPorts = discoveryProtocol === "masque-h2" && usesFeed;
+  const canUseListPorts = candidateSource !== "builtin";
   const useListPorts = canUseListPorts && discoveryPort === "";
   const selectedPort = Number(discoveryPort);
   const discoveryPortValid = useListPorts ||
@@ -319,13 +319,17 @@ export function WarpPage({ act }: { act: Act }) {
       : r.tested_at
         ? timestamp(r.tested_at)
         : "未记录";
+  const defaultPortForSource = (source: string, tunnel: string) => {
+    if (source !== "builtin") return "";
+    return tunnel === "wg" ? "2408" : "443";
+  };
   const protocolFields = (
     <div className="form-grid">
       <Field label="隧道类型">
         <select value={discoveryProtocol} disabled={busy} onChange={(e) => {
           const next = e.target.value;
           setDiscoveryProtocol(next);
-          setDiscoveryPort(next === "wg" ? "2408" : "443");
+          setDiscoveryPort(defaultPortForSource(candidateSource, next));
           setCandidateRanges(null);
         }}>
           <option value="masque-h2">MASQUE TCP</option>
@@ -333,13 +337,14 @@ export function WarpPage({ act }: { act: Act }) {
           <option value="wg">WireGuard UDP</option>
         </select>
       </Field>
-      <Field label="端口" hint={discoveryProtocol === "masque-h2" ? (canUseListPorts
-        ? "留空按清单中的 IP:端口 逐条探测，只有 IP 的条目将跳过。输入端口则按该端口筛选。"
-        : "默认 443，可输入 1～65535。") : undefined}>
+      <Field label="端口" hint={canUseListPorts
+        ? "留空使用每条记录的端口，跳过未注明端口或所选协议不支持的条目。"
+        : discoveryProtocol === "masque-h2" ? "默认 443，可输入 1～65535。" : undefined}>
         {discoveryProtocol === "masque-h2" ? (
           <input type="text" inputMode="numeric" value={discoveryPort} placeholder={canUseListPorts ? "留空使用清单端口" : "443"} disabled={busy} onChange={(e) => setDiscoveryPort(e.target.value)} />
         ) : (
           <select value={discoveryPort} disabled={busy} onChange={(e) => setDiscoveryPort(e.target.value)}>
+            {canUseListPorts && <option value="">使用清单端口</option>}
             {discoveryPorts.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         )}
@@ -501,7 +506,7 @@ export function WarpPage({ act }: { act: Act }) {
                   <select value={candidateSource} disabled={busy || feedSaving} onChange={(e) => {
                     const nextSource = e.target.value;
                     setCandidateSource(nextSource);
-                    if (!discoveryPort && nextSource !== "online" && nextSource !== "bestcf") setDiscoveryPort("443");
+                    setDiscoveryPort(defaultPortForSource(nextSource, discoveryProtocol));
                     setCandidateRanges(null);
                     setFeedURLsDraft(null);
                     setFeedIntervalDraft(null);
@@ -517,7 +522,7 @@ export function WarpPage({ act }: { act: Act }) {
                   <input type="text" value={candidateRanges} placeholder={candidateSource === "builtin" ? defaultDiscoveryRanges : "留空不按网段筛选"} onChange={(e) => setCandidateRanges(e.target.value)} />
                 </Field>
               </div>
-              {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4 或 IPv4:端口。省略端口时使用当前选定端口。">
+              {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4:端口。若已指定探测端口，也可只填 IPv4。">
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
               {usesFeed && <SettingsSection>
@@ -589,7 +594,7 @@ export function WarpPage({ act }: { act: Act }) {
                 disabled={busy}
                 onClick={() => {
                   setDiscoveryProtocol(protocol);
-                  setDiscoveryPort(String(port || ""));
+                  setDiscoveryPort(defaultPortForSource(candidateSource, protocol));
                   setCandidateRanges(null);
                   setDiscoveryOpen(true);
                 }}

@@ -73,6 +73,13 @@ func TestWarpFeedQueryAndPerEntryPorts(t *testing.T) {
 	if got := options.listTargets(content, 12345); !reflect.DeepEqual(got, []string{"162.159.198.10:12345", "162.159.198.20:12345"}) {
 		t.Fatalf("unexpected fixed-port endpoints: %v", got)
 	}
+	udp, err := parseWarpDiscoveryOptions(M{"candidate_source": "manual", "candidate_entries": content}, "masque", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := udp.listTargets(content, 0); !reflect.DeepEqual(got, want[:2]) {
+		t.Fatalf("unexpected MASQUE UDP list endpoints: %v", got)
+	}
 	if !warpFeedHasCandidates("162.159.198.10:12345") || !warpFeedHasCandidates("162.159.198.10") {
 		t.Fatal("expected both custom-port and bare-IP lists to be cacheable")
 	}
