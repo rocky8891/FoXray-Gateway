@@ -116,7 +116,6 @@ export function CustomRulesEditor({
     return String(row[key] || (key === "port" ? "全部" : ""));
   };
   const resetView = () => { setQuery(""); setColumnFilters({}); setSort(undefined); setSelectedRows(new Set()); };
-  const [searchStatus, setSearchStatus] = useState("");
   const [search, setSearch] = useState<{ query: string; matches: Record<string, string> }>({ query: "", matches: {} });
   const [selectedRows, setSelectedRows] = useState<Set<Dict>>(new Set());
   const [bulkDelete, setBulkDelete] = useState<Dict[] | null>(null);
@@ -154,15 +153,12 @@ export function CustomRulesEditor({
   useEffect(() => {
     if (!normalizedQuery && !normalizedTarget) {
       setSearch({ query: searchKey, matches: {} });
-      setSearchStatus("");
       return;
     }
     const refs = referenceKey ? referenceKey.split(",") : [];
     const controller = new AbortController();
     let cursor = 0;
-    let incomplete = false;
     const matches: Record<string, string> = {};
-    setSearchStatus(refs.length ? "正在搜索规则目标…" : "");
     const timer = window.setTimeout(async () => {
       const worker = async () => {
         while (!controller.signal.aborted && cursor < refs.length) {
@@ -180,13 +176,12 @@ export function CustomRulesEditor({
               const match = targets.find(target => target.toLowerCase().includes(term));
               if (match) matches[JSON.stringify([ref, term])] = match;
             }
-          } catch { incomplete = true; }
+          } catch { /* Keep other target groups searchable. */ }
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, refs.length) }, worker));
       if (!controller.signal.aborted) {
         setSearch({ query: searchKey, matches });
-        setSearchStatus(incomplete ? "部分规则目标无法读取，可重新搜索" : "");
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -282,7 +277,6 @@ export function CustomRulesEditor({
   return (
     <div className="rules-table-editor">
       <ErrorLine error={targetError} />
-      <div role="status" className="small muted rule-search-status">{searchStatus}</div>
       <Table<Dict>
         columnSizingKey="xray-routing-rules"
         resizeInModal
