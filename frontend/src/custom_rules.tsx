@@ -1,5 +1,7 @@
 import { SettingInfo } from "./ui";
-import { Download, Globe } from "lucide-react";
+import { Download, Globe, Search } from "lucide-react";
+import { ActionMenu } from "./action_menu";
+import { AdaptiveSearch } from "./adaptive_search";
 import { NumberInput } from "./ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { downloadFile, usePagination, Pagination } from "./resource_controls";
@@ -230,14 +232,31 @@ export function CustomRulesEditor({
     }
   };
   const toolbar = (
-      <div className="toolbar rules-search-toolbar">
+      <div className="management-toolbar rules-search-toolbar">
         <Button disabled={readOnly} onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
           新增规则
         </Button>
         <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
         <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
-        <Button variant="danger" disabled={readOnly || !visibleSelection.length} onClick={() => setBulkDelete(visibleSelection)}>删除</Button>
-        <input type="search" aria-label="搜索规则目标" placeholder="搜索域名或 IP" value={query} onChange={event => setQuery(event.target.value)} />
+        <ActionMenu
+          label="所选规则"
+          triggerLabel="批量操作"
+          items={[{
+            label: "删除所选",
+            disabled: readOnly || !visibleSelection.length,
+            onClick: () => setBulkDelete(visibleSelection),
+          }]}
+        />
+        <AdaptiveSearch tableWidthKey="xray-routing-rules">
+          <Search size={18} />
+          <input
+            type="search"
+            aria-label="搜索规则"
+            placeholder="查询规则名称、域名或 IP"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
+        </AdaptiveSearch>
         <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
         <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
         <Button variant="primary" disabled={saveDisabled} onClick={onSave}>保存并应用</Button>

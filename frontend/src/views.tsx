@@ -1084,6 +1084,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     rule_sets: [],
     active_rule_set: "",
     route_profile: "bypass_cn",
+    bypass_ips: [],
     capture_host: true,
     capture_lan: true,
     vpn_exclusions: { mode: "default", interfaces: [], cidrs: [], domains: [] },
@@ -1299,21 +1300,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
               <ErrorLine error={bypass.error} />
             </details>
-            <SaveCard
-              dirty={hasChanges({ bypass_ips: draft.bypass_ips }, state.config)}
-              title="入口直连"
-              defaults={() => restoreCard({ bypass_ips: [] })}
-              discard={() => restoreCard({ bypass_ips: [] }, true)}
-              disabled={state.read_only}
-              save={() =>
-                act(
-                  "/api/config",
-                  Object.fromEntries(
-                    ["bypass_ips"].map((key) => [key, draft[key]]),
-                  ),
-                )
-              }
-            />
           </SettingsSection>
 
           {dirty && !state.proxy.enabled && (
@@ -1641,7 +1627,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                   ...proxyDefaults,
                   ...detectDefaults,
                   ...switchDefaults,
-                  bypass_ips: [],
                 });
                 setIcmpDraft({
                   enabled: false,
@@ -1731,6 +1716,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         "rule_sets",
                         "active_rule_set",
                         "vpn_exclusions",
+                        "bypass_ips",
                         "dns_direct_servers",
                         "domain_identification",
                         "dns_force_proxy",

@@ -22,6 +22,11 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
    </li>
   </ol>
   <p>LAN 智能接管可让客户端继续使用原 DNS 设置。系统 DNS 设置、VPN 排除和 DoH / DoT 保持原有行为。保存并应用可能短暂重启 Xray 核心。</p>
+  <ul>
+    <li><strong>识别来源：</strong>HTTP Host、TLS / QUIC SNI 和 Xray 核心提供的目标域名。ECH 连接可能只暴露外层域名。</li>
+    <li><strong>显示结果：</strong>将域名关联到对应连接。无法识别时显示「未观测」。</li>
+    <li><strong>关闭后：</strong>停止新增识别并清除内存缓存，已有历史与分流所需的嗅探继续保留。</li>
+  </ul>
  </>}>
   <ErrorLine error={String(runtime?.error || "")} />
   <div className="xray-dns-switches">
@@ -34,6 +39,7 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
     <li><strong>使用条件：</strong>要让查询实际经代理发出，需选择可用代理节点。此开关仅影响 TCP / UDP 53。</li>
    </ul>} />
   </div>
+  <label className="check"><input type="checkbox" aria-label="启用域名识别" disabled={disabled} checked={value.domain_identification===true} onChange={e=>onChange("domain_identification",e.target.checked)} />启用HTTP／TLS／QUIC域名识别</label>
   </div>
   <div className="form-grid">
    <Field label="直连DNS上游" info="预置常用国内DNS的明确IP清单，可修改或清空；每行一个IP，最多32项。不修改系统DNS，不影响该IP的其他端口。开启DNS强制代理后，普通查询暂不使用此清单；明确指定直连的自定义规则仍可使用。">
@@ -43,12 +49,5 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
     <textarea aria-label="代理DNS上游" rows={5} disabled={disabled || value.lan_dns_intercept===false} value={proxyText} onFocus={()=>{proxyEditing.current=true}} onBlur={()=>{proxyEditing.current=false;setProxyText(proxyServers.join("\n"))}} onChange={e=>{setProxyText(e.target.value);onChange("dns_proxy_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
    </Field>
   </div>
-   <Field checkboxGroup label="域名识别" info={<ul>
-    <li><strong>识别来源：</strong>HTTP Host、TLS / QUIC SNI 和 Xray 核心提供的目标域名。ECH 连接可能只暴露外层域名。</li>
-    <li><strong>显示结果：</strong>将域名关联到对应连接。无法识别时显示「未观测」。</li>
-    <li><strong>关闭后：</strong>停止新增识别并清除内存缓存，已有历史与分流所需的嗅探继续保留。</li>
-   </ul>}>
-    <label className="check"><input type="checkbox" aria-label="启用域名识别" disabled={disabled} checked={value.domain_identification===true} onChange={e=>onChange("domain_identification",e.target.checked)} />启用HTTP／TLS／QUIC域名识别</label>
-   </Field>
  </SettingsSection>;
 }
