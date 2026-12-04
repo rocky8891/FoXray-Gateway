@@ -70,7 +70,8 @@ func (c *monitorHistoryCache) read(ctx context.Context, key string, ttl time.Dur
 			c.mu.Lock()
 			entry.result = result
 			entry.expires = time.Now().Add(ttl)
-			if !yes(result["complete"]) {
+			items, _ := result["items"].([]M)
+			if !yes(result["complete"]) || len(items) > 12000 {
 				delete(c.entries, key)
 			}
 			close(entry.done)

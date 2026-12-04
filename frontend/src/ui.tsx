@@ -139,6 +139,27 @@ function liveSnapshot<T>(path: string, interval: number): Promise<T> {
   liveSnapshots.set(path, entry);
   return entry.promise as Promise<T>;
 }
+async function fetchTrafficHistory<T>(path: string, signal: AbortSignal, previous?: Dict, force = false): Promise<T> {
+  const query = new URLSearchParams(path.split("?")[1]);
+  const rolling = !query.has("end");
+  if (force) query.set("fresh", "1");
+  if (rolling && previous) {
+    query.set("reuse_start", String(previous.start));
+    query.set("reuse_end", String(previous.end));
+    query.set("reuse_width", String(previous.bucket_seconds));
+  }
+  const next = await api<Dict>(`/api/traffic/history?${query}`, undefined, signal);
+  const start = Number(next.reuse_start), end = Number(next.reuse_end);
+  if (previous && end > start && Array.isArray(previous.items) && Array.isArray(next.items)) {
+    const retained = (previous.items as Dict[]).filter((row) => {
+      const bucket = Number(row.bucket_time);
+      return bucket >= start && bucket < end;
+    });
+    next.items = [...retained, ...(next.items as Dict[])].sort((a,b) => String(a.id).localeCompare(String(b.id)) || Number(a.bucket_time) - Number(b.bucket_time));
+  }
+  return next as T;
+}
+
 export function useResource<T>(path: string, interval = 10000, enabled = true, keepPreviousData = false) {
   const chartRefresh = useChartRefresh();
   const liveRefresh = useContext(LiveRefreshContext);
@@ -157,6 +178,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   const previousScope = useRef("");
+  const previousTraffic = useRef<{ path: string; result: Dict; refreshed: number } | null>(null);
   const seq = useRef(0),
     pending = useRef<AbortController | null>(null);
   const refresh = useCallback(
@@ -168,13 +190,21 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
       pending.current = controller;
       const current = ++seq.current;
       try {
+        const trafficHistory = path.startsWith("/api/traffic/history?") && new URLSearchParams(path.split("?")[1]).get("live") === "0";
+        const prior = previousTraffic.current;
+        const reuse = !force && prior?.path === path && Date.now() - prior.refreshed < 60000;
         const next = await (["/api/traffic", "/api/system"].includes(path)
           ? liveSnapshot<T>(path, interval)
-          : api<T>(path, undefined, controller.signal));
+          : trafficHistory
+            ? fetchTrafficHistory<T>(path, controller.signal, reuse ? prior.result : undefined, force)
+            : api<T>(path, undefined, controller.signal));
         if (current === seq.current) {
           setData(next);
           setError("");
           const value = next as unknown as Dict;
+          if (trafficHistory && value.complete === true) {
+            previousTraffic.current = { path, result: value, refreshed: reuse ? prior.refreshed : Date.now() };
+          }
           const current = (value.current || {}) as Dict;
           const sourceError =
             current.supported === false

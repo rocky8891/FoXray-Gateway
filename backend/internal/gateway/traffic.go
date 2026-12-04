@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 
 	"net"
 	"net/http"
@@ -381,10 +382,14 @@ func (t *Traffic) snapshot() M {
 }
 func (t *Traffic) history(q url.Values) M { return t.historyContext(context.Background(), q) }
 func (t *Traffic) historyContext(ctx context.Context, q url.Values) M {
-	if end, err := strconv.ParseFloat(q.Get("end"), 64); err == nil && q.Get("start") != "" && q.Get("live") == "0" && end < now()-120 {
-		return t.historyCache.read(ctx, q.Encode(), 30*time.Second, func(ctx context.Context) M { return t.queryHistory(ctx, q) })
+	if q.Get("live") != "0" || q.Get("fresh") == "1" {
+		return t.queryHistory(ctx, q)
 	}
-	return t.queryHistory(ctx, q)
+	ttl := 2 * time.Second
+	if end, err := strconv.ParseFloat(q.Get("end"), 64); err == nil && q.Get("start") != "" && end < now()-120 {
+		ttl = 30 * time.Second
+	}
+	return t.historyCache.read(ctx, q.Encode(), ttl, func(ctx context.Context) M { return t.queryHistory(ctx, q) })
 }
 
 func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
@@ -446,7 +451,23 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 	if resolution > 0 && t.app.historyReader().QueryRowContext(ctx, "SELECT since FROM traffic_rollup_cursor WHERE width=?", resolution).Scan(&covered) != nil {
 		resolution = 0
 	}
-	query, args, width := trafficHistoryQuery(width, start, end, scope, filters, resolution, covered)
+	query, args, effectiveWidth := trafficHistoryQuery(width, start, end, scope, filters, resolution, covered)
+	var reuseStart, reuseEnd float64
+	if q.Get("live") == "0" && q.Get("end") == "" {
+		previousWidth, _ := strconv.ParseFloat(q.Get("reuse_width"), 64)
+		previousStart, _ := strconv.ParseFloat(q.Get("reuse_start"), 64)
+		previousEnd, _ := strconv.ParseFloat(q.Get("reuse_end"), 64)
+		if previousWidth == effectiveWidth && previousStart > 0 && previousEnd > previousStart && previousEnd <= end {
+			reuseStart = math.Ceil(max(start, previousStart)/effectiveWidth) * effectiveWidth
+			// Keep the trailing bucket and recent observations authoritative.
+			reuseEnd = math.Floor((previousEnd-max(samplingInterval, storageInterval))/effectiveWidth) * effectiveWidth
+			if reuseEnd > reuseStart {
+				query, args, effectiveWidth = trafficHistoryQuery(width, start, end, scope+" AND (t<? OR t>=?)", append(filters, reuseStart, reuseEnd), resolution, covered)
+			} else {
+				reuseStart, reuseEnd = 0, 0
+			}
+		}
+	}
 	rows, e := t.app.historyReader().QueryContext(ctx, query, args...)
 	items := []M{}
 	if e == nil {
@@ -489,7 +510,7 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 		items = append(items, M{"id": r.ID, "time": r.At, "upload_bps": r.UploadRate, "download_bps": r.DownloadRate, "upload": 0, "download": 0, "seconds": 0, "live_tail": true})
 	}
 	t.mu.Unlock()
-	return M{"items": items, "start": start, "end": end, "bucket_seconds": width, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}
+	return M{"items": items, "start": start, "end": end, "bucket_seconds": effectiveWidth, "reuse_start": reuseStart, "reuse_end": reuseEnd, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}
 }
 func (a *App) enableTraffic(ctx context.Context, j *Job, enabled bool) error {
 	a.mutate.Lock()
