@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -44,11 +46,40 @@ func parseGFWListExceptions(raw []byte) ([]any, int, error) {
 	return targets, skipped, nil
 }
 
+func configuredGFWExceptionSource(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return gfwExceptionSource, nil
+	}
+	source, err := warpFeedURL(value)
+	if err != nil {
+		return "", err
+	}
+	u, _ := url.Parse(source)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip, ipErr := netip.ParseAddr(host)
+	if ipErr == nil && !publicWarpFeedIP(ip) || ipErr != nil && (!strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local")) {
+		return "", errors.New("直连例外源须为公开的 HTTPS 地址")
+	}
+	return source, nil
+}
+
 func (a *App) previewGFWListExceptions(ctx context.Context, draft M) (M, error) {
 	if str(draft["profile"]) != "gfwlist" || str(draft["id"]) == "" {
 		return nil, errors.New("请选择 GFWList 规则集")
 	}
-	raw, err := a.downloadRuleSource(ctx, gfwExceptionSource)
+	source, err := configuredGFWExceptionSource(str(draft["source"]))
+	if err != nil {
+		return nil, err
+	}
+	var raw []byte
+	if source == gfwExceptionSource {
+		raw, err = a.downloadRuleSource(ctx, source)
+	} else {
+		var content string
+		content, err = downloadPublicFeed(ctx, source, 2048)
+		raw = []byte(content)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +87,6 @@ func (a *App) previewGFWListExceptions(ctx context.Context, draft M) (M, error) 
 	if err != nil {
 		return nil, err
 	}
-	rule := M{"name": "GFWList 直连例外", "source": gfwExceptionSource, "layer": "direct_exception", "type": "domain", "action": "direct", "enabled": true, "network": "tcp,udp", "targets": targets, "port": ""}
+	rule := M{"name": "GFWList 直连例外", "source": source, "source_kind": "gfwlist_exceptions", "layer": "direct_exception", "type": "domain", "action": "direct", "enabled": true, "network": "tcp,udp", "targets": targets, "port": ""}
 	return M{"ok": true, "rules": []any{rule}, "domains": len(targets), "skipped": skipped, "updated": now()}, nil
 }

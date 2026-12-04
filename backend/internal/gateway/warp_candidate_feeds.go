@@ -99,6 +99,10 @@ type warpFeedDownloadError string
 func (e warpFeedDownloadError) Error() string { return string(e) }
 
 func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
+	return downloadPublicFeed(ctx, rawURL, 64)
+}
+
+func downloadPublicFeed(ctx context.Context, rawURL string, limitKiB int64) (string, error) {
 	address, err := warpFeedURL(rawURL)
 	if err != nil {
 		return "", err
@@ -151,13 +155,13 @@ func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("清单服务器返回 HTTP %d", response.StatusCode)
 	}
-	const limit = 64 << 10
+	limit := limitKiB << 10
 	b, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
 		return "", errors.New("读取清单响应失败")
 	}
-	if len(b) > limit || len(b) == 0 {
-		return "", errors.New("清单为空或超过 64 KiB")
+	if int64(len(b)) > limit || len(b) == 0 {
+		return "", fmt.Errorf("清单为空或超过 %d KiB", limitKiB)
 	}
 	return string(b), nil
 }

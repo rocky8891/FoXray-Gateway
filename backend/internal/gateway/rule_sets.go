@@ -79,6 +79,11 @@ func validateRuleSets(c M) error {
 				return errors.New("规则更新地址必须为无认证的 HTTP(S) URL")
 			}
 		}
+		if source := str(r["direct_exceptions_source"]); source != "" {
+			if _, err := configuredGFWExceptionSource(source); err != nil {
+				return err
+			}
+		}
 		if yes(r["auto_update"]) && str(r["source"]) == "" {
 			return errors.New("自动更新需要配置规则源")
 		}

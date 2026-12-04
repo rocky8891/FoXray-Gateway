@@ -20,6 +20,7 @@ import directExceptions from "./gfwlist_direct_exceptions.json";
 
 const directExceptionSource = "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt";
 const directExceptionName = "GFWList 直连例外";
+const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
 const ruleLayers = ["", "direct_exception", "public_list", "fallback"];
 const layerNames: Record<string,string> = { "": "自定义规则", direct_exception: "直连例外", public_list: "公共列表", fallback: "全部流量规则" };
@@ -741,6 +742,7 @@ export function RuleSetsEditor({
     activeID = active || String(sets[0]?.id || "current");
   const [selected, setSelected] = useState(""),
     [edit, setEdit] = useState<Dict | null>(null),
+    [exceptionEdit, setExceptionEdit] = useState<{ id: string; url: string } | null>(null),
     [remove, setRemove] = useState<string | null>(null),
     [updating, setUpdating] = useState<string | null>(null),
     [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
@@ -769,7 +771,7 @@ export function RuleSetsEditor({
     setUpdateMessage("");
     try {
       const result = await api<Dict>("/api/rulesets/update-preview", exceptions
-        ? { id, profile: set.profile, layer: "direct_exception" }
+        ? { id, profile: set.profile, layer: "direct_exception", source: exceptionSource(set) }
         : { id, source: set.source, source_format: set.source_format, profile: set.profile });
       if (!Array.isArray(result.rules)) throw new Error(String(result.error || "未能读取更新规则"));
       const latest = latestRules.current;
@@ -780,7 +782,7 @@ export function RuleSetsEditor({
       const changes = exceptions ? {
         rules: orderRoutingRules([
           ...list(current.rules).filter(rule => rule.layer !== "direct_exception" ||
-            (rule.source !== directExceptionSource && rule.name !== directExceptionName)),
+            (rule.source_kind !== "gfwlist_exceptions" && rule.source !== directExceptionSource && rule.name !== directExceptionName)),
           ...list(result.rules),
         ]),
         direct_exceptions_updated: result.updated,
@@ -954,15 +956,18 @@ export function RuleSetsEditor({
               · 上次更新：{timestamp(chosen.updated)}
             </p>
             {chosen.profile === "gfwlist" && <p className="small muted">
-              直连例外来源 <a href={directExceptionSource} target="_blank" rel="noreferrer">{directExceptionSource}</a>
+              直连例外来源 <a href={exceptionSource(chosen)} target="_blank" rel="noreferrer">{exceptionSource(chosen)}</a>
               {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
             </p>}
             <div className="actions">
               <Button onClick={() => setEdit(structuredClone(chosen))}>
-                配置规则集
+                配置规则源
               </Button>
+              {chosen.profile === "gfwlist" && <Button disabled={readOnly} onClick={() => setExceptionEdit({ id: String(chosen.id), url: exceptionSource(chosen) })}>
+                配置直连例外源
+              </Button>}
               {Boolean(chosen.source) && <Button disabled={!updateable(chosen)} onClick={() => setUpdating(String(chosen.id))}>
-                手动更新公共列表
+                更新规则集
               </Button>}
               {chosen.profile === "gfwlist" && <Button disabled={readOnly || updatePending} onClick={() => setUpdatingExceptions(String(chosen.id))}>
                 更新直连例外
@@ -1039,7 +1044,7 @@ export function RuleSetsEditor({
         </Modal>
       )}
       {edit && (
-        <Modal title="规则集配置" wide onClose={() => setEdit(null)}>
+        <Modal title="配置规则源" wide onClose={() => setEdit(null)}>
           <div className="form-grid">
             <Field label="名称">
               <input
@@ -1122,9 +1127,25 @@ export function RuleSetsEditor({
           }}
         />
       )}
+      {exceptionEdit && <Modal title="配置直连例外源" onClose={() => setExceptionEdit(null)}>
+        <Field label="直连例外源 URL" hint="填写公开的 HTTPS 地址。清单须为 GFWList 格式。">
+          <input type="url" value={exceptionEdit.url} onChange={event => setExceptionEdit({ ...exceptionEdit, url: event.target.value })} />
+        </Field>
+        <Field label="规则源格式">
+          <input value="GFWList（Base64 编码）" readOnly />
+        </Field>
+        <div className="modal-actions">
+          <Button onClick={() => setExceptionEdit({ ...exceptionEdit, url: directExceptionSource })}>恢复默认</Button>
+          <Button onClick={() => setExceptionEdit(null)}>取消</Button>
+          <Button variant="primary" disabled={!/^https:\/\/[^\s]+$/i.test(exceptionEdit.url.trim())} onClick={() => {
+            change(exceptionEdit.id, "direct_exceptions_source", exceptionEdit.url.trim());
+            setExceptionEdit(null);
+          }}>保存到草稿</Button>
+        </div>
+      </Modal>}
       {updatingExceptions && <Confirm
         title="更新 GFWList 直连例外"
-        message="从 GFWList 官方清单提取直连域名并替换草稿中的「GFWList 直连例外」。单独建立的直连规则会保留。保存并应用后生效。"
+        message="从已配置的直连例外源提取域名并替换草稿中的「GFWList 直连例外」。单独建立的直连规则会保留。保存并应用后生效。"
         onClose={() => setUpdatingExceptions(null)}
         onConfirm={() => {
           void previewUpdate(updatingExceptions, true);
