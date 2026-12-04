@@ -5,17 +5,24 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { Button, Field, type Column } from "./ui";
 
-type Filter = { text?: string; min?: string; max?: string; rate?: boolean };
+export type Filter = { text?: string; min?: string; max?: string; rate?: boolean };
+export type HistoryTableView = { filters: Record<string, Filter>; sort: { key: string; direction: number } | null };
 const numeric = new Set(["upload", "download", "age"]);
 const exact = new Set(["protocol", "state", "routing"]);
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
-export function useConnectionTableControls(rows: Dict[], resetKey: string, tableWidthKey: string, historyMode = false) {
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Record<string, Filter>>({});
-  const [sort, setSort] = useState<{ key: string; direction: number } | null>(null);
-  const reset = () => { setQuery(""); setFilters({}); setSort(null); };
-  useEffect(reset, [resetKey]);
+export function useConnectionTableControls(rows: Dict[], resetKey: string, tableWidthKey: string, history?: { query: string; setQuery: (text: string) => void; view: HistoryTableView; setView: (view: HistoryTableView) => void }) {
+  const [localQuery, setLocalQuery] = useState("");
+  const [localView, setLocalView] = useState<HistoryTableView>({ filters: {}, sort: null });
+  const query = history?.query ?? localQuery;
+  const setQuery = history?.setQuery ?? setLocalQuery;
+  const view = history?.view ?? localView;
+  const setView = history?.setView ?? setLocalView;
+  const { filters, sort } = view;
+  const setFilters = (fn: (old: HistoryTableView["filters"]) => HistoryTableView["filters"]) => setView({ ...view, filters: fn(filters) });
+  const setSort = (fn: (old: HistoryTableView["sort"]) => HistoryTableView["sort"]) => setView({ ...view, sort: fn(sort) });
+  const reset = () => { setQuery(""); setView({ filters: {}, sort: null }); };
+  useEffect(() => { setLocalQuery(""); setLocalView({ filters: {}, sort: null }); }, [resetKey]);
   const value = (row: Dict, key: string): string | number | null => {
     if (key === "interface") return String(row.interface || "未识别");
     if (key === "routing") return row.routing_classification === "proxy" ? "代理" : "未确认";
@@ -26,9 +33,9 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
     }
     return String(row[key] || (key === "domain" ? "未观测" : ""));
   };
-  const filtered = rows.filter(row => {
+  const filtered = history ? rows : rows.filter(row => {
     const haystack = [...["source", "destination", "domain", "protocol", "state", "node_name", "node_id", "interface", "upload", "download", "observed_seconds"].map(key => row[key]), value(row,"interface"), value(row,"routing"), value(row,"state")].join(" ").toLowerCase();
-    if (!historyMode && !query.trim().toLowerCase().split(/\s+/).every(term => haystack.includes(term))) return false;
+    if (!query.trim().toLowerCase().split(/\s+/).every(term => haystack.includes(term))) return false;
     return Object.entries(filters).every(([key, filter]) => {
       const v = value(row, key);
       if (numeric.has(key)) return (filter.min == null || filter.min === "" || v != null && Number(v) >= Number(filter.min)) && (filter.max == null || filter.max === "" || v != null && Number(v) <= Number(filter.max));
@@ -36,7 +43,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
       return !text || (exact.has(key) ? String(v).toLowerCase() === text : String(v).toLowerCase().includes(text));
     });
   });
-  if (sort) filtered.sort((a, b) => {
+  if (!history && sort) filtered.sort((a, b) => {
     const av = value(a, sort.key), bv = value(b, sort.key);
     if (av == null) return bv == null ? 0 : 1;
     if (bv == null) return -1;
@@ -45,7 +52,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
   });
   const active = !!query || !!sort || Object.values(filters).some(f => f.text || f.min || f.max || f.rate);
   const toolbar = <div className="connections-detail-tools">
-    {!historyMode && <AdaptiveSearch tableWidthKey={tableWidthKey}><Search size={18} /><input aria-label="搜索连接详情" placeholder="搜索源、目标、域名、接口或协议" value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>}
+    <AdaptiveSearch tableWidthKey={tableWidthKey}><Search size={18} /><input aria-label="搜索连接详情" placeholder={history ? "搜索所选时间范围内的全部历史连接" : "搜索源、目标、域名、接口或协议"} value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>
     <ResetFilters active={active} summary="连接详情排序、搜索和列筛选" onClick={reset} />
   </div>;
   const column = (c: Column<Dict>): Column<Dict> => {
@@ -55,11 +62,14 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
     return { ...c, sortDirection: sort?.key === c.key ? sort.direction === 1 ? "ascending" : "descending" : "none", heading: <span className="table-heading-tools">
       <SortHeading label={c.label} direction={sort?.key === c.key ? sort.direction : undefined} onClick={() => setSort(old => ({key:c.key,direction:old?.key === c.key ? -old.direction : 1}))} />
       <ListFilter label={c.label + "筛选"} column active={!!(f.text || f.min || f.max || f.rate)}>
-        {numeric.has(c.key) ? <>
+        {history && ["first_seen", "last_packet"].includes(c.key) ? <>
+          <Field label="从"><input type="datetime-local" value={f.min || ""} onChange={e => set({ min: e.target.value })} /></Field>
+          <Field label="至"><input type="datetime-local" value={f.max || ""} onChange={e => set({ max: e.target.value })} /></Field>
+        </> : numeric.has(c.key) ? <>
           {c.key !== "age" && <Field label="数值依据"><select aria-label={c.label + "数值依据"} value={f.rate ? "rate" : "bytes"} onChange={e => set({rate:e.target.value === "rate"})}><option value="bytes">累计字节</option><option value="rate">每秒速率（B/s）</option></select></Field>}
           <Field label={c.key === "age" ? "最小时长（秒）" : f.rate ? "最小速率（B/s）" : "最小字节数"}><input type="number" min="0" aria-label={c.label + "最小值"} value={f.min || ""} onChange={e => set({min:e.target.value})} /></Field>
           <Field label="最大值（相同单位）"><input type="number" min="0" aria-label={c.label + "最大值"} value={f.max || ""} onChange={e => set({max:e.target.value})} /></Field>
-        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <input aria-label={c.label + "筛选值"} placeholder="包含关键词" value={f.text || ""} onChange={e => set({text:e.target.value})} />}</Field>}
+        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(history ? (c.key === "protocol" ? ["TCP", "UDP", "ICMP", "ICMPv6", f.text] : c.key === "state" ? ["Active", "ESTABLISHED", "Closed", "结束未确认", f.text] : ["代理", "未确认", f.text]).filter(Boolean) as string[] : rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <input aria-label={c.label + "筛选值"} placeholder="包含关键词" value={f.text || ""} onChange={e => set({text:e.target.value})} />}</Field>}
         <Button onClick={() => setFilters(old => {const next={...old};delete next[c.key];return next})}>清除此列筛选</Button>
       </ListFilter>
     </span> };

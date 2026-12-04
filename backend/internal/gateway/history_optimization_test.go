@@ -105,3 +105,40 @@ func TestHistoryConnectionStatusRequiresEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestHistorySortFilterAndTotalsAcrossPages(t *testing.T) {
+	app, _ := fixture(t)
+	stamp := now()
+	app.connections.saveBusinessHistory(nil, stamp)
+	for _, module := range []string{"xray", "warp", "wireguard"} {
+		for i, row := range []struct {
+			id, proto, state string
+			up, down         int
+			age              float64
+		}{
+			{"largest", "tcp", "TIME_WAIT", 7, 900, 40}, {"second", "tcp", "CLOSE", 3, 100, 15}, {"udp", "udp", "", 2, 2000, 5}, {"outside", "tcp", "CLOSE", 8, 8000, 120},
+		} {
+			last := stamp - row.age
+			if _, err := app.histdb.Exec(`INSERT INTO business_flows VALUES(?,?,?,?,json_object('protocol',?,'state',?,'upload',?,'download',?,'interface','test0'))`, module+row.id, module, last-1, last, row.proto, row.state, row.up, row.down); err != nil {
+				t.Fatalf("insert %d: %v", i, err)
+			}
+		}
+		q := url.Values{"module": {module}, "limit": {"1"}, "page": {"1"}, "query": {"tcp"}, "status": {"Closed"}, "sort": {"download"}, "direction": {"desc"}}
+		for i, id := range []string{"largest", "second"} {
+			if i == 1 {
+				q.Set("page", "2")
+			}
+			result := app.connections.historicalConnectionPage(context.Background(), q, stamp-60, stamp)
+			items := result["items"].([]M)
+			if result["total"] != 2 || len(items) != 1 || items[0]["id"] != module+id || num(obj(result["totals"])["download"]) != 1000 || num(obj(result["totals"])["upload"]) != 10 {
+				t.Fatalf("unexpected page: %v", result)
+			}
+		}
+		q.Set("page", "1")
+		q.Set("min_download", "101")
+		result := app.connections.historicalConnectionPage(context.Background(), q, stamp-60, stamp)
+		if result["total"] != 1 || num(obj(result["totals"])["download"]) != 900 {
+			t.Fatalf("unexpected filtered totals: %v", result)
+		}
+	}
+}

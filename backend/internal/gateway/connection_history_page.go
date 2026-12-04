@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -61,7 +63,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	if err != nil || limit < 1 || limit > 100 {
 		return M{"items": []M{}, "error": "分页大小必须为 1～100"}
 	}
-	where := "module=? AND last>=? AND first<=?"
+	where := "module=? AND last>=? AND first<=? AND json_valid(payload)"
 	args := []any{q.Get("module"), start, end}
 	for key, field := range map[string]string{"protocol": "protocol", "interface": "interface", "node": "node_id"} {
 		if value := q.Get(key); value != "" && value != "all" {
@@ -70,7 +72,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 	}
 	if query := strings.ToLower(strings.TrimSpace(q.Get("query"))); query != "" {
-		const keywordMatch = "instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'')), ?) > 0"
+		const keywordMatch = "instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'') || ' ' || COALESCE(json_extract(payload,'$.protocol'),'')), ?) > 0"
 		match := keywordMatch
 		if q.Get("module") == "xray" && query == "youtube" {
 			const domain = "lower(rtrim(json_extract(payload,'$.domain'),'.'))"
@@ -79,8 +81,39 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		where += " AND " + match
 		args = append(args, query)
 	}
-	countWhere := where
+	live := m.historyLiveRows(q.Get("module"))
+	cte := "WITH ranged AS (SELECT * FROM business_flows WHERE " + where + "), matched AS (SELECT * FROM ranged"
+	if (q.Get("status") != "" && q.Get("status") != "all") || q.Get("sort") == "state" || q.Get("f_state") != "" {
+		type observation struct {
+			First float64 `json:"first"`
+			Last  float64 `json:"last"`
+			State string  `json:"state"`
+		}
+		observations := make(map[string]observation, len(live))
+		for id, row := range live {
+			observations[id] = observation{num(row["first_seen"]), num(row["last_packet"]), str(row["state"])}
+		}
+		encodedLive, _ := json.Marshal(observations)
+		cte = `WITH live AS MATERIALIZED (SELECT key AS id, value FROM json_each(?)), ranged AS (
+	 SELECT business_flows.*, CASE WHEN first>0 AND json_extract(live.value,'$.first')=first AND json_extract(live.value,'$.last')>=last THEN
+	 CASE WHEN json_extract(live.value,'$.state')='ESTABLISHED' THEN 'ESTABLISHED' ELSE 'Active' END
+	 WHEN lower(json_extract(payload,'$.protocol'))='tcp' AND json_extract(payload,'$.state') IN ('CLOSE','CLOSED','TIME_WAIT') THEN 'Closed'
+	 ELSE '结束未确认' END AS display_state
+	 FROM business_flows LEFT JOIN live USING(id) WHERE ` + where + `), matched AS (SELECT * FROM ranged`
+		args = append([]any{string(encodedLive)}, args...)
+	}
+
+	predicates, filterArgs, order, valid := historyTableClauses(q)
+	if !valid {
+		return M{"items": []M{}, "error": "历史连接筛选或排序参数无效"}
+	}
+	if len(predicates) > 0 {
+		cte += " WHERE " + strings.Join(predicates, " AND ")
+	}
+	cte += ") "
+	args = append(args, filterArgs...)
 	countArgs := append([]any(nil), args...)
+	where = "1=1"
 	var page int64
 	if q.Has("page") {
 		page, err = strconv.ParseInt(q.Get("page"), 10, 32)
@@ -89,6 +122,9 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 	}
 	if encoded := q.Get("cursor"); encoded != "" {
+		if q.Get("sort") != "" {
+			return M{"items": []M{}, "error": "自定义排序请使用页码"}
+		}
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
 		var cursor connectionHistoryCursor
 		if err != nil || len(raw) > 1024 || json.Unmarshal(raw, &cursor) != nil || cursor.ID == "" || cursor.Last <= 0 {
@@ -99,14 +135,18 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
-	query := "SELECT id,first,last,payload FROM business_flows WHERE " + where + " ORDER BY last DESC,id DESC LIMIT ?"
+	tx, err := m.app.historyReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return M{"items": []M{}, "error": "连接历史查询超时或不可用，请缩小查询时间范围"}
+	}
+	defer tx.Rollback()
+	query := cte + "SELECT id,first,last,payload FROM matched WHERE " + where + " ORDER BY " + order + "last DESC,id DESC LIMIT ?"
 	args = append(args, limit+1)
 	if page > 0 {
 		query += " OFFSET ?"
 		args = append(args, (page-1)*int64(limit))
 	}
-	rows, err := m.app.historyReader().QueryContext(ctx, query, args...)
-	live := m.historyLiveRows(q.Get("module"))
+	rows, err := tx.QueryContext(ctx, query, args...)
 	items := []M{}
 	next := ""
 	if err == nil {
@@ -148,12 +188,100 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	}
 	if err == nil {
 		var count int
-		if m.app.historyReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM business_flows WHERE "+countWhere, countArgs...).Scan(&count) == nil {
+		var up, down sql.NullFloat64
+		err = tx.QueryRowContext(ctx, cte+`SELECT COUNT(*),SUM(CASE WHEN json_type(payload,'$.upload') IN ('integer','real') THEN json_extract(payload,'$.upload') END),SUM(CASE WHEN json_type(payload,'$.download') IN ('integer','real') THEN json_extract(payload,'$.download') END) FROM matched`, countArgs...).Scan(&count, &up, &down)
+		if err == nil {
 			result["total"] = count
 			result["total_pages"] = (count + limit - 1) / limit
+			result["totals"] = M{"upload": nil, "download": nil}
+			if up.Valid {
+				obj(result["totals"])["upload"] = up.Float64
+			}
+			if down.Valid {
+				obj(result["totals"])["download"] = down.Float64
+			}
+			var interfaces, nodes string
+			err = tx.QueryRowContext(ctx, `WITH options AS (
+              SELECT json_extract(payload,'$.interface') AS iface, json_extract(payload,'$.node_id') AS node, json_extract(payload,'$.node_name') AS name
+              FROM business_flows WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
+            ) SELECT (SELECT json_group_array(iface) FROM (SELECT DISTINCT iface FROM options WHERE iface<>'' ORDER BY iface)),
+              (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, q.Get("module"), start, end).Scan(&interfaces, &nodes)
+			if err == nil {
+				var ifaceList []string
+				var nodeNames map[string]string
+				if json.Unmarshal([]byte(interfaces), &ifaceList) == nil && json.Unmarshal([]byte(nodes), &nodeNames) == nil {
+					result["filter_options"] = M{"interfaces": ifaceList, "nodes": nodeNames}
+				}
+			}
+			if count == 0 {
+				result["totals"] = M{"upload": 0, "download": 0}
+			}
+		} else {
+			result["error"] = "无法汇总历史连接，请缩小查询时间范围"
 		}
 	}
+
 	return result
+}
+
+// SQL expressions are fixed; user inputs only bind values.
+func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
+	expressions := map[string]string{
+		"first_seen": "first", "last_packet": "last", "age": `json_extract(payload,'$.observed_seconds')`,
+		"state": "display_state", "routing": `CASE WHEN json_extract(payload,'$.routing_classification')='proxy' THEN '代理' ELSE '未确认' END`,
+		"domain": `COALESCE(NULLIF(json_extract(payload,'$.domain'),''),'未观测')`, "interface": `COALESCE(NULLIF(json_extract(payload,'$.interface'),''),'未识别')`,
+	}
+	for _, key := range []string{"source", "destination", "protocol", "upload", "download", "upload_bps", "download_bps"} {
+		expressions[key] = `json_extract(payload,'$.` + key + `')`
+	}
+	var predicates []string
+	var args []any
+	if status := q.Get("status"); status != "" && status != "all" {
+		predicates = append(predicates, "display_state=?")
+		args = append(args, status)
+	}
+	for key, expr := range expressions {
+		if text := strings.TrimSpace(q.Get("f_" + key)); text != "" {
+			if key == "state" || key == "routing" || key == "protocol" {
+				predicates = append(predicates, "lower("+expr+")=?")
+			} else {
+				predicates = append(predicates, "instr(lower(CAST("+expr+" AS TEXT)),?)>0")
+			}
+			args = append(args, strings.ToLower(text))
+		}
+		switch key {
+		case "upload", "download", "age", "first_seen", "last_packet":
+			if (key == "upload" || key == "download") && q.Get("rate_"+key) == "1" {
+				expr = expressions[key+"_bps"]
+			}
+			for prefix, op := range map[string]string{"min_": ">=", "max_": "<="} {
+				if raw := q.Get(prefix + key); raw != "" {
+					n, err := strconv.ParseFloat(raw, 64)
+					if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+						return nil, nil, "", false
+					}
+					predicates = append(predicates, expr+op+"?")
+					args = append(args, n)
+				}
+			}
+		}
+	}
+	order := ""
+	if key := q.Get("sort"); key != "" {
+		expr, ok := expressions[key]
+		if !ok {
+			return nil, nil, "", false
+		}
+		if (key == "upload" || key == "download") && q.Get("rate_"+key) == "1" {
+			expr = expressions[key+"_bps"]
+		}
+		dir := "ASC"
+		if q.Get("direction") == "desc" {
+			dir = "DESC"
+		}
+		order = "(" + expr + ") IS NULL ASC, (" + expr + ") COLLATE NOCASE " + dir + ", "
+	}
+	return predicates, args, order, true
 }
 
 func (m *ConnectionMonitor) historicalConnectionDetail(ctx context.Context, module, id string) M {

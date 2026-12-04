@@ -1,6 +1,6 @@
 import { Pagination } from "./resource_controls";
 import { ResetFilters } from "./list_controls";
-import { useConnectionTableControls } from "./connection_table_controls";
+import { useConnectionTableControls, type HistoryTableView } from "./connection_table_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { useMonitorSections } from "./monitor_sections";
 import type { Act } from "./nodes";
@@ -67,13 +67,15 @@ export function ConnectionsPage({
     [detailError, setDetailError] = useState(""),
     [historyPage, setHistoryPage] = useState({ key: "", number: 1 }),
     [historyPageSize, setHistoryPageSize] = useState(10),
-    [historyCount, setHistoryCount] = useState<{ key: string; count: number }>();
+    [historyCount, setHistoryCount] = useState<{ key: string; count: number; totals: Dict; options: Dict }>();
+  const [historyTableView, setHistoryTableView] = useState<HistoryTableView>({ filters: {}, sort: null });
   useEffect(() => {
+    setHistoryTableView({ filters: {}, sort: null });
     setNode("all");
     setIface("all");
     setStatus("all");
     setProtocol("all");
-  }, [module]);
+  }, [module, scope]);
 
   const filters =
     "module=" +
@@ -85,7 +87,24 @@ export function ConnectionsPage({
     "&node=" +
     encodeURIComponent(node);
   const historyMode = scope === "history";
-  const queryKey = filters + "&" + range.query + "&query=" + encodeURIComponent(query);
+  const historyParams = new URLSearchParams({ query, status });
+  if (historyMode) {
+    for (const [key, filter] of Object.entries(historyTableView.filters)) {
+      if (filter.text?.trim()) historyParams.set(`f_${key}`, filter.text.trim());
+      for (const bound of ["min", "max"] as const) {
+        const value = filter[bound];
+        if (value == null || value === "") continue;
+        const number = key === "first_seen" || key === "last_packet" ? new Date(value).getTime() / 1000 : Number(value);
+        if (Number.isFinite(number)) historyParams.set(`${bound}_${key}`, String(number));
+      }
+      if (filter.rate) historyParams.set(`rate_${key}`, "1");
+    }
+    if (historyTableView.sort) {
+      historyParams.set("sort", historyTableView.sort.key);
+      historyParams.set("direction", historyTableView.sort.direction < 0 ? "desc" : "asc");
+    }
+  }
+  const queryKey = `${filters}&${range.query}&${historyParams}`;
   const page = historyPage.key === queryKey ? historyPage.number : 1;
   const start = (page - 1) * historyPageSize;
   const fetchDetail = async (row: Dict) => {
@@ -100,7 +119,7 @@ export function ConnectionsPage({
     finally { setDetailRequest(false); }
   };
   const r = useResource<Dict>(
-    "/api/connections?" + filters + "&scope=" + scope + "&" + range.query + (historyMode ? `&limit=${historyPageSize}&page=${page}&query=${encodeURIComponent(query)}` : ""),
+    "/api/connections?" + filters + "&scope=" + scope + "&" + range.query + (historyMode ? `&limit=${historyPageSize}&page=${page}&${historyParams}` : ""),
     historyMode ? 60000 : 2000,
   );
   const lastHistoryResponse = useRef<Dict | null>(null);
@@ -113,11 +132,13 @@ export function ConnectionsPage({
       setHistoryCount(undefined);
       return;
     }
-    setHistoryCount({ key: queryKey, count: reportedCount });
+    setHistoryCount({ key: queryKey, count: reportedCount, totals: record(r.data.totals), options: record(r.data.filter_options) });
     const last = Math.max(1, Math.ceil(reportedCount / historyPageSize));
     if (page > last) setHistoryPage({ key: queryKey, number: last });
   }, [historyMode, r.data, queryKey, historyPageSize, page]);
-  const count = historyCount?.key === queryKey ? historyCount.count : undefined;
+  const historyStats = historyCount?.key === queryKey ? historyCount : undefined;
+  const count = historyStats?.count;
+  const filterOptions = record(r.data?.filter_options ?? historyCount?.options);
   const chart = useResource<Dict>(
     "/api/connections/business-history?" + filters + "&" + range.query,
     10000,
@@ -140,13 +161,14 @@ export function ConnectionsPage({
         .includes(query.toLowerCase())),
   );
   const total = (key: string) => {
+    if (historyMode) return formatCapacity(historyStats?.totals[key]);
     const valid = rows.filter((v) => v[key] != null);
     if (!historyMode && !proxyReady) return "—";
     return valid.length
       ? formatCapacity(valid.reduce((n, v) => n + Number(v[key]), 0))
       : "—";
   };
-  const detailsTable = useConnectionTableControls(rows, module + "|" + scope, "connections-" + module, historyMode);
+  const detailsTable = useConnectionTableControls(rows, module + "|" + scope, "connections-" + module, historyMode ? { query, setQuery, view: historyTableView, setView: setHistoryTableView } : undefined);
   return (
     <div className="connections-page">
       <Panel className="connections-controls">
@@ -190,15 +212,15 @@ export function ConnectionsPage({
           }
         />
         <div className="monitor-search-row">
-          <AdaptiveSearch>
+          {!historyMode && <AdaptiveSearch>
             <Search size={18} />
             <input
               aria-label="查询连接"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={historyMode ? "搜索所选时间范围内的全部历史连接" : "查询源、目标、域名、接口或节点"}
+              placeholder="查询源、目标、域名、接口或节点"
             />
-          </AdaptiveSearch>
+          </AdaptiveSearch>}
           <TimeRangeControl range={range} />
           <ResetFilters
             active={
@@ -257,11 +279,12 @@ export function ConnectionsPage({
             <select value={iface} onChange={(e) => setIface(e.target.value)}>
               <option value="all">全部接口</option>
               {[
-                ...new Set(
-                  list(r.data?.items)
+                ...new Set([
+                  ...(iface !== "all" ? [iface] : []),
+                  ...(historyMode ? (Array.isArray(filterOptions.interfaces) ? filterOptions.interfaces.map(String) : []) : list(r.data?.items)
                     .map((v) => String(v.interface || ""))
-                    .filter(Boolean),
-                ),
+                    .filter(Boolean)),
+                ]),
               ].map((v) => (
                 <option key={v}>{v}</option>
               ))}
@@ -271,7 +294,7 @@ export function ConnectionsPage({
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="all">全部状态</option>
               {[
-                ...new Set(list(r.data?.items).map((v) => String(v.state))),
+                ...new Set(historyMode ? ["Active", "ESTABLISHED", "Closed", "结束未确认"] : list(r.data?.items).map((v) => String(v.state))),
               ].map((v) => (
                 <option key={v} value={v}>
                   {v === "近期有流量" ? "Active" : v}
@@ -309,14 +332,15 @@ export function ConnectionsPage({
                   : "全部已识别节点"}
               </option>
               {[
-                ...new Map(
-                  list(r.data?.items)
+                ...new Map<string, string>([
+                  ...(node !== "all" ? [[node, node] as [string, string]] : []),
+                  ...(historyMode ? Object.entries(record(filterOptions.nodes)).map(([id,name]): [string,string] => [id,String(name)]) : list(r.data?.items)
                     .filter((v) => v.node_id)
-                    .map((v) => [
+                    .map((v): [string,string] => [
                       String(v.node_id),
                       String(v.node_name || v.node_id),
-                    ]),
-                ).entries(),
+                    ])),
+                ]).entries(),
               ].map(([id, name]) => (
                 <option value={id} key={id}>
                   {name}
@@ -346,12 +370,12 @@ export function ConnectionsPage({
                   <span>
                     <ConnectionIcon size={14} className="traffic-total" />
                     {scope === "history"
-                      ? "本页观测连接"
+                      ? "范围内观测连接"
                       : scope === "transport"
                         ? "传输连接"
                         : module === "xray" ? "已确认代理" : "活动连接"}{" "}
                     <strong>
-                      {historyMode ? rows.length : proxyReady && (scope !== "active" || summary.available)
+                      {historyMode ? (count ?? "—") : proxyReady && (scope !== "active" || summary.available)
                         ? rows.filter(v => module !== "xray" || scope === "transport" || v.routing_classification === "proxy").length
                         : "—"}
                       {!historyMode && summary.partial ? "（部分）" : ""}
@@ -360,11 +384,11 @@ export function ConnectionsPage({
                   {module === "xray" && scope === "active" && <span>未确认 <strong>{proxyReady ? Number(summary.unclassified_count || 0) : rows.length}</strong> · 已排除直连 <strong>{proxyReady ? Number(summary.direct_excluded || 0) : "—"}</strong></span>}
                   <span>
                     <ArrowUp size={14} className="traffic-up" />
-                    {historyMode ? "本页观测上传" : "上传字节"} <strong>{total("upload")}</strong>
+                    {historyMode ? "范围内观测上传" : "上传字节"} <strong>{total("upload")}</strong>
                   </span>
                   <span>
                     <ArrowDown size={14} className="traffic-down" />
-                    {historyMode ? "本页观测下载" : "下载字节"} <strong>{total("download")}</strong>
+                    {historyMode ? "范围内观测下载" : "下载字节"} <strong>{total("download")}</strong>
                   </span>
                   {!historyMode && <span>
                     <Clock size={14} className="traffic-total" />
@@ -398,11 +422,12 @@ export function ConnectionsPage({
         ),
         details: (
           <Panel className="connections-table-panel">
-            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史关键词搜索覆盖所选时间范围。列头筛选仅作用于当前页。历史明细最长保留 7 天。开始与结束时间分别取首次观测和最后观测到数据包的时间。本页字节数为该页各连接的观测累计值。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
+            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
             <Table
               columnSizingKey={"connections-" + module}
               toolbar={detailsTable.toolbar}
               rows={detailsTable.rows}
+              keepHeaders
               paginate={!historyMode}
               paginationResetKey={detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
               total={list(r.data?.items).length}
@@ -449,7 +474,7 @@ export function ConnectionsPage({
                       <span title={String(v.state_note || "")}>{String(v.state)}</span>
                     ),
                 },
-                ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认（不计入代理数）"}</span>}] : []),
+                ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认"}</span>}] : []),
                 {
                   key: "interface",
                   label: "接口",
