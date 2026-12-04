@@ -1184,7 +1184,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>
-                <strong title={current?.name}>
+                <strong className={current?.name ? "accent" : undefined} title={current?.name}>
                   {current?.name || "未启用 Xray 出口"}
                 </strong>
               </div>
@@ -1196,11 +1196,11 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
               <div>
                 <span>已保存的接管范围</span>
-                <strong>{scope}</strong>
+                <strong className="accent">{scope}</strong>
               </div>
             </div>
             <div className="form-grid" aria-label="分流与接管">
-              <Field label="分流模式">
+              <Field label="代理模式">
                 <select
                   value={draft.enabled ? routingSetID : "off"}
                   disabled={state.read_only}

@@ -825,8 +825,9 @@ export function RuleSetsEditor({
   return (
     <details className="custom-routing" open>
       <summary>
-        白名单与规则集 · 活动：
-        {String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
+        <span className="settings-section-title rule-sets-caption">
+          白名单与规则集 · 活动：{String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
+        </span>
         <SettingInfo
           label="分流规则使用"
           text={
@@ -959,16 +960,13 @@ export function RuleSetsEditor({
           wide
         >
           <div className="management-toolbar rule-details-toolbar">
-            <label className="rule-details-default">
-              <span>未命中时</span>
-              <select aria-label="未命中时" disabled={readOnly} value={defaultAction(chosen)} onChange={event => {
-                onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, event.target.value) : set), activeID);
-              }}>
-                {!['direct', 'proxy'].includes(defaultAction(chosen)) && <option value={defaultAction(chosen)}>沿用旧版兜底动作</option>}
-                <option value="direct">直连</option>
-                <option value="proxy">代理</option>
-              </select>
-            </label>
+            <select className="rule-details-default" aria-label="默认分流动作" disabled={readOnly} value={defaultAction(chosen)} onChange={event => {
+              onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, event.target.value) : set), activeID);
+            }}>
+              {!['direct', 'proxy'].includes(defaultAction(chosen)) && <option value={defaultAction(chosen)} disabled hidden>沿用旧版兜底动作</option>}
+              <option value="direct">默认直连</option>
+              <option value="proxy">默认代理</option>
+            </select>
             <Button onClick={() => setManageSources(true)}>管理规则源</Button>
             <Button variant="primary" disabled={readOnly || updatePending || stableJSON(sets) === stableJSON(saved)} onClick={onSave}>保存并应用</Button>
           </div>
@@ -981,7 +979,7 @@ export function RuleSetsEditor({
         </Modal>
       )}
       {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
-          <div className="rule-set-description">
+          <div className="rule-set-description rule-source-content">
             <p className="small muted">
               {chosen.source
                 ? ruleSourceLabel(chosen) + "：" + String(chosen.source)

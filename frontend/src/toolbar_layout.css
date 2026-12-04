@@ -219,16 +219,35 @@
 }
 
 .management-toolbar.rule-details-toolbar {
-  align-items: flex-end;
+  align-items: center;
 }
-.rule-details-default {
-  display: grid;
-  gap: 6px;
-  min-width: 130px;
+.rule-details-toolbar > .button {
+  --control-height: var(--button-height-regular);
 }
-.rule-details-toolbar :is(.rule-details-default select, .button) {
-  --control-height: var(--button-height-compact, 32px);
-  height: var(--control-height);
-  min-height: var(--control-height);
+.rule-details-toolbar > .rule-details-default {
   box-sizing: border-box;
+  height: var(--button-height-regular);
+  min-height: var(--button-height-regular);
+  width: auto;
+  min-width: 152px;
+  line-height: var(--button-line-height);
+  padding-block: 0;
+  white-space: nowrap;
+}
+.rule-set-description.rule-source-content {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.rule-source-content > p,
+.rule-source-content > .actions {
+  margin: 0;
+}
+.rule-source-content > p {
+  line-height: var(--button-line-height);
+}
+.custom-routing > summary > .rule-sets-caption {
+  display: inline;
+  margin: 0;
+  font-weight: 700;
 }
