@@ -756,6 +756,7 @@ export function RuleSetsEditor({
     [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
+  const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
   const templates = ruleSetPresets();
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
@@ -962,7 +963,7 @@ export function RuleSetsEditor({
               <option value="proxy">默认代理</option>
             </select>
             <Button onClick={() => setManageSources(true)}>管理规则源</Button>
-            <Button variant="primary" disabled={readOnly || updatePending || stableJSON(sets) === stableJSON(saved)} onClick={onSave}>保存并应用</Button>
+            <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
           </div>
           <CustomRulesEditor
             key={String(chosen.id)}
