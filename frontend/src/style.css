@@ -7229,8 +7229,13 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
   line-height: 20px;
 }
 .warp-feed-status {
-  margin: 0;
-  padding: 0;
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
   list-style: none;
 }
 .warp-feed-status > li {
