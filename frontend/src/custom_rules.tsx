@@ -281,10 +281,10 @@ export function CustomRulesEditor({
     setTargetError("");
     try {
       const rows = visibleSelection.length ? visibleSelection : filteredRows.map(({row}) => row);
-      const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议", "应用"]];
+      const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "协议", "端口", "应用"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
-        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n") || (row.type === "any" ? "any" : ""), String(viewValue(row,"port")), String(viewValue(row,"network")), String(viewValue(row,"protocol"))]);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n") || (row.type === "any" ? "any" : ""), String(viewValue(row,"network")), String(viewValue(row,"port")), String(viewValue(row,"protocol"))]);
       }
       const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
       downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
@@ -424,14 +424,14 @@ export function CustomRulesEditor({
             ),
           },
           {
-            key: "port",
-            label: "端口",
-            render: (r) => String(r.port || "any"),
-          },
-          {
             key: "network",
             label: "协议",
             render: r => viewValue(r, "network"),
+          },
+          {
+            key: "port",
+            label: "端口",
+            render: (r) => String(r.port || "any"),
           },
           {
             key: "protocol",
@@ -617,11 +617,6 @@ export function CustomRulesEditor({
                 <option value="direct">直连</option><option value="proxy">代理</option><option value="warp">WARP</option><option value="block">阻断（Block）</option>
               </select>
             </Field>
-            <Field label="目标类型">
-              <select value={String(editing.row.type)} onChange={e => setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } })}>
-                <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
-              </select>
-            </Field>
             {editing.row.action === "proxy" && <div className="routing-rule-target-field">
               <Field label="代理节点" info="固定节点不可用时阻断命中的流量。">
                 <select value={String(editing.row.node_id || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, node_id: e.target.value } })}>
@@ -632,6 +627,11 @@ export function CustomRulesEditor({
               </Field>
             </div>}
             <div className="routing-rule-target-field routing-rule-match-grid">
+              <Field label="目标类型">
+                <select value={String(editing.row.type)} onChange={e => setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } })}>
+                  <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
+                </select>
+              </Field>
               <Field label="传输协议"><select value={String(editing.row.network)} onChange={e => setEditing({ ...editing, row: { ...editing.row, network: e.target.value } })}>
                 <option value="tcp,udp">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option>
               </select></Field>
@@ -640,14 +640,14 @@ export function CustomRulesEditor({
                 <option value="">any</option>{Object.entries(applicationProtocols).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
               </select></Field>
             </div>
-            <div className="routing-rule-target-field">
+            {editing.row.type !== "any" && <div className="routing-rule-target-field">
               <Field label="目标（每行一个）">
-                {editing.row.type === "any" ? <span className="muted">any</span> : editing.row.type === "geoip" || editing.row.type === "geosite" ? (
+                {editing.row.type === "geoip" || editing.row.type === "geosite" ? (
                   <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
                     onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
                 ) : <textarea rows={4} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))} onChange={e => setEditing({ ...editing, row: { ...editing.row, targets_text: e.target.value } })} />}
               </Field>
-            </div>
+            </div>}
           </div>
           <div className="modal-actions">
             <Button onClick={() => setEditing(null)}>取消</Button>

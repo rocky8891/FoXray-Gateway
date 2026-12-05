@@ -267,4 +267,4 @@
 
 .routing-rule-target-field { grid-column: 1 / -1; min-width: 0; }
 
-.routing-rule-match-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.routing-rule-match-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; }
