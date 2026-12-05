@@ -403,7 +403,7 @@ func (a *App) captureRulesWithNative(c, native M) (string, error) {
 	return a.captureRulesForEngine(c, native, u.Uid)
 }
 func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
-	excluded := captureExclusions(str(c["route_profile"]))
+	excluded := privateIPRanges(c)
 	if lan := currentTopology().LAN; lan != "" {
 		excluded = append(excluded, lan)
 	}
@@ -428,7 +428,11 @@ func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
 		}
 	}
 	sort.Strings(excluded)
-	skip := "  fib daddr type local return\n  ip daddr { " + strings.Join(uniq(excluded), ", ") + " } return\n  udp dport { 53, 67, 68 } return\n  tcp dport 53 return\n"
+	skip := "  fib daddr type local return\n"
+	if len(excluded) > 0 {
+		skip += "  ip daddr { " + strings.Join(uniq(excluded), ", ") + " } return\n"
+	}
+	skip += "  udp dport { 53, 67, 68 } return\n  tcp dport 53 return\n"
 	if str(c["route_profile"]) == "bypass_cn" {
 		skip += "  meta mark 0x100cf return\n  ct mark 0x100cf return\n"
 	}
@@ -451,7 +455,11 @@ func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
 		}
 		customInputSkip = "  iifname { " + strings.Join(names, ", ") + " } return\n"
 	}
-	dns := "ip daddr != { " + strings.Join(uniq(excluded), ", ") + " } meta l4proto { tcp, udp } th dport 53 counter ip dscp set 1 meta mark set 0x100cf return\n"
+	dnsAddr := "meta nfproto ipv4 "
+	if len(excluded) > 0 {
+		dnsAddr = "ip daddr != { " + strings.Join(uniq(excluded), ", ") + " } "
+	}
+	dns := dnsAddr + "meta l4proto { tcp, udp } th dport 53 counter ip dscp set 1 meta mark set 0x100cf return\n"
 	mark := "  meta l4proto { tcp, udp } counter ip dscp set 1 meta mark set 0x100cf\n"
 	pre := "  return\n"
 	if topology := currentTopology(); yes(c["capture_lan"]) && topology.Interface != "" && topology.LAN != "" {

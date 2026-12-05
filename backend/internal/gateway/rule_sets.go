@@ -111,6 +111,11 @@ func validateRuleSets(c M) error {
 		if p := str(r["profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
 			return errors.New("规则集分流模式无效")
 		}
+		if v, exists := r["private_ip_bypass"]; exists {
+			if err := validatePrivateIPBypass(v); err != nil {
+				return err
+			}
+		}
 		if v, exists := r["private_domain_bypass"]; exists {
 			if _, ok := v.(bool); !ok {
 				return errors.New("私有域名直连开关无效")
@@ -160,6 +165,7 @@ func routingComparable(c M) M {
 	out["custom_rules"] = activeRules(c)
 	out["explicit_rules"] = explicitRuleSet(c)
 	out["default_action"] = routingDefaultAction(c)
+	out["private_ip_ranges"] = privateIPRanges(c)
 	out["private_domain_bypass"] = privateDomainBypass(c)
 	out["geo_strategy"] = activeGeoStrategy(c)
 	delete(out, "geo_library")

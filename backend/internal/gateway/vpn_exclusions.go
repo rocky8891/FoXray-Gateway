@@ -23,16 +23,74 @@ func captureExclusions(profile string) []string {
 	return ranges
 }
 
+// The configured list only controls this rule; local routes and VPN exclusions are separate.
+func privateIPRanges(c M) []string {
+	for _, v := range arr(c["rule_sets"]) {
+		set := obj(v)
+		if str(set["id"]) == "" || set["id"] != c["active_rule_set"] {
+			continue
+		}
+		policy := obj(set["private_ip_bypass"])
+		switch str(policy["mode"]) {
+		case "off":
+			return []string{}
+		case "custom":
+			ranges, err := parsePrivateIPRanges(policy["cidrs"])
+			if err == nil {
+				return ranges
+			}
+		}
+		break
+	}
+	return captureExclusions(str(c["route_profile"]))
+}
+
+func parsePrivateIPRanges(raw any) ([]string, error) {
+	rows, ok := raw.([]any)
+	if !ok || len(rows) < 1 || len(rows) > 100 {
+		return nil, errors.New("请输入 1～100 个 IPv4 CIDR 网段")
+	}
+	ranges := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ip, subnet, err := net.ParseCIDR(strings.TrimSpace(str(row)))
+		if err != nil || ip.To4() == nil || len(subnet.Mask) != net.IPv4len {
+			return nil, errors.New("私网 IP 排除仅支持 IPv4 CIDR，例如 192.168.0.0/16")
+		}
+		ranges = append(ranges, subnet.String())
+	}
+	return uniq(ranges), nil
+}
+
+func validatePrivateIPBypass(raw any) error {
+	p, ok := raw.(map[string]any)
+	if !ok {
+		return errors.New("私网 IP 排除配置无效")
+	}
+	switch str(p["mode"]) {
+	case "default", "off":
+		return nil
+	case "custom":
+		_, err := parsePrivateIPRanges(p["cidrs"])
+		return err
+	default:
+		return errors.New("私网 IP 排除模式无效")
+	}
+}
+
 func defaultCaptureBypass(address string) bool {
 	return profileCaptureBypass("", address)
 }
 
 func profileCaptureBypass(profile, address string) bool {
+	return captureBypassAddress(captureExclusions(profile), address)
+}
+
+func captureBypassAddress(ranges []string, address string) bool {
 	ip := net.ParseIP(address)
 	if ip == nil || ip.To4() == nil {
 		return true
 	}
-	for _, value := range captureExclusions(profile) {
+	for _, value := range ranges {
 		_, subnet, _ := net.ParseCIDR(value)
 		if subnet.Contains(ip) {
 			return true
