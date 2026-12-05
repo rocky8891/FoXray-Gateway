@@ -89,11 +89,19 @@ export function CustomRulesEditor({
   value,
   onChange,
   readOnly = false,
+  systemRows = emptyRules,
+  editSystemRow,
 }: {
   value: Dict[];
   onChange: (v: Dict[]) => void;
   readOnly?: boolean;
+  systemRows?: Dict[];
+  editSystemRow?: (row: Dict) => void;
 }) {
+  const displayRows = [...systemRows.filter(row => row.system !== "default"), ...value, ...systemRows.filter(row => row.system === "default")];
+  const priorities = new Map(displayRows.map((row, index) => [row, index + 1]));
+  const editableIndexes = new Map(value.map((row, index) => [row, index]));
+  const priorityOf = (row: Dict) => priorities.get(row) ?? 0;
   const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number } | null>(
       null,
     ),
@@ -111,11 +119,11 @@ export function CustomRulesEditor({
   const [sort, setSort] = useState<{key: string; direction: number}>();
   const viewValue = (row: Dict, key: string) => {
     if (key === "name") return ruleDisplayName(row);
-    if (key === "priority") return value.indexOf(row) + 1;
-    if (key === "layer") return layerNames[ruleLayer(row)];
+    if (key === "priority") return priorityOf(row);
+    if (key === "layer") return row.system ? row.system === "default" ? "兜底规则" : "内置规则" : layerNames[ruleLayer(row)];
     if (key === "enabled") return row.enabled ? "启用" : "停用";
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
-    if (key === "type") return ruleTypeLabel(row.type);
+    if (key === "type") return row.system === "default" ? "未命中" : ruleTypeLabel(row.type);
     if (key === "targets") return String(row.targets_preview || listText(row.targets));
     return String(row[key] || (key === "port" ? "全部" : ""));
   };
@@ -198,7 +206,7 @@ export function CustomRulesEditor({
   };
   const matchesTarget = (row: Dict, term: string) =>
     !term || Boolean(findTarget(row, term)) || String(row.targets_preview ?? "").toLowerCase().includes(term);
-  const filteredRows = value.map((row, index) => ({ row, index })).filter(({ row }) =>
+  const filteredRows = displayRows.map(row => ({ row, index: editableIndexes.get(row) ?? -1 })).filter(({ row }) =>
     (matchesTarget(row, normalizedQuery) || (ruleDisplayName(row).toLowerCase().includes(normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery)))
     && matchesTarget(row, normalizedTarget)
     && Object.entries(columnFilters).every(([key, filter]) =>
@@ -206,10 +214,11 @@ export function CustomRulesEditor({
   if (sort) filteredRows.sort((a,b) => {
     const left = viewValue(a.row, sort.key), right = viewValue(b.row, sort.key);
     const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right), "zh-CN", { numeric: true });
-    return compared * sort.direction || a.index - b.index;
+    return compared * sort.direction || priorityOf(a.row) - priorityOf(b.row);
   });
   const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(row)).map(({ row }) => row);
-  const allSelected = filteredRows.length > 0 && visibleSelection.length === filteredRows.length;
+  const selectable = filteredRows.filter(({ row }) => !row.system).map(({ row }) => row);
+  const allSelected = selectable.length > 0 && visibleSelection.length === selectable.length;
   const selectRows = (rows: Dict[], checked: boolean) => {
     setSelectedRows(previous => {
       const next = new Set(previous);
@@ -288,7 +297,7 @@ export function CustomRulesEditor({
         resizeInModal
         toolbar={toolbar}
         rows={filteredRows.map(({row}) => row)}
-        rowKey={(row) => String(value.indexOf(row))}
+        rowKey={(row) => String(row.system ?? editableIndexes.get(row))}
         paginationResetKey={JSON.stringify([search.query, columnFilters, sort])}
         keepHeaders
         selectedCount={visibleSelection.length}
@@ -297,21 +306,21 @@ export function CustomRulesEditor({
             key: "selected",
             label: "选择",
             heading: <input type="checkbox" aria-label="全选当前筛选规则" checked={allSelected}
-              disabled={!filteredRows.length}
+              disabled={!selectable.length}
               ref={input => { if (input) input.indeterminate = !allSelected && visibleSelection.length > 0; }}
-              onChange={event => selectRows(filteredRows.map(({ row }) => row), event.target.checked)} />,
-            render: (row, i) => <input type="checkbox" aria-label={`选择优先级 ${filteredRows[i].index + 1} 的规则`}
+              onChange={event => selectRows(selectable, event.target.checked)} />,
+            render: row => row.system ? null : <input type="checkbox" aria-label={`选择优先级 ${priorityOf(row)} 的规则`}
               checked={selectedRows.has(row)} onChange={event => selectRows([row], event.target.checked)} />,
           },
-          { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: (_, i) => filteredRows[i].index + 1 },
-          { key: "layer", label: "分组", render: row => layerNames[ruleLayer(row)] },
+          { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: priorityOf },
+          { key: "layer", label: "分组", render: row => viewValue(row, "layer") },
           {
             key: "enabled",
             label: "启用",
             render: (r, i) => (
               <input
                 type="checkbox"
-                disabled={readOnly}
+                disabled={readOnly || Boolean(r.system)}
                 checked={r.enabled !== false}
                 onChange={(e) =>
                   onChange(
@@ -341,12 +350,12 @@ export function CustomRulesEditor({
           {
             key: "type",
             label: "类型",
-            render: (r) => ruleTypeLabel(r.type),
+            render: (r) => viewValue(r, "type"),
           },
           {
             key: "targets",
             label: "目标",
-            render: (r, i) => (
+            render: (r, i) => r.system ? String(listText(r.targets) || "未命中的流量") : (
               <button
                 className="rule-target-link"
                 type="button"
@@ -391,7 +400,7 @@ export function CustomRulesEditor({
           {
             key: "actions",
             label: "操作",
-            render: (r, i) => (
+            render: (r, i) => r.system ? (r.system === "ip" ? <span className="muted">系统排除</span> : <Button disabled={readOnly} onClick={() => editSystemRow?.(r)}>编辑</Button>) : (
               <div className="actions">
                 <Button disabled={readOnly} onClick={() => void editRule(filteredRows[i].index, r)}>
                   编辑
@@ -767,6 +776,8 @@ export function RuleSetsEditor({
     [updating, setUpdating] = useState<string | null>(null),
     [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [systemEdit, setSystemEdit] = useState<"domain" | "default">();
   const [geoLibraryOpen, setGeoLibraryOpen] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
@@ -821,6 +832,46 @@ export function RuleSetsEditor({
         : `已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
     } catch (error) {
       setUpdateError(errorMessage(error));
+    } finally {
+      setUpdatePending(false);
+    }
+  };
+  const restoreRules = async (set: Dict) => {
+    if (readOnly || updatePending) return;
+    setRestoreOpen(false);
+    setUpdatePending(true);
+    setUpdateError("");
+    setUpdateMessage("");
+    try {
+      const source = String(set.source || "").trim();
+      const format = source === directExceptionSource ? "gfwlist-base64" : set.source_format;
+      const request = (body: Dict) => api<Dict>("/api/rulesets/update-preview", { id: set.id, profile: set.profile, ...body }).then(result => {
+        if (!Array.isArray(result.rules) || !result.rules.length) throw new Error(String(result.error || "规则源未返回可用规则"));
+        return result;
+      });
+      const [publicList, exceptions] = await Promise.all([
+        source ? request({ source, source_format: format }) : undefined,
+        set.profile === "gfwlist" ? request({ layer: "direct_exception", source: exceptionSource(set) }) : undefined,
+      ]);
+      const latest = latestRules.current;
+      const current = latest.sets.find(row => row.id === set.id);
+      if (!current || stableJSON(current) !== stableJSON(set)) throw new Error("更新期间规则集已修改，请重新恢复默认。");
+      const rules = list(current.rules).filter(row => !ruleLayer(row));
+      const preset = templates.find(row => row.profile === set.profile);
+      // Template rules in the public layer must remain separate from user rules.
+      const publicRules = (publicList ? list(publicList.rules) : list(preset?.rules).filter(row =>
+        !rules.some(existing => existing.type === row.type && existing.action === row.action &&
+          existing.port === row.port && existing.network === row.network && stableJSON(existing.targets) === stableJSON(row.targets))))
+        .map(row => ({ ...row, layer: "public_list" }));
+      const next = withDefaultAction({ ...current, private_domain_bypass: true,
+        rules: orderRoutingRules([...rules, ...list(exceptions?.rules), ...publicRules]),
+        ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
+        ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
+      }, set.profile === "gfwlist" ? "direct" : "proxy");
+      latest.onChange(latest.sets.map(row => row.id === set.id ? next : row), latest.activeID);
+      setUpdateMessage("已恢复默认规则并更新配置的规则源，自定义规则保留。请保存并应用。");
+    } catch (error) {
+      setUpdateError(`未恢复默认：${errorMessage(error)}`);
     } finally {
       setUpdatePending(false);
     }
@@ -965,45 +1016,49 @@ export function RuleSetsEditor({
       {geoLibraryOpen && <GeoLibraryDialog readOnly={readOnly} onClose={() => setGeoLibraryOpen(false)} />}
       {chosen && (
         <Modal
-          description="先处理接管排除，再按优先级匹配规则表。未命中时使用所选默认动作。点击目标可查看和编辑完整列表。"
+          description={<ol>
+            <li>私网 IP、VPN 排除和入口直连优先处理；DNS 按 DNS 分流设置处理。</li>
+            <li>已接管的流量先检查私有域名规则，再按优先级匹配自定义规则、直连例外和公共列表，命中即停止。</li>
+            <li>未命中时执行表尾的兜底规则。表头排序只改变显示顺序。</li>
+          </ol>}
           title={String(chosen.name) + " · 规则明细"}
-          onClose={() => { setSelected(""); setManageSources(false); }}
+          onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); }}
           wide
         >
           <div className="management-toolbar rule-details-toolbar">
-            <select className="rule-details-default" aria-label="默认分流动作" disabled={readOnly} value={defaultAction(chosen)} onChange={event => {
-              onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, event.target.value) : set), activeID);
-            }}>
-              {!['direct', 'proxy'].includes(defaultAction(chosen)) && <option value={defaultAction(chosen)} disabled hidden>沿用旧版兜底动作</option>}
-              <option value="direct">默认直连</option>
-              <option value="proxy">默认代理</option>
-            </select>
-            <Button onClick={() => setManageSources(true)}>管理规则源</Button>
+            <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
             {list(chosen.rules).some(rule => rule.type === "geoip" && rule.enabled === true) &&
               <Field label="GeoIP 匹配" info="按需解析对应 Xray IPOnDemand：到达 IP 匹配规则时，必要时解析域名。此设置不改变智能 DNS 对业务目标 IP 的判断。">
-                <select disabled={readOnly} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
+                <select disabled={readOnly || updatePending} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
                   <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option>
                 </select>
               </Field>}
             <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
+            <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
           </div>
-          <ol className="routing-rule-flow" aria-label="分流处理顺序">
-            <li><strong>1. 私网与接管排除</strong><span>私网 IP 不接管；识别到的私有域名优先直连。VPN 排除与入口直连继续生效。</span></li>
-            <li><strong>2. 匹配规则</strong><span>{list(chosen.rules).some(rule => rule.enabled !== false)
-              ? chosen.profile === "gfwlist" ? "自定义规则 → 直连例外 → 公共代理列表。"
-                : chosen.profile === "bypass_cn" ? "自定义规则 → 直连例外 → 公共直连列表。"
-                : "已接管的流量按规则优先级匹配。"
-              : "没有启用的分流规则，直接使用默认动作。"}</span></li>
-            <li><strong>3. 未命中</strong><span>{defaultAction(chosen) === "proxy" ? "走当前代理出口" : defaultAction(chosen) === "direct" ? "直连" : "沿用旧版兜底动作"}。</span></li>
-          </ol>
+          <ErrorLine error={updateError} />
+          {updateMessage && <p className="small" role="status">{updateMessage}</p>}
           <CustomRulesEditor
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v) => change(chosen.id, "rules", v)}
-            readOnly={readOnly}
+            systemRows={[
+              { system: "ip", name: "私网 IP 排除", enabled: true, action: "direct", type: "ip", targets: ["系统私网及保留网段"], network: "TCP,UDP" },
+              { system: "domain", name: "私有域名直连", enabled: chosen.private_domain_bypass !== false, action: "direct", type: "domain", targets: ["内置私有域名列表"] },
+              ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "未命中动作", enabled: true, action: defaultAction(chosen), targets: ["未命中的流量"] }]),
+            ]}
+            editSystemRow={row => setSystemEdit(row.system === "domain" ? "domain" : "default")}
+            readOnly={readOnly || updatePending}
           />
         </Modal>
       )}
+      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则和未命中动作，并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。结果保存到草稿。"
+        onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
+      {chosen && systemEdit && <Modal title={systemEdit === "domain" ? "编辑私有域名直连" : "编辑未命中动作"} onClose={() => setSystemEdit(undefined)}>
+        {systemEdit === "domain" ? <Field label="私有域名直连"><select value={chosen.private_domain_bypass === false ? "off" : "on"} onChange={e => change(chosen.id, "private_domain_bypass", e.target.value === "on")}><option value="on">启用</option><option value="off">停用，继续匹配分流规则</option></select></Field>
+          : <Field label="未命中时"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>}
+        <div className="modal-actions"><Button onClick={() => setSystemEdit(undefined)}>完成</Button></div>
+      </Modal>}
       {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
           <div className="rule-set-description rule-source-content">
             <p className="small muted">

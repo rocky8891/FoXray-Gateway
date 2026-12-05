@@ -153,3 +153,44 @@ func TestPrivateBypassAndBlockAcrossRoutingProfiles(t *testing.T) {
 		t.Fatal("preset rename must preserve the rule source and custom names")
 	}
 }
+func TestPrivateDomainBypassFollowsActiveRuleSet(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := clone(a.cfg)
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	for _, profile := range []string{"global", "gfwlist", "bypass_cn"} {
+		set := M{"id": "active", "profile": profile, "explicit_rules": true, "default_action": "proxy"}
+		cfg["route_profile"], cfg["active_rule_set"], cfg["rule_sets"] = profile, "active", []any{set}
+		before := fingerprint(routingComparable(cfg))
+		set["private_domain_bypass"] = false
+		if before == fingerprint(routingComparable(cfg)) {
+			t.Fatal("private domain change must trigger a routing apply")
+		}
+		for _, enabled := range []bool{false, true} {
+			set["private_domain_bypass"] = enabled
+			a.cfg = cfg
+			a.lanDNS.invalidate()
+			want := "proxy"
+			if enabled {
+				want = "direct"
+			}
+			if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "router.home.arpa", "", "udp"); got != want {
+				t.Errorf("%s: DNS = %s, want %s", profile, got, want)
+			}
+			engine, err := a.buildEngine(cfg, M{}, "n1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			hasPrivateRule := false
+			for _, raw := range arr(obj(clone(engine)["routing"])["rules"]) {
+				for _, target := range arr(obj(raw)["domain"]) {
+					if target == "domain:home.arpa" && obj(raw)["outboundTag"] == "out-direct" {
+						hasPrivateRule = true
+					}
+				}
+			}
+			if hasPrivateRule != enabled || !profileCaptureBypass(profile, "192.168.0.1") {
+				t.Errorf("%s: invalid domain rule or private IP exclusion", profile)
+			}
+		}
+	}
+}

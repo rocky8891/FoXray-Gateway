@@ -242,7 +242,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
 	}
-	if hasPrivateBypass(str(c["route_profile"])) {
+	if privateDomainBypass(c) {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": privateDomainTargets, "outboundTag": "out-direct"}}, custom...)
 	}
 	if len(custom) > 0 {

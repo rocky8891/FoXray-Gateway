@@ -278,6 +278,7 @@ func (a *App) expectedDiagnosticPath(scope, protocol, host, target string) (stri
 	enabled, active := a.applied, a.active
 	capture := yes(a.cfg["capture_host"])
 	profile := str(a.cfg["route_profile"])
+	privateBypass := privateDomainBypass(a.cfg)
 	smartLAN := yes(a.cfg["lan_dns_intercept"])
 	exclusions := M{"vpn_exclusions": clone(a.cfg["vpn_exclusions"])}
 	if scope == "lan" {
@@ -287,7 +288,7 @@ func (a *App) expectedDiagnosticPath(scope, protocol, host, target string) (stri
 	expected := "系统原路径"
 	if enabled && capture && !profileCaptureBypass(profile, target) && protocol != "icmp" {
 		expected = "Xray → " + active + "（需结合分流模式 " + profile + " 与排除规则判断）"
-		if hasPrivateBypass(profile) && privateDomainMatches(host) {
+		if privateBypass && privateDomainMatches(host) {
 			expected = "Xray → 私有域名直连"
 		}
 	}

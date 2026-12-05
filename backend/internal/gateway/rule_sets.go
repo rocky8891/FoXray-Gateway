@@ -23,6 +23,19 @@ func explicitRuleSet(c M) bool {
 	return false
 }
 
+func privateDomainBypass(c M) bool {
+	if !hasPrivateBypass(str(c["route_profile"])) {
+		return false
+	}
+	for _, v := range arr(c["rule_sets"]) {
+		s := obj(v)
+		if s["id"] == c["active_rule_set"] && s["private_domain_bypass"] == false {
+			return false
+		}
+	}
+	return c["_private_domain_bypass"] != false
+}
+
 func routingDefaultAction(c M) string {
 	for _, item := range arr(c["rule_sets"]) {
 		set := obj(item)
@@ -98,6 +111,11 @@ func validateRuleSets(c M) error {
 		if p := str(r["profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
 			return errors.New("规则集分流模式无效")
 		}
+		if v, exists := r["private_domain_bypass"]; exists {
+			if _, ok := v.(bool); !ok {
+				return errors.New("私有域名直连开关无效")
+			}
+		}
 		if strategy, exists := r["geo_strategy"]; exists && strategy != "AsIs" && strategy != "IPOnDemand" {
 			return errors.New("GeoIP 域名解析策略无效")
 		}
@@ -142,6 +160,7 @@ func routingComparable(c M) M {
 	out["custom_rules"] = activeRules(c)
 	out["explicit_rules"] = explicitRuleSet(c)
 	out["default_action"] = routingDefaultAction(c)
+	out["private_domain_bypass"] = privateDomainBypass(c)
 	out["geo_strategy"] = activeGeoStrategy(c)
 	delete(out, "geo_library")
 	refs := M{}
