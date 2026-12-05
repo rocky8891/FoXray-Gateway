@@ -1268,19 +1268,13 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             info="集中设置接口排除、自定义排除和节点直连。"
           >
             <div className="xray-capture-exclusions-groups">
-              <VPNExclusionsEditor
-                value={draft.vpn_exclusions}
-                onChange={(v) => update("vpn_exclusions", v)}
-                disabled={state.read_only}
-              />
-
               <SettingsSection
                 className="capture-node-section"
                 title="节点直连"
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
                 <details className="xray-advanced">
-                  <summary>查看与编辑直连地址</summary>
+                  <summary className="capture-node-trigger">查看与编辑直连地址</summary>
                   <div className="form-grid">
                     <Field
                       label="手动直连地址"
@@ -1318,6 +1312,11 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                   <ErrorLine error={bypass.error} />
                 </details>
               </SettingsSection>
+              <VPNExclusionsEditor
+                value={draft.vpn_exclusions}
+                onChange={(v) => update("vpn_exclusions", v)}
+                disabled={state.read_only}
+              />
               <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} captureHost={draft.capture_host} captureLAN={draft.capture_lan} />
             </div>
           </SettingsSection>
