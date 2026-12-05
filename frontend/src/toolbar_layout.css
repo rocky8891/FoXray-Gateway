@@ -278,3 +278,22 @@
 .xray-capture-exclusions-groups > .settings-section { margin: 0; }
 .xray-capture-exclusions-groups > .settings-section { min-width: 0; }
 .capture-exclusion-legacy { margin: var(--group-gap) 0 0; }
+
+/* Quick exclusions share a row; rules have the full card width. */
+.xray-capture-exclusions-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.xray-capture-exclusions-groups > .capture-rules-section,
+.xray-capture-exclusions-groups > .capture-node-section:has(details[open]) { grid-column: 1 / -1; }
+.capture-interface-picker { max-width: 360px; }
+.capture-exclusion-selection { margin-block: 8px 0; overflow-wrap: anywhere; }
+.capture-rules-section > .adaptive-table-tools { margin: 0 0 var(--group-gap); }
+.capture-rules-section .adaptive-table-actions { min-width: 0; justify-content: flex-start; }
+.capture-rules-toolbar { width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.capture-rules-toolbar > select { width: auto; max-width: 100%; }
+.capture-rules-toolbar .adaptive-search:not(.is-collapsed) { flex: 1 1 160px; min-width: 0; }
+.capture-rules-toolbar .filter-reset { margin: 0; }
+.capture-rules-section > .table-wrap { margin-block-start: 0; }
+.capture-rules-section td[data-column="scope"] small { display: block; }
+.capture-rules-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--group-gap); padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-section); }
+.capture-rules-empty > div { flex: 1 1 220px; min-width: 0; }
+.capture-rules-empty p { margin: 4px 0 0; }
+@media (max-width: 599px) { .xray-capture-exclusions-groups { grid-template-columns: minmax(0, 1fr); } }

@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Search } from "lucide-react";
+import { AdaptiveSearch } from "./adaptive_search";
+import { ResetFilters } from "./list_controls";
 import { list, record, type Dict } from "./api";
 import { MultiSelect } from "./multi_select";
 import { Button, Confirm, ErrorLine, Field, Modal, SettingsSection, Table, useResource } from "./ui";
@@ -23,13 +26,12 @@ export function VPNExclusionsEditor({ value, onChange, disabled }: {
   const legacy = Array.isArray(policy.domains) ? policy.domains.length : 0;
   return <SettingsSection className="vpn-exclusions-editor" title="接口排除"
     info="系统内置的 VPN 接口保护始终保留。这里选中的接口也沿用系统路由。">
-    <div className="form-grid">
-      <Field label="额外排除接口" checkboxGroup>
+    <div className="capture-interface-picker">
         <MultiSelect label="额外排除接口" options={[...new Set([...names, ...interfaces])]} value={selected} limit={100} disabled={disabled}
           onChange={items => onChange({ ...policy, interfaces: items, interface_override: true })} />
-      </Field>
     </div>
     <ErrorLine error={error} />
+    {selected.length > 0 && <p className="small muted capture-exclusion-selection">{selected.join("、")}</p>}
     {legacy > 0 && <p className="small muted capture-exclusion-legacy">旧版域名排除 {legacy} 项保留原来的{policy.mode === "custom" ? "启用" : "停用"}状态。</p>}
   </SettingsSection>;
 }
@@ -50,10 +52,12 @@ const validIP = (value: unknown) => {
   return !!match && match.slice(1,5).every(n => Number(n) <= 255 && String(Number(n)) === n) && Number(match[5] || 0) <= 32;
 };
 
-export function CaptureExclusionsEditor({ value, onChange, disabled }: {
+export function CaptureExclusionsEditor({ value, onChange, disabled, captureHost, captureLAN }: {
   value: unknown;
   onChange: (value: Dict[]) => void;
   disabled: boolean;
+  captureHost: boolean;
+  captureLAN: boolean;
 }) {
   const rows = list(value);
   const { names } = useInterfaceOptions();
@@ -63,19 +67,40 @@ export function CaptureExclusionsEditor({ value, onChange, disabled }: {
   const invalid = editing && (!validIP(editing.rule.ip) ? "请输入有效的 IPv4 或 CIDR。" :
     ![editing.rule.source_port, editing.rule.destination_port].every(validPort) ? "请输入 1–65535 的端口或连续范围。" :
     editing.rule.protocol === "tcp,udp" && ![editing.rule.interface, editing.rule.ip, editing.rule.source_port, editing.rule.destination_port].some(v => String(v || "").trim()) ? "请至少指定一项匹配条件。" : "");
-  return <SettingsSection title="自定义排除" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
-    <Table rows={rows.map((rule, index) => ({ rule, index }))} rowKey={row => String(row.index)} keepHeaders columnSizingKey="xray-capture-exclusions"
-      toolbar={<Button disabled={disabled || rows.length >= 100} onClick={() => setEditing({ index: rows.length, rule: fresh() })}>新增排除</Button>}
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
+  const [scope, setScope] = useState("all");
+  const widthKey = "xray-capture-exclusions";
+  const visible = rows.map((rule, index) => ({ rule, index })).filter(({rule}) => {
+    const terms = query.toLowerCase().trim().split(/\s+/);
+    const text = [scopes[String(rule.scope)], rule.interface, rule.ip, rule.protocol, rule.source_port, rule.destination_port].join(" ").toLowerCase();
+    return (status === "all" || (rule.enabled === true) === (status === "enabled")) && (scope === "all" || rule.scope === scope || rule.scope === "both") && terms.every(term => text.includes(term));
+  });
+  const reset = () => { setQuery(""); setStatus("all"); setScope("all"); };
+  const add = <Button variant="primary" disabled={disabled || rows.length >= 100} onClick={() => setEditing({ index: rows.length, rule: fresh() })}>新增排除</Button>;
+  const unavailableScope = (rule: Dict) => !(rule.scope !== "lan" && captureHost || rule.scope !== "host" && captureLAN);
+  return <SettingsSection className="capture-rules-section" title="自定义排除" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
+    {!rows.length ? <div className="capture-rules-empty">
+      <div><strong>暂无自定义排除</strong><p className="small muted">可按接口、目标 IP 或端口，让指定流量绕过 Xray 接管。</p></div>
+      {add}
+    </div> : <Table rows={visible} rowKey={row => String(row.index)} keepHeaders paginate={visible.length > 10} paginationResetKey={JSON.stringify([query, scope, status])} columnSizingKey={widthKey}
+      toolbar={<div className="management-toolbar capture-rules-toolbar">
+        {add}<span className="table-width-slot" data-table-width-slot={widthKey} />
+        <AdaptiveSearch><Search size={18} /><input aria-label="搜索排除规则" placeholder="搜索接口、IP 或端口" value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>
+        <select aria-label="筛选范围" value={scope} onChange={e => setScope(e.target.value)}><option value="all">全部范围</option><option value="host">含本机</option><option value="lan">含 LAN</option></select>
+        <select aria-label="筛选启用状态" value={status} onChange={e => setStatus(e.target.value)}><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select>
+        <ResetFilters active={!!query || scope !== "all" || status !== "all"} onClick={reset} />
+      </div>}
       columns={[
         { key: "enabled", label: "启用", render: ({rule,index}) => <input type="checkbox" aria-label={`启用排除 ${index + 1}`} checked={rule.enabled === true} disabled={disabled} onChange={e => onChange(rows.map((r,i) => i === index ? { ...r, enabled: e.target.checked } : r))} /> },
-        { key: "scope", label: "范围", render: ({rule}) => scopes[String(rule.scope)] },
+        { key: "scope", label: "范围", render: ({rule}) => <>{scopes[String(rule.scope)]}{rule.enabled === true && unavailableScope(rule) && <small className="muted">未选中对应接管范围</small>}</> },
         { key: "interface", label: "接口", render: ({rule}) => String(rule.interface || "any") },
         { key: "ip", label: "目标 IP / CIDR", render: ({rule}) => String(rule.ip || "any") },
         { key: "protocol", label: "协议", render: ({rule}) => String(rule.protocol).toUpperCase() },
         { key: "source_port", label: "源端口", render: ({rule}) => String(rule.source_port || "any") },
         { key: "destination_port", label: "目标端口", render: ({rule}) => String(rule.destination_port || "any") },
         { key: "actions", label: "操作", render: ({rule,index}) => <><Button disabled={disabled} onClick={() => setEditing({ index, rule })}>编辑</Button><Button disabled={disabled} onClick={() => setRemoving(index)}>删除</Button></> },
-      ]} />
+      ]} />}
     {editing && <Modal title={editing.index < rows.length ? "编辑排除" : "新增排除"} onClose={() => setEditing(undefined)}>
       <div className="form-grid">
         <Field label="范围"><select value={String(editing.rule.scope)} onChange={e => change("scope",e.target.value)}>{Object.entries(scopes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
@@ -85,6 +110,7 @@ export function CaptureExclusionsEditor({ value, onChange, disabled }: {
         <Field label="源端口"><input placeholder="any" value={String(editing.rule.source_port || "")} onChange={e => change("source_port",e.target.value)} /></Field>
         <Field label="目标端口"><input placeholder="any" value={String(editing.rule.destination_port || "")} onChange={e => change("destination_port",e.target.value)} /></Field>
       </div>
+      {!invalid && unavailableScope(editing.rule) && <p className="small muted">这个范围在当前接管设置中未选中。选中对应范围并应用后，规则才会生效。</p>}
       <ErrorLine error={invalid || ""} />
       <div className="modal-actions"><Button onClick={() => setEditing(undefined)}>取消</Button><Button variant="primary" disabled={disabled || !!invalid} onClick={() => {
         const next = [...rows]; next[editing.index] = editing.rule; onChange(next); setEditing(undefined);

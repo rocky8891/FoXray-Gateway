@@ -1274,8 +1274,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 disabled={state.read_only}
               />
 
-              <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} />
               <SettingsSection
+                className="capture-node-section"
                 title="节点直连"
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
@@ -1318,6 +1318,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                   <ErrorLine error={bypass.error} />
                 </details>
               </SettingsSection>
+              <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} captureHost={draft.capture_host} captureLAN={draft.capture_lan} />
             </div>
           </SettingsSection>
 
