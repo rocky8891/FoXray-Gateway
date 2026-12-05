@@ -23,6 +23,7 @@ export type OperationNotice = {
   message: string;
   operation?: string;
   taskId?: string;
+  inline?: boolean;
 };
 type Detail = { task: Task } | { notice: OperationNotice };
 const visibleTask = (task: Task) =>
@@ -172,7 +173,7 @@ export function Tasks({
     if (!notice) return;
     setOpen(false);
     setDetail(null);
-    setToast(notice);
+    setToast(notice.inline ? null : notice);
     lastManual.current = null;
     if (!notice.taskId && notice.kind !== "info") {
       const stamp = Date.now() / 1000;

@@ -7254,3 +7254,10 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
   border-radius: var(--radius-pill);
   background: currentColor;
 }
+
+/* Keep save feedback visible while the rule table scrolls. */
+.modal-save-feedback { flex: none; display: flex; align-items: center; gap: 8px; margin: 8px 16px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--metric-blue); }
+.modal-save-feedback.success { color: var(--accent); }
+.modal-save-feedback.error { color: var(--poor); }
+.modal-save-feedback > div { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
+.modal-save-feedback > :is(svg,button) { flex: none; }

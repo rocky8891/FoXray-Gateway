@@ -485,10 +485,12 @@ export function Modal({
   className = "",
   copyText,
   inlineCopy = false,
+  feedback,
 }: {
   className?: string;
   copyText?: string;
   inlineCopy?: boolean;
+  feedback?: ReactNode;
   title: string;
   description?: ReactNode;
   children: ReactNode;
@@ -533,6 +535,7 @@ export function Modal({
           <X size={20} />
         </Button>
       </div>
+      {feedback}
       <div className="modal-body">
         {copyText !== undefined && !inlineCopy && (
           <div className="modal-detail-tools">

@@ -1,7 +1,8 @@
+import type { OperationNotice } from "./task_center";
 import ngPresets from "./v2rayng_presets.json";
 import { GeoLibraryDialog, GeoTagPicker } from "./geo_library";
 import { SettingInfo } from "./ui";
-import { Download, Globe, Search } from "lucide-react";
+import { AlertCircle, CheckCircle2, Download, Globe, LoaderCircle, Search, X } from "lucide-react";
 import { ActionMenu } from "./action_menu";
 import { AdaptiveSearch } from "./adaptive_search";
 import { NumberInput } from "./ui";
@@ -768,6 +769,8 @@ export function RuleSetsEditor({
   profile,
   saved,
   nodes = [],
+  saveFeedback,
+  onClearSaveFeedback,
   onSave,
   readOnly,
 }: {
@@ -779,6 +782,8 @@ export function RuleSetsEditor({
   saved: Dict[];
   nodes?: Node[];
   onSave: () => void;
+  saveFeedback?: OperationNotice | null;
+  onClearSaveFeedback?: () => void;
   readOnly: boolean;
 }) {
   const defaults: Dict[] = [
@@ -1048,7 +1053,15 @@ export function RuleSetsEditor({
             <li>未命中时执行表尾的兜底规则。表头排序只改变显示顺序。</li>
           </ol>}
           title={String(chosen.name) + " · 规则明细"}
-          onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); setImportOpen(false); }}
+          feedback={saveFeedback && <div className={"modal-save-feedback " + saveFeedback.kind}>
+            {saveFeedback.kind === "info" ? <LoaderCircle size={18} className="spin" /> : saveFeedback.kind === "error" ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+            <div role={saveFeedback.kind === "error" ? "alert" : "status"}>
+              <strong>{saveFeedback.kind === "info" ? "正在保存并应用规则集…" : saveFeedback.kind === "error" ? "规则集应用失败" : "规则集已保存并应用"}</strong>
+              {saveFeedback.message && saveFeedback.kind === "error" && <div>{saveFeedback.message}</div>}
+            </div>
+            {saveFeedback.kind !== "info" && <Button variant="ghost" size="compact" title="关闭保存结果" onClick={onClearSaveFeedback}><X size={16} /></Button>}
+          </div>}
+          onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); setImportOpen(false); onClearSaveFeedback?.(); }}
           wide
         >
           <div className="management-toolbar rule-details-toolbar">
@@ -1069,7 +1082,7 @@ export function RuleSetsEditor({
                 </select>
               </div>}
             <div className="rule-details-actions">
-            <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
+            <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || saveFeedback?.kind === "info" || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
             <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
             </div>
           </div>

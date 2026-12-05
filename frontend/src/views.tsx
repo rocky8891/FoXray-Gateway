@@ -27,6 +27,7 @@ import { GlobalPreferencesCards } from "./monitoring_settings";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { ModuleSettings } from "./modules";
+import type { OperationNotice } from "./task_center";
 import { explicitRoutingSets, RuleSetsEditor } from "./custom_rules";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import {
@@ -1032,6 +1033,7 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
+  const [ruleSaveFeedback, setRuleSaveFeedback] = useState<OperationNotice | null>(null);
   const [draft, setDraft] = useState<Config>(structuredClone(state.config)),
     [dirty, setDirty] = useState(false),
     [icmpDraft, setIcmpDraft] = useState<Dict>(
@@ -1249,6 +1251,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               saved={list(state.config.rule_sets)}
               nodes={state.nodes}
               readOnly={Boolean(state.read_only)}
+              saveFeedback={ruleSaveFeedback}
+              onClearSaveFeedback={() => setRuleSaveFeedback(null)}
               onSave={() => setConfirm("rules")}
               onChange={chooseRoutingSet}
             />
@@ -1730,6 +1734,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                       ].map((k) => [k, draft[k]]),
                     )
                   : { ...state.config, enabled: action === "enable" },
+              undefined,
+              action === "rules" ? setRuleSaveFeedback : undefined,
             ).then((ok) => {
               if (ok && (action === "save" || action === "proxy" || action === "rules")) setDirty(false);
               if (action === "proxy") {

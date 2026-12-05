@@ -87,10 +87,13 @@ import {
   type Column,
   Metric,
 } from "./ui";
+import type { OperationNotice } from "./task_center";
+
 export type Act = (
   path: string,
   data: unknown,
   receive?: (result: Dict) => void,
+  feedback?: (notice: OperationNotice) => void,
 ) => Promise<boolean>;
 export type Filters = {
   query: string;

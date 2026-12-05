@@ -358,7 +358,11 @@ function App() {
   const randomRequest = useRef<unknown>(null),
     cancelRandom = useRef<() => Promise<void>>(() => Promise.resolve());
   const act: Act = useCallback(
-    async (path, data, receive) => {
+    async (path, data, receive, feedback) => {
+      const publishNotice = (value: OperationNotice) => {
+        feedback?.(value);
+        setNotice(feedback ? { ...value, inline: true } : value);
+      };
       const route = path.split("?")[0];
       const operation = route === "/api/backups/delete"
         ? "删除节点与订阅备份"
@@ -376,7 +380,7 @@ function App() {
                 ? "版本检查或更新"
                 : "本次操作";
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
-      setNotice({ kind: "info", title: "正在执行", operation, message: "" });
+      publishNotice({ kind: "info", title: "正在执行", operation, message: "" });
       try {
         if (
           route === "/api/monitoring/presentation" &&
@@ -406,12 +410,12 @@ function App() {
           "/api/monitoring/presentation": "页面时间范围与卡片布局已保存。",
           "/api/traffic/history-policy":
             "流量历史记录间隔已保存，将用于后续记录。",
-          "/api/config": "Xray 配置已保存，评分与检测设置已生效。",
+          "/api/config": feedback ? "规则集已保存并应用。" : "Xray 配置已保存，评分与检测设置已生效。",
           "/api/settings": "应用设置已保存并生效。",
           "/api/traffic/policy": "流量采集设置已保存并生效。",
           "/api/network/confirm": "网络变更已确认并保存。",
         };
-        setNotice(
+        publishNotice(
           result.id
             ? {
                 kind: "info",
@@ -436,7 +440,7 @@ function App() {
         else void refresh();
         return true;
       } catch (e) {
-        setNotice({
+        publishNotice({
           kind: "error",
           operation,
           title: "操作失败",
