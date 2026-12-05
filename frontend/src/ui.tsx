@@ -473,6 +473,8 @@ export function Empty({ children = "暂无记录" }: { children?: ReactNode }) {
 }
 const DetailsCopyContext = createContext(false);
 const ModalTableContext = createContext(false);
+let modalOrder = 0;
+
 export function Modal({
   title,
   description,
@@ -502,7 +504,10 @@ export function Modal({
     d?.querySelector<HTMLButtonElement>(
       ".modal-heading > button",
     )?.setAttribute("autofocus", "");
-    d?.showModal();
+    if (d) {
+      d.showModal();
+      d.dataset.foxrayModalOrder = String(++modalOrder);
+    }
     const handler = (e: Event) => {
       e.preventDefault();
       close.current();

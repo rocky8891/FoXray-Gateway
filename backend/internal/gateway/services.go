@@ -278,7 +278,19 @@ func (a *App) serviceAction(ctx context.Context, j *Job, service, action string,
 		return a.verifyWarp()
 	}
 	if service == "warp" {
+		cleanupHostRoutes := func() error {
+			if err := cleanupWarpHostPolicy(func(args []string, input string) (string, error) {
+				return a.command(5, input, args...)
+			}); err != nil {
+				return fmt.Errorf("清理旧 WARP 策略路由失败：%w", err)
+			}
+			return nil
+		}
+
 		if action == "connect" {
+			if err := cleanupHostRoutes(); err != nil {
+				return err
+			}
 			if _, e := a.command(20, "", "systemctl", "start", unit); e != nil {
 				return e
 			}
@@ -309,10 +321,11 @@ func (a *App) serviceAction(ctx context.Context, j *Job, service, action string,
 		}
 		if action == "disconnect" {
 			_, e := a.warpCommand(ctx, "disconnect")
-			if e == nil {
-				a.setWarpDisabled(true)
+			if e != nil {
+				return e
 			}
-			return e
+			a.setWarpDisabled(true)
+			return cleanupHostRoutes()
 		}
 		if action == "stop" {
 			_, _ = a.warpCommand(ctx, "disconnect")
@@ -324,6 +337,7 @@ func (a *App) serviceAction(ctx context.Context, j *Job, service, action string,
 		a.invalidateWarp()
 		if action == "stop" {
 			a.setWarpDisabled(true)
+			return cleanupHostRoutes()
 		} else if action == "start" || action == "restart" {
 			a.setWarpDisabled(false)
 		}

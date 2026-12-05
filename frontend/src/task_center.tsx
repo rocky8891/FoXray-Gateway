@@ -27,7 +27,8 @@ export type OperationNotice = {
 type Detail = { task: Task } | { notice: OperationNotice };
 const visibleTask = (task: Task) =>
   !(task.source === "automatic" && task.group === "probe.latency");
-const terminal = (task: Task) => !["running", "queued"].includes(task.status);
+const terminalStatus = (status: string) => status !== "running" && status !== "queued";
+const terminal = (task: Task) => terminalStatus(task.status);
 const statusClass = (status: string) =>
   status === "success"
     ? "accent"
@@ -69,14 +70,18 @@ export function Tasks({
     [page, setPage] = useState(0);
   const [detail, setDetail] = useState<Detail | null>(null),
     [toast, setToast] = useState<OperationNotice | null>(null);
-  const [warpDialog, setWarpDialog] = useState<HTMLDialogElement | null>(null);
+  const [topDialog, setTopDialog] = useState<HTMLDialogElement | null>(null);
   useLayoutEffect(() => {
-    const update = () => setWarpDialog(document.querySelector<HTMLDialogElement>(".warp-discovery-modal:modal"));
+    const update = () => {
+      let top: HTMLDialogElement | null = null;
+      for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog:modal")) {
+        if (!top || Number(dialog.dataset.foxrayModalOrder || 0) >= Number(top.dataset.foxrayModalOrder || 0)) top = dialog;
+      }
+      setTopDialog(top);
+    };
     update();
-    const observer = new MutationObserver((changes) => {
-      if (changes.some((change) => change.type === "childList" || (change.target as Element).matches(".warp-discovery-modal"))) update();
-    });
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-foxray-modal-order"] });
     return () => observer.disconnect();
   }, []);
   const [toastPosition, setToastPosition] = useState<
@@ -197,12 +202,12 @@ export function Tasks({
     manualTask?.status ||
     (toast?.kind === "info" ? "running" : toast?.kind || "success");
   useEffect(() => {
-    if (!toast || toastStatus === "running") return;
+    if (!toast || !terminalStatus(toastStatus) || topDialog) return;
     const timer = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(timer);
-  }, [toast, toastStatus]);
+  }, [toast, toastStatus, topDialog]);
   useEffect(() => {
-    if (detail && "task" in detail && detail.task.status === "running") {
+    if (detail && "task" in detail && !terminal(detail.task)) {
       const latest = tasks.find((t) => t.id === detail.task.id);
       if (latest && terminal(latest)) {
         markRead(taskReadKeys(latest));
@@ -221,7 +226,7 @@ export function Tasks({
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (warpDialog) e.preventDefault();
+        if (topDialog) e.preventDefault();
         setOpen(false);
       }
     };
@@ -231,7 +236,7 @@ export function Tasks({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, warpDialog]);
+  }, [open, topDialog]);
   useEffect(() => {
     if (tab !== "history") return;
     const controller = new AbortController();
@@ -351,7 +356,7 @@ export function Tasks({
             className="task-center-panel"
             aria-label="任务中心"
             ref={panelRoot}
-            style={warpDialog ? undefined : panelPosition}
+            style={topDialog ? undefined : panelPosition}
           >
             {detail ? (
               <div className="task-inline-detail">
@@ -362,6 +367,7 @@ export function Tasks({
                       : detail.notice.operation || "执行结果"}
                   </strong>
                   <Button onClick={() => setDetail(null)}>返回列表</Button>
+                  {topDialog && <Button variant="ghost" onClick={() => setOpen(false)} title="关闭任务详情"><X size={16} /></Button>}
                   <CopyButton
                     text={
                       "task" in detail
@@ -535,41 +541,29 @@ export function Tasks({
               </>
             )}
           </section>,
-          warpDialog || document.body,
+          topDialog || document.body,
         )}
       {toast &&
         createPortal(
           <aside
             className={"task-toast " + toastStatus}
             ref={toastRoot}
-            style={warpDialog ? undefined : toastPosition}
+            style={topDialog ? undefined : toastPosition}
             aria-live="polite"
             role={toastStatus === "error" ? "alert" : "status"}
           >
             <StatusIcon status={toastStatus} />
-            {toastStatus === "running" ? (
-              <span className="task-toast-label">
-                {manualTask?.title || toast.operation || "任务"}正在执行
-              </span>
+            {!terminalStatus(toastStatus) && !manualTask ? (
+              <span className="task-toast-label">{toast.operation || "任务"}{statusLabel(toastStatus)}</span>
             ) : (
               <button
                 className="task-toast-label"
-                aria-label={
-                  "查看执行结果：" +
-                  (manualTask?.title || toast.operation || "本次操作")
-                }
-                onClick={() =>
-                  showDetail(
-                    manualTask ? { task: manualTask } : { notice: toast },
-                  )
-                }
+                aria-label={(terminalStatus(toastStatus) ? "查看执行结果：" : "查看任务进度：") + (manualTask?.title || toast.operation || "本次操作")}
+                onClick={() => showDetail(manualTask ? { task: manualTask } : { notice: toast })}
               >
-                {manualTask?.title || toast.operation || "本次操作"}
-                {statusLabel(toastStatus)}
-                {toastStatus === "error" && (
-                  <span className="task-toast-error-message">
-                    {manualTask?.message || toast.message}
-                  </span>
+                {manualTask?.title || toast.operation || "本次操作"} · {statusLabel(toastStatus)}
+                {(toastStatus === "error" || (topDialog && !terminalStatus(toastStatus))) && (manualTask?.message || toast.message) && (
+                  <span className="task-toast-error-message">{manualTask?.message || toast.message}</span>
                 )}
               </button>
             )}
@@ -577,7 +571,7 @@ export function Tasks({
               <X size={16} />
             </Button>
           </aside>,
-          warpDialog || document.body,
+          topDialog || document.body,
         )}
     </div>
   );

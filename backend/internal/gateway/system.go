@@ -135,20 +135,11 @@ func SetupWarpNetwork() error {
 // Only local sockets explicitly bound to the WARP veth should use its route table.
 // Ordinary host traffic, including replies to remote management clients, uses its existing routing policy.
 func configureWarpHostPolicy(run func([]string, string) (string, error)) error {
-	raw, err := run([]string{"ip", "-j", "-4", "rule"}, "")
+	rules, err := readWarpHostRules(run)
 	if err != nil {
 		return err
 	}
-	var rules []M
-	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
-		return err
-	}
 	const priority = 16078
-	// ip rule del matches some omitted selectors loosely. Leave ambiguous priorities untouched.
-	counts := map[int]int{}
-	for _, rule := range rules {
-		counts[int(num(rule["priority"]))]++
-	}
 	selector := []string{"pref", strconv.Itoa(priority), "oif", "CloudflareWARP", "lookup", "65743"}
 	var present bool
 	for _, rule := range rules {
@@ -164,6 +155,37 @@ func configureWarpHostPolicy(run func([]string, string) (string, error)) error {
 		if _, err := run(append([]string{"ip", "-4", "rule", "add"}, selector...), ""); err != nil {
 			return err
 		}
+	}
+	return removeLegacyWarpHostRules(run, rules)
+}
+
+func readWarpHostRules(run func([]string, string) (string, error)) ([]M, error) {
+	raw, err := run([]string{"ip", "-j", "-4", "rule"}, "")
+	if err != nil {
+		return nil, err
+	}
+	var rules []M
+	if err := json.Unmarshal([]byte(raw), &rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
+}
+
+// Tunnel lifecycle operations only remove legacy selectors. The bound-interface
+// rule and the namespace's unreachable route keep explicit WARP traffic isolated.
+func cleanupWarpHostPolicy(run func([]string, string) (string, error)) error {
+	rules, err := readWarpHostRules(run)
+	if err != nil {
+		return err
+	}
+	return removeLegacyWarpHostRules(run, rules)
+}
+
+func removeLegacyWarpHostRules(run func([]string, string) (string, error), rules []M) error {
+	// ip rule del may match omitted selectors loosely; leave ambiguous priorities untouched.
+	counts := map[int]int{}
+	for _, rule := range rules {
+		counts[int(num(rule["priority"]))]++
 	}
 	// Remove only the two exact rules written by earlier FoXray versions.
 	for _, priority := range []int{16079, 16070} {

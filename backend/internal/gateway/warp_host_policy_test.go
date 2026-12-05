@@ -43,3 +43,19 @@ func TestWarpHostPolicyRestrictsRoutingAndMigratesLegacyRules(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanupWarpHostPolicyPreservesExplicitRouting(t *testing.T) {
+	const policy = `[{"priority":16078,"src":"all","oif":"CloudflareWARP","table":"65743"},{"priority":16079,"not":null,"src":"all","fwmark":"0x100cf","table":"65743"},{"priority":16080,"src":"all","tos":"reliability","fwmark":"0x100cf","table":"16080"}]`
+	var changes []string
+	err := cleanupWarpHostPolicy(func(args []string, _ string) (string, error) {
+		cmd := strings.Join(args, " ")
+		if cmd == "ip -j -4 rule" {
+			return policy, nil
+		}
+		changes = append(changes, cmd)
+		return "", nil
+	})
+	if err != nil || !slices.Equal(changes, []string{"ip -4 rule del pref 16079 from all to all not fwmark 0x100cf/0xffffffff lookup 65743"}) {
+		t.Fatalf("changes %v, error %v", changes, err)
+	}
+}
