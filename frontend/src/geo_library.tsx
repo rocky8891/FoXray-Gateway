@@ -23,7 +23,13 @@ export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: str
 export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; readOnly: boolean }) {
   const [kind, setKind] = useState<Kind>("geoip"), [source, setSource] = useState<string>(), [tag, setTag] = useState(""),
     [preview, setPreview] = useState<Dict>(), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}&tag=${encodeURIComponent(tag)}`, 0);
+  const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
+  const tags = strings(r.data?.tags);
+  const matchedTag = tag.trim().toLowerCase();
+  const exactMatch = tags.includes(matchedTag);
+  const previewPath = `/api/rulesets/geo?kind=${kind}&tag=${encodeURIComponent(exactMatch ? matchedTag : "")}`;
+  const tagPreview = useResource<Dict>(previewPath, 0, exactMatch);
+  const tagContent = exactMatch && tagPreview.dataPath === previewPath ? tagPreview.data : null;
   const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
     defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source || defaultSource);
   async function run(action: "preview" | "apply" | "rollback") {
@@ -32,7 +38,7 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       if (action === "preview") setPreview(await api<Dict>("/api/rulesets/geo-preview", { kind, source: url }));
       else {
         await api<Dict>("/api/rulesets/geo-apply", { kind, token: preview?.token, rollback: action === "rollback" });
-        setPreview(undefined); setSource(undefined); await r.refreshLatest();
+        setPreview(undefined); setSource(undefined); setTag(""); await r.refreshLatest();
       }
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
@@ -52,11 +58,11 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
     </div>
     {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
     {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
-    <ErrorLine error={error || r.error || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
+    <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
     {Boolean(current.sha256) && <>
-      <Field label="标签内容预览"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value.toLowerCase())} /></Field>
-      <datalist id="geo-library-tags">{strings(r.data?.tags).map(t => <option key={t} value={t} />)}</datalist>
-      {Boolean(r.data?.count) && <><p className="small muted">共 {String(r.data?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(r.data?.items).join("\n")}</pre></>}
+      <Field label="标签内容预览"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value)} /></Field>
+      <datalist id="geo-library-tags">{tags.map(t => <option key={t} value={t} />)}</datalist>
+      {Boolean(tagContent?.count) && <><p className="small muted">共 {String(tagContent?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(tagContent?.items).join("\n")}</pre></>}
     </>}
   </Modal>;
 }
