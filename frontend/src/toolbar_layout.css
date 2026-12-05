@@ -276,4 +276,5 @@
   gap: var(--group-gap);
 }
 .xray-capture-exclusions-groups > .settings-section { margin: 0; }
-.xray-capture-exclusions-groups > .vpn-exclusions-editor > .field:first-of-type { margin-top: 0; }
+.xray-capture-exclusions-groups > .settings-section { min-width: 0; }
+.capture-exclusion-legacy { margin: var(--group-gap) 0 0; }

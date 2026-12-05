@@ -12,7 +12,7 @@ import { ExportButton, PaginatedCards } from "./resource_controls";
 import { NodeManagementIcon } from "./requirement_icons";
 import { TrueLatencyIcon } from "./requirement_icons";
 import { useMonitorSections } from "./monitor_sections";
-import { VPNExclusionsEditor } from "./vpn_exclusions";
+import { CaptureExclusionsEditor, VPNExclusionsEditor } from "./vpn_exclusions";
 import {
   useDiagnosticRunner,
   DiagnosticProgress,
@@ -969,7 +969,7 @@ export function ServiceCard({
               <p>
                 {service === "warp"
                   ? "WARP 只在隔离网络空间内操作，不回放 Xray 的配置或路由。"
-                  : "停止或重启核心会中断它承载的代理连接；VPN 排除保持独立。"}
+                  : "停止或重启核心会中断它承载的代理连接；接管排除保持独立。"}
               </p>
             </>
           }
@@ -1090,6 +1090,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     bypass_ips: [],
     capture_host: true,
     capture_lan: true,
+    capture_exclusions: [],
     vpn_exclusions: { mode: "default", interfaces: [], cidrs: [], domains: [] },
     dns_direct_servers: DEFAULT_DIRECT_DNS,
     domain_identification: false,
@@ -1264,7 +1265,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           <SettingsSection
             className="xray-capture-exclusions"
             title="接管排除"
-            info="集中设置 VPN 排除和入口直连。接口和 IP 排除在接管前处理；按域名设置的 VPN 排除由 Xray 识别后直连。"
+            info="集中设置接口排除、自定义排除和节点直连。"
           >
             <div className="xray-capture-exclusions-groups">
               <VPNExclusionsEditor
@@ -1273,8 +1274,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 disabled={state.read_only}
               />
 
+              <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} />
               <SettingsSection
-                title="入口直连"
+                title="节点直连"
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
                 <details className="xray-advanced">
@@ -1296,7 +1298,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         }
                       />
                     </Field>
-                    <Field label="自动识别入口（只读）" hint="域名保留并独立解析">
+                    <Field label="自动识别节点（只读）" hint="域名保留并独立解析">
                       <textarea
                         readOnly
                         rows={6}
@@ -1702,7 +1704,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 : confirm === "proxy"
                 ? "应用本卡片的代理开关、分流模式、接管范围与规则集；已有代理连接可能短暂中断。"
                 : confirm === "save"
-                  ? "将统一保存并应用代理、节点选择、检测、评分、入口直连和 ICMP 配置；已有代理连接可能短暂中断。"
+                  ? "将统一保存并应用代理、节点选择、检测、评分、接管排除和 ICMP 配置；已有代理连接可能短暂中断。"
                   : confirm === "enable"
                     ? "使用已保存的配置启用所选本机／LAN 接管范围。"
                     : "关闭已保存范围的 Xray 接管，恢复系统路径；未保存修改会保留。"}{" "}
@@ -1736,6 +1738,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         "rule_sets",
                         "active_rule_set",
                         "vpn_exclusions",
+                        "capture_exclusions",
                         "bypass_ips",
                         "dns_direct_servers",
                         "domain_identification",

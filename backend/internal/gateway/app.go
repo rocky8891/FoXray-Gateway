@@ -85,13 +85,14 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a.monitoringItems = defaultMonitorItems()
 	_ = readJSON(filepath.Join(base, "monitoring-items.json"), &a.monitoringItems)
 	a.monitoringItems["host"] = canonicalHostMonitorItems(obj(a.monitoringItems["host"]))
-	a.cfg = M{"enabled": false, "mode": "manual", "fallback_active": false, "selected": "direct", "interval": 60, "latency_enabled": true, "latency_concurrency": 4, "speed_url": "https://cachefly.cachefly.net/100mb.test", "speed_timeout": 15, "speed_enabled": true, "speed_size_mb": 50, "speed_concurrency": 1, "timeout": 10, "failures": 3, "hold": 300, "improvement": 5, "confirmations": 3, "route_profile": "bypass_cn", "capture_host": true, "capture_lan": true, "score_latency_window_minutes": 30, "score_latency_min_samples": 1, "score_metrics": []any{"latency"}, "score_weights": M{"latency": 80, "loss": 10, "speed": 10}, "latency_url": "https://www.google.com/generate_204", "custom_rules": []any{}, "rule_sets": []any{}, "geo_library": M{}, "geo_strategy": "", "active_rule_set": "", "bypass_ips": []any{}, "vpn_exclusions": defaultVPNExclusions(), "dns_direct_servers": defaultDirectDNSServers(), "domain_identification": false, "dns_force_proxy": false, "block_proxy_quic": false, "lan_dns_intercept": true, "dns_proxy_servers": defaultProxyDNSServers(), "endpoints": []any{}}
+	a.cfg = M{"enabled": false, "mode": "manual", "fallback_active": false, "selected": "direct", "interval": 60, "latency_enabled": true, "latency_concurrency": 4, "speed_url": "https://cachefly.cachefly.net/100mb.test", "speed_timeout": 15, "speed_enabled": true, "speed_size_mb": 50, "speed_concurrency": 1, "timeout": 10, "failures": 3, "hold": 300, "improvement": 5, "confirmations": 3, "route_profile": "bypass_cn", "capture_host": true, "capture_lan": true, "score_latency_window_minutes": 30, "score_latency_min_samples": 1, "score_metrics": []any{"latency"}, "score_weights": M{"latency": 80, "loss": 10, "speed": 10}, "latency_url": "https://www.google.com/generate_204", "custom_rules": []any{}, "rule_sets": []any{}, "geo_library": M{}, "geo_strategy": "", "active_rule_set": "", "bypass_ips": []any{}, "vpn_exclusions": defaultVPNExclusions(), "capture_exclusions": []any{}, "dns_direct_servers": defaultDirectDNSServers(), "domain_identification": false, "dns_force_proxy": false, "block_proxy_quic": false, "lan_dns_intercept": true, "dns_proxy_servers": defaultProxyDNSServers(), "endpoints": []any{}}
 	if e := readJSON(filepath.Join(base, "config.json"), &a.cfg); e != nil && !os.IsNotExist(e) {
 		cancel()
 		return nil, errors.New("代理配置无法读取")
 	}
 	a.routes.setDomainCollection(yes(a.cfg["domain_identification"]))
 	migratePresetSources(a.cfg)
+	migrateLegacyCaptureExclusions(a.cfg)
 	a.native = M{"nodes": []any{}, "subscriptions": []any{}, "excluded": M{}}
 	if e := readJSON(filepath.Join(base, "private", "nodes.json"), &a.native); e != nil && !os.IsNotExist(e) {
 		cancel()

@@ -510,7 +510,7 @@ func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
 	mark := "  meta l4proto { tcp, udp } counter ip dscp set 1 meta mark set 0x100cf\n"
 	pre := "  return\n"
 	if topology := currentTopology(); yes(c["capture_lan"]) && topology.Interface != "" && topology.LAN != "" {
-		pre = fmt.Sprintf("  iifname != %q return\n  ip saddr != %s return\n  fib daddr oifname { %s } return\n  ", topology.Interface, topology.LAN, deviceSet) + dns + skip + mark
+		pre = fmt.Sprintf("  iifname != %q return\n  ip saddr != %s return\n  fib daddr oifname { %s } return\n  ", topology.Interface, topology.LAN, deviceSet) + captureExclusionReturns(c, "lan") + dns + skip + mark
 	}
 	out := ""
 	if yes(c["capture_lan"]) || yes(c["capture_host"]) {
@@ -526,6 +526,9 @@ func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
 		out += "  ct direction reply return\n" + dns + skip + mark
 	} else {
 		out += "  return\n"
+	}
+	if yes(c["capture_host"]) || yes(c["capture_lan"]) {
+		out = captureExclusionReturns(c, "host") + out
 	}
 	pre = customInputSkip + pre
 	smartConfig := clone(c)
@@ -592,7 +595,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	if prepared != nil {
 		c = clone(prepared)
 	}
-	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "dns_direct_servers", "domain_identification", "block_proxy_quic", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
+	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "capture_exclusions", "dns_direct_servers", "domain_identification", "block_proxy_quic", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
 		if v, ok := data[k]; ok {
 			c[k] = v
 		}
@@ -673,6 +676,9 @@ func validateConfig(c M) error {
 		}
 	}
 	if err := validateObservationPolicy(c); err != nil {
+		return err
+	}
+	if _, err := normalizeCaptureExclusions(c["capture_exclusions"]); err != nil {
 		return err
 	}
 	if _, err := normalizeVPNExclusions(c["vpn_exclusions"]); err != nil {

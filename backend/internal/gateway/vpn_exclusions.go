@@ -105,7 +105,7 @@ func captureBypassAddress(ranges []string, address string) bool {
 	return false
 }
 func defaultVPNExclusions() M {
-	return M{"mode": "default", "interfaces": []any{}, "cidrs": []any{}, "domains": []any{}}
+	return M{"mode": "default", "interface_override": false, "interfaces": []any{}, "cidrs": []any{}, "domains": []any{}}
 }
 func normalizeVPNExclusions(value any) (M, error) {
 	p := defaultVPNExclusions()
@@ -124,6 +124,9 @@ func normalizeVPNExclusions(value any) (M, error) {
 	}
 	if mode := str(p["mode"]); mode != "default" && mode != "custom" {
 		return nil, errors.New("VPN排除模式无效")
+	}
+	if _, ok := p["interface_override"].(bool); !ok {
+		return nil, errors.New("接口排除配置无效")
 	}
 	for _, key := range []string{"interfaces", "cidrs", "domains"} {
 		rows, ok := p[key].([]any)
@@ -173,7 +176,13 @@ func normalizeVPNExclusions(value any) (M, error) {
 }
 func customVPNExclusions(c M) M {
 	p, err := normalizeVPNExclusions(c["vpn_exclusions"])
-	if err != nil || p["mode"] != "custom" {
+	if err != nil {
+		return defaultVPNExclusions()
+	}
+	if p["mode"] != "custom" {
+		if yes(p["interface_override"]) {
+			return M{"interfaces": p["interfaces"]}
+		}
 		return defaultVPNExclusions()
 	}
 	return p

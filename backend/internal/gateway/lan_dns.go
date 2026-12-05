@@ -525,7 +525,7 @@ func lanDNSCaptureRules(c M, engineUID ...string) string {
 		}
 	}
 	if lan {
-		text += fmt.Sprintf(" chain dns_prerouting { type nat hook prerouting priority -100; policy accept; iifname %q ip saddr %s meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", topology.Interface, topology.LAN, lanDNSPort)
+		text += fmt.Sprintf(" chain dns_prerouting { type nat hook prerouting priority -100; policy accept; %siifname %q ip saddr %s meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", captureExclusionReturns(c, "lan"), topology.Interface, topology.LAN, lanDNSPort)
 	}
 	if yes(c["capture_host"]) && len(engineUID) > 0 {
 		if _, err := strconv.Atoi(engineUID[0]); err == nil {
@@ -539,7 +539,7 @@ func lanDNSCaptureRules(c M, engineUID ...string) string {
 			if len(devices) > 0 {
 				skip = "oifname { " + strings.Join(devices, ", ") + " } return; "
 			}
-			text += fmt.Sprintf(" chain dns_output { type nat hook output priority -100; policy accept; meta skuid %s return; socket mark 0x100cf return; meta l4proto { tcp, udp } th sport %d return; %smeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", engineUID[0], lanDNSPort, skip, lanDNSPort)
+			text += fmt.Sprintf(" chain dns_output { type nat hook output priority -100; policy accept; meta skuid %s return; socket mark 0x100cf return; meta l4proto { tcp, udp } th sport %d return; %s%smeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", engineUID[0], lanDNSPort, skip, captureExclusionReturns(c, "host"), lanDNSPort)
 		}
 	}
 	allowLAN := ""

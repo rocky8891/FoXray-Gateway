@@ -259,3 +259,12 @@ main[data-module-page] :is(.settings-section, .compact-settings-card, .module-se
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Nested subsections share the enclosing Xray card's content edge. */
+main[data-module-page] .xray-capture-exclusions > .xray-capture-exclusions-groups > .settings-section {
+  padding-inline: 0;
+  margin: 0;
+}
+main[data-module-page] .xray-proxy-panel > :is(.xray-observation-policy, .xray-capture-exclusions) > :is(.settings-section-title, .xray-capture-exclusions-groups, .xray-dns-switches, .form-grid) {
+  min-width: 0;
+}

@@ -49,6 +49,12 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		return err
 	}
 	next["vpn_exclusions"] = policy
+	migrateLegacyCaptureExclusions(next)
+	rows, err := normalizeCaptureExclusions(next["capture_exclusions"])
+	if err != nil {
+		return err
+	}
+	next["capture_exclusions"] = rows
 	if err := validateProtectedRuleSets(oldConfig, next); err != nil {
 		return err
 	}

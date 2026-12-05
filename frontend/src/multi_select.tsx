@@ -8,6 +8,7 @@ export function MultiSelect({
   options,
   value,
   onChange,
+  disabled = false,
   limit = 50,
   itemName = "接口",
 }: {
@@ -15,6 +16,7 @@ export function MultiSelect({
   options: string[];
   value: string[];
   onChange: (value: string[]) => void;
+  disabled?: boolean;
   limit?: number;
   itemName?: string;
 }) {
@@ -72,6 +74,7 @@ export function MultiSelect({
       <button
         type="button"
         ref={trigger}
+        disabled={disabled}
         className="multi-select-trigger"
         role="combobox"
         aria-label={label}
@@ -83,7 +86,7 @@ export function MultiSelect({
         <span>{value.length ? `已选 ${value.length} 个${itemName}` : `选择${itemName}`}</span>
         <ChevronDown size={18} />
       </button>
-      {open &&
+      {open && !disabled &&
         createPortal(
           <div
             id={id}
