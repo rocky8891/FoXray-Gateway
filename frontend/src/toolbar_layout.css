@@ -307,7 +307,8 @@
 .capture-node-section details[open] > .capture-node-trigger { margin-bottom: var(--group-gap); }
 .capture-node-section details[open] > .capture-node-trigger::after { transform: rotate(90deg); }
 .capture-node-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.xray-capture-exclusions-groups > .settings-section > .settings-section-title { font-size: var(--button-text-size); line-height: var(--button-line-height); margin-bottom: 8px; }
+.module-service-settings .xray-capture-exclusions-groups > .settings-section:not(.form-grid):not(details) { row-gap: 8px; }
+.xray-capture-exclusions-groups > .settings-section > .settings-section-title { font-size: var(--button-text-size); line-height: var(--button-line-height); margin: 0; }
 .capture-exclusion-selection { margin-block: 8px 0; overflow-wrap: anywhere; }
 .capture-rules-section > .adaptive-table-tools { margin: 0; }
 .capture-rules-section .adaptive-table-actions { min-width: 0; justify-content: flex-start; }
