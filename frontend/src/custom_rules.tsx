@@ -96,6 +96,7 @@ export function CustomRulesEditor({
   readOnly = false,
   systemRows = emptyRules,
   editSystemRow,
+  toggleSystemRow,
   nodes = [],
   profile = "",
   onImport,
@@ -108,6 +109,7 @@ export function CustomRulesEditor({
   profile?: string;
   onImport?: () => void;
   editSystemRow?: (row: Dict) => void;
+  toggleSystemRow?: (row: Dict, enabled: boolean) => void;
 }) {
   const displayRows = [...systemRows.filter(row => row.system !== "default"), ...value, ...systemRows.filter(row => row.system === "default")];
   const priorities = new Map(displayRows.map((row, index) => [row, index + 1]));
@@ -157,8 +159,7 @@ export function CustomRulesEditor({
   const loadTargets = async (row: Dict): Promise<string[]> => {
     if (row.system === "ip") {
       const policy = record(row.ipPolicy);
-      if (policy.mode === "off") return [];
-      if (policy.mode === "custom" && Array.isArray(policy.cidrs)) return policy.cidrs.map(String);
+      if (Array.isArray(policy.cidrs) && policy.cidrs.length) return policy.cidrs.map(String);
     }
     if (row.system === "ip" || row.system === "domain") {
       const result = await api<Dict>(`/api/rulesets/system-targets?kind=${row.system}&profile=${encodeURIComponent(profile)}`);
@@ -343,10 +344,11 @@ export function CustomRulesEditor({
             render: (r, i) => (
               <input
                 type="checkbox"
-                disabled={readOnly || Boolean(r.system)}
+                disabled={readOnly || (Boolean(r.system) && (r.system !== "ip" || !toggleSystemRow))}
+                aria-label={`${r.enabled === false ? "启用" : "停用"} ${ruleDisplayName(r)}`}
                 checked={r.enabled !== false}
                 onChange={(e) =>
-                  onChange(
+                  r.system ? toggleSystemRow?.(r, e.target.checked) : onChange(
                     value.map((v, n) =>
                       n === filteredRows[i].index
                         ? { ...v, enabled: e.target.checked }
@@ -1053,7 +1055,15 @@ export function RuleSetsEditor({
             <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
             {list(chosen.rules).some(rule => rule.type === "geoip" && rule.enabled === true) &&
               <div className="rule-details-geo"><label htmlFor="rule-details-geo-strategy">GeoIP 匹配</label>
-                <SettingInfo label="GeoIP 匹配" text="按需解析：匹配 IP 规则时需要才解析。未命中再解析：先尝试域名规则，未匹配才解析 IP。" />
+                <SettingInfo label="GeoIP 匹配" text={<>
+                  <p>决定 Xray 是否为了分流匹配额外解析域名，以获取目标 IP。</p>
+                  <ul>
+                    <li><strong>使用已知目标 IP（AsIs，默认）：</strong>有目标 IP 就用它匹配 GeoIP；只有域名时，不为分流额外查询 DNS。</li>
+                    <li><strong>按需解析域名（IPOnDemand）：</strong>按规则优先级匹配；遇到需要目标 IP 的规则时，必要时先解析。排在前面的 <code>geoip:cn</code> 可能先于后面的域名规则命中。</li>
+                    <li><strong>未命中再解析（IPIfNonMatch）：</strong>先用已有信息匹配；只有域名且首轮未命中时，才解析 IP 并重试。首轮已命中的规则不会重新判定。</li>
+                  </ul>
+                  <p><strong>日常建议保持默认。</strong>大陆白名单若希望域名规则没命中时再用 <code>geoip:cn</code> 判断是否直连，选「未命中再解析」；若希望 GeoIP 按表中优先级参与首轮判断，选「按需解析域名」。</p>
+                </>} />
                 <select id="rule-details-geo-strategy" disabled={readOnly || updatePending} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
                   <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
                 </select>
@@ -1077,6 +1087,11 @@ export function RuleSetsEditor({
               ...(chosen.private_domain_bypass === false ? [] : [{ system: "domain", name: "私有域名直连", enabled: true, action: "direct", type: "domain", targets: ["内置私有域名列表"] }]),
               ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "未命中动作", enabled: true, action: defaultAction(chosen), targets: ["未命中的流量"] }]),
             ]}
+            toggleSystemRow={(_, enabled) => {
+              const { cidrs } = record(chosen.private_ip_bypass);
+              const custom = Array.isArray(cidrs) && cidrs.length > 0;
+              change(chosen.id, "private_ip_bypass", { mode: enabled ? (custom ? "custom" : "default") : "off", ...(custom ? { cidrs } : {}) });
+            }}
             editSystemRow={row => setSystemEdit(row.system === "ip" ? "ip" : row.system === "domain" ? "domain" : "default")}
             readOnly={readOnly || updatePending}
           />
@@ -1377,7 +1392,8 @@ function importNGRules(text: string, nodes: Node[]) {
 
 function PrivateIPBypassEditor({ set, onClose, onSave }: { set: Dict; onClose: () => void; onSave: (policy: Dict) => void }) {
   const policy = record(set.private_ip_bypass);
-  const [mode, setMode] = useState(String(policy.mode || "default"));
+  const enabled = policy.mode !== "off";
+  const [mode, setMode] = useState(Array.isArray(policy.cidrs) && policy.cidrs.length ? "custom" : "default");
   const [text, setText] = useState<string | undefined>(Array.isArray(policy.cidrs) ? policy.cidrs.join("\n") : undefined);
   const defaults = useResource<Dict>(`/api/rulesets/system-targets?kind=ip&profile=${encodeURIComponent(String(set.profile))}`, 0);
   const defaultText = Array.isArray(defaults.data?.items) ? defaults.data.items.join("\n") : "";
@@ -1387,19 +1403,19 @@ function PrivateIPBypassEditor({ set, onClose, onSave }: { set: Dict; onClose: (
     return !m || m.slice(1, 5).some(octet => Number(octet) > 255 || String(Number(octet)) !== octet) || Number(m[5]) > 32;
   }));
   return <Modal title="编辑私网 IP 排除" onClose={onClose}>
-    <Field label="接管前排除" info="此设置只影响当前规则集的 IPv4 网段。直连 LAN 网段、网关本机地址、VPN 接口和代理节点入口等独立排除仍生效。">
+    <Field label="网段来源" info="请在规则表的「启用」列控制启停。此处只编辑当前规则集的 IPv4 网段。">
       <select value={mode} onChange={e => setMode(e.target.value)}>
-        <option value="default">使用系统默认网段</option><option value="custom">自定义网段</option><option value="off">停用此规则</option>
+        <option value="default">使用系统默认网段</option><option value="custom">自定义网段</option>
       </select>
     </Field>
-    {mode !== "off" && <Field label="IPv4 CIDR（每行一个）">
+    <Field label="IPv4 CIDR（每行一个）">
       <textarea rows={8} value={mode === "default" ? defaultText : text ?? defaultText} readOnly={mode === "default"} onChange={e => setText(e.target.value)} />
-    </Field>}
+    </Field>
     <ErrorLine error={invalid && (text !== undefined || !defaults.loading) ? "请输入 1～100 个有效的 IPv4 CIDR 网段。" : defaults.error} />
     <div className="modal-actions">
       <Button onClick={() => { setMode("default"); setText(undefined); }}>恢复默认</Button>
       <Button onClick={onClose}>取消</Button>
-      <Button variant="primary" disabled={invalid} onClick={() => onSave(mode === "custom" ? { mode, cidrs: ranges } : { mode })}>保存到草稿</Button>
+      <Button variant="primary" disabled={invalid} onClick={() => onSave({ mode: enabled ? mode : "off", ...(mode === "custom" ? { cidrs: ranges } : {}) })}>保存到草稿</Button>
     </div>
   </Modal>;
 }

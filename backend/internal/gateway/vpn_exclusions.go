@@ -67,8 +67,14 @@ func validatePrivateIPBypass(raw any) error {
 		return errors.New("私网 IP 排除配置无效")
 	}
 	switch str(p["mode"]) {
-	case "default", "off":
+	case "default":
 		return nil
+	case "off":
+		if rows, ok := p["cidrs"].([]any); p["cidrs"] == nil || (ok && len(rows) == 0) {
+			return nil
+		}
+		_, err := parsePrivateIPRanges(p["cidrs"])
+		return err
 	case "custom":
 		_, err := parsePrivateIPRanges(p["cidrs"])
 		return err
