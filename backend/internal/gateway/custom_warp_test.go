@@ -24,10 +24,10 @@ func TestCustomWARPRulesUseDedicatedOutbound(t *testing.T) {
 			tunRules = append(tunRules, r)
 		}
 	}
-	if len(tunRules) < 2 || tunRules[0]["outboundTag"] != "out-warp" || tunRules[len(tunRules)-1]["outboundTag"] != "out-n1" {
+	if len(tunRules) < 3 || tunRules[0]["outboundTag"] != "out-direct" || tunRules[1]["outboundTag"] != "out-warp" || tunRules[len(tunRules)-1]["outboundTag"] != "out-n1" {
 		t.Fatalf("unexpected TUN rules: %v", tunRules)
 	}
-	domains := arr(tunRules[0]["domain"])
+	domains := arr(tunRules[1]["domain"])
 	if len(domains) != 2 || domains[0] != "domain:youtube.com" || domains[1] != "domain:googlevideo.com" {
 		t.Fatalf("unexpected WARP domains: %v", domains)
 	}

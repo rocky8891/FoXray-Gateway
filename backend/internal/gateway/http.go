@@ -279,6 +279,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
 		writeHistoryResponse(w, r, a.host.history(q))
+	case path == "/api/rulesets/geo":
+		writeResponse(w, 200, a.geoView(q.Get("kind"), q.Get("tag")))
 	case path == "/api/rulesets/targets":
 		writeResponse(w, 200, a.ruleTargets(q.Get("ref")))
 	case path == "/api/rulesets/builtin":
@@ -518,12 +520,20 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return a.proxyControl(d, uiAction)
 		})
 		return M{"ok": e == nil, "id": identity}, e
+	case "/api/rulesets/geo-preview":
+		return a.geoPreview(r.Context(), d)
+	case "/api/rulesets/geo-apply":
+		err := a.geoApply(d, uiAction)
+		return M{"ok": err == nil}, err
 	case "/api/rulesets/update-preview":
 		return a.previewRuleSetUpdate(r.Context(), d)
 	case "/api/rulesets/update":
 		identity, e := a.submitUI(uiAction, "更新规则集", "rules.update", func(ctx context.Context, j *Job) error { return a.updateRuleSet(ctx, j, str(d["id"])) })
 		return M{"ok": e == nil, "id": identity}, e
 	case "/api/config":
+		if _, exists := d["geo_library"]; exists {
+			return nil, errors.New("请通过共享规则库管理入口更新")
+		}
 		err := a.saveXraySettings(d, uiAction)
 		return M{"ok": err == nil}, err
 	case "/api/native/activate":

@@ -234,9 +234,16 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	} else {
 		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-" + selected})
 	}
-	custom := customEngineRules(c, selected)
+	resolved, err := a.resolveGeoRules(c, activeRules(c))
+	if err != nil {
+		return nil, err
+	}
+	custom := renderEngineRules(resolved, selected)
 	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
+	}
+	if hasPrivateBypass(str(c["route_profile"])) {
+		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": privateDomainTargets, "outboundTag": "out-direct"}}, custom...)
 	}
 	if len(custom) > 0 {
 		rules = append(custom, rules...)
@@ -265,7 +272,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	if yes(c["domain_identification"]) {
 		obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "metadataOnly": false, "routeOnly": true}
 	}
-	engine := M{"log": M{"access": "none", "error": "none", "loglevel": "none"}, "inbounds": ins, "outbounds": outs, "routing": M{"domainStrategy": "AsIs", "rules": rules}}
+	engine := M{"log": M{"access": "none", "error": "none", "loglevel": "none"}, "inbounds": ins, "outbounds": outs, "routing": M{"domainStrategy": activeGeoStrategy(c), "rules": rules}}
 	if yes(c["lan_dns_intercept"]) && (yes(c["capture_lan"]) || yes(c["capture_host"])) {
 		configureLANResolverEngine(engine, selected)
 	}
@@ -383,7 +390,7 @@ func (a *App) captureRulesWithNative(c, native M) (string, error) {
 	return a.captureRulesForEngine(c, native, u.Uid)
 }
 func (a *App) captureRulesForEngine(c, native M, uid string) (string, error) {
-	excluded := append([]string{}, defaultCaptureExclusions...)
+	excluded := captureExclusions(str(c["route_profile"]))
 	if lan := currentTopology().LAN; lan != "" {
 		excluded = append(excluded, lan)
 	}

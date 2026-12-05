@@ -221,6 +221,25 @@
 .management-toolbar.rule-details-toolbar {
   align-items: center;
 }
+.routing-rule-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.routing-rule-flow > li {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: var(--button-text-size, 13px);
+  line-height: var(--button-line-height);
+}
+.routing-rule-flow > li > span { color: var(--muted); }
 .rule-details-toolbar > .button {
   --control-height: var(--button-height-regular);
 }

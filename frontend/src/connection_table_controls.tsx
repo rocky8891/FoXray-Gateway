@@ -8,6 +8,7 @@ import { Button, Field, type Column } from "./ui";
 export type Filter = { text?: string; min?: string; max?: string; rate?: boolean };
 export type HistoryTableView = { filters: Record<string, Filter>; sort: { key: string; direction: number } | null };
 const numeric = new Set(["upload", "download", "age"]);
+const descendingFirst = new Set(["upload", "download", "first_seen", "last_packet"]);
 const exact = new Set(["protocol", "state", "routing"]);
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
@@ -60,7 +61,10 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
     const f = filters[c.key] || {};
     const set = (patch: Filter) => setFilters(old => ({ ...old, [c.key]: { ...old[c.key], ...patch } }));
     return { ...c, sortDirection: sort?.key === c.key ? sort.direction === 1 ? "ascending" : "descending" : "none", heading: <span className="table-heading-tools">
-      <SortHeading label={c.label} direction={sort?.key === c.key ? sort.direction : undefined} onClick={() => setSort(old => ({key:c.key,direction:old?.key === c.key ? -old.direction : 1}))} />
+      <SortHeading label={c.label} direction={sort?.key === c.key ? sort.direction : undefined} onClick={() => setSort(old => ({
+        key: c.key,
+        direction: old?.key === c.key ? -old.direction : descendingFirst.has(c.key) ? -1 : 1,
+      }))} />
       <ListFilter label={c.label + "筛选"} column active={!!(f.text || f.min || f.max || f.rate)}>
         {history && ["first_seen", "last_packet"].includes(c.key) ? <>
           <Field label="从"><input type="datetime-local" value={f.min || ""} onChange={e => set({ min: e.target.value })} /></Field>

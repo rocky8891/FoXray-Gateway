@@ -140,7 +140,7 @@ func TestLANDNSRegexAndUnknownDomainFallback(t *testing.T) {
 		}
 		return dnsErrorReply(raw, 0, false), nil
 	}
-	reply := a.lanDNS.resolve(a.ctx, testDNSQuery("unknown.example", 28), "203.0.113.250", "udp")
+	reply := a.lanDNS.resolve(a.ctx, testDNSQuery("unknown.example.com", 28), "203.0.113.250", "udp")
 	if reply[3]&15 != 0 || strings.Join(calls, ",") != "direct,proxy" {
 		t.Fatal("direct group did not fall back to proxy", calls)
 	}

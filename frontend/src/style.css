@@ -1,6 +1,7 @@
 :root{--radius-modal:12px;--radius-section:8px;--radius-xs:4px;--radius:6px;--radius-lg:10px;--radius-pill:9999px}
 :root {
   font-family: Inter, "Microsoft YaHei", system-ui, sans-serif;
+  text-decoration-skip-ink: none;
   font-synthesis: none;
   color-scheme: dark;
   --bg: #10141d;
@@ -7154,7 +7155,7 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 .disclosure-stack > summary { line-height: 1.5; cursor: pointer; }
 .disclosure-stack[open] > summary { margin-block-end: 8px; }
 .disclosure-stack > :is(.details-with-copy, .diagnostic-steps, .field) { margin-block-start: 0; }
-.diagnostic-rule-link { text-decoration-skip-ink: none; text-underline-offset: .18em; }
+.diagnostic-rule-link { text-underline-offset: .18em; }
 .wg-peer-probe-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .wg-peer-probe-controls > .field { margin: 0; }
 .wg-peer-probe-controls > .button { justify-self: start; }

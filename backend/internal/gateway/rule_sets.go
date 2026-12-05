@@ -98,6 +98,9 @@ func validateRuleSets(c M) error {
 		if p := str(r["profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
 			return errors.New("规则集分流模式无效")
 		}
+		if strategy, exists := r["geo_strategy"]; exists && strategy != "AsIs" && strategy != "IPOnDemand" {
+			return errors.New("GeoIP 域名解析策略无效")
+		}
 		if v, exists := r["default_action"]; exists {
 			if !yes(r["explicit_rules"]) || (str(v) != "direct" && str(v) != "proxy") {
 				return errors.New("未命中时仅支持直连或代理")
@@ -139,6 +142,16 @@ func routingComparable(c M) M {
 	out["custom_rules"] = activeRules(c)
 	out["explicit_rules"] = explicitRuleSet(c)
 	out["default_action"] = routingDefaultAction(c)
+	out["geo_strategy"] = activeGeoStrategy(c)
+	delete(out, "geo_library")
+	refs := M{}
+	for _, v := range activeRules(c) {
+		r := obj(v)
+		if k := geoKind(r); k != "" && yes(r["enabled"]) {
+			refs[k] = obj(obj(c["geo_library"])[k])["sha256"]
+		}
+	}
+	out["geo_references"] = refs
 	delete(out, "rule_sets")
 	delete(out, "active_rule_set")
 	return out

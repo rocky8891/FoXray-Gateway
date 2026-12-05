@@ -58,7 +58,21 @@ func (d *LANResolver) policySnapshot() M {
 	}
 	d.app.mu.RLock()
 	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
+	c["route_profile"] = d.app.cfg["route_profile"]
+	library := clone(d.app.cfg["geo_library"])
 	d.app.mu.RUnlock()
+	var dnsRules []any
+	for _, row := range arr(c["custom_rules"]) {
+		if geoKind(obj(row)) != "geoip" {
+			dnsRules = append(dnsRules, row)
+		}
+	}
+	c["geo_library"] = library
+	if rows, err := d.app.resolveGeoRules(c, dnsRules); err == nil {
+		c["custom_rules"] = rows
+	} else {
+		c["geo_error"] = true
+	}
 	if !yes(c["_explicit_rules"]) {
 		domains := M{}
 		_ = readJSON(filepath.Join(d.app.base, "rules", "gfwlist_domains.json"), &domains)
@@ -229,6 +243,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	d.queries++
 	d.mu.Unlock()
 	action, fallbackProxy := d.app.lanDNSDecision(c, question.name, original, network)
+	if yes(c["geo_error"]) {
+		return dnsErrorReply(raw, 2, false)
+	}
 	if action == "block" {
 		return dnsErrorReply(raw, 5, false)
 	}
@@ -304,6 +321,9 @@ func (a *App) lanDNSAction(c M, domain, original, network string) string {
 	return action
 }
 func (a *App) lanDNSDecision(c M, domain, original, network string) (string, bool) {
+	if hasPrivateBypass(str(c["route_profile"])) && privateDomainMatches(domain) {
+		return "direct", false
+	}
 	for _, v := range activeRules(c) {
 		r := obj(v)
 		// Generic IP bypass rules describe the original resolver's transport, not

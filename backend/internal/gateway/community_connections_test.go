@@ -190,7 +190,7 @@ func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := []string{"out-warp", "out-direct", "out-n1", "out-n1"}
+	expected := []string{"out-direct", "out-warp", "out-direct", "out-n1", "out-n1"}
 	var tags []string
 	for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
 		row := obj(item)
@@ -243,7 +243,7 @@ func TestExplicitRoutingDefaultAction(t *testing.T) {
 		}
 		a.cfg = cfg
 		a.lanDNS.invalidate()
-		if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "example.test", "", "udp"); got != action {
+		if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "unmatched.example.com", "", "udp"); got != action {
 			t.Fatalf("DNS %s != %s", got, action)
 		}
 	}

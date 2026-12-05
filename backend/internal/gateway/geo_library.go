@@ -1,0 +1,371 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+var geoTag = regexp.MustCompile(`^[a-z0-9][a-z0-9_!.-]{0,127}$`)
+var geoDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var geoSources = map[string]string{"geoip": "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/geoip.dat", "geosite": "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/geosite.dat"}
+
+// Decode the published GeoIPList and GeoSiteList protobuf wire format.
+func geoFields(b []byte, visit func(int, []byte, uint64) error) error {
+	for len(b) > 0 {
+		key, n := binary.Uvarint(b)
+		if n <= 0 || key>>3 == 0 {
+			return errors.New("无效的 Geo 数据字段")
+		}
+		b = b[n:]
+		var v []byte
+		var u uint64
+		switch key & 7 {
+		case 0:
+			u, n = binary.Uvarint(b)
+			if n <= 0 {
+				return errors.New("无效的 Geo 数据整数")
+			}
+			b = b[n:]
+		case 2:
+			u, n = binary.Uvarint(b)
+			if n <= 0 || u > uint64(len(b)-n) {
+				return errors.New("无效的 Geo 数据长度")
+			}
+			b = b[n:]
+			v = b[:int(u)]
+			b = b[int(u):]
+		case 1, 5:
+			n = 8
+			if key&7 == 5 {
+				n = 4
+			}
+			if len(b) < n {
+				return errors.New("Geo 数据截断")
+			}
+			b = b[n:]
+		default:
+			return errors.New("不支持的 Geo 数据字段")
+		}
+		if err := visit(int(key>>3), v, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseGeo(kind string, b []byte) (map[string][]string, error) {
+	groups := map[string][]string{}
+	err := geoFields(b, func(f int, entry []byte, _ uint64) error {
+		if f != 1 {
+			return nil
+		}
+		var tag string
+		var values []string
+		inverse := false
+		err := geoFields(entry, func(f int, v []byte, u uint64) error {
+			switch f {
+			case 1:
+				tag = strings.ToLower(string(v))
+			case 3:
+				inverse = kind == "geoip" && u != 0
+			case 2:
+				var a, c []byte
+				var t, p uint64
+				if err := geoFields(v, func(k int, v []byte, u uint64) error {
+					if k == 1 {
+						a, t = v, u
+					}
+					if k == 2 {
+						c, p = v, u
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+				if kind == "geoip" {
+					ip, ok := netip.AddrFromSlice(a)
+					if !ok || p > uint64(ip.BitLen()) {
+						return errors.New("无效 GeoIP 网段")
+					}
+					values = append(values, netip.PrefixFrom(ip, int(p)).Masked().String())
+				} else {
+					if t > 3 || len(c) == 0 || len(c) > 4096 {
+						return errors.New("无效 GeoSite 域名")
+					}
+					if t == 1 {
+						if _, e := regexp.Compile(string(c)); e != nil {
+							return errors.New("无效 GeoSite 正则")
+						}
+					}
+					values = append(values, []string{"keyword:", "regexp:", "domain:", "full:"}[t]+string(c))
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !inverse && geoTag.MatchString(tag) && len(values) > 0 {
+			if _, ok := groups[tag]; ok {
+				return errors.New("Geo 数据包含重复标签")
+			}
+			groups[tag] = values
+		}
+		return nil
+	})
+	if err == nil && len(groups) == 0 {
+		err = errors.New("Geo 数据未包含可用标签")
+	}
+	return groups, err
+}
+
+func (a *App) geoPath(hash string) string {
+	return filepath.Join(a.base, "private", "geo-library", hash+".dat")
+}
+func (a *App) geoRead(kind string, entry M) (map[string][]string, error) {
+	hash := str(entry["sha256"])
+	if !geoDigest.MatchString(hash) {
+		return nil, errors.New("请先安装共享 " + kind + " 规则库")
+	}
+	b, e := os.ReadFile(a.geoPath(hash))
+	if e != nil || len(b) > 64<<20 || fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
+		return nil, errors.New("共享规则库文件不可用或校验失败")
+	}
+	return parseGeo(kind, b)
+}
+func geoKind(r M) string {
+	k := str(r["type"])
+	if k == "geoip" || k == "geosite" {
+		return k
+	}
+	return ""
+}
+func (a *App) resolveGeoRules(c M, rules []any) ([]any, error) {
+	db := map[string]map[string][]string{}
+	out := make([]any, 0, len(rules))
+	expanded := 0
+	for _, v := range rules {
+		r := obj(v)
+		kind := geoKind(r)
+		if kind == "" {
+			out = append(out, v)
+			continue
+		}
+		if db[kind] == nil {
+			var e error
+			db[kind], e = a.geoRead(kind, obj(obj(c["geo_library"])[kind]))
+			if e != nil {
+				return nil, e
+			}
+		}
+		var targets []any
+		for _, v := range arr(r["targets"]) {
+			tag := str(v)
+			values := db[kind][tag]
+			if len(values) == 0 {
+				return nil, fmt.Errorf("共享规则库缺少标签 %s:%s", kind, tag)
+			}
+			expanded += len(values)
+			if expanded > 1000000 {
+				return nil, errors.New("规则集引用的 Geo 条目过多")
+			}
+			for _, value := range values {
+				targets = append(targets, value)
+			}
+		}
+		row := clone(r)
+		row["type"] = "domain"
+		if kind == "geoip" {
+			row["type"] = "ip"
+		}
+		row["targets"] = targets
+		out = append(out, row)
+	}
+	return out, nil
+}
+func (a *App) validateGeoReferences(c M) error {
+	if _, err := a.resolveGeoRules(c, arr(c["custom_rules"])); err != nil {
+		return err
+	}
+	for _, s := range arr(c["rule_sets"]) {
+		if _, err := a.resolveGeoRules(c, arr(obj(s)["rules"])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func activeGeoStrategy(c M) string {
+	for _, v := range arr(c["rule_sets"]) {
+		r := obj(v)
+		if r["id"] == c["active_rule_set"] {
+			for _, v := range activeRules(c) {
+				if r["geo_strategy"] == "IPOnDemand" && geoKind(obj(v)) == "geoip" && yes(obj(v)["enabled"]) {
+					return "IPOnDemand"
+				}
+			}
+			break
+		}
+	}
+	return "AsIs"
+}
+func (a *App) geoLibrary() M {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return clone(obj(a.cfg["geo_library"]))
+}
+func (a *App) geoView(kind, tag string) M {
+	lib := a.geoLibrary()
+	result := M{"library": lib, "sources": geoSources}
+	if kind != "geoip" && kind != "geosite" {
+		return result
+	}
+	groups, e := a.geoRead(kind, obj(lib[kind]))
+	if e != nil {
+		return result
+	}
+	tags := make([]string, 0, len(groups))
+	for k := range groups {
+		tags = append(tags, k)
+	}
+	sort.Strings(tags)
+	result["tags"] = tags
+	if rows := groups[tag]; len(rows) > 0 {
+		result["count"] = len(rows)
+		result["items"] = rows[:min(50, len(rows))]
+	}
+	return result
+}
+func (a *App) geoPreview(ctx context.Context, d M) (M, error) {
+	kind := str(d["kind"])
+	fallback, ok := geoSources[kind]
+	if !ok {
+		return nil, errors.New("共享规则库类型无效")
+	}
+	source := strings.TrimSpace(str(d["source"]))
+	if source == "" {
+		source = fallback
+	}
+	data, e := downloadPublicFeed(ctx, source, 64<<10)
+	if e != nil {
+		return nil, e
+	}
+	b := []byte(data)
+	groups, e := parseGeo(kind, b)
+	if e != nil {
+		return nil, e
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(b))
+	token := fmt.Sprintf("%x", sha256.Sum256([]byte(kind+"\n"+hash+"\n"+source)))
+	a.mutate.Lock()
+	defer a.mutate.Unlock()
+	if e = atomicFile(a.geoPath(hash), b, 0600); e != nil {
+		return nil, e
+	}
+	entry := M{"sha256": hash, "source": source, "updated": now(), "tags": len(groups), "bytes": len(b)}
+	if e = writeJSON(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"), M{"token": token, "entry": entry}); e != nil {
+		return nil, e
+	}
+	a.pruneGeoLibrary()
+	a.mu.RLock()
+	cfg := clone(a.cfg)
+	a.mu.RUnlock()
+	var affected, missing []string
+	for _, v := range arr(cfg["rule_sets"]) {
+		set := obj(v)
+		referenced := false
+		for _, v := range arr(set["rules"]) {
+			row := obj(v)
+			if geoKind(row) != kind {
+				continue
+			}
+			referenced = true
+			for _, t := range arr(row["targets"]) {
+				if len(groups[str(t)]) == 0 {
+					missing = append(missing, kind+":"+str(t))
+				}
+			}
+		}
+		if referenced {
+			affected = append(affected, str(set["name"]))
+		}
+	}
+	old, _ := a.geoRead(kind, obj(obj(cfg["geo_library"])[kind]))
+	added, removed := 0, 0
+	for k := range groups {
+		if _, ok := old[k]; !ok {
+			added++
+		}
+	}
+	for k := range old {
+		if _, ok := groups[k]; !ok {
+			removed++
+		}
+	}
+	return M{"token": token, "entry": entry, "added": added, "removed": removed, "affected": uniq(affected), "missing": uniq(missing)}, nil
+}
+func (a *App) geoApply(d M, uiAction string) error {
+	kind := str(d["kind"])
+	if _, ok := geoSources[kind]; !ok {
+		return errors.New("共享规则库类型无效")
+	}
+	a.mutate.Lock()
+	defer a.mutate.Unlock()
+	lib := a.geoLibrary()
+	var entry M
+	if yes(d["rollback"]) {
+		entry = obj(lib[kind+"_previous"])
+	} else {
+		var pending M
+		if readJSON(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"), &pending) != nil || str(d["token"]) == "" || d["token"] != pending["token"] {
+			return errors.New("请重新预览共享规则库更新")
+		}
+		entry = obj(pending["entry"])
+	}
+	if _, err := a.geoRead(kind, entry); err != nil {
+		return err
+	}
+	if obj(lib[kind])["sha256"] != entry["sha256"] {
+		lib[kind+"_previous"] = lib[kind]
+	}
+	lib[kind] = entry
+	if err := a.saveXraySettingsLocked(M{"geo_library": lib}, uiAction); err != nil {
+		return err
+	}
+	if !yes(d["rollback"]) {
+		_ = os.Remove(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"))
+	}
+	a.pruneGeoLibrary()
+	return nil
+}
+
+// Called with the configuration mutation lock held. Keep active, previous and staged versions.
+func (a *App) pruneGeoLibrary() {
+	lib := a.geoLibrary()
+	keep := map[string]bool{}
+	dir := filepath.Join(a.base, "private", "geo-library")
+	for k := range geoSources {
+		for _, key := range []string{k, k + "_previous"} {
+			keep[str(obj(lib[key])["sha256"])] = true
+		}
+		var pending M
+		if readJSON(filepath.Join(dir, k+"-pending.json"), &pending) == nil {
+			keep[str(obj(pending["entry"])["sha256"])] = true
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		name := e.Name()
+		if hash, ok := strings.CutSuffix(name, ".dat"); ok && geoDigest.MatchString(hash) && !keep[hash] && !e.IsDir() {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}

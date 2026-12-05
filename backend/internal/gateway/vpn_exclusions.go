@@ -8,12 +8,31 @@ import (
 
 var defaultCaptureExclusions = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"}
 
+// Additional IPv4 ranges in v2fly/geoip's PRIVATE set. IPv6 is not captured.
+var privateIPv4Exclusions = []string{"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24"}
+
+func hasPrivateBypass(profile string) bool {
+	return profile == "global" || profile == "gfwlist" || profile == "bypass_cn"
+}
+
+func captureExclusions(profile string) []string {
+	ranges := append([]string(nil), defaultCaptureExclusions...)
+	if hasPrivateBypass(profile) {
+		ranges = append(ranges, privateIPv4Exclusions...)
+	}
+	return ranges
+}
+
 func defaultCaptureBypass(address string) bool {
+	return profileCaptureBypass("", address)
+}
+
+func profileCaptureBypass(profile, address string) bool {
 	ip := net.ParseIP(address)
 	if ip == nil || ip.To4() == nil {
 		return true
 	}
-	for _, value := range defaultCaptureExclusions {
+	for _, value := range captureExclusions(profile) {
 		_, subnet, _ := net.ParseCIDR(value)
 		if subnet.Contains(ip) {
 			return true

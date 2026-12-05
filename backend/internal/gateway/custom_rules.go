@@ -25,7 +25,7 @@ func validateCustomRules(c M) error {
 			return errors.New("规则动作无效")
 		}
 		kind := str(r["type"])
-		if kind != "domain" && kind != "ip" {
+		if kind != "domain" && kind != "ip" && kind != "geoip" && kind != "geosite" {
 			return errors.New("规则目标类型无效")
 		}
 		targets := arr(r["targets"])
@@ -34,6 +34,12 @@ func validateCustomRules(c M) error {
 		}
 		for _, v := range targets {
 			s := str(v)
+			if kind == "geoip" || kind == "geosite" {
+				if !geoTag.MatchString(s) {
+					return errors.New("共享规则标签无效")
+				}
+				continue
+			}
 			if kind == "ip" {
 				if net.ParseIP(s) == nil {
 					if _, _, e := net.ParseCIDR(s); e != nil {
@@ -84,8 +90,11 @@ func validateCustomRules(c M) error {
 	return nil
 }
 func customEngineRules(c M, selected string) []any {
+	return renderEngineRules(activeRules(c), selected)
+}
+func renderEngineRules(rows []any, selected string) []any {
 	out := []any{}
-	for _, v := range activeRules(c) {
+	for _, v := range rows {
 		r := obj(v)
 		if !yes(r["enabled"]) {
 			continue

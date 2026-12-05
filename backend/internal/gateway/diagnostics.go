@@ -285,8 +285,11 @@ func (a *App) expectedDiagnosticPath(scope, protocol, host, target string) (stri
 	}
 	a.mu.RUnlock()
 	expected := "系统原路径"
-	if enabled && capture && !defaultCaptureBypass(target) && protocol != "icmp" {
+	if enabled && capture && !profileCaptureBypass(profile, target) && protocol != "icmp" {
 		expected = "Xray → " + active + "（需结合分流模式 " + profile + " 与排除规则判断）"
+		if hasPrivateBypass(profile) && privateDomainMatches(host) {
+			expected = "Xray → 私有域名直连"
+		}
 	}
 	smartLANDNS := scope == "lan" && capture && enabled && smartLAN
 	if smartLANDNS && (protocol == "dns" || protocol == "dns_tcp") {

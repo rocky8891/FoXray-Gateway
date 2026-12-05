@@ -1,3 +1,4 @@
+import { GeoLibraryDialog, GeoTagPicker } from "./geo_library";
 import { SettingInfo } from "./ui";
 import { Download, Globe, Search } from "lucide-react";
 import { ActionMenu } from "./action_menu";
@@ -27,6 +28,7 @@ function withDefaultAction(set: Dict, action: string): Dict {
   return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
 }
 const directExceptionName = "GFWList 直连例外";
+const ruleTypeLabel = (type: unknown) => type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
 const ruleDisplayName = (row: Dict) => {
   if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
   if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
@@ -49,7 +51,9 @@ export function explicitRoutingSets(sets: Dict[], active: string, profile: strin
   const existing = active ? sets : [current, ...sets.filter(set => set.id !== "current")];
   const available = [...existing].sort((a, b) => Number(a.id === "preset_global") - Number(b.id === "preset_global"));
   const publicProxy = list(available.find(set => set.id === "preset_gfwlist")?.rules).filter(row => row.layer === "public_list" || row.name === "公共域名列表");
-  return available.map(set => {
+  return available.map(original => {
+    const set = original.id === "preset_gfwlist" && ["GFWList 分流", "GFWList分流"].includes(String(original.name))
+      ? { ...original, name: "GFW 分流" } : original;
     if (set.explicit_rules) {
       const action = defaultAction(set);
       return action === "direct" || action === "proxy" ? withDefaultAction(set, action) : set;
@@ -111,7 +115,7 @@ export function CustomRulesEditor({
     if (key === "layer") return layerNames[ruleLayer(row)];
     if (key === "enabled") return row.enabled ? "启用" : "停用";
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
-    if (key === "type") return row.type === "ip" ? "IP / CIDR" : "域名";
+    if (key === "type") return ruleTypeLabel(row.type);
     if (key === "targets") return String(row.targets_preview || listText(row.targets));
     return String(row[key] || (key === "port" ? "全部" : ""));
   };
@@ -270,8 +274,10 @@ export function CustomRulesEditor({
             onChange={event => setQuery(event.target.value)}
           />
         </AdaptiveSearch>
-        <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
-        <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
+        <div className="rules-search-actions">
+          <ResetFilters active={!!(query || sort || Object.values(columnFilters).some(Boolean))} onClick={resetView} summary="规则明细搜索、排序和筛选" />
+          <Button disabled={exporting || !filteredRows.length} onClick={() => void exportRules()}><Download size={15} />{exporting ? "正在导出" : "导出"}</Button>
+        </div>
       </div>
   );
   return (
@@ -335,7 +341,7 @@ export function CustomRulesEditor({
           {
             key: "type",
             label: "类型",
-            render: (r) => (r.type === "ip" ? "IP / CIDR" : "域名"),
+            render: (r) => ruleTypeLabel(r.type),
           },
           {
             key: "targets",
@@ -568,8 +574,11 @@ export function CustomRulesEditor({
                 const set = (v: unknown) =>
                   setEditing({ ...editing, row: { ...editing.row, [k]: v } });
                 return (
-                  <Field label={labels[k]} key={k}>
-                    {k === "targets" ? (
+                  <Field label={labels[k]} key={k} info={k === "action" ? "阻断只作用于已接管且命中本规则的流量。将直连例外改为阻断时，会移入自定义规则。" : undefined}>
+                    {k === "targets" && (editing.row.type === "geoip" || editing.row.type === "geosite") ? (
+                      <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
+                        onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
+                    ) : k === "targets" ? (
                       <textarea
                         rows={5}
                         value={String(
@@ -589,19 +598,21 @@ export function CustomRulesEditor({
                     ) : k === "action" || k === "type" || k === "network" ? (
                       <select
                         value={String(editing.row[k])}
-                        onChange={(e) => set(e.target.value)}
+                        onChange={(e) => k === "type" ? setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } }) : set(e.target.value)}
                       >
                         {(k === "action"
                           ? [
                               ["direct", "直连（白名单）"],
                               ["proxy", "代理"],
                               ["warp", "WARP"],
-                              ["block", "阻断"],
+                              ["block", "阻断（Block）"],
                             ]
                           : k === "type"
                             ? [
                                 ["domain", "域名及子域名"],
                                 ["ip", "IP / CIDR"],
+                                ["geoip", "GeoIP 标签"],
+                                ["geosite", "GeoSite 标签"],
                               ]
                             : [
                                 ["tcp,udp", "TCP + UDP"],
@@ -638,6 +649,7 @@ export function CustomRulesEditor({
                 const { targets_text, ...draft } = editing.row;
                 const row = {
                   ...draft,
+                  ...(draft.action === "block" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
                   targets: String(targets_text ?? listText(draft.targets, "\n"))
                     .split(/\s+/)
                     .filter(Boolean),
@@ -685,7 +697,7 @@ function listText(v: unknown, separator = "、") {
 export function ruleSetPresets(): Dict[] {
   return [
     ["bypass_cn", "大陆白名单"],
-    ["gfwlist", "GFWList 分流"],
+    ["gfwlist", "GFW 分流"],
     ["global", "全局代理"],
   ].map(([id, name]) => ({
     id: "preset_" + id,
@@ -755,6 +767,7 @@ export function RuleSetsEditor({
     [updating, setUpdating] = useState<string | null>(null),
     [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
+  const [geoLibraryOpen, setGeoLibraryOpen] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
   const templates = ruleSetPresets();
@@ -843,6 +856,7 @@ export function RuleSetsEditor({
       </summary>
 
       <div className="management-toolbar">
+        <Button onClick={() => setGeoLibraryOpen(true)}>共享规则库</Button>
         <Button
           onClick={() =>
             setEdit({
@@ -948,9 +962,10 @@ export function RuleSetsEditor({
           ]}
         />
       </div>
+      {geoLibraryOpen && <GeoLibraryDialog readOnly={readOnly} onClose={() => setGeoLibraryOpen(false)} />}
       {chosen && (
         <Modal
-          description="依次匹配自定义规则、直连例外和公共列表，未命中时执行所选动作。点击目标可查看和编辑完整列表。"
+          description="先处理接管排除，再按优先级匹配规则表。未命中时使用所选默认动作。点击目标可查看和编辑完整列表。"
           title={String(chosen.name) + " · 规则明细"}
           onClose={() => { setSelected(""); setManageSources(false); }}
           wide
@@ -964,8 +979,23 @@ export function RuleSetsEditor({
               <option value="proxy">默认代理</option>
             </select>
             <Button onClick={() => setManageSources(true)}>管理规则源</Button>
+            {list(chosen.rules).some(rule => rule.type === "geoip" && rule.enabled === true) &&
+              <Field label="GeoIP 匹配" info="按需解析对应 Xray IPOnDemand：到达 IP 匹配规则时，必要时解析域名。此设置不改变智能 DNS 对业务目标 IP 的判断。">
+                <select disabled={readOnly} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
+                  <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option>
+                </select>
+              </Field>}
             <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
           </div>
+          <ol className="routing-rule-flow" aria-label="分流处理顺序">
+            <li><strong>1. 私网与接管排除</strong><span>私网 IP 不接管；识别到的私有域名优先直连。VPN 排除与入口直连继续生效。</span></li>
+            <li><strong>2. 匹配规则</strong><span>{list(chosen.rules).some(rule => rule.enabled !== false)
+              ? chosen.profile === "gfwlist" ? "自定义规则 → 直连例外 → 公共代理列表。"
+                : chosen.profile === "bypass_cn" ? "自定义规则 → 直连例外 → 公共直连列表。"
+                : "已接管的流量按规则优先级匹配。"
+              : "没有启用的分流规则，直接使用默认动作。"}</span></li>
+            <li><strong>3. 未命中</strong><span>{defaultAction(chosen) === "proxy" ? "走当前代理出口" : defaultAction(chosen) === "direct" ? "直连" : "沿用旧版兜底动作"}。</span></li>
+          </ol>
           <CustomRulesEditor
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}

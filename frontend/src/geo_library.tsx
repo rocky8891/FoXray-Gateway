@@ -1,0 +1,62 @@
+import { useState } from "react";
+import { api, errorMessage, record, timestamp, type Dict } from "./api";
+import { Button, ErrorLine, Field, Modal, useResource } from "./ui";
+
+type Kind = "geoip" | "geosite";
+const captions = { geoip: "GeoIP", geosite: "GeoSite" };
+const strings = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
+export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: string; onChange: (value: string) => void }) {
+  const [query, setQuery] = useState("");
+  const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
+  const tags = strings(r.data?.tags);
+  const selected = value.split(/\s+/).filter(Boolean);
+  return <>
+    <input type="search" aria-label="搜索共享标签" placeholder="搜索标签" value={query} onChange={e => setQuery(e.target.value)} />
+    <select aria-label="添加共享标签" value="" disabled={!tags.length} onChange={e => onChange([...new Set([...selected, e.target.value])].join("\n"))}>
+      <option value="">{r.loading ? "读取共享规则库…" : tags.length ? "选择标签" : "请先安装共享规则库"}</option>
+      {tags.filter(tag => tag.includes(query.trim().toLowerCase())).slice(0, 100).map(tag => <option key={tag} value={tag}>{kind}:{tag}</option>)}
+    </select>
+    <textarea aria-label="已选共享标签" rows={3} value={value} onChange={e => onChange(e.target.value.toLowerCase())} />
+  </>;
+}
+
+export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; readOnly: boolean }) {
+  const [kind, setKind] = useState<Kind>("geoip"), [source, setSource] = useState<string>(), [tag, setTag] = useState(""),
+    [preview, setPreview] = useState<Dict>(), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}&tag=${encodeURIComponent(tag)}`, 0);
+  const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
+    defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source || defaultSource);
+  async function run(action: "preview" | "apply" | "rollback") {
+    setBusy(true); setError("");
+    try {
+      if (action === "preview") setPreview(await api<Dict>("/api/rulesets/geo-preview", { kind, source: url }));
+      else {
+        await api<Dict>("/api/rulesets/geo-apply", { kind, token: preview?.token, rollback: action === "rollback" });
+        setPreview(undefined); setSource(undefined); await r.refreshLatest();
+      }
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  return <Modal title="共享规则库" description="所有代理模式共用。规则只保存标签，动作和优先级仍在各自规则集中设置。" onClose={onClose} wide>
+    <div className="form-grid">
+      <Field label="规则库"><select value={kind} disabled={busy} onChange={e => { setKind(e.target.value as Kind); setSource(undefined); setPreview(undefined); setTag(""); setError(""); }}>
+        {Object.entries(captions).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+      </select></Field>
+      <Field label="更新来源"><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
+    </div>
+    <p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p>
+    <div className="actions">
+      <Button disabled={readOnly || busy || !defaultSource} onClick={() => { setSource(defaultSource); setPreview(undefined); }}>恢复默认来源</Button>
+      <Button disabled={readOnly || busy} onClick={() => void run("preview")}>{busy ? "处理中…" : "下载并预览"}</Button>
+      <Button variant="primary" disabled={readOnly || busy || !preview?.token || strings(preview?.missing).length > 0} onClick={() => void run("apply")}>保存并应用</Button>
+      <Button disabled={readOnly || busy || !previous.sha256} onClick={() => void run("rollback")}>回滚至上一版</Button>
+    </div>
+    {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
+    {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
+    <ErrorLine error={error || r.error || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
+    {Boolean(current.sha256) && <>
+      <Field label="标签内容预览"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value.toLowerCase())} /></Field>
+      <datalist id="geo-library-tags">{strings(r.data?.tags).map(t => <option key={t} value={t} />)}</datalist>
+      {Boolean(r.data?.count) && <><p className="small muted">共 {String(r.data?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(r.data?.items).join("\n")}</pre></>}
+    </>}
+  </Modal>;
+}

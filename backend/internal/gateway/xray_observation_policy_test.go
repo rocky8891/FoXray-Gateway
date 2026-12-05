@@ -29,10 +29,10 @@ func TestDNSPolicyCustomRulesPrecedeOptionalForceAndDirectList(t *testing.T) {
 				tun = append(tun, v)
 			}
 		}
-		if len(tun) < 3 || tun[0]["outboundTag"] != "out-block" {
-			t.Fatal("custom DNS rule not first", tun)
+		if len(tun) < 4 || tun[0]["outboundTag"] != "out-direct" || len(arr(tun[0]["domain"])) == 0 || tun[1]["outboundTag"] != "out-block" {
+			t.Fatal("private domains must bypass first, followed by the custom DNS rule", tun)
 		}
-		dns := tun[1]
+		dns := tun[2]
 		if dns["port"] != "53" {
 			t.Fatal("DNS rule missing", dns)
 		}
@@ -128,5 +128,28 @@ func TestWebhookDomainsUseExactTupleAndRespectSwitch(t *testing.T) {
 	enrichWebhookDomains(rows, nil, false)
 	if rows[0]["domain"] != "" || !strings.Contains(str(rows[0]["domain_note"]), "已关闭") {
 		t.Fatal(rows)
+	}
+}
+
+func TestPrivateBypassAndBlockAcrossRoutingProfiles(t *testing.T) {
+	a, _ := fixture(t)
+	for _, profile := range []string{"global", "gfwlist", "bypass_cn"} {
+		cfg := M{"route_profile": profile, "dns_force_proxy": true, "custom_rules": []any{
+			M{"enabled": true, "type": "domain", "targets": []any{"router.home.arpa", "blocked.example.com"}, "action": "block", "network": "tcp,udp"},
+		}}
+		if !profileCaptureBypass(profile, "198.18.1.1") || !profileCaptureBypass(profile, "fd00::1") || profileCaptureBypass(profile, "8.8.8.8") {
+			t.Fatalf("%s: incorrect capture exclusions", profile)
+		}
+		for host, want := range map[string]string{"Router.Home.Arpa.": "direct", "routerlogin.com": "direct", "foo.routerlogin.com": "proxy", "blocked.example.com": "block", "ordinary.example.com": "proxy"} {
+			if got, fallback := a.lanDNSDecision(cfg, host, "", "udp"); got != want || fallback {
+				t.Errorf("%s %s: got %s (fallback %v), want %s", profile, host, got, fallback, want)
+			}
+		}
+	}
+	cfg := M{"rule_sets": []any{M{"id": "preset_gfwlist", "name": "GFWList 分流", "source": communityProxy}, M{"id": "mine", "name": "GFWList 分流"}}}
+	migratePresetSources(cfg)
+	sets := arr(cfg["rule_sets"])
+	if obj(sets[0])["name"] != "GFW 分流" || obj(sets[0])["source"] != communityProxy || obj(sets[1])["name"] != "GFWList 分流" {
+		t.Fatal("preset rename must preserve the rule source and custom names")
 	}
 }

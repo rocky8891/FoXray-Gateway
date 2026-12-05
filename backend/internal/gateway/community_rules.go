@@ -14,6 +14,9 @@ const communityProxy = "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rul
 func migratePresetSources(c M) {
 	for _, v := range arr(c["rule_sets"]) {
 		r := obj(v)
+		if r["id"] == "preset_gfwlist" && (r["name"] == "GFWList 分流" || r["name"] == "GFWList分流") {
+			r["name"] = "GFW 分流"
+		}
 		old := str(r["source"])
 		if !yes(r["predefined"]) || !strings.HasPrefix(old, "https://raw.githubusercontent.com/rocky8891/FoXray-Gateway/main/rules/sets/") {
 			continue
