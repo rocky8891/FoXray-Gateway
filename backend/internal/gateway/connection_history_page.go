@@ -98,7 +98,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 	}
 	if query := strings.ToLower(strings.TrimSpace(q.Get("query"))); query != "" {
-		const keywordMatch = "instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'') || ' ' || COALESCE(json_extract(payload,'$.protocol'),'')), ?) > 0"
+		const keywordMatch = "instr(lower(COALESCE(json_extract(payload,'$.source'),'') || ' ' || COALESCE(json_extract(payload,'$.destination'),'') || ' ' || COALESCE(json_extract(payload,'$.node_name'),'') || ' ' || COALESCE(json_extract(payload,'$.node_id'),'') || ' ' || COALESCE(json_extract(payload,'$.interface'),'') || ' ' || COALESCE(json_extract(payload,'$.domain'),'') || ' ' || COALESCE(json_extract(payload,'$.application'),'') || ' ' || COALESCE(json_extract(payload,'$.application_protocol'),'') || ' ' || COALESCE(json_extract(payload,'$.protocol'),'')), ?) > 0"
 		match := keywordMatch
 		if q.Get("module") == "xray" && query == "youtube" {
 			const domain = "lower(rtrim(json_extract(payload,'$.domain'),'.'))"
@@ -196,7 +196,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 			}
 			state, note := historyConnectionStatus(row, live[cursor.ID], first, cursor.Last)
 			summary := M{"id": cursor.ID, "state": state, "state_note": note}
-			for _, key := range []string{"source", "destination", "protocol", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
+			for _, key := range []string{"source", "destination", "protocol", "application_protocol", "destination_port", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
 				summary[key] = row[key]
 			}
 			if snapshot := live[cursor.ID]; business && num(snapshot["first_seen"]) == first && num(snapshot["last_packet"]) == cursor.Last {
@@ -204,7 +204,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				summary["id"], summary["state"], summary["state_note"], summary["live_snapshot"] = cursor.ID, state, note, true
 			}
 			summary["first_seen"], summary["last_packet"] = first, cursor.Last
-			items = append(items, summary)
+			items = append(items, publicBusinessRow(summary))
 			last = cursor
 		}
 		if err == nil {
@@ -275,6 +275,10 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 	for _, key := range []string{"source", "destination", "protocol", "upload", "download", "upload_bps", "download_bps"} {
 		expressions[key] = `json_extract(payload,'$.` + key + `')`
 	}
+	expressions["application_protocol"] = `COALESCE(NULLIF(json_extract(payload,'$.application_protocol'),''),'未识别')`
+	const dest = `json_extract(payload,'$.destination')`
+	const portTail = `substr(` + dest + `,length(rtrim(` + dest + `,'0123456789'))+1)`
+	expressions["destination_port"] = `COALESCE(json_extract(payload,'$.destination_port'), CASE WHEN json_extract(payload,'$.protocol') IN ('tcp','udp') AND substr(rtrim(` + dest + `,'0123456789'),-1)=':' AND CAST(` + portTail + ` AS INTEGER) BETWEEN 1 AND 65535 THEN CAST(` + portTail + ` AS INTEGER) END)`
 	var predicates []string
 	var args []any
 	if status := q.Get("status"); status != "" && status != "all" {
@@ -283,7 +287,7 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 	}
 	for key, expr := range expressions {
 		if text := strings.TrimSpace(q.Get("f_" + key)); text != "" {
-			if key == "state" || key == "routing" || key == "protocol" {
+			if key == "state" || key == "routing" || key == "protocol" || key == "application_protocol" {
 				predicates = append(predicates, "lower("+expr+")=?")
 			} else {
 				predicates = append(predicates, "instr(lower(CAST("+expr+" AS TEXT)),?)>0")
@@ -294,7 +298,7 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 			args = append(args, strings.ToLower(text))
 		}
 		switch key {
-		case "upload", "download", "age", "first_seen", "last_packet":
+		case "destination_port", "upload", "download", "age", "first_seen", "last_packet":
 			if (key == "upload" || key == "download") && q.Get("rate_"+key) == "1" {
 				expr = expressions[key+"_bps"]
 			}
@@ -342,5 +346,5 @@ func (m *ConnectionMonitor) historicalConnectionDetail(ctx context.Context, modu
 	}
 	row["first_seen"], row["last_packet"] = first, last
 	row["state"], row["state_note"] = historyConnectionStatus(row, m.historyLiveRows(module)[id], first, last)
-	return M{"item": row}
+	return M{"item": publicBusinessRow(row)}
 }

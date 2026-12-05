@@ -195,3 +195,31 @@ func TestBusinessConnectionViewMergesBeforeFilteringAndPaging(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryFiltersDestinationPortAndApplicationProtocol(t *testing.T) {
+	app, _ := fixture(t)
+	stamp := now()
+	app.connections.saveBusinessHistory(nil, stamp)
+	for _, row := range []struct{ id, proto, address, application string }{
+		{"tls", "tcp", "198.51.100.2:443", "tls"},
+		{"unknown", "udp", "[2001:db8::2]:443", ""},
+		{"http", "tcp", "198.51.100.3:80", "http"},
+	} {
+		_, err := app.histdb.Exec(`INSERT INTO business_flows VALUES(?,?,?,?,json_object('protocol',?,'destination',?,'application_protocol',?))`, row.id, "xray", stamp-10, stamp-5, row.proto, row.address, row.application)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := url.Values{"scope": {"business"}, "module": {"xray"}, "page": {"1"}, "limit": {"1"}, "min_destination_port": {"443"}, "max_destination_port": {"443"}, "f_application_protocol": {"未识别"}}
+	result := app.connections.query(q)
+	rows := result["items"].([]M)
+	if result["total"] != 1 || len(rows) != 1 || rows[0]["id"] != "unknown" || num(rows[0]["destination_port"]) != 443 {
+		t.Fatalf("unexpected result: %v", result)
+	}
+	q.Set("f_application_protocol", "TLS")
+	result = app.connections.query(q)
+	rows = result["items"].([]M)
+	if result["total"] != 1 || len(rows) != 1 || rows[0]["id"] != "tls" {
+		t.Fatalf("unexpected TLS result: %v", result)
+	}
+}

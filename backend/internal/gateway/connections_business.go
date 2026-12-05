@@ -284,6 +284,13 @@ func updateBusinessRates(row, old M, stamp float64) {
 }
 func publicBusinessRow(row M) M {
 	result := clone(row)
+	if proto := str(row["protocol"]); proto == "tcp" || proto == "udp" {
+		if _, port, err := net.SplitHostPort(str(row["destination"])); err == nil {
+			if n, err := strconv.Atoi(port); err == nil && n >= 1 && n <= 65535 {
+				result["destination_port"] = n
+			}
+		}
+	}
 	for key := range result {
 		if strings.HasPrefix(key, "_") {
 			delete(result, key)

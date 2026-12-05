@@ -1049,6 +1049,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     60000,
   );
   const current = state.nodes.find((node) => node.active);
+  const xrayService = record(services.data?.services?.xray);
   useEffect(() => {
     if (!dirty) {
       setDraft(structuredClone(state.config));
@@ -1195,6 +1196,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 <strong className={state.proxy.enabled ? "accent" : "muted"}>
                   {state.proxy.enabled ? "已启用" : "未启用"}
                 </strong>
+                <small className="muted">入站嗅探：{xrayService.sniffing_enabled === true ? `已启用（${String(xrayService.sniffing_reason || "核心配置") }）` : xrayService.sniffing_enabled === false ? "未启用" : xrayService.state === "inactive" ? "核心未运行" : "未确认"}</small>
               </div>
               <div>
                 <span>已保存的接管范围</span>

@@ -29,7 +29,26 @@ func (a *App) services() M {
 		obj(out["xray"])["rollback_available"] = regular(filepath.Join(a.base, "xray.previous"))
 		a.mu.RLock()
 		obj(out["xray"])["proxy_enabled"] = a.applied
+		domainIdentification := yes(a.cfg["domain_identification"])
 		a.mu.RUnlock()
+		var inbounds []any
+		if str(obj(out["xray"])["state"]) == "active" && readEngineField(filepath.Join(a.base, "engine.json"), "inbounds", &inbounds) == nil {
+			for _, v := range inbounds {
+				in := obj(v)
+				if in["tag"] == "tun" {
+					enabled := yes(obj(in["sniffing"])["enabled"])
+					obj(out["xray"])["sniffing_enabled"] = enabled
+					if enabled {
+						reason := "分流规则需要"
+						if domainIdentification {
+							reason = "域名识别已开启"
+						}
+						obj(out["xray"])["sniffing_reason"] = reason
+					}
+					break
+				}
+			}
+		}
 		raw, _ := a.command(4, "", filepath.Join(a.base, "xray"), "version")
 		if lines := textLines(raw); len(lines) > 0 {
 			obj(out["xray"])["version"] = label(lines[0])

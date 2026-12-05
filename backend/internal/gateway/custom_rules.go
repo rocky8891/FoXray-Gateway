@@ -8,6 +8,14 @@ import (
 	"strings"
 )
 
+func supportedApplicationProtocol(protocol string) bool {
+	switch protocol {
+	case "http", "tls", "quic", "bittorrent":
+		return true
+	}
+	return false
+}
+
 var ruleNodeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 var ruleDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
@@ -29,7 +37,7 @@ func validateCustomRules(c M) error {
 		if node := str(r["node_id"]); node != "" && (action != "proxy" || !ruleNodeID.MatchString(node) || node == "warp" || node == "direct" || node == "block") {
 			return errors.New("规则代理节点无效")
 		}
-		if protocol := str(r["protocol"]); protocol != "" && protocol != "bittorrent" {
+		if protocol := str(r["protocol"]); protocol != "" && !supportedApplicationProtocol(protocol) {
 			return errors.New("不支持此应用协议")
 		}
 		kind := str(r["type"])

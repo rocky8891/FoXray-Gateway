@@ -130,7 +130,7 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 			continue
 		}
 		key := str(r["id"])
-		signature := fmt.Sprint(r["last_packet"], "|", r["upload"], "|", r["download"], "|", r["state"], "|", r["active"], "|", r["domain"], "|", r["domain_basis"], "|", r["application"], "|", r["routing_classification"], "|", r["outbound_tag"], "|", r["proxy_counted"])
+		signature := fmt.Sprint(r["last_packet"], "|", r["upload"], "|", r["download"], "|", r["state"], "|", r["active"], "|", r["domain"], "|", r["domain_basis"], "|", r["application"], "|", r["application_protocol"], "|", r["routing_classification"], "|", r["outbound_tag"], "|", r["proxy_counted"])
 		signatures[key] = signature
 		if m.persisted[key] == signature {
 			continue
@@ -234,7 +234,7 @@ func connectionMatches(r M, q url.Values) bool {
 		}
 	}
 	search := strings.ToLower(q.Get("query"))
-	return search == "" || strings.Contains(strings.ToLower(str(r["source"])+" "+str(r["destination"])+" "+str(r["node_name"])+" "+str(r["interface"])+" "+str(r["domain"])+" "+str(r["application"])), search)
+	return search == "" || strings.Contains(strings.ToLower(str(r["source"])+" "+str(r["destination"])+" "+str(r["node_name"])+" "+str(r["interface"])+" "+str(r["domain"])+" "+str(r["application"])+" "+str(r["application_protocol"])), search)
 }
 
 func (m *ConnectionMonitor) query(q url.Values) M { return m.queryContext(context.Background(), q) }
@@ -250,7 +250,7 @@ func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 		rows := []M{}
 		for _, r := range m.transport {
 			if connectionMatches(r, q) {
-				rows = append(rows, clone(r))
+				rows = append(rows, publicBusinessRow(r))
 			}
 		}
 		return M{"items": rows, "summaries": m.currentSummaries(), "time": m.at, "note": "仅用于隧道传输诊断；不代表业务连接，不提供传输历史。"}

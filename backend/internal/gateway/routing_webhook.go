@@ -221,6 +221,30 @@ func (o *routeObserver) matchNetwork(network, source, target string, started tim
 	}
 	return result, found
 }
+
+// Use only the core's observations for the complete tuple and this observation window.
+func (o *routeObserver) connectionProtocol(row M, since float64) string {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	key := socketMetadataKey(str(row["protocol"]), str(row["source"]), str(row["destination"]))
+	protocol := ""
+	cutoff := max(since-5, now()-600)
+	for _, e := range o.events[key] {
+		if e.Inbound != "tun" || float64(e.Timestamp) < cutoff {
+			continue
+		}
+		p := strings.ToLower(e.Protocol)
+		if !supportedApplicationProtocol(p) {
+			continue
+		}
+		if protocol != "" && p != protocol {
+			return ""
+		}
+		protocol = p
+	}
+	return protocol
+}
+
 func (o *routeObserver) hints() map[string]string {
 	o.mu.RLock()
 	defer o.mu.RUnlock()

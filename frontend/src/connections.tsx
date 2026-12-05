@@ -456,6 +456,16 @@ export function ConnectionsPage({
                   render: (v) => String(v.protocol).toUpperCase(),
                 },
                 {
+                  key: "destination_port",
+                  label: "端口",
+                  render: v => String(v.destination_port || "any"),
+                },
+                {
+                  key: "application_protocol",
+                  label: "应用",
+                  render: v => v.application_protocol === "bittorrent" ? "BitTorrent" : v.application_protocol ? String(v.application_protocol).toUpperCase() : "未识别",
+                },
+                {
                   key: "domain",
                   label: "域名",
                   render: (v) => (

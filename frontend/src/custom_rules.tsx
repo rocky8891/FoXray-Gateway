@@ -31,7 +31,18 @@ function withDefaultAction(set: Dict, action: string): Dict {
   return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
 }
 const directExceptionName = "GFWList 直连例外";
-const ruleTypeLabel = (type: unknown) => type === "any" ? "不限目标" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
+const applicationProtocols = { http: "HTTP", tls: "TLS", quic: "QUIC", bittorrent: "BitTorrent" } as const;
+const applicationProtocolLabel = (value: unknown) => Object.hasOwn(applicationProtocols, String(value)) ? applicationProtocols[String(value) as keyof typeof applicationProtocols] : "any";
+const normalizeRulePort = (value: unknown) => {
+  const port = String(value || "").trim();
+  return port.toLowerCase() === "any" ? "" : port;
+};
+const ipTogglePolicy = (policy: unknown, enabled: boolean) => {
+  const { cidrs } = record(policy);
+  const custom = Array.isArray(cidrs) && cidrs.length > 0;
+  return { mode: enabled ? (custom ? "custom" : "default") : "off", ...(custom ? { cidrs } : {}) };
+};
+const ruleTypeLabel = (type: unknown) => type === "any" ? "any" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
 const ruleDisplayName = (row: Dict) => {
   if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
   if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
@@ -103,7 +114,7 @@ export function CustomRulesEditor({
   onImport,
 }: {
   value: Dict[];
-  onChange: (v: Dict[]) => void;
+  onChange: (v: Dict[], ipEnabled?: boolean) => void;
   readOnly?: boolean;
   systemRows?: Dict[];
   nodes?: Node[];
@@ -138,14 +149,16 @@ export function CustomRulesEditor({
     if (key === "enabled") return row.enabled ? "启用" : "停用";
     if (key === "action" && row.action === "proxy" && row.node_id) return `代理 · ${nodes.find(n => n.id === row.node_id)?.name || row.node_id}${nodes.some(n => n.id === row.node_id && n.enabled) ? "" : "（不可用）"}`;
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
-    if (key === "network") return [String(row.network || "tcp,udp").toUpperCase(), row.protocol].filter(Boolean).join(" / ");
+    if (key === "network") return String(row.network || "tcp,udp").toUpperCase();
+    if (key === "protocol") return applicationProtocolLabel(row.protocol);
     if (key === "type") return row.system === "default" ? "any" : ruleTypeLabel(row.type);
-    if (key === "targets") return String(row.targets_preview || listText(row.targets));
-    return String(row[key] || (key === "port" ? "全部" : ""));
+    if (key === "targets") return String(row.targets_preview || listText(row.targets) || (row.type === "any" ? "any" : ""));
+    return String(row[key] || (key === "port" ? "any" : ""));
   };
   const resetView = () => { setQuery(""); setColumnFilters({}); setSort(undefined); setSelectedRows(new Set()); };
   const [search, setSearch] = useState<{ query: string; matches: Record<string, string> }>({ query: "", matches: {} });
-  const [selectedRows, setSelectedRows] = useState<Set<Dict>>(new Set());
+  const [selectedRows, setSelectedRows] = useState<Set<Dict | string>>(new Set());
+  const selectionKey = (row: Dict) => row.system ? String(row.system) : row;
   const [bulkDelete, setBulkDelete] = useState<Dict[] | null>(null);
   const targetCache = useRef(new Map<string, string[]>());
   const targetFilter = columnFilters.targets || "";
@@ -229,7 +242,7 @@ export function CustomRulesEditor({
       ?? (search.query === searchKey ? search.matches[JSON.stringify([String(row.targets_ref ?? ""), term])] : undefined);
   };
   const matchesTarget = (row: Dict, term: string) =>
-    !term || Boolean(findTarget(row, term)) || String(row.targets_preview ?? "").toLowerCase().includes(term);
+    !term || Boolean(findTarget(row, term)) || String(viewValue(row, "targets")).toLowerCase().includes(term);
   const filteredRows = displayRows.map(row => ({ row, index: editableIndexes.get(row) ?? -1 })).filter(({ row }) =>
     (matchesTarget(row, normalizedQuery) || (ruleDisplayName(row).toLowerCase().includes(normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery)))
     && matchesTarget(row, normalizedTarget)
@@ -240,19 +253,19 @@ export function CustomRulesEditor({
     const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right), "zh-CN", { numeric: true });
     return compared * sort.direction || priorityOf(a.row) - priorityOf(b.row);
   });
-  const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(row)).map(({ row }) => row);
-  const selectable = filteredRows.filter(({ row }) => !row.system).map(({ row }) => row);
+  const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(selectionKey(row))).map(({ row }) => row);
+  const selectable = filteredRows.map(({ row }) => row);
   const allSelected = selectable.length > 0 && visibleSelection.length === selectable.length;
   const selectRows = (rows: Dict[], checked: boolean) => {
     setSelectedRows(previous => {
       const next = new Set(previous);
-      for (const row of rows) checked ? next.add(row) : next.delete(row);
+      for (const row of rows) checked ? next.add(selectionKey(row)) : next.delete(selectionKey(row));
       return next;
     });
   };
   const applyBulkEnabled = (enabled: boolean) => {
     const selected = new Set(visibleSelection);
-    onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row));
+    onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row), visibleSelection.some(row => row.system === "ip") ? enabled : undefined);
     setSelectedRows(new Set());
   };
   const maxPriority = value.length + (editing?.index === -1 ? 1 : 0);
@@ -268,10 +281,10 @@ export function CustomRulesEditor({
     setTargetError("");
     try {
       const rows = visibleSelection.length ? visibleSelection : filteredRows.map(({row}) => row);
-      const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议"]];
+      const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议", "应用"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
-        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(viewValue(row,"network"))]);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n") || (row.type === "any" ? "any" : ""), String(viewValue(row,"port")), String(viewValue(row,"network")), String(viewValue(row,"protocol"))]);
       }
       const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
       downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
@@ -287,15 +300,15 @@ export function CustomRulesEditor({
           新增规则
         </Button>
         {onImport && <Button disabled={readOnly} onClick={onImport}>导入规则</Button>}
-        <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
-        <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
+        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip")} onClick={() => applyBulkEnabled(true)}>启用</Button>
+        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip")} onClick={() => applyBulkEnabled(false)}>停用</Button>
         <ActionMenu
           label="所选规则"
           triggerLabel="批量操作"
           items={[{
             label: "删除所选",
-            disabled: readOnly || !visibleSelection.length,
-            onClick: () => setBulkDelete(visibleSelection),
+            disabled: readOnly || !visibleSelection.some(row => !row.system),
+            onClick: () => setBulkDelete(visibleSelection.filter(row => !row.system)),
           }]}
         />
         <AdaptiveSearch tableWidthKey="xray-routing-rules">
@@ -334,8 +347,8 @@ export function CustomRulesEditor({
               disabled={!selectable.length}
               ref={input => { if (input) input.indeterminate = !allSelected && visibleSelection.length > 0; }}
               onChange={event => selectRows(selectable, event.target.checked)} />,
-            render: row => row.system ? null : <input type="checkbox" aria-label={`选择优先级 ${priorityOf(row)} 的规则`}
-              checked={selectedRows.has(row)} onChange={event => selectRows([row], event.target.checked)} />,
+            render: row => <input type="checkbox" aria-label={`选择优先级 ${priorityOf(row)} 的规则`}
+              checked={selectedRows.has(selectionKey(row))} onChange={event => selectRows([row], event.target.checked)} />,
           },
           { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: priorityOf },
           { key: "layer", label: "分组", render: row => viewValue(row, "layer") },
@@ -378,7 +391,7 @@ export function CustomRulesEditor({
           {
             key: "targets",
             label: "目标",
-            render: (r, i) => r.system === "default" || r.type === "any" ? String(listText(r.targets) || "不限目标") : (
+            render: (r, i) => r.system === "default" || r.type === "any" ? String(listText(r.targets) || "any") : (
               <button
                 className="rule-target-link"
                 type="button"
@@ -413,12 +426,17 @@ export function CustomRulesEditor({
           {
             key: "port",
             label: "端口",
-            render: (r) => String(r.port || "全部"),
+            render: (r) => String(r.port || "any"),
           },
           {
             key: "network",
             label: "协议",
             render: r => viewValue(r, "network"),
+          },
+          {
+            key: "protocol",
+            label: "应用",
+            render: r => viewValue(r, "protocol"),
           },
           {
             key: "actions",
@@ -594,97 +612,49 @@ export function CustomRulesEditor({
                 {ruleLayers.filter(layer => layer !== "direct_exception" && (!["fallback", "builtin"].includes(layer) || ruleLayer(editing.row) === layer)).map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
               </select>
             </Field>
-            {editing.row.action === "proxy" && <Field label="代理节点" info="固定节点不可用时阻断命中的流量。">
-              <select value={String(editing.row.node_id || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, node_id: e.target.value } })}>
-                <option value="">跟随当前代理出口</option>
-                {Boolean(editing.row.node_id) && !nodes.some(n => n.enabled && n.id === editing.row.node_id) && <option value={String(editing.row.node_id)} disabled>节点不可用</option>}
-                {nodes.filter(n => n.enabled && n.id !== "warp" && n.id !== "direct").map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+            <Field label="动作" info="仅处理已接管且命中本规则的流量。">
+              <select value={String(editing.row.action)} onChange={e => setEditing({ ...editing, row: { ...editing.row, action: e.target.value } })}>
+                <option value="direct">直连</option><option value="proxy">代理</option><option value="warp">WARP</option><option value="block">阻断（Block）</option>
               </select>
-            </Field>}
-            <Field label="应用协议"><select value={String(editing.row.protocol || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, protocol: e.target.value } })}>
-              <option value="">不限</option><option value="bittorrent">BitTorrent</option>
-            </select></Field>
-            {["action", "type", "targets", "port", "network"].map(
-              (k) => {
-                const labels: Record<string, string> = {
-                  action: "动作",
-                  type: "目标类型",
-                  targets: "目标（每行一个）",
-                  port: "端口（留空为全部）",
-                  network: "传输协议",
-                };
-                const set = (v: unknown) =>
-                  setEditing({ ...editing, row: { ...editing.row, [k]: v } });
-                return (
-                  <Field label={labels[k]} key={k} info={k === "action" ? "阻断只作用于已接管且命中本规则的流量。将直连例外改为其他动作时，会移入自定义规则。" : undefined}>
-                    {k === "targets" && editing.row.type === "any" ? <span className="muted">不限目标，按端口或应用协议匹配</span> : k === "targets" && (editing.row.type === "geoip" || editing.row.type === "geosite") ? (
-                      <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
-                        onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
-                    ) : k === "targets" ? (
-                      <textarea
-                        rows={5}
-                        value={String(
-                          editing.row.targets_text ??
-                            listText(editing.row[k], "\n"),
-                        )}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            row: {
-                              ...editing.row,
-                              targets_text: e.target.value,
-                            },
-                          })
-                        }
-                      />
-                    ) : k === "action" || k === "type" || k === "network" ? (
-                      <select
-                        value={String(editing.row[k])}
-                        onChange={(e) => k === "type" ? setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } }) : set(e.target.value)}
-                      >
-                        {(k === "action"
-                          ? [
-                              ["direct", "直连（白名单）"],
-                              ["proxy", "代理"],
-                              ["warp", "WARP"],
-                              ["block", "阻断（Block）"],
-                            ]
-                          : k === "type"
-                            ? [
-                                ["domain", "域名及子域名"],
-                                ["ip", "IP / CIDR"],
-                                ["any", "不限目标"],
-                                ["geoip", "GeoIP 标签"],
-                                ["geosite", "GeoSite 标签"],
-                              ]
-                            : [
-                                ["tcp,udp", "TCP + UDP"],
-                                ["tcp", "TCP"],
-                                ["udp", "UDP"],
-                              ]
-                        ).map(([v, l]) => (
-                          <option key={v} value={v}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        value={String(editing.row[k] || "")}
-                        onChange={(e) => set(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                );
-              },
-            )}
+            </Field>
+            <Field label="目标类型">
+              <select value={String(editing.row.type)} onChange={e => setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } })}>
+                <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
+              </select>
+            </Field>
+            {editing.row.action === "proxy" && <div className="routing-rule-target-field">
+              <Field label="代理节点" info="固定节点不可用时阻断命中的流量。">
+                <select value={String(editing.row.node_id || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, node_id: e.target.value } })}>
+                  <option value="">跟随当前代理出口</option>
+                  {Boolean(editing.row.node_id) && !nodes.some(n => n.enabled && n.id === editing.row.node_id) && <option value={String(editing.row.node_id)} disabled>节点不可用</option>}
+                  {nodes.filter(n => n.enabled && n.id !== "warp" && n.id !== "direct").map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+                </select>
+              </Field>
+            </div>}
+            <div className="routing-rule-target-field routing-rule-match-grid">
+              <Field label="传输协议"><select value={String(editing.row.network)} onChange={e => setEditing({ ...editing, row: { ...editing.row, network: e.target.value } })}>
+                <option value="tcp,udp">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option>
+              </select></Field>
+              <Field label="目标端口" info="留空或输入 any 表示不限端口。"><input placeholder="any" value={String(editing.row.port || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, port: e.target.value } })} /></Field>
+              <Field label="应用协议" info="依据 Xray 嗅探结果匹配。"><select value={String(editing.row.protocol || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, protocol: e.target.value } })}>
+                <option value="">any</option>{Object.entries(applicationProtocols).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              </select></Field>
+            </div>
+            <div className="routing-rule-target-field">
+              <Field label="目标（每行一个）">
+                {editing.row.type === "any" ? <span className="muted">any</span> : editing.row.type === "geoip" || editing.row.type === "geosite" ? (
+                  <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
+                    onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
+                ) : <textarea rows={4} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))} onChange={e => setEditing({ ...editing, row: { ...editing.row, targets_text: e.target.value } })} />}
+              </Field>
+            </div>
           </div>
           <div className="modal-actions">
             <Button onClick={() => setEditing(null)}>取消</Button>
             <Button
               variant="primary"
               disabled={
-                !validPriority || (editing.row.type === "any" ? !(editing.row.port || editing.row.protocol) : !String(
+                !validPriority || (editing.row.type === "any" ? !(normalizeRulePort(editing.row.port) || editing.row.protocol) : !String(
                   editing.row.targets_text ?? listText(editing.row.targets),
                 ).trim())
               }
@@ -693,6 +663,7 @@ export function CustomRulesEditor({
                 const row = {
                   ...draft,
                   ...(draft.action !== "direct" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
+                  port: normalizeRulePort(draft.port),
                   node_id: draft.action === "proxy" ? draft.node_id || "" : "",
                   targets: draft.type === "any" ? [] : String(targets_text ?? listText(draft.targets, "\n"))
                     .split(/\s+/)
@@ -1091,7 +1062,7 @@ export function RuleSetsEditor({
           <CustomRulesEditor
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
-            onChange={(v) => change(chosen.id, "rules", v)}
+            onChange={(v, ipEnabled) => onChange(sets.map(set => set.id !== chosen.id ? set : { ...set, rules: orderRoutingRules(v), ...(ipEnabled === undefined ? {} : { private_ip_bypass: ipTogglePolicy(set.private_ip_bypass, ipEnabled) }) }), activeID)}
             nodes={nodes}
             profile={String(chosen.profile)}
             onImport={() => {setImportText(""); setImportURL(""); setImportError(""); setImportOpen(true);}}
@@ -1101,9 +1072,7 @@ export function RuleSetsEditor({
               ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "默认规则", enabled: true, action: defaultAction(chosen), type: "any", targets: ["any"] }]),
             ]}
             toggleSystemRow={(_, enabled) => {
-              const { cidrs } = record(chosen.private_ip_bypass);
-              const custom = Array.isArray(cidrs) && cidrs.length > 0;
-              change(chosen.id, "private_ip_bypass", { mode: enabled ? (custom ? "custom" : "default") : "off", ...(custom ? { cidrs } : {}) });
+              change(chosen.id, "private_ip_bypass", ipTogglePolicy(chosen.private_ip_bypass, enabled));
             }}
             editSystemRow={row => setSystemEdit(row.system === "ip" ? "ip" : row.system === "domain" ? "domain" : "default")}
             readOnly={readOnly || updatePending}
@@ -1383,7 +1352,7 @@ function importNGRules(text: string, nodes: Node[]) {
     if (!["direct", "proxy", "block"].includes(tag) && fixed.length !== 1) fail("找不到唯一的代理节点");
     const port = String(raw.port || ""), protocol = Array.isArray(raw.protocol) ? raw.protocol.join(",") : String(raw.protocol || "");
     const network = String(raw.network || "tcp,udp");
-    if (!["tcp", "udp", "tcp,udp"].includes(network) || (protocol && protocol !== "bittorrent")) fail("传输或应用协议不受支持");
+    if (!["tcp", "udp", "tcp,udp"].includes(network) || (protocol && !Object.hasOwn(applicationProtocols, protocol))) fail("传输或应用协议不受支持");
     if (raw.ip?.length && raw.domain?.length) fail("暂不支持同一行同时限定 IP 和域名");
     const targets: string[] = raw.domain?.length ? raw.domain : raw.ip?.length ? raw.ip : [];
     if (!Array.isArray(targets) || targets.some(t => typeof t !== "string")) fail("目标格式无效");

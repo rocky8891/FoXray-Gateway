@@ -194,3 +194,54 @@ func TestPrivateDomainBypassFollowsActiveRuleSet(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookApplicationProtocolRequiresMatchingEvidence(t *testing.T) {
+	o := newRouteObserver()
+	stamp := time.Now().Unix()
+	e := routeEvent{Timestamp: stamp, Inbound: "tun", Outbound: "out-n1", Source: "192.0.2.2:41000", Original: "udp:198.51.100.3:443", Network: "udp", Protocol: "quic"}
+	row := M{"protocol": "udp", "source": e.Source, "destination": "198.51.100.3:443"}
+	if got := o.connectionProtocol(row, float64(stamp)); got != "" {
+		t.Fatal("port alone must not identify QUIC")
+	}
+	if !o.record(e) || o.connectionProtocol(row, float64(stamp)) != "quic" {
+		t.Fatal("core evidence not joined")
+	}
+	if o.connectionProtocol(row, float64(stamp+6)) != "" {
+		t.Fatal("old event joined to a newer observation")
+	}
+	e.Protocol = "bittorrent"
+	if !o.record(e) || o.connectionProtocol(row, float64(stamp)) != "" {
+		t.Fatal("conflicting observations must remain unknown")
+	}
+}
+
+func TestApplicationProtocolRulesGenerateSniffingWithoutDomainCollection(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := clone(a.cfg)
+	cfg["route_profile"] = "global"
+	cfg["domain_identification"] = false
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	for _, protocol := range []string{"http", "tls", "quic", "bittorrent"} {
+		cfg["custom_rules"] = []any{M{"enabled": true, "action": "block", "type": "any", "network": "tcp,udp", "port": "", "protocol": protocol, "targets": []any{}}}
+		if err := validateCustomRules(cfg); err != nil {
+			t.Fatal(err)
+		}
+		engine, err := a.buildEngine(cfg, M{}, "n1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !yes(obj(obj(arr(engine["inbounds"])[0])["sniffing"])["enabled"]) {
+			t.Fatalf("%s requires sniffing", protocol)
+		}
+		found := false
+		for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
+			rule := obj(item)
+			if tags := arr(rule["protocol"]); len(tags) == 1 && tags[0] == protocol && rule["outboundTag"] == "out-block" && rule["port"] == nil {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s did not compile to a protocol match", protocol)
+		}
+	}
+}

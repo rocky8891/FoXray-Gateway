@@ -437,6 +437,11 @@ func (m *ConnectionMonitor) collect() {
 		if !yes(r["_deferred"]) {
 			old := m.previous[str(r["id"])]
 			updateBusinessRates(r, old, stamp)
+			if r["module"] == "xray" && a.routes != nil {
+				if protocol := a.routes.connectionProtocol(r, num(r["first_seen"])); protocol != "" {
+					r["application_protocol"] = protocol
+				}
+			}
 			if domainEnabled && str(r["module"]) == "xray" && str(r["domain"]) == "" {
 				evidence := ""
 				if a.lanDNS != nil && old == nil {
