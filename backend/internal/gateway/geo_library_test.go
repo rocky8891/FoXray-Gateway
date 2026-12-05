@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,31 @@ func TestGeoPublishedLibraries(t *testing.T) {
 		tags, err := a.geoRead(kind, obj(lib[kind]))
 		if err != nil || len(tags["cn"]) == 0 || len(tags["private"]) == 0 {
 			t.Fatalf("%s: %v, %d tags", kind, err, len(tags))
+		}
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "src", "v2rayng_presets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var presets map[string][]any
+	if err = json.Unmarshal(data, &presets); err != nil {
+		t.Fatal(err)
+	}
+	for profile, rules := range presets {
+		cfg := M{"geo_library": lib, "route_profile": profile, "active_rule_set": "preset", "rule_sets": []any{M{"id": "preset", "explicit_rules": true, "private_domain_bypass": false, "rules": rules}}, "endpoints": []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}}
+		engine, err := a.buildEngine(cfg, M{}, "n1")
+		if err != nil {
+			t.Fatalf("%s: %v", profile, err)
+		}
+		block443 := false
+		for _, raw := range arr(obj(engine["routing"])["rules"]) {
+			r := obj(raw)
+			if r["outboundTag"] == "out-block" && r["port"] == "443" && r["network"] == "udp" && r["domain"] == nil && r["ip"] == nil {
+				block443 = true
+			}
+		}
+		if !block443 {
+			t.Errorf("%s did not compile UDP 443 block", profile)
 		}
 	}
 	cfg := clone(a.cfg)
@@ -64,6 +90,17 @@ func TestGeoPublishedLibraries(t *testing.T) {
 	a.lanDNS.invalidate()
 	if got := a.lanDNSAction(a.lanDNS.policySnapshot(), "www.google.com", "", "udp"); got != "block" {
 		t.Fatalf("GeoSite DNS decision = %s", got)
+	}
+	set["geo_strategy"], set["default_action"] = "IPIfNonMatch", "direct"
+	engine, err = a.buildEngine(cfg, M{}, "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing = obj(clone(engine)["routing"])
+	rules := arr(routing["rules"])
+	fallback := obj(rules[len(rules)-1])
+	if routing["domainStrategy"] != "IPIfNonMatch" || fallback["outboundTag"] != "out-direct" || len(arr(fallback["ip"])) != 2 || obj(arr(engine["outbounds"])[0])["tag"] != "out-direct" {
+		t.Fatal("fallback must allow the IP matching pass and keep the configured egress when DNS fails")
 	}
 	delete(set, "geo_strategy")
 	if activeGeoStrategy(cfg) != "AsIs" {

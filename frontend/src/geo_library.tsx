@@ -6,15 +6,13 @@ type Kind = "geoip" | "geosite";
 const captions = { geoip: "GeoIP", geosite: "GeoSite" };
 const strings = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
 export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: string; onChange: (value: string) => void }) {
-  const [query, setQuery] = useState("");
   const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
   const tags = strings(r.data?.tags);
   const selected = value.split(/\s+/).filter(Boolean);
   return <>
-    <input type="search" aria-label="搜索共享标签" placeholder="搜索标签" value={query} onChange={e => setQuery(e.target.value)} />
-    <select aria-label="添加共享标签" value="" disabled={!tags.length} onChange={e => onChange([...new Set([...selected, e.target.value])].join("\n"))}>
+    <select data-search-options aria-label="添加共享标签" value="" disabled={!tags.length} onChange={e => onChange([...new Set([...selected, e.target.value])].join("\n"))}>
       <option value="">{r.loading ? "读取共享规则库…" : tags.length ? "选择标签" : "请先安装共享规则库"}</option>
-      {tags.filter(tag => tag.includes(query.trim().toLowerCase())).slice(0, 100).map(tag => <option key={tag} value={tag}>{kind}:{tag}</option>)}
+      {tags.filter(tag => !selected.includes(tag)).map(tag => <option key={tag} value={tag}>{kind}:{tag}</option>)}
     </select>
     <textarea aria-label="已选共享标签" rows={3} value={value} onChange={e => onChange(e.target.value.toLowerCase())} />
   </>;

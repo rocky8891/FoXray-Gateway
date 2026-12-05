@@ -25,3 +25,5 @@ FoXray Gateway v0.9.1 使用 Go 后端与 TypeScript / React 前端。以下列�
 - GFWList 域名数据来自 gfwlist/gfwlist，LGPL-2.1 许可副本见 `third_party/gfwlist-COPYING.txt`；来源和摘要位于 `rules/gfwlist_domains.json`。仅转换能等价表示的域名规则，不承诺全部 URL / 正则语法兼容。
 - 预定义远程规则引用 Loyalsoldier/v2ray-rules-dat 的 direct-list / proxy-list，源数据与维护权归上游。https://github.com/Loyalsoldier/v2ray-rules-dat
 - React、Recharts、Lucide、flag-icons、Go netlink/netns、SQLite 等依赖以锁文件为准；发行包附其许可清单。第三方许可和版权不能因本项目使用 GPL 而删除。
+
+- 三种路由模板根据 [v2rayNG](https://github.com/2dust/v2rayNG/tree/9875fb1e73c2c14466d3e2cbf926bf4198a4d053/V2rayNG/app/src/main/assets) 的 `custom_routing_black`、`custom_routing_white` 和 `custom_routing_global` 转换，许可证为 GPL-3.0。

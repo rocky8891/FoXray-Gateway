@@ -162,7 +162,7 @@ export function ThemedSelects() {
 
   const filterFields = inlineFilter(target);
   const options = target ? choices(target) : [];
-  const search = !!target && isSelect(target) && (options.length > 8 || typedSearch);
+  const search = !!target && isSelect(target) && (options.length > 8 || typedSearch || target.hasAttribute("data-search-options"));
   const rows = options.filter(option => (option.label + " " + option.value + " " + option.group).toLowerCase().includes(query.toLowerCase()));
   const label = target?.getAttribute("aria-label") || target?.labels?.[0]?.querySelector(".field-title")?.textContent?.trim() || target?.title || "选择选项";
   const choose = (option: Choice) => {

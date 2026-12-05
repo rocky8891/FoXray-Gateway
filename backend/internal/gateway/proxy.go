@@ -207,7 +207,20 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		if routingDefaultAction(c) == "proxy" {
 			tag = "out-" + selected
 		}
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag})
+		fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag}
+		if activeGeoStrategy(c) == "IPIfNonMatch" {
+			// A domain-only connection must reach Xray's second pass before the fallback can match.
+			fallback["ip"] = []string{"0.0.0.0/0", "::/0"}
+			// If DNS yields no address, Xray uses its first outbound.
+			for i, outbound := range outs {
+				if obj(outbound)["tag"] == tag {
+					copy(outs[1:i+1], outs[:i])
+					outs[0] = outbound
+					break
+				}
+			}
+		}
+		rules = append(rules, fallback)
 	} else if str(c["route_profile"]) == "gfwlist" {
 		data := M{}
 		if e := readJSON(filepath.Join(a.base, "rules", "gfwlist_domains.json"), &data); e != nil {
@@ -238,7 +251,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	custom := renderEngineRules(resolved, selected)
+	custom := renderEngineRules(resolved, selected, enabledRuleNodes(c))
 	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
 	}

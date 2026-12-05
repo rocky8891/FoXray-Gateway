@@ -307,7 +307,10 @@ func (a *App) attachRoutingWebhooks(engine M) {
 	if len(outs) == 0 {
 		return
 	}
-	rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"]})
+	// An unconditional rule would prevent the IPIfNonMatch DNS retry.
+	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" {
+		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"]})
+	}
 	for _, value := range rules {
 		rule := obj(value)
 		if rule["webhook"] == nil {

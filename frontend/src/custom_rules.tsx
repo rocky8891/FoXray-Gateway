@@ -1,3 +1,4 @@
+import ngPresets from "./v2rayng_presets.json";
 import { GeoLibraryDialog, GeoTagPicker } from "./geo_library";
 import { SettingInfo } from "./ui";
 import { Download, Globe, Search } from "lucide-react";
@@ -15,7 +16,7 @@ import {
   type Column,
   ErrorLine,
 } from "./ui";
-import { api, errorMessage, list, timestamp, type Dict } from "./api";
+import { api, errorMessage, list, timestamp, type Dict, type Node } from "./api";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import directExceptions from "./gfwlist_direct_exceptions.json";
 
@@ -28,7 +29,7 @@ function withDefaultAction(set: Dict, action: string): Dict {
   return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
 }
 const directExceptionName = "GFWList 直连例外";
-const ruleTypeLabel = (type: unknown) => type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
+const ruleTypeLabel = (type: unknown) => type === "any" ? "不限目标" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
 const ruleDisplayName = (row: Dict) => {
   if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
   if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
@@ -40,8 +41,8 @@ const ruleDisplayName = (row: Dict) => {
 const ruleSourceLabel = (set: Dict) => set.profile === "gfwlist" ? "代理规则源" : set.profile === "bypass_cn" && set.source_format === "domain-list" ? "直连规则源" : "规则源";
 const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
-const ruleLayers = ["", "direct_exception", "public_list", "fallback"];
-const layerNames: Record<string,string> = { "": "自定义规则", direct_exception: "直连例外", public_list: "公共列表", fallback: "全部流量规则" };
+const ruleLayers = ["", "direct_exception", "builtin", "public_list", "fallback"];
+const layerNames: Record<string,string> = { "": "自定义规则", builtin: "内置规则", direct_exception: "直连例外", public_list: "公共列表", fallback: "全部流量规则" };
 const ruleLayer = (row: Dict) => String(row.layer || "");
 export function orderRoutingRules(rules: Dict[]) {
   return ruleLayers.flatMap(layer => rules.filter(rule => ruleLayer(rule) === layer));
@@ -76,6 +77,9 @@ function newSetID() {
   );
 }
 const emptyRules: Dict[] = [];
+function upstreamRules(profile: unknown): Dict[] {
+  return (ngPresets[String(profile) as keyof typeof ngPresets] || []).map(rule => ({ ...rule, targets: [...rule.targets] }));
+}
 const freshRule = (): Dict => ({
   name: "",
   enabled: true,
@@ -91,11 +95,17 @@ export function CustomRulesEditor({
   readOnly = false,
   systemRows = emptyRules,
   editSystemRow,
+  nodes = [],
+  profile = "",
+  onImport,
 }: {
   value: Dict[];
   onChange: (v: Dict[]) => void;
   readOnly?: boolean;
   systemRows?: Dict[];
+  nodes?: Node[];
+  profile?: string;
+  onImport?: () => void;
   editSystemRow?: (row: Dict) => void;
 }) {
   const displayRows = [...systemRows.filter(row => row.system !== "default"), ...value, ...systemRows.filter(row => row.system === "default")];
@@ -122,7 +132,9 @@ export function CustomRulesEditor({
     if (key === "priority") return priorityOf(row);
     if (key === "layer") return row.system ? row.system === "default" ? "兜底规则" : "内置规则" : layerNames[ruleLayer(row)];
     if (key === "enabled") return row.enabled ? "启用" : "停用";
+    if (key === "action" && row.action === "proxy" && row.node_id) return `代理 · ${nodes.find(n => n.id === row.node_id)?.name || row.node_id}${nodes.some(n => n.id === row.node_id && n.enabled) ? "" : "（不可用）"}`;
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
+    if (key === "network") return [String(row.network || "tcp,udp").toUpperCase(), row.protocol].filter(Boolean).join(" / ");
     if (key === "type") return row.system === "default" ? "未命中" : ruleTypeLabel(row.type);
     if (key === "targets") return String(row.targets_preview || listText(row.targets));
     return String(row[key] || (key === "port" ? "全部" : ""));
@@ -142,6 +154,10 @@ export function CustomRulesEditor({
     value: number;
   } | null>(null);
   const loadTargets = async (row: Dict): Promise<string[]> => {
+    if (row.system === "ip" || row.system === "domain") {
+      const result = await api<Dict>(`/api/rulesets/system-targets?kind=${row.system}&profile=${encodeURIComponent(profile)}`);
+      return Array.isArray(result.items) ? result.items.map(String) : [];
+    }
     if (!row.targets_ref)
       return Array.isArray(row.targets) ? (row.targets as string[]) : [];
     const data = await api<Dict>(
@@ -247,7 +263,7 @@ export function CustomRulesEditor({
       const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "端口", "协议"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
-        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(row.network || "")]);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n"), String(viewValue(row,"port")), String(viewValue(row,"network"))]);
       }
       const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
       downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
@@ -262,6 +278,7 @@ export function CustomRulesEditor({
         <Button disabled={readOnly} onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
           新增规则
         </Button>
+        {onImport && <Button disabled={readOnly} onClick={onImport}>导入规则</Button>}
         <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(true)}>启用</Button>
         <Button disabled={readOnly || !visibleSelection.length} onClick={() => applyBulkEnabled(false)}>停用</Button>
         <ActionMenu
@@ -342,10 +359,7 @@ export function CustomRulesEditor({
           {
             key: "action",
             label: "动作",
-            render: (r) =>
-              ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[
-                String(r.action)
-              ] || "直连",
+            render: r => viewValue(r, "action"),
           },
           {
             key: "type",
@@ -355,7 +369,7 @@ export function CustomRulesEditor({
           {
             key: "targets",
             label: "目标",
-            render: (r, i) => r.system ? String(listText(r.targets) || "未命中的流量") : (
+            render: (r, i) => r.system === "default" || r.type === "any" ? String(listText(r.targets) || "不限目标") : (
               <button
                 className="rule-target-link"
                 type="button"
@@ -395,7 +409,7 @@ export function CustomRulesEditor({
           {
             key: "network",
             label: "协议",
-            render: (r) => String(r.network || "tcp,udp").toUpperCase(),
+            render: r => viewValue(r, "network"),
           },
           {
             key: "actions",
@@ -542,7 +556,7 @@ export function CustomRulesEditor({
               <pre className="rule-target-full">{targetPage.items.join("\n")}</pre>
               <Pagination value={targetPage} />
               <div className="modal-actions">
-                <Button disabled={readOnly} onClick={() => setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") })}>
+                <Button disabled={readOnly || targetsView.index < 0} onClick={() => setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") })}>
                   编辑 IP &amp; 域名
                 </Button>
               </div>
@@ -568,9 +582,19 @@ export function CustomRulesEditor({
             </Field>
             <Field label="规则分组">
               <select value={ruleLayer(editing.row)} onChange={event => setEditing({ ...editing, row: { ...editing.row, layer: event.target.value } })}>
-                {ruleLayers.filter(layer => layer !== "fallback" || ruleLayer(editing.row) === "fallback").map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
+                {ruleLayers.filter(layer => !["fallback", "builtin"].includes(layer) || ruleLayer(editing.row) === layer).map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
               </select>
             </Field>
+            {editing.row.action === "proxy" && <Field label="代理节点" info="固定节点不可用时阻断命中的流量。">
+              <select value={String(editing.row.node_id || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, node_id: e.target.value } })}>
+                <option value="">跟随当前代理出口</option>
+                {Boolean(editing.row.node_id) && !nodes.some(n => n.enabled && n.id === editing.row.node_id) && <option value={String(editing.row.node_id)} disabled>节点不可用</option>}
+                {nodes.filter(n => n.enabled && n.id !== "warp" && n.id !== "direct").map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+              </select>
+            </Field>}
+            <Field label="应用协议"><select value={String(editing.row.protocol || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, protocol: e.target.value } })}>
+              <option value="">不限</option><option value="bittorrent">BitTorrent</option>
+            </select></Field>
             {["action", "type", "targets", "port", "network"].map(
               (k) => {
                 const labels: Record<string, string> = {
@@ -583,8 +607,8 @@ export function CustomRulesEditor({
                 const set = (v: unknown) =>
                   setEditing({ ...editing, row: { ...editing.row, [k]: v } });
                 return (
-                  <Field label={labels[k]} key={k} info={k === "action" ? "阻断只作用于已接管且命中本规则的流量。将直连例外改为阻断时，会移入自定义规则。" : undefined}>
-                    {k === "targets" && (editing.row.type === "geoip" || editing.row.type === "geosite") ? (
+                  <Field label={labels[k]} key={k} info={k === "action" ? "阻断只作用于已接管且命中本规则的流量。将直连例外改为其他动作时，会移入自定义规则。" : undefined}>
+                    {k === "targets" && editing.row.type === "any" ? <span className="muted">不限目标，按端口或应用协议匹配</span> : k === "targets" && (editing.row.type === "geoip" || editing.row.type === "geosite") ? (
                       <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
                         onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
                     ) : k === "targets" ? (
@@ -620,6 +644,7 @@ export function CustomRulesEditor({
                             ? [
                                 ["domain", "域名及子域名"],
                                 ["ip", "IP / CIDR"],
+                                ["any", "不限目标"],
                                 ["geoip", "GeoIP 标签"],
                                 ["geosite", "GeoSite 标签"],
                               ]
@@ -650,16 +675,17 @@ export function CustomRulesEditor({
             <Button
               variant="primary"
               disabled={
-                !validPriority || !String(
+                !validPriority || (editing.row.type === "any" ? !(editing.row.port || editing.row.protocol) : !String(
                   editing.row.targets_text ?? listText(editing.row.targets),
-                ).trim()
+                ).trim())
               }
               onClick={() => {
                 const { targets_text, ...draft } = editing.row;
                 const row = {
                   ...draft,
-                  ...(draft.action === "block" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
-                  targets: String(targets_text ?? listText(draft.targets, "\n"))
+                  ...(draft.action !== "direct" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
+                  node_id: draft.action === "proxy" ? draft.node_id || "" : "",
+                  targets: draft.type === "any" ? [] : String(targets_text ?? listText(draft.targets, "\n"))
                     .split(/\s+/)
                     .filter(Boolean),
                 };
@@ -720,20 +746,10 @@ export function ruleSetPresets(): Dict[] {
     source_format: "domain-list",
     auto_update: false,
     interval_hours: 24,
-    rules:
-      id === "bypass_cn"
-        ? [{ ...freshRule(), name: "中国域名直连", targets: ["cn"] }]
-        : id === "gfwlist"
-          ? [
-              {
-                ...freshRule(),
-                name: "常用境外服务",
-                layer: "public_list",
-                action: "proxy",
-                targets: ["google.com", "youtube.com", "github.com"],
-              },
-            ]
-          : [],
+    explicit_rules: true,
+    default_action: id === "gfwlist" ? "direct" : "proxy",
+    private_domain_bypass: false,
+    rules: orderRoutingRules([...(id === "gfwlist" ? [{ ...freshRule(), name: directExceptionName, layer: "direct_exception", source: directExceptionSource, targets: directExceptions }] : []), ...upstreamRules(id)]),
   }));
 }
 export function RuleSetsEditor({
@@ -743,6 +759,7 @@ export function RuleSetsEditor({
   legacy,
   profile,
   saved,
+  nodes = [],
   onSave,
   readOnly,
 }: {
@@ -752,6 +769,7 @@ export function RuleSetsEditor({
   legacy: Dict[];
   profile: string;
   saved: Dict[];
+  nodes?: Node[];
   onSave: () => void;
   readOnly: boolean;
 }) {
@@ -776,6 +794,11 @@ export function RuleSetsEditor({
     [updating, setUpdating] = useState<string | null>(null),
     [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState("");
+  const [importURL, setImportURL] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [systemEdit, setSystemEdit] = useState<"domain" | "default">();
   const [geoLibraryOpen, setGeoLibraryOpen] = useState(false);
@@ -857,14 +880,9 @@ export function RuleSetsEditor({
       const current = latest.sets.find(row => row.id === set.id);
       if (!current || stableJSON(current) !== stableJSON(set)) throw new Error("更新期间规则集已修改，请重新恢复默认。");
       const rules = list(current.rules).filter(row => !ruleLayer(row));
-      const preset = templates.find(row => row.profile === set.profile);
-      // Template rules in the public layer must remain separate from user rules.
-      const publicRules = (publicList ? list(publicList.rules) : list(preset?.rules).filter(row =>
-        !rules.some(existing => existing.type === row.type && existing.action === row.action &&
-          existing.port === row.port && existing.network === row.network && stableJSON(existing.targets) === stableJSON(row.targets))))
-        .map(row => ({ ...row, layer: "public_list" }));
-      const next = withDefaultAction({ ...current, private_domain_bypass: true,
-        rules: orderRoutingRules([...rules, ...list(exceptions?.rules), ...publicRules]),
+      const publicRules = list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
+      const next = withDefaultAction({ ...current, private_domain_bypass: false,
+        rules: orderRoutingRules([...rules, ...upstreamRules(set.profile), ...list(exceptions?.rules), ...publicRules]),
         ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
         ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
       }, set.profile === "gfwlist" ? "direct" : "proxy");
@@ -1018,19 +1036,19 @@ export function RuleSetsEditor({
         <Modal
           description={<ol>
             <li>私网 IP、VPN 排除和入口直连优先处理；DNS 按 DNS 分流设置处理。</li>
-            <li>已接管的流量先检查私有域名规则，再按优先级匹配自定义规则、直连例外和公共列表，命中即停止。</li>
+            <li>已接管的流量先检查私有域名规则，再按优先级匹配自定义规则、直连例外、内置规则和公共列表，命中即停止。</li>
             <li>未命中时执行表尾的兜底规则。表头排序只改变显示顺序。</li>
           </ol>}
           title={String(chosen.name) + " · 规则明细"}
-          onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); }}
+          onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); setImportOpen(false); }}
           wide
         >
           <div className="management-toolbar rule-details-toolbar">
             <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
             {list(chosen.rules).some(rule => rule.type === "geoip" && rule.enabled === true) &&
-              <Field label="GeoIP 匹配" info="按需解析对应 Xray IPOnDemand：到达 IP 匹配规则时，必要时解析域名。此设置不改变智能 DNS 对业务目标 IP 的判断。">
+              <Field label="GeoIP 匹配" info="按需解析：匹配 IP 规则时需要才解析。未命中再解析：先尝试域名规则，未匹配才解析 IP。">
                 <select disabled={readOnly || updatePending} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
-                  <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option>
+                  <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
                 </select>
               </Field>}
             <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
@@ -1042,9 +1060,12 @@ export function RuleSetsEditor({
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v) => change(chosen.id, "rules", v)}
+            nodes={nodes}
+            profile={String(chosen.profile)}
+            onImport={() => {setImportText(""); setImportURL(""); setImportError(""); setImportOpen(true);}}
             systemRows={[
               { system: "ip", name: "私网 IP 排除", enabled: true, action: "direct", type: "ip", targets: ["系统私网及保留网段"], network: "TCP,UDP" },
-              { system: "domain", name: "私有域名直连", enabled: chosen.private_domain_bypass !== false, action: "direct", type: "domain", targets: ["内置私有域名列表"] },
+              ...(chosen.private_domain_bypass === false ? [] : [{ system: "domain", name: "私有域名直连", enabled: true, action: "direct", type: "domain", targets: ["内置私有域名列表"] }]),
               ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "未命中动作", enabled: true, action: defaultAction(chosen), targets: ["未命中的流量"] }]),
             ]}
             editSystemRow={row => setSystemEdit(row.system === "domain" ? "domain" : "default")}
@@ -1052,12 +1073,42 @@ export function RuleSetsEditor({
           />
         </Modal>
       )}
-      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则和未命中动作，并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。结果保存到草稿。"
+      {chosen && importOpen && <Modal title="导入 v2rayNG 规则" onClose={() => {if (!importBusy) setImportOpen(false);}} wide>
+        <Field label="JSON 文件"><input type="file" accept=".json,application/json" onChange={async e => { const file = e.target.files?.[0]; if (file && file.size <= 2 * 1024 * 1024) setImportText(await file.text()); else if (file) setImportError("文件最大 2 MiB"); }} /></Field>
+        <Field label="或从 HTTPS 地址读取"><input type="url" value={importURL} onChange={e => setImportURL(e.target.value)} disabled={importBusy} /></Field>
+        <Button disabled={importBusy || !importURL.trim()} onClick={async () => {
+          setImportBusy(true); setImportError("");
+          try {const result = await api<Dict>("/api/rulesets/import-preview", {source: importURL}); setImportText(String(result.json || ""));}
+          catch (e) {setImportError(errorMessage(e));} finally {setImportBusy(false);}
+        }}>读取规则</Button>
+        <Field label="或粘贴规则 JSON"><textarea rows={8} value={importText} onChange={e => setImportText(e.target.value)} /></Field>
+        <ErrorLine error={importError} />
+        <div className="modal-actions"><Button disabled={importBusy || !importText.trim()} onClick={() => {
+          try {
+            const result = importNGRules(importText, nodes);
+            const next = { ...chosen, rules: orderRoutingRules([...list(chosen.rules), ...result.rules]) };
+            onChange(sets.map(set => set.id !== chosen.id ? set : result.fallback ? withDefaultAction(next, result.fallback) : next), activeID);
+            setImportOpen(false);
+          } catch (e) {setImportError(errorMessage(e));}
+        }}>导入到草稿</Button></div>
+      </Modal>}
+      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则和未命中动作，并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"
         onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
       {chosen && systemEdit && <Modal title={systemEdit === "domain" ? "编辑私有域名直连" : "编辑未命中动作"} onClose={() => setSystemEdit(undefined)}>
         {systemEdit === "domain" ? <Field label="私有域名直连"><select value={chosen.private_domain_bypass === false ? "off" : "on"} onChange={e => change(chosen.id, "private_domain_bypass", e.target.value === "on")}><option value="on">启用</option><option value="off">停用，继续匹配分流规则</option></select></Field>
           : <Field label="未命中时"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>}
-        <div className="modal-actions"><Button onClick={() => setSystemEdit(undefined)}>完成</Button></div>
+        <div className="modal-actions">
+          {systemEdit === "domain" && <Button onClick={async () => {
+            setUpdateError("");
+            try {
+              const result = await api<Dict>("/api/rulesets/system-targets?kind=domain");
+              if (!Array.isArray(result.items) || !result.items.length) throw new Error("未能读取私有域名列表");
+              onChange(sets.map(set => set.id === chosen.id ? { ...set, private_domain_bypass: false, rules: orderRoutingRules([{...freshRule(), name: "私有域名直连", layer: "builtin", targets: result.items}, ...list(set.rules)]) } : set), activeID);
+              setSystemEdit(undefined);
+            } catch (e) {setUpdateError(errorMessage(e)); setSystemEdit(undefined);}
+          }}>转换为可编辑规则</Button>}
+          <Button onClick={() => setSystemEdit(undefined)}>完成</Button>
+        </div>
       </Modal>}
       {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
           <div className="rule-set-description rule-source-content">
@@ -1275,4 +1326,41 @@ export function RuleSetsEditor({
 
 function stableJSON(value: unknown): string {
   return JSON.stringify(value);
+}
+
+function importNGRules(text: string, nodes: Node[]) {
+  if (text.length > 2 * 1024 * 1024) throw new Error("规则 JSON 最大 2 MiB");
+  const parsed = JSON.parse(text);
+  const input = Array.isArray(parsed) ? parsed : parsed?.routing?.rules ?? parsed?.rules;
+  if (!Array.isArray(input) || !input.length || input.length > 100) throw new Error("需要包含 1～100 条规则的 JSON");
+  const rules: Dict[] = [];
+  let fallback: string | undefined;
+  for (const [index, raw] of input.entries()) {
+    const fail = (message: string): never => { throw new Error(`第 ${index + 1} 条：${message}`); };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("规则格式无效");
+    const fields = new Set(["remarks", "enabled", "type", "outboundTag", "domain", "ip", "port", "network", "protocol"]);
+    if (Object.keys(raw).some(k => !fields.has(k) && raw[k] != null && raw[k] !== "" && (!Array.isArray(raw[k]) || raw[k].length))) fail("包含暂不支持的匹配条件");
+    const tag = raw.outboundTag;
+    const fixed = nodes.filter(n => n.enabled && n.id !== "warp" && (n.id === tag || n.name === tag));
+    if (!["direct", "proxy", "block"].includes(tag) && fixed.length !== 1) fail("找不到唯一的代理节点");
+    const port = String(raw.port || ""), protocol = Array.isArray(raw.protocol) ? raw.protocol.join(",") : String(raw.protocol || "");
+    const network = String(raw.network || "tcp,udp");
+    if (!["tcp", "udp", "tcp,udp"].includes(network) || (protocol && protocol !== "bittorrent")) fail("传输或应用协议不受支持");
+    if (raw.ip?.length && raw.domain?.length) fail("暂不支持同一行同时限定 IP 和域名");
+    const targets: string[] = raw.domain?.length ? raw.domain : raw.ip?.length ? raw.ip : [];
+    if (!Array.isArray(targets) || targets.some(t => typeof t !== "string")) fail("目标格式无效");
+    if (!targets.length && !protocol && network === "tcp,udp" && (!port || port === "0-65535")) {
+      if (index !== input.length - 1 || !["direct", "proxy"].includes(tag)) fail("仅支持末行无条件直连或代理");
+      if (raw.enabled !== false) fallback = tag;
+      continue;
+    }
+    const prefixes = targets.map(t => t.startsWith("geoip:") ? "geoip" : t.startsWith("geosite:") ? "geosite" : "");
+    if (prefixes.some(t => t !== prefixes[0])) fail("混合 Geo 标签和普通目标请拆成多行");
+    const kind = prefixes[0] || (raw.domain?.length ? "domain" : raw.ip?.length ? "ip" : "any");
+    rules.push({ ...freshRule(), name: String(raw.remarks || `导入规则 ${index + 1}`), enabled: raw.enabled !== false,
+      action: fixed.length === 1 && !["direct", "proxy", "block"].includes(tag) ? "proxy" : tag,
+      node_id: !["direct", "proxy", "block"].includes(tag) ? fixed[0].id : "", type: kind,
+      targets: prefixes[0] ? targets.map(t => t.slice(kind.length + 1).toLowerCase()) : targets, port, network, protocol });
+  }
+  return { rules, fallback };
 }

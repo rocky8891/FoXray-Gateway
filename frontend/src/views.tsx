@@ -1247,6 +1247,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               legacy={list(draft.custom_rules)}
               profile={draft.route_profile}
               saved={list(state.config.rule_sets)}
+              nodes={state.nodes}
               readOnly={Boolean(state.read_only)}
               onSave={() => setConfirm("rules")}
               onChange={chooseRoutingSet}

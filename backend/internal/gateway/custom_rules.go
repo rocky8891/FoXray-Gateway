@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+var ruleNodeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
 var ruleDomainPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 func validateCustomRules(c M) error {
@@ -24,12 +26,21 @@ func validateCustomRules(c M) error {
 		if action != "direct" && action != "proxy" && action != "block" && action != "warp" {
 			return errors.New("规则动作无效")
 		}
+		if node := str(r["node_id"]); node != "" && (action != "proxy" || !ruleNodeID.MatchString(node) || node == "warp" || node == "direct" || node == "block") {
+			return errors.New("规则代理节点无效")
+		}
+		if protocol := str(r["protocol"]); protocol != "" && protocol != "bittorrent" {
+			return errors.New("不支持此应用协议")
+		}
 		kind := str(r["type"])
-		if kind != "domain" && kind != "ip" && kind != "geoip" && kind != "geosite" {
+		if kind != "domain" && kind != "ip" && kind != "geoip" && kind != "geosite" && kind != "any" {
 			return errors.New("规则目标类型无效")
 		}
 		targets := arr(r["targets"])
-		if len(targets) == 0 || len(targets) > 500 {
+		if kind == "any" && (len(targets) != 0 || (str(r["port"]) == "" && str(r["protocol"]) == "")) {
+			return errors.New("不限目标规则必须指定端口或应用协议")
+		}
+		if (kind != "any" && len(targets) == 0) || len(targets) > 500 {
 			return errors.New("每条规则须包含1～500个目标")
 		}
 		for _, v := range targets {
@@ -90,9 +101,20 @@ func validateCustomRules(c M) error {
 	return nil
 }
 func customEngineRules(c M, selected string) []any {
-	return renderEngineRules(activeRules(c), selected)
+	return renderEngineRules(activeRules(c), selected, enabledRuleNodes(c))
 }
-func renderEngineRules(rows []any, selected string) []any {
+func enabledRuleNodes(c M) map[string]bool {
+	nodes := map[string]bool{}
+	for _, v := range arr(c["endpoints"]) {
+		n := obj(v)
+		id := str(n["id"])
+		if id != "warp" && yes(n["enabled"]) {
+			nodes[id] = true
+		}
+	}
+	return nodes
+}
+func renderEngineRules(rows []any, selected string, available map[string]bool) []any {
 	out := []any{}
 	for _, v := range rows {
 		r := obj(v)
@@ -100,6 +122,12 @@ func renderEngineRules(rows []any, selected string) []any {
 			continue
 		}
 		tag := "out-" + selected
+		if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
+			tag = "out-block"
+			if available[node] {
+				tag = "out-" + node
+			}
+		}
 		if str(r["action"]) == "direct" {
 			tag = "out-direct"
 		} else if str(r["action"]) == "block" {
@@ -111,6 +139,9 @@ func renderEngineRules(rows []any, selected string) []any {
 		if str(r["port"]) != "" {
 			rule["port"] = r["port"]
 		}
+		if protocol := str(r["protocol"]); protocol != "" {
+			rule["protocol"] = []string{protocol}
+		}
 		values := []string{}
 		for _, v := range arr(r["targets"]) {
 			s := str(v)
@@ -121,7 +152,7 @@ func renderEngineRules(rows []any, selected string) []any {
 		}
 		if str(r["type"]) == "ip" {
 			rule["ip"] = values
-		} else {
+		} else if str(r["type"]) != "any" {
 			rule["domain"] = values
 		}
 		out = append(out, rule)

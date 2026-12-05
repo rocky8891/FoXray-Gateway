@@ -61,7 +61,21 @@ func (d *LANResolver) policySnapshot() M {
 	c["route_profile"] = d.app.cfg["route_profile"]
 	c["_private_domain_bypass"] = privateDomainBypass(d.app.cfg)
 	library := clone(d.app.cfg["geo_library"])
+	nodes := enabledRuleNodes(d.app.cfg)
 	d.app.mu.RUnlock()
+	ports := M{}
+	var inbounds []any
+	if readEngineField(filepath.Join(d.app.base, "engine.json"), "inbounds", &inbounds) == nil {
+		for _, v := range inbounds {
+			in := obj(v)
+			id, ok := strings.CutPrefix(str(in["tag"]), "probe-")
+			port := int(num(in["port"]))
+			if ok && nodes[id] && in["listen"] == "127.0.0.1" && in["protocol"] == "http" && port >= 16100 && port <= 65535 {
+				ports[id] = port
+			}
+		}
+	}
+	c["_dns_node_ports"] = ports
 	var dnsRules []any
 	for _, row := range arr(c["custom_rules"]) {
 		if geoKind(obj(row)) != "geoip" {
@@ -332,13 +346,13 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 		if r["type"] == "ip" && str(r["port"]) == "" && r["layer"] != "fallback" {
 			continue
 		}
-		if !yes(r["enabled"]) || !dnsRulePort(str(r["port"])) {
+		if !yes(r["enabled"]) || str(r["protocol"]) != "" || !dnsRulePort(str(r["port"])) {
 			continue
 		}
 		if n := str(r["network"]); n != "tcp,udp" && n != network {
 			continue
 		}
-		matched := yes(c["_explicit_rules"]) && r["layer"] == "fallback"
+		matched := (yes(c["_explicit_rules"]) && r["layer"] == "fallback") || (r["type"] == "any" && str(r["port"]) != "")
 		for _, value := range arr(r["targets"]) {
 			if r["type"] == "domain" {
 				matched = matched || dnsDomainMatches(domain, str(value))
@@ -352,6 +366,12 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 			}
 		}
 		if matched {
+			if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
+				if port := int(num(obj(c["_dns_node_ports"])[node])); port >= 16100 && port <= 65535 {
+					return "proxy-node:" + strconv.Itoa(port), false
+				}
+				return "block", false
+			}
 			if r["action"] == "warp" {
 				return "proxy", false
 			}
@@ -422,6 +442,12 @@ func exchangeLANQuery(ctx context.Context, action, server string, query []byte) 
 	port := lanDNSProxyPort
 	if action == "direct" {
 		port = lanDNSDirectPort
+	} else if value, ok := strings.CutPrefix(action, "proxy-node:"); ok {
+		n, e := strconv.Atoi(value)
+		if e != nil || n < 16100 || n > 65535 {
+			return nil, errors.New("DNS 代理节点不可用")
+		}
+		port = n
 	}
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))

@@ -281,6 +281,12 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeHistoryResponse(w, r, a.host.history(q))
 	case path == "/api/rulesets/geo":
 		writeResponse(w, 200, a.geoView(q.Get("kind"), q.Get("tag")))
+	case path == "/api/rulesets/system-targets":
+		if q.Get("kind") == "ip" {
+			writeResponse(w, 200, M{"items": captureExclusions(q.Get("profile"))})
+		} else {
+			writeResponse(w, 200, M{"items": privateDomainTargets})
+		}
 	case path == "/api/rulesets/targets":
 		writeResponse(w, 200, a.ruleTargets(q.Get("ref")))
 	case path == "/api/rulesets/builtin":
@@ -520,6 +526,15 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return a.proxyControl(d, uiAction)
 		})
 		return M{"ok": e == nil, "id": identity}, e
+	case "/api/rulesets/import-preview":
+		raw, err := downloadPublicFeed(r.Context(), strings.TrimSpace(str(d["source"])), 2048)
+		if err != nil {
+			return nil, err
+		}
+		if !json.Valid([]byte(raw)) {
+			return nil, errors.New("规则源未返回有效 JSON")
+		}
+		return M{"json": raw}, nil
 	case "/api/rulesets/geo-preview":
 		return a.geoPreview(r.Context(), d)
 	case "/api/rulesets/geo-apply":

@@ -208,8 +208,8 @@ func activeGeoStrategy(c M) string {
 		r := obj(v)
 		if r["id"] == c["active_rule_set"] {
 			for _, v := range activeRules(c) {
-				if r["geo_strategy"] == "IPOnDemand" && geoKind(obj(v)) == "geoip" && yes(obj(v)["enabled"]) {
-					return "IPOnDemand"
+				if strategy := str(r["geo_strategy"]); (strategy == "IPOnDemand" || strategy == "IPIfNonMatch") && geoKind(obj(v)) == "geoip" && yes(obj(v)["enabled"]) {
+					return strategy
 				}
 			}
 			break

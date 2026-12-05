@@ -54,7 +54,7 @@ func validateRuleSetRules(r M) error {
 		for _, rule := range arr(r["rules"]) {
 			row := obj(rule)
 			switch str(row["layer"]) {
-			case "", "public_list":
+			case "", "builtin", "public_list":
 			case "direct_exception":
 				if row["action"] != "direct" {
 					return errors.New("直连例外的动作必须为直连")

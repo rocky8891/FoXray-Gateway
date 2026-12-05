@@ -258,6 +258,9 @@ func (a *App) Close() {
 	}
 }
 func (a *App) persist() error {
+	if a.lanDNS != nil {
+		a.lanDNS.invalidate()
+	}
 	a.publicRulesMu.Lock()
 	a.publicRules = nil
 	a.publicRulesMu.Unlock()

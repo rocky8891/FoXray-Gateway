@@ -48,7 +48,7 @@ func routingDefaultAction(c M) string {
 
 func orderedRoutingRules(rules []any) []any {
 	ordered := make([]any, 0, len(rules))
-	for _, layer := range []string{"", "direct_exception", "public_list", "fallback"} {
+	for _, layer := range []string{"", "direct_exception", "builtin", "public_list", "fallback"} {
 		for _, rule := range rules {
 			if str(obj(rule)["layer"]) == layer {
 				ordered = append(ordered, rule)
@@ -116,7 +116,7 @@ func validateRuleSets(c M) error {
 				return errors.New("私有域名直连开关无效")
 			}
 		}
-		if strategy, exists := r["geo_strategy"]; exists && strategy != "AsIs" && strategy != "IPOnDemand" {
+		if strategy, exists := r["geo_strategy"]; exists && strategy != "AsIs" && strategy != "IPOnDemand" && strategy != "IPIfNonMatch" {
 			return errors.New("GeoIP 域名解析策略无效")
 		}
 		if v, exists := r["default_action"]; exists {
