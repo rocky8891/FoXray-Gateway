@@ -60,6 +60,7 @@ func (d *LANResolver) policySnapshot() M {
 	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	c["route_profile"] = d.app.cfg["route_profile"]
 	c["_private_domain_bypass"] = privateDomainBypass(d.app.cfg)
+	c["_private_domain_targets"] = effectivePrivateDomains(d.app.cfg)
 	library := clone(d.app.cfg["geo_library"])
 	nodes := enabledRuleNodes(d.app.cfg)
 	d.app.mu.RUnlock()
@@ -336,7 +337,7 @@ func (a *App) lanDNSAction(c M, domain, original, network string) string {
 	return action
 }
 func (a *App) lanDNSDecision(c M, domain, original, network string) (string, bool) {
-	if privateDomainBypass(c) && privateDomainMatches(domain) {
+	if privateDomainBypass(c) && matchConfiguredPrivateDomain(domain, effectivePrivateDomains(c)) {
 		return "direct", false
 	}
 	for _, v := range activeRules(c) {

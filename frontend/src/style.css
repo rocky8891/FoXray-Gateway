@@ -5231,7 +5231,7 @@ html[data-theme="light"] {
 :is(.connections-page,.traffic-page,.xray-settings-page,.xray-config-form,.monitor-overview){row-gap:12px}
 .firewall-category-heading{display:none}.firewall-main-panel .firewall-filters{margin-top:16px}.firewall-filters>.field>span{display:none}.firewall-filters>.field{margin-top:0}
 .diagnostic-progress{display:flex;align-items:center;gap:8px;white-space:normal}.diagnostic-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.diagnostic-facts>div{padding:10px;border:1px solid var(--line);border-radius:var(--radius)}.diagnostic-facts dt{color:var(--muted);font-size:12px}.diagnostic-facts dd{margin:6px 0 0;overflow-wrap:anywhere}.diagnostic-steps{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}.diagnostic-report details{margin-top:12px}
-.vpn-exclusions-editor{padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:18px 0}.vpn-exclusions-editor>.field{max-width:360px}.vpn-exclusions-editor textarea{width:100%;resize:vertical}
+.vpn-exclusions-editor>.field{max-width:360px}.vpn-exclusions-editor textarea{width:100%;resize:vertical}
 .layout-editor{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:start}.layout-editor>.order-editor{margin-top:0;max-width:none}.layout-editor .order-item{padding:10px;gap:8px}.drag-handle,[draggable=true]{cursor:grab}.dragging{opacity:.45}.card-move-controls{display:flex;gap:4px}.card-move-controls .button{padding:8px;min-width:0}.card-move-controls .button>span{display:none}.layout-editor .order-item>.field{width:55px}
 .layout-editor .layout-preview{height:320px;max-width:none}.layout-preview>div{display:flex;align-items:center;justify-content:center;gap:6px;background:var(--panel);border:1px solid var(--accent);border-radius:var(--radius);font-size:12px;min-width:0}.layout-preview>div:focus-visible{outline:2px solid var(--metric-blue);outline-offset:2px}.layout-preview-top>[data-layout-anchor=true]{grid-column:1/-1;grid-row:1;order:-1}.layout-preview-sidebar>[data-layout-anchor=true]{grid-row:1/4;grid-column:1;order:-1}.layout-preview-sidebar>div:not([data-layout-anchor=true]){grid-column:2}
 .monitor-summary-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}.monitor-summary-metrics>div{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0}.monitor-summary-metrics strong{flex-basis:100%;font-size:22px;overflow-wrap:anywhere}.monitor-module-summaries>.panel{margin:12px 0}.monitor-module-summaries .inline-metrics>span{display:flex;gap:6px;align-items:center}
@@ -5419,7 +5419,6 @@ header{padding-block:16px;align-items:center}
 .overview-service-metrics>span{align-items:center;text-align:center}.overview-host-metrics>div{justify-self:center;min-width:0}.overview-wg-rows>p:only-child{grid-row:1/-1;align-self:center;text-align:center}
 
 /* consistent proxy labels, right-anchored results and fixed modal headings. */
-.xray-proxy-panel .vpn-exclusions-editor{border-top:0;margin-top:0;padding-top:0}
 .xray-proxy-panel :is(.vpn-exclusions-editor>.field>.field-title,.vpn-interface-heading>.field-title,.form-grid>.field>.field-title){font-size:var(--button-text-size);font-weight:var(--button-text-weight);color:var(--text)}
 .vpn-interface-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}
 .vpn-interface-heading>.field-title{font-size:15px;font-weight:700;white-space:nowrap}
@@ -5488,7 +5487,7 @@ header{padding-block:16px;align-items:center}
 .settings-section,.panel:has(>.save-card-footer)>:is(.form-grid,.field,.check,.checks,.score-controls,.host-defaults-row){border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:12px 0;background:var(--card);min-width:0;box-sizing:border-box}
 .settings-section-title{font-size:15px;line-height:1.4;margin:0 0 12px}.settings-section>.form-grid{margin-block:0}.settings-section>.field:first-child{margin-top:0}.settings-section>.field:last-child{margin-bottom:0}
 .settings-section.xray-section-divider,.settings-section.monitor-icmp-section{border:1px solid var(--line);padding:14px 16px;margin:12px 0}.settings-section.xray-section-divider>h3{margin-top:0}
-.vpn-exclusions-editor.settings-section{border:1px solid var(--line);padding:14px 16px;margin:12px 0;max-width:none}.xray-runtime-summary{border-bottom:0;padding-bottom:0}
+.xray-runtime-summary{border-bottom:0;padding-bottom:0}
 .monitor-source-setting.settings-section{border:1px solid var(--line);min-height:50px;padding:12px 16px}.monitor-items-options.settings-section{padding:12px 16px}
 .panel:has(>.save-card-footer)>details.xray-advanced.settings-section{padding:14px 16px;border:1px solid var(--line)}
 
@@ -5503,7 +5502,7 @@ header{padding-block:16px;align-items:center}
 .overview-service-status{flex:1;min-width:0;text-align:center;color:var(--muted);font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
 .summary-muted :is(strong,span,svg){color:var(--muted)!important}
 .current-exit-marker,.current-exit-option{color:var(--accent)!important;font-weight:700}.current-exit-marker{display:inline-block;font-size:inherit}
-.xray-proxy-panel .vpn-exclusions-editor.settings-section{border:1px solid var(--line);padding:14px 16px;margin:12px 0}.xray-runtime-summary{border-bottom:0}
+.xray-runtime-summary{border-bottom:0}
 @media(max-width:599px){.settings-section,.panel:has(>.save-card-footer)>:is(.form-grid,.field,.check,.checks,.score-controls,.host-defaults-row){padding:12px}.overview-service-status{font-size:11px}.overview-page .overview-summary-card .page-title-row{flex-wrap:wrap}}
 
 @media(min-width:1000px){.overview-layout-sidebar>.overview-summary-card{container-type:size}.overview-layout-sidebar>.overview-summary-card .summary-metric-label{font-size:clamp(11px,3.6cqh,18px)}.overview-layout-sidebar>.overview-summary-card .summary-metric>strong{font-size:clamp(16px,5cqh,25px)}.overview-layout-sidebar>.overview-summary-card .summary-metric{gap:5px}.overview-layout-sidebar>.overview-summary-card .overview-wg-row .summary-metric-label{font-size:11px}.overview-layout-sidebar>.overview-summary-card .overview-wg-row .summary-metric>strong{font-size:14px}}

@@ -116,6 +116,11 @@ func validateRuleSets(c M) error {
 				return err
 			}
 		}
+		if targets, exists := r["private_domain_targets"]; exists {
+			if err := validateCustomRules(M{"custom_rules": []any{M{"action": "direct", "enabled": true, "type": "domain", "network": "tcp,udp", "targets": targets}}}); err != nil {
+				return err
+			}
+		}
 		if v, exists := r["private_domain_bypass"]; exists {
 			if _, ok := v.(bool); !ok {
 				return errors.New("私有域名直连开关无效")
@@ -167,6 +172,9 @@ func routingComparable(c M) M {
 	out["default_action"] = routingDefaultAction(c)
 	out["private_ip_ranges"] = privateIPRanges(c)
 	out["private_domain_bypass"] = privateDomainBypass(c)
+	if privateDomainBypass(c) {
+		out["private_domain_targets"] = effectivePrivateDomains(c)
+	}
 	out["geo_strategy"] = activeGeoStrategy(c)
 	delete(out, "geo_library")
 	refs := M{}

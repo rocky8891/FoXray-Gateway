@@ -111,3 +111,24 @@ func TestGeoPublishedLibraries(t *testing.T) {
 		t.Fatalf("missing reference accepted: %v", err)
 	}
 }
+
+func TestGeoSharedStrategyOverridesLegacyModes(t *testing.T) {
+	row := M{"type": "geoip", "enabled": true}
+	first := M{"id": "first", "geo_strategy": "IPOnDemand", "rules": []any{row}}
+	second := M{"id": "second", "geo_strategy": "AsIs", "rules": []any{row}}
+	cfg := M{"active_rule_set": "first", "rule_sets": []any{first, second}}
+	if activeGeoStrategy(cfg) != "IPOnDemand" {
+		t.Fatal("legacy strategy lost before first shared save")
+	}
+	cfg["geo_strategy"] = "IPIfNonMatch"
+	for _, id := range []string{"first", "second"} {
+		cfg["active_rule_set"] = id
+		if activeGeoStrategy(cfg) != "IPIfNonMatch" {
+			t.Fatal("legacy rule set overrode shared strategy", id)
+		}
+	}
+	row["enabled"] = false
+	if activeGeoStrategy(cfg) != "AsIs" {
+		t.Fatal("disabled GeoIP rule must not trigger extra resolution")
+	}
+}

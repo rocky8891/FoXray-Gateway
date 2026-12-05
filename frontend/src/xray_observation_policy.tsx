@@ -39,6 +39,10 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
     <li><strong>使用条件：</strong>要让查询实际经代理发出，需选择可用代理节点。此开关仅影响 TCP / UDP 53。</li>
    </ul>} />
   </div>
+  <div className="monitor-item-option">
+   <label className="check"><input type="checkbox" checked={value.block_proxy_quic === true} disabled={disabled} onChange={e => onChange("block_proxy_quic", e.target.checked)} />屏蔽代理 QUIC</label>
+   <SettingInfo label="屏蔽代理 QUIC" text="默认关闭。仅阻断 Xray 识别为 QUIC、原本会走代理节点或 WARP 的连接；直连和其他 UDP 保持原有规则。浏览器通常会尝试回退到 TCP。已有的 UDP 443 阻断规则仍独立生效。" />
+  </div>
   <label className="check"><input type="checkbox" aria-label="启用域名识别" disabled={disabled} checked={value.domain_identification===true} onChange={e=>onChange("domain_identification",e.target.checked)} />启用HTTP／TLS／QUIC域名识别</label>
   </div>
   <div className="form-grid">

@@ -22,6 +22,9 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   const [kind, setKind] = useState<Kind>("geoip"), [source, setSource] = useState<string>(), [tag, setTag] = useState(""),
     [preview, setPreview] = useState<Dict>(), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
+  const [strategyDraft, setStrategyDraft] = useState<string>();
+  const [strategySaved, setStrategySaved] = useState(false);
+  const strategy = String(r.data?.geo_strategy || "AsIs");
   const tags = strings(r.data?.tags);
   const matchedTag = tag.trim().toLowerCase();
   const exactMatch = tags.includes(matchedTag);
@@ -30,6 +33,14 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   const tagContent = exactMatch && tagPreview.dataPath === previewPath ? tagPreview.data : null;
   const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
     defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source || defaultSource);
+  async function saveStrategy() {
+    setBusy(true); setError(""); setStrategySaved(false);
+    try {
+      await api("/api/rulesets/geo-strategy", { strategy: strategyDraft ?? strategy });
+      await r.refreshLatest();
+      setStrategyDraft(undefined); setStrategySaved(true);
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
   async function run(action: "preview" | "apply" | "rollback") {
     setBusy(true); setError("");
     try {
@@ -47,6 +58,20 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       </select></Field>
       <Field label="更新来源"><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
     </div>
+    {kind === "geoip" && <div className="form-grid">
+      <Field label="GeoIP 匹配" info={<ul>
+        <li><strong>使用已知目标 IP（AsIs，默认）：</strong>仅用已有 IP 匹配，不额外查询 DNS。</li>
+        <li><strong>按需解析域名（IPOnDemand）：</strong>按规则顺序匹配，遇到需要 IP 的规则时才解析。</li>
+        <li><strong>未命中再解析（IPIfNonMatch）：</strong>先用已有信息匹配，首轮未命中时再解析 IP 重试。大陆白名单可用它让未匹配的域名继续尝试 geoip:cn。</li>
+      </ul>}>
+        <select disabled={readOnly || busy || !r.data} value={strategyDraft ?? strategy} onChange={e => { setStrategyDraft(e.target.value); setStrategySaved(false); }}>
+          <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
+        </select>
+      </Field>
+      <div className="geo-strategy-actions"><Button disabled={readOnly || busy || !r.data || (r.data.geo_strategy_shared === true && (strategyDraft ?? strategy) === strategy)} onClick={() => void saveStrategy()}>保存匹配策略</Button></div>
+      {r.data?.geo_strategy_shared === false && <p className="small muted geo-strategy-note">首次保存后，所有分流模式统一使用此策略。</p>}
+      {strategySaved && <p className="small accent geo-strategy-note" role="status">匹配策略已保存并应用。</p>}
+    </div>}
     <p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p>
     <div className="actions">
       <Button disabled={readOnly || busy || !defaultSource} onClick={() => { setSource(defaultSource); setPreview(undefined); }}>恢复默认来源</Button>

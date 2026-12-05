@@ -88,7 +88,7 @@ export function VPNExclusionsEditor({
   return (
     <SettingsSection
       className="vpn-exclusions-editor"
-      title="VPN排除模式"
+      title="VPN 排除"
       info={<ul><li><strong>默认保护：</strong>保留 VONE、现有 WireGuard 接口、私网、节点入口和 IPv6 的原有路径。</li><li><strong>自定义排除：</strong>在默认保护之外增加直连目标，不覆盖默认保护项。</li></ul>}
     >
       <div className="field">

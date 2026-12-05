@@ -245,3 +245,92 @@ func TestApplicationProtocolRulesGenerateSniffingWithoutDomainCollection(t *test
 		}
 	}
 }
+
+func TestPrivateDomainTargetsApplyInEngineAndDNS(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := clone(a.cfg)
+	cfg["route_profile"], cfg["active_rule_set"] = "global", "custom"
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	set := M{"id": "custom", "name": "test", "profile": "global", "explicit_rules": true, "default_action": "proxy"}
+	cfg["rule_sets"] = []any{set}
+	before := fingerprint(routingComparable(cfg))
+	set["private_domain_targets"] = []any{"*.private.example", "full:only.example"}
+	if err := validateRuleSets(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint(routingComparable(cfg)) == before {
+		t.Fatal("private target changes must apply routing")
+	}
+	engine, err := a.buildEngine(cfg, M{}, "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, raw := range arr(obj(clone(engine)["routing"])["rules"]) {
+		row := obj(raw)
+		if domains := arr(row["domain"]); row["outboundTag"] == "out-direct" && len(domains) == 2 && domains[0] == "domain:private.example" && domains[1] == "full:only.example" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("configured private targets missing from Xray routing")
+	}
+	a.cfg = cfg
+	a.lanDNS.invalidate()
+	dns := a.lanDNS.policySnapshot()
+	for host, want := range map[string]string{"sub.private.example": "direct", "only.example": "direct", "sub.only.example": "proxy", "router.home.arpa": "proxy"} {
+		if got := a.lanDNSAction(dns, host, "", "udp"); got != want {
+			t.Errorf("%s: got %s, want %s", host, got, want)
+		}
+	}
+	set["private_domain_targets"] = []any{"regexp:["}
+	if validateRuleSets(cfg) == nil {
+		t.Fatal("invalid private domain regex accepted")
+	}
+}
+
+func TestProxyQUICBlockPreservesRoutingOrder(t *testing.T) {
+	a, _ := fixture(t)
+	c := clone(a.cfg)
+	c["route_profile"] = "global"
+	c["endpoints"] = []any{M{"id": "n1", "kind": "socks", "enabled": true, "port": 1080}}
+	c["custom_rules"] = []any{
+		M{"type": "domain", "enabled": true, "action": "direct", "network": "tcp,udp", "targets": []any{"direct.example"}},
+		M{"type": "domain", "enabled": true, "action": "proxy", "network": "tcp,udp", "targets": []any{"proxy.example"}},
+		M{"type": "domain", "enabled": true, "action": "warp", "network": "udp", "targets": []any{"warp.example"}},
+		M{"type": "domain", "enabled": true, "action": "proxy", "network": "tcp", "targets": []any{"tcp.example"}},
+		M{"type": "domain", "enabled": true, "action": "warp", "network": "udp", "protocol": "bittorrent", "targets": []any{"bt.example"}},
+	}
+	for _, enabled := range []bool{false, true} {
+		c["block_proxy_quic"] = enabled
+		engine, err := a.buildEngine(c, M{}, "n1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := arr(obj(clone(engine)["routing"])["rules"])
+		blocks := 0
+		for i, v := range rules {
+			row := obj(v)
+			if row["outboundTag"] != "out-block" {
+				continue
+			}
+			blocks++
+			if len(arr(row["protocol"])) != 1 || arr(row["protocol"])[0] != "quic" || row["network"] != "udp" {
+				t.Fatalf("unexpected block: %v", row)
+			}
+			if i+1 >= len(rules) {
+				t.Fatal("block has no corresponding proxy rule")
+			}
+			next := obj(rules[i+1])
+			if next["outboundTag"] != "out-n1" && next["outboundTag"] != "out-warp" {
+				t.Fatalf("unexpected following rule: %v", next)
+			}
+			if fingerprint(row["domain"]) != fingerprint(next["domain"]) {
+				t.Fatal("block did not retain destination match")
+			}
+		}
+		if (!enabled && blocks != 0) || (enabled && blocks != 3) {
+			t.Fatalf("enabled=%v: got %d blocks", enabled, blocks)
+		}
+	}
+}

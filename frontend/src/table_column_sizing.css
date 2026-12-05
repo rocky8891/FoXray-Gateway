@@ -147,13 +147,22 @@
 .wg-probe-target-table .settings-section-title { margin-bottom: 8px; }
 @media (max-width: 479px) { .log-detail-heading > .page-heading { flex-wrap: wrap; } }
 
-/* Sticky cells cover the scrolled columns even with translucent theme tokens. */
+/* Preserve the row highlight over a solid surface in both themes. */
+.table-wrap { --sticky-cell-base: #151c28; }
+[data-theme="light"] .table-wrap { --sticky-cell-base: #fff; }
+:is(#root, body) .table-wrap table.adaptive-columns :is(th, td)[data-column]:is(:first-child, :last-child),
+:is(#root, body) .table-wrap table.adaptive-columns :is(th, td).diagnostic-log-actions[data-column] {
+  background-color: var(--sticky-cell-base);
+  background-image: linear-gradient(var(--table-row-highlight, var(--card)), var(--table-row-highlight, var(--card)));
+  z-index: 2;
+}
+:is(#root, body) .table-wrap table.adaptive-columns thead th[data-column]:is(:first-child, :last-child),
+:is(#root, body) .table-wrap table.adaptive-columns thead th.diagnostic-log-actions[data-column] { z-index: 3; }
 @media (min-width:721px) {
-  .connections-table-panel .table-wrap table :is(th, td)[data-column="actions"] {
-    background-color: var(--table-row-highlight, var(--card));
-    background-image: linear-gradient(var(--table-row-highlight, var(--card)), var(--table-row-highlight, var(--card))), linear-gradient(var(--connection-table-solid, #151c28), var(--connection-table-solid, #151c28));
+  :is(#root, body) .table-wrap :is(th, td)[data-label="操作"] {
+    background-color: var(--sticky-cell-base);
+    background-image: linear-gradient(var(--table-row-highlight, var(--card)), var(--table-row-highlight, var(--card)));
     z-index: 2;
   }
-  [data-theme="light"] .connections-table-panel { --connection-table-solid: #fff; }
-  .connections-table-panel .table-wrap table th[data-column="actions"] { z-index: 3; }
+  :is(#root, body) .table-wrap th[data-label="操作"] { z-index: 3; }
 }

@@ -1094,6 +1094,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     dns_direct_servers: DEFAULT_DIRECT_DNS,
     domain_identification: false,
     dns_force_proxy: false,
+    block_proxy_quic: false,
     lan_dns_intercept: true,
     dns_proxy_servers: DEFAULT_PROXY_DNS,
   };
@@ -1260,54 +1261,62 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             />
           </SettingsSection>
           <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} />
-          <VPNExclusionsEditor
-            value={draft.vpn_exclusions}
-            onChange={(v) => update("vpn_exclusions", v)}
-            disabled={state.read_only}
-          />
-
           <SettingsSection
-            title="入口直连"
-            info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
+            className="xray-capture-exclusions"
+            title="接管排除"
+            info="集中设置 VPN 排除和入口直连。接口和 IP 排除在接管前处理；按域名设置的 VPN 排除由 Xray 识别后直连。"
           >
-            <details className="xray-advanced">
-              <summary>查看与编辑直连地址</summary>
-              <div className="form-grid">
-                <Field
-                  label="手动直连地址"
-                  hint="每行一个 IPv4 或 CIDR；不会被自动项覆盖"
-                >
-                  <textarea
-                    rows={6}
-                    disabled={state.read_only}
-                    value={draft.bypass_ips.join("\n")}
-                    onChange={(e) =>
-                      update(
-                        "bypass_ips",
-                        e.target.value.split(/\s+/).filter(Boolean),
-                      )
-                    }
-                  />
-                </Field>
-                <Field label="自动识别入口（只读）" hint="域名保留并独立解析">
-                  <textarea
-                    readOnly
-                    rows={6}
-                    value={(bypass.data?.targets || [])
-                      .map(
-                        (target) =>
-                          text(target.host) +
-                          " → " +
-                          text(target.ips) +
-                          " · " +
-                          text(target.status),
-                      )
-                      .join("\n")}
-                  />
-                </Field>
-              </div>
-              <ErrorLine error={bypass.error} />
-            </details>
+            <div className="xray-capture-exclusions-groups">
+              <VPNExclusionsEditor
+                value={draft.vpn_exclusions}
+                onChange={(v) => update("vpn_exclusions", v)}
+                disabled={state.read_only}
+              />
+
+              <SettingsSection
+                title="入口直连"
+                info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
+              >
+                <details className="xray-advanced">
+                  <summary>查看与编辑直连地址</summary>
+                  <div className="form-grid">
+                    <Field
+                      label="手动直连地址"
+                      hint="每行一个 IPv4 或 CIDR；不会被自动项覆盖"
+                    >
+                      <textarea
+                        rows={6}
+                        disabled={state.read_only}
+                        value={draft.bypass_ips.join("\n")}
+                        onChange={(e) =>
+                          update(
+                            "bypass_ips",
+                            e.target.value.split(/\s+/).filter(Boolean),
+                          )
+                        }
+                      />
+                    </Field>
+                    <Field label="自动识别入口（只读）" hint="域名保留并独立解析">
+                      <textarea
+                        readOnly
+                        rows={6}
+                        value={(bypass.data?.targets || [])
+                          .map(
+                            (target) =>
+                              text(target.host) +
+                              " → " +
+                              text(target.ips) +
+                              " · " +
+                              text(target.status),
+                          )
+                          .join("\n")}
+                      />
+                    </Field>
+                  </div>
+                  <ErrorLine error={bypass.error} />
+                </details>
+              </SettingsSection>
+            </div>
           </SettingsSection>
 
           {dirty && !state.proxy.enabled && (
@@ -1731,6 +1740,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         "dns_direct_servers",
                         "domain_identification",
                         "dns_force_proxy",
+                        "block_proxy_quic",
                         "lan_dns_intercept",
                         "dns_proxy_servers",
                       ].map((k) => [k, draft[k]]),

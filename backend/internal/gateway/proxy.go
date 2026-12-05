@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,7 +257,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
 	}
 	if privateDomainBypass(c) {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": privateDomainTargets, "outboundTag": "out-direct"}}, custom...)
+		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": effectivePrivateDomains(c), "outboundTag": "out-direct"}}, custom...)
 	}
 	if len(custom) > 0 {
 		rules = append(custom, rules...)
@@ -282,6 +283,23 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		}
 		obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
 	}
+	if yes(c["block_proxy_quic"]) {
+		var added bool
+		rules, added = blockProxiedQUIC(rules, outs)
+		if added {
+			found := false
+			for _, v := range outs {
+				if obj(v)["tag"] == "out-block" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				outs = append(outs, M{"tag": "out-block", "protocol": "blackhole", "settings": M{}})
+			}
+			obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
+		}
+	}
 	if yes(c["domain_identification"]) {
 		obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "metadataOnly": false, "routeOnly": true}
 	}
@@ -291,6 +309,35 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	}
 	return a.engineTelemetry(engine), nil
 }
+
+// Insert a narrower rule immediately before each proxy decision, keeping the
+// original match conditions and priority (including IPIfNonMatch's fallback).
+func blockProxiedQUIC(rules, outbounds []any) ([]any, bool) {
+	byTag := map[string]M{}
+	for _, v := range outbounds {
+		row := obj(v)
+		byTag[str(row["tag"])] = row
+	}
+	result := make([]any, 0, len(rules))
+	added := false
+	for _, v := range rules {
+		row := obj(v)
+		in, _ := row["inboundTag"].([]string)
+		network := str(row["network"])
+		protocols, _ := row["protocol"].([]string)
+		if len(in) == 1 && in[0] == "tun" && outboundClass(str(row["outboundTag"]), byTag) == "proxy" &&
+			(network == "" || slices.Contains(strings.Split(network, ","), "udp")) &&
+			(len(protocols) == 0 || slices.Contains(protocols, "quic")) && str(row["port"]) != "53" {
+			block := clone(row)
+			block["network"], block["protocol"], block["outboundTag"] = "udp", []string{"quic"}, "out-block"
+			result = append(result, block)
+			added = true
+		}
+		result = append(result, v)
+	}
+	return result, added
+}
+
 func (a *App) engineTelemetry(engine M) M {
 	a.attachRoutingWebhooks(engine)
 	traffic := M{}
@@ -545,7 +592,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	if prepared != nil {
 		c = clone(prepared)
 	}
-	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "dns_direct_servers", "domain_identification", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
+	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "dns_direct_servers", "domain_identification", "block_proxy_quic", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
 		if v, ok := data[k]; ok {
 			c[k] = v
 		}
@@ -619,6 +666,12 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	return e
 }
 func validateConfig(c M) error {
+	if raw, exists := c["geo_strategy"]; exists {
+		mode, ok := raw.(string)
+		if !ok || (mode != "" && mode != "AsIs" && mode != "IPOnDemand" && mode != "IPIfNonMatch") {
+			return errors.New("GeoIP 域名解析策略无效")
+		}
+	}
 	if err := validateObservationPolicy(c); err != nil {
 		return err
 	}

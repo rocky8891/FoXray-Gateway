@@ -114,7 +114,7 @@ export function CustomRulesEditor({
   onImport,
 }: {
   value: Dict[];
-  onChange: (v: Dict[], ipEnabled?: boolean) => void;
+  onChange: (v: Dict[], systemEnabled?: { ip?: boolean; domain?: boolean }) => void;
   readOnly?: boolean;
   systemRows?: Dict[];
   nodes?: Node[];
@@ -175,6 +175,7 @@ export function CustomRulesEditor({
       const policy = record(row.ipPolicy);
       if (Array.isArray(policy.cidrs) && policy.cidrs.length) return policy.cidrs.map(String);
     }
+    if (row.system === "domain" && Array.isArray(row.domainTargets)) return row.domainTargets.map(String);
     if (row.system === "ip" || row.system === "domain") {
       const result = await api<Dict>(`/api/rulesets/system-targets?kind=${row.system}&profile=${encodeURIComponent(profile)}`);
       return Array.isArray(result.items) ? result.items.map(String) : [];
@@ -265,7 +266,10 @@ export function CustomRulesEditor({
   };
   const applyBulkEnabled = (enabled: boolean) => {
     const selected = new Set(visibleSelection);
-    onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row), visibleSelection.some(row => row.system === "ip") ? enabled : undefined);
+    onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row), {
+      ip: visibleSelection.some(row => row.system === "ip") ? enabled : undefined,
+      domain: visibleSelection.some(row => row.system === "domain") ? enabled : undefined,
+    });
     setSelectedRows(new Set());
   };
   const maxPriority = value.length + (editing?.index === -1 ? 1 : 0);
@@ -300,8 +304,8 @@ export function CustomRulesEditor({
           新增规则
         </Button>
         {onImport && <Button disabled={readOnly} onClick={onImport}>导入规则</Button>}
-        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip")} onClick={() => applyBulkEnabled(true)}>启用</Button>
-        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip")} onClick={() => applyBulkEnabled(false)}>停用</Button>
+        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip" || row.system === "domain")} onClick={() => applyBulkEnabled(true)}>启用</Button>
+        <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip" || row.system === "domain")} onClick={() => applyBulkEnabled(false)}>停用</Button>
         <ActionMenu
           label="所选规则"
           triggerLabel="批量操作"
@@ -358,7 +362,7 @@ export function CustomRulesEditor({
             render: (r, i) => (
               <input
                 type="checkbox"
-                disabled={readOnly || (Boolean(r.system) && (r.system !== "ip" || !toggleSystemRow))}
+                disabled={readOnly || (Boolean(r.system) && (!["ip", "domain"].includes(String(r.system)) || !toggleSystemRow))}
                 aria-label={`${r.enabled === false ? "启用" : "停用"} ${ruleDisplayName(r)}`}
                 checked={r.enabled !== false}
                 onChange={(e) =>
@@ -787,6 +791,8 @@ export function RuleSetsEditor({
   const [systemEdit, setSystemEdit] = useState<"ip" | "domain" | "default">();
   const [geoLibraryOpen, setGeoLibraryOpen] = useState(false);
   const chosen = sets.find((r) => r.id === selected);
+  const hasPrivateDomainRule = list(chosen?.rules).some(row => row.layer === "builtin" && (row.name === "绕过局域网域名" || row.name === "私有域名直连" || (row.type === "geosite" && (listText(row.targets) === "private" || row.targets_preview === "private"))));
+  const showPrivateDomainRow = chosen && (chosen.private_domain_bypass !== false || Array.isArray(chosen.private_domain_targets) || (chosen.profile === "global" && !hasPrivateDomainRule));
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
   const templates = ruleSetPresets();
   const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
@@ -865,7 +871,7 @@ export function RuleSetsEditor({
       if (!current || stableJSON(current) !== stableJSON(set)) throw new Error("更新期间规则集已修改，请重新恢复默认。");
       const rules = list(current.rules).filter(row => !ruleLayer(row));
       const publicRules = list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
-      const next = withDefaultAction({ ...current, private_domain_bypass: false, private_ip_bypass: { mode: "default" },
+      const next = withDefaultAction({ ...current, private_domain_bypass: false, private_domain_targets: undefined, private_ip_bypass: { mode: "default" },
         rules: orderRoutingRules([...rules, ...upstreamRules(set.profile), ...list(exceptions?.rules), ...publicRules]),
         ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
         ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
@@ -1037,21 +1043,6 @@ export function RuleSetsEditor({
         >
           <div className="management-toolbar rule-details-toolbar">
             <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
-            {list(chosen.rules).some(rule => rule.type === "geoip" && rule.enabled === true) &&
-              <div className="rule-details-geo"><label htmlFor="rule-details-geo-strategy">GeoIP 匹配</label>
-                <SettingInfo label="GeoIP 匹配" text={<>
-                  <p>决定 Xray 是否为了分流匹配额外解析域名，以获取目标 IP。</p>
-                  <ul>
-                    <li><strong>使用已知目标 IP（AsIs，默认）：</strong>有目标 IP 就用它匹配 GeoIP；只有域名时，不为分流额外查询 DNS。</li>
-                    <li><strong>按需解析域名（IPOnDemand）：</strong>按规则优先级匹配；遇到需要目标 IP 的规则时，必要时先解析。排在前面的 <code>geoip:cn</code> 可能先于后面的域名规则命中。</li>
-                    <li><strong>未命中再解析（IPIfNonMatch）：</strong>先用已有信息匹配；只有域名且首轮未命中时，才解析 IP 并重试。首轮已命中的规则不会重新判定。</li>
-                  </ul>
-                  <p><strong>日常建议保持默认。</strong>大陆白名单若希望域名规则没命中时再用 <code>geoip:cn</code> 判断是否直连，选「未命中再解析」；若希望 GeoIP 按表中优先级参与首轮判断，选「按需解析域名」。</p>
-                </>} />
-                <select id="rule-details-geo-strategy" disabled={readOnly || updatePending} value={String(chosen.geo_strategy || "AsIs")} onChange={event => change(chosen.id, "geo_strategy", event.target.value)}>
-                  <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
-                </select>
-              </div>}
             <div className="rule-details-actions">
             <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || saveFeedback?.kind === "info" || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
             <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
@@ -1062,16 +1053,25 @@ export function RuleSetsEditor({
           <CustomRulesEditor
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
-            onChange={(v, ipEnabled) => onChange(sets.map(set => set.id !== chosen.id ? set : { ...set, rules: orderRoutingRules(v), ...(ipEnabled === undefined ? {} : { private_ip_bypass: ipTogglePolicy(set.private_ip_bypass, ipEnabled) }) }), activeID)}
+            onChange={(v, systemEnabled) => onChange(sets.map(set => set.id !== chosen.id ? set : {
+              ...set,
+              rules: orderRoutingRules(v),
+              ...(systemEnabled?.ip === undefined ? {} : { private_ip_bypass: ipTogglePolicy(set.private_ip_bypass, systemEnabled.ip) }),
+              ...(systemEnabled?.domain === undefined ? {} : { private_domain_bypass: systemEnabled.domain }),
+            }), activeID)}
             nodes={nodes}
             profile={String(chosen.profile)}
             onImport={() => {setImportText(""); setImportURL(""); setImportError(""); setImportOpen(true);}}
             systemRows={[
               { system: "ip", name: "私网 IP 排除", enabled: record(chosen.private_ip_bypass).mode !== "off", action: "direct", type: "ip", ipPolicy: chosen.private_ip_bypass, targets: [record(chosen.private_ip_bypass).mode === "off" ? "已停用" : record(chosen.private_ip_bypass).mode === "custom" ? "自定义 IPv4 网段" : "系统私网及保留网段"], network: "TCP,UDP" },
-              ...(chosen.private_domain_bypass === false ? [] : [{ system: "domain", name: "私有域名直连", enabled: true, action: "direct", type: "domain", targets: ["内置私有域名列表"] }]),
+              ...(showPrivateDomainRow ? [{
+                system: "domain", name: "私有域名直连", enabled: chosen.private_domain_bypass !== false, action: "direct", type: "domain",
+                domainTargets: chosen.private_domain_targets, targets: Array.isArray(chosen.private_domain_targets) ? chosen.private_domain_targets : ["内置私有域名列表"],
+              }] : []),
               ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "默认规则", enabled: true, action: defaultAction(chosen), type: "any", targets: ["any"] }]),
             ]}
-            toggleSystemRow={(_, enabled) => {
+            toggleSystemRow={(row, enabled) => {
+              if (row.system === "domain") { change(chosen.id, "private_domain_bypass", enabled); return; }
               change(chosen.id, "private_ip_bypass", ipTogglePolicy(chosen.private_ip_bypass, enabled));
             }}
             editSystemRow={row => setSystemEdit(row.system === "ip" ? "ip" : row.system === "domain" ? "domain" : "default")}
@@ -1101,21 +1101,13 @@ export function RuleSetsEditor({
       {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则（含默认规则），并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"
         onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
       {chosen && systemEdit === "ip" && <PrivateIPBypassEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={policy => { change(chosen.id, "private_ip_bypass", policy); setSystemEdit(undefined); }} />}
-      {chosen && systemEdit && systemEdit !== "ip" && <Modal title={systemEdit === "domain" ? "编辑私有域名直连" : "编辑默认规则"} onClose={() => setSystemEdit(undefined)}>
-        {systemEdit === "domain" ? <Field label="私有域名直连"><select value={chosen.private_domain_bypass === false ? "off" : "on"} onChange={e => change(chosen.id, "private_domain_bypass", e.target.value === "on")}><option value="on">启用</option><option value="off">停用，继续匹配分流规则</option></select></Field>
-          : <Field label="动作" info="前面的规则都未匹配时，执行此动作。"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>}
-        <div className="modal-actions">
-          {systemEdit === "domain" && <Button onClick={async () => {
-            setUpdateError("");
-            try {
-              const result = await api<Dict>("/api/rulesets/system-targets?kind=domain");
-              if (!Array.isArray(result.items) || !result.items.length) throw new Error("未能读取私有域名列表");
-              onChange(sets.map(set => set.id === chosen.id ? { ...set, private_domain_bypass: false, rules: orderRoutingRules([{...freshRule(), name: "私有域名直连", layer: "builtin", targets: result.items}, ...list(set.rules)]) } : set), activeID);
-              setSystemEdit(undefined);
-            } catch (e) {setUpdateError(errorMessage(e)); setSystemEdit(undefined);}
-          }}>转换为可编辑规则</Button>}
-          <Button onClick={() => setSystemEdit(undefined)}>完成</Button>
-        </div>
+      {chosen && systemEdit === "domain" && <PrivateDomainEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={targets => {
+        onChange(sets.map(set => set.id !== chosen.id ? set : { ...set, private_domain_targets: targets }), activeID);
+        setSystemEdit(undefined);
+      }} />}
+      {chosen && systemEdit === "default" && <Modal title="编辑默认规则" onClose={() => setSystemEdit(undefined)}>
+        <Field label="动作" info="前面的规则都未匹配时，执行此动作。"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>
+        <div className="modal-actions"><Button onClick={() => setSystemEdit(undefined)}>完成</Button></div>
       </Modal>}
       {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
           <div className="rule-set-description rule-source-content">
@@ -1398,6 +1390,26 @@ function PrivateIPBypassEditor({ set, onClose, onSave }: { set: Dict; onClose: (
       <Button onClick={() => { setMode("default"); setText(undefined); }}>恢复默认</Button>
       <Button onClick={onClose}>取消</Button>
       <Button variant="primary" disabled={invalid} onClick={() => onSave({ mode: enabled ? mode : "off", ...(mode === "custom" ? { cidrs: ranges } : {}) })}>保存到草稿</Button>
+    </div>
+  </Modal>;
+}
+
+function PrivateDomainEditor({ set, onClose, onSave }: { set: Dict; onClose: () => void; onSave: (targets?: string[]) => void }) {
+  const defaults = useResource<Dict>("/api/rulesets/system-targets?kind=domain", 0);
+  const [text, setText] = useState<string | undefined>(Array.isArray(set.private_domain_targets) ? set.private_domain_targets.join("\n") : undefined);
+  const defaultText = Array.isArray(defaults.data?.items) ? defaults.data.items.join("\n") : "";
+  const targets = (text ?? defaultText).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return <Modal title="编辑私有域名直连" onClose={onClose}>
+    <div className="form-grid">
+      <div className="routing-rule-target-field"><Field label="域名（每行一个）" info="当前规则集优先直连这些域名。支持普通域名和 domain:、full:、keyword:、regexp: 匹配。启停请使用规则表的启用列。">
+        <textarea rows={8} value={text ?? defaultText} disabled={text === undefined && !defaultText} onChange={e => setText(e.target.value)} />
+      </Field></div>
+    </div>
+    <ErrorLine error={defaults.error} />
+    <div className="modal-actions">
+      <Button onClick={() => setText(undefined)}>恢复默认</Button>
+      <Button onClick={onClose}>取消</Button>
+      <Button variant="primary" disabled={text !== undefined && (!targets.length || targets.length > 500)} onClick={() => onSave(text === undefined ? undefined : targets)}>保存到草稿</Button>
     </div>
   </Modal>;
 }

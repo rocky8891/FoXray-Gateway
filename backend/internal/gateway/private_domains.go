@@ -222,6 +222,45 @@ func parsePrivateDomains(data string) ([]string, []*regexp.Regexp) {
 	return targets, patterns
 }
 
+func effectivePrivateDomains(c M) []string {
+	if snapshot, ok := c["_private_domain_targets"].([]string); ok {
+		return snapshot
+	}
+	var raw []any
+	for _, v := range arr(c["rule_sets"]) {
+		s := obj(v)
+		if str(s["id"]) != "" && s["id"] == c["active_rule_set"] {
+			raw = arr(s["private_domain_targets"])
+			break
+		}
+	}
+	if len(raw) == 0 {
+		return privateDomainTargets
+	}
+	targets := make([]string, 0, len(raw))
+	for _, v := range raw {
+		target := str(v)
+		if !strings.Contains(target, ":") {
+			target = "domain:" + strings.TrimPrefix(target, "*.")
+		}
+		targets = append(targets, target)
+	}
+	return targets
+}
+
+func matchConfiguredPrivateDomain(name string, targets []string) bool {
+	if len(targets) == len(privateDomainTargets) && len(targets) > 0 && &targets[0] == &privateDomainTargets[0] {
+		return privateDomainMatches(name)
+	}
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, target := range targets {
+		if dnsDomainMatches(name, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func privateDomainMatches(name string) bool {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	for _, target := range privateDomainTargets {

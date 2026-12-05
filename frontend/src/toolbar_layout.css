@@ -224,15 +224,13 @@
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-.rule-details-actions, .rule-details-geo {
+.rule-details-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   max-width: 100%;
 }
-.rule-details-geo > label { color: var(--muted); font-weight: 600; white-space: nowrap; }
-.rule-details-geo > select { width: auto; min-width: 152px; max-width: 100%; height: var(--button-height-regular); }
 .rule-details-toolbar > .button, .rule-details-actions > .button {
   --control-height: var(--button-height-regular);
 }
@@ -269,3 +267,13 @@
 .routing-rule-target-field > .field { margin-block: 0; }
 
 .routing-rule-match-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: inherit; }
+
+.geo-strategy-actions { align-self: end; min-width: 0; }
+.geo-strategy-note { grid-column: 1 / -1; margin: 0; }
+
+.xray-capture-exclusions-groups {
+  display: grid;
+  gap: var(--group-gap);
+}
+.xray-capture-exclusions-groups > .settings-section { margin: 0; }
+.xray-capture-exclusions-groups > .vpn-exclusions-editor > .field:first-of-type { margin-top: 0; }

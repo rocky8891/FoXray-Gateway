@@ -53,6 +53,9 @@ func (a *App) publicConfigLocked() M {
 	result := M{}
 	rules := a.publicRuleMetadataLocked()
 	for key, value := range a.cfg {
+		if key == "geo_strategy" {
+			continue
+		} // Shared strategy has its own read/save endpoint.
 		if key == "custom_rules" || key == "rule_sets" {
 			result[key] = rules[key]
 		} else {

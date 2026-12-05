@@ -203,16 +203,22 @@ func (a *App) validateGeoReferences(c M) error {
 	}
 	return nil
 }
-func activeGeoStrategy(c M) string {
+func configuredGeoStrategy(c M) string {
+	if strategy := str(c["geo_strategy"]); strategy != "" {
+		return strategy
+	}
 	for _, v := range arr(c["rule_sets"]) {
 		r := obj(v)
-		if r["id"] == c["active_rule_set"] {
-			for _, v := range activeRules(c) {
-				if strategy := str(r["geo_strategy"]); (strategy == "IPOnDemand" || strategy == "IPIfNonMatch") && geoKind(obj(v)) == "geoip" && yes(obj(v)["enabled"]) {
-					return strategy
-				}
-			}
-			break
+		if str(r["id"]) != "" && r["id"] == c["active_rule_set"] && str(r["geo_strategy"]) != "" {
+			return str(r["geo_strategy"])
+		}
+	}
+	return "AsIs"
+}
+func activeGeoStrategy(c M) string {
+	for _, v := range activeRules(c) {
+		if geoKind(obj(v)) == "geoip" && yes(obj(v)["enabled"]) {
+			return configuredGeoStrategy(c)
 		}
 	}
 	return "AsIs"
@@ -224,7 +230,10 @@ func (a *App) geoLibrary() M {
 }
 func (a *App) geoView(kind, tag string) M {
 	lib := a.geoLibrary()
-	result := M{"library": lib, "sources": geoSources}
+	a.mu.RLock()
+	strategy, shared := configuredGeoStrategy(a.cfg), str(a.cfg["geo_strategy"]) != ""
+	a.mu.RUnlock()
+	result := M{"library": lib, "sources": geoSources, "geo_strategy": strategy, "geo_strategy_shared": shared}
 	if kind != "geoip" && kind != "geosite" {
 		return result
 	}

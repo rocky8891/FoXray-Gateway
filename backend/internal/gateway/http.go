@@ -535,6 +535,13 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return nil, errors.New("规则源未返回有效 JSON")
 		}
 		return M{"json": raw}, nil
+	case "/api/rulesets/geo-strategy":
+		strategy := str(d["strategy"])
+		if strategy != "AsIs" && strategy != "IPOnDemand" && strategy != "IPIfNonMatch" {
+			return nil, errors.New("GeoIP 域名解析策略无效")
+		}
+		err := a.saveXraySettings(M{"geo_strategy": strategy}, uiAction)
+		return M{"ok": err == nil}, err
 	case "/api/rulesets/geo-preview":
 		return a.geoPreview(r.Context(), d)
 	case "/api/rulesets/geo-apply":
@@ -546,6 +553,7 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		identity, e := a.submitUI(uiAction, "更新规则集", "rules.update", func(ctx context.Context, j *Job) error { return a.updateRuleSet(ctx, j, str(d["id"])) })
 		return M{"ok": e == nil, "id": identity}, e
 	case "/api/config":
+		delete(d, "geo_strategy")
 		if _, exists := d["geo_library"]; exists {
 			return nil, errors.New("请通过共享规则库管理入口更新")
 		}

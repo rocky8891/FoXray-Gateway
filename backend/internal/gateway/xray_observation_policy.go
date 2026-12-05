@@ -44,10 +44,10 @@ func validateObservationPolicy(c M) error {
 	if _, err := directDNSServers(c); err != nil {
 		return err
 	}
-	for _, key := range []string{"domain_identification", "dns_force_proxy", "lan_dns_intercept"} {
+	for _, key := range []string{"block_proxy_quic", "domain_identification", "dns_force_proxy", "lan_dns_intercept"} {
 		if v, exists := c[key]; exists {
 			if _, ok := v.(bool); !ok {
-				return errors.New("域名识别和DNS强制代理开关必须为布尔值")
+				return errors.New("Xray 识别与流量控制开关必须为布尔值")
 			}
 		}
 	}
