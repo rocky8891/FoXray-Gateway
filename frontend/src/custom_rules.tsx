@@ -134,12 +134,12 @@ export function CustomRulesEditor({
   const viewValue = (row: Dict, key: string) => {
     if (key === "name") return ruleDisplayName(row);
     if (key === "priority") return priorityOf(row);
-    if (key === "layer") return row.system ? row.system === "default" ? "兜底规则" : "内置规则" : layerNames[ruleLayer(row)];
+    if (key === "layer") return row.system ? "内置规则" : layerNames[ruleLayer(row)];
     if (key === "enabled") return row.enabled ? "启用" : "停用";
     if (key === "action" && row.action === "proxy" && row.node_id) return `代理 · ${nodes.find(n => n.id === row.node_id)?.name || row.node_id}${nodes.some(n => n.id === row.node_id && n.enabled) ? "" : "（不可用）"}`;
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
     if (key === "network") return [String(row.network || "tcp,udp").toUpperCase(), row.protocol].filter(Boolean).join(" / ");
-    if (key === "type") return row.system === "default" ? "未命中" : ruleTypeLabel(row.type);
+    if (key === "type") return row.system === "default" ? "any" : ruleTypeLabel(row.type);
     if (key === "targets") return String(row.targets_preview || listText(row.targets));
     return String(row[key] || (key === "port" ? "全部" : ""));
   };
@@ -1050,7 +1050,7 @@ export function RuleSetsEditor({
           description={<ol>
             <li>私网 IP、VPN 排除和入口直连优先处理；DNS 按 DNS 分流设置处理。</li>
             <li>已接管的流量先检查私有域名规则，再按优先级匹配自定义规则、直连规则源的公共列表、内置规则，再匹配其余公共列表，命中即停止。</li>
-            <li>未命中时执行表尾的兜底规则。表头排序只改变显示顺序。</li>
+            <li>默认规则排在最后：前面的规则都未匹配时，按其动作处理流量。表头排序只改变显示顺序。</li>
           </ol>}
           title={String(chosen.name) + " · 规则明细"}
           feedback={saveFeedback && <div className={"modal-save-feedback " + saveFeedback.kind}>
@@ -1098,7 +1098,7 @@ export function RuleSetsEditor({
             systemRows={[
               { system: "ip", name: "私网 IP 排除", enabled: record(chosen.private_ip_bypass).mode !== "off", action: "direct", type: "ip", ipPolicy: chosen.private_ip_bypass, targets: [record(chosen.private_ip_bypass).mode === "off" ? "已停用" : record(chosen.private_ip_bypass).mode === "custom" ? "自定义 IPv4 网段" : "系统私网及保留网段"], network: "TCP,UDP" },
               ...(chosen.private_domain_bypass === false ? [] : [{ system: "domain", name: "私有域名直连", enabled: true, action: "direct", type: "domain", targets: ["内置私有域名列表"] }]),
-              ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "未命中动作", enabled: true, action: defaultAction(chosen), targets: ["未命中的流量"] }]),
+              ...(list(chosen.rules).some(row => row.layer === "fallback" && row.enabled === true) ? [] : [{ system: "default", name: "默认规则", enabled: true, action: defaultAction(chosen), type: "any", targets: ["any"] }]),
             ]}
             toggleSystemRow={(_, enabled) => {
               const { cidrs } = record(chosen.private_ip_bypass);
@@ -1129,12 +1129,12 @@ export function RuleSetsEditor({
           } catch (e) {setImportError(errorMessage(e));}
         }}>导入到草稿</Button></div>
       </Modal>}
-      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则和未命中动作，并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"
+      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则（含默认规则），并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"
         onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
       {chosen && systemEdit === "ip" && <PrivateIPBypassEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={policy => { change(chosen.id, "private_ip_bypass", policy); setSystemEdit(undefined); }} />}
-      {chosen && systemEdit && systemEdit !== "ip" && <Modal title={systemEdit === "domain" ? "编辑私有域名直连" : "编辑未命中动作"} onClose={() => setSystemEdit(undefined)}>
+      {chosen && systemEdit && systemEdit !== "ip" && <Modal title={systemEdit === "domain" ? "编辑私有域名直连" : "编辑默认规则"} onClose={() => setSystemEdit(undefined)}>
         {systemEdit === "domain" ? <Field label="私有域名直连"><select value={chosen.private_domain_bypass === false ? "off" : "on"} onChange={e => change(chosen.id, "private_domain_bypass", e.target.value === "on")}><option value="on">启用</option><option value="off">停用，继续匹配分流规则</option></select></Field>
-          : <Field label="未命中时"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>}
+          : <Field label="动作" info="前面的规则都未匹配时，执行此动作。"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>}
         <div className="modal-actions">
           {systemEdit === "domain" && <Button onClick={async () => {
             setUpdateError("");
@@ -1237,7 +1237,7 @@ export function RuleSetsEditor({
                 onChange={(e) => setEdit({ ...edit, name: e.target.value })}
               />
             </Field>
-            {!sets.some(row => row.id === edit.id) && <Field label="未命中时">
+            {!sets.some(row => row.id === edit.id) && <Field label="默认规则动作" info="前面的规则都未匹配时，执行此动作。">
               <select value={defaultAction(edit)} onChange={event => setEdit(withDefaultAction(edit, event.target.value))}>
                 <option value="direct">直连</option><option value="proxy">代理</option>
               </select>
