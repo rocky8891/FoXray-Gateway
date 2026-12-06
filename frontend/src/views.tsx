@@ -1314,11 +1314,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                   <ErrorLine error={bypass.error} />
                 </details>
               </SettingsSection>
-              <VPNExclusionsEditor
-                value={draft.vpn_exclusions}
-                onChange={(v) => update("vpn_exclusions", v)}
-                disabled={state.read_only}
-              />
               <SettingsSection title="订阅直连" info="只影响 FoXray 下载订阅。代理故障时可改为直连并保存，再重试更新订阅。">
                 <div className="capture-interface-picker capture-subscription-picker">
                   <select aria-label="订阅下载路径" disabled={state.read_only} value={String(draft.subscription_download_route || "current")} onChange={e => update("subscription_download_route", e.target.value)}>
@@ -1328,6 +1323,11 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                   <ChevronDown size={18} aria-hidden="true" />
                 </div>
               </SettingsSection>
+              <VPNExclusionsEditor
+                value={draft.vpn_exclusions}
+                onChange={(v) => update("vpn_exclusions", v)}
+                disabled={state.read_only}
+              />
               <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} captureHost={draft.capture_host} captureLAN={draft.capture_lan} />
             </div>
           </SettingsSection>
