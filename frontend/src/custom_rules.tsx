@@ -134,6 +134,7 @@ export function CustomRulesEditor({
     [targetsView, setTargetsView] = useState<{
       targets: string[];
       index: number;
+      systemRow?: Dict;
       edit?: boolean;
       text?: string;
     } | null>(null);
@@ -404,6 +405,7 @@ export function CustomRulesEditor({
                     setTargetsView({
                       targets: await loadTargets(r),
                       index: filteredRows[i].index,
+                      systemRow: r.system === "ip" || r.system === "domain" ? r : undefined,
                     });
                     setTargetError("");
                   } catch (error) {
@@ -587,8 +589,18 @@ export function CustomRulesEditor({
               <pre className="rule-target-full">{targetPage.items.join("\n")}</pre>
               <Pagination value={targetPage} />
               <div className="modal-actions">
-                <Button disabled={readOnly || targetsView.index < 0} onClick={() => setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") })}>
-                  编辑 IP &amp; 域名
+                <Button
+                  disabled={readOnly || (targetsView.systemRow ? !editSystemRow : targetsView.index < 0)}
+                  onClick={() => {
+                    if (targetsView.systemRow) {
+                      setTargetsView(null);
+                      editSystemRow?.(targetsView.systemRow);
+                    } else {
+                      setTargetsView({ ...targetsView, edit: true, text: targetsView.targets.join("\n") });
+                    }
+                  }}
+                >
+                  {targetsView.systemRow?.system === "ip" ? "编辑 IPv4 网段" : targetsView.systemRow?.system === "domain" ? "编辑域名" : "编辑 IP & 域名"}
                 </Button>
               </div>
             </>

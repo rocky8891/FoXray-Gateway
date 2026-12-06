@@ -488,7 +488,9 @@ func (a *App) updateSubscription(ctx context.Context, j *Job, identity, policy s
 	if e != nil {
 		return errors.New("订阅地址无效")
 	}
-	res, e := a.httpClient().Do(req)
+	client := a.subscriptionHTTPClient()
+	defer client.CloseIdleConnections()
+	res, e := client.Do(req)
 	if e != nil {
 		return errors.New("订阅下载未完成")
 	}

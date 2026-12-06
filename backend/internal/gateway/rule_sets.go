@@ -167,6 +167,7 @@ func validateRuleSets(c M) error {
 }
 func routingComparable(c M) M {
 	out := clone(c)
+	delete(out, "subscription_download_route")
 	out["custom_rules"] = activeRules(c)
 	out["explicit_rules"] = explicitRuleSet(c)
 	out["default_action"] = routingDefaultAction(c)

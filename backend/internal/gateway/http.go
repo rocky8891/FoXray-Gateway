@@ -874,6 +874,21 @@ func (a *App) checkUpdate(ctx context.Context, j *Job) error {
 	return a.checkServiceVersion(ctx, j, "foxray")
 }
 
+func (a *App) subscriptionHTTPClient() *http.Client {
+	a.mu.RLock()
+	route := str(a.cfg["subscription_download_route"])
+	a.mu.RUnlock()
+	if route != "direct" {
+		return a.httpClient()
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	dialer := directDialer()
+	dialer.Resolver = directResolver()
+	transport.DialContext = dialer.DialContext
+	return &http.Client{Transport: transport, Timeout: 25 * time.Second}
+}
+
 func (a *App) httpClient() *http.Client {
 	a.mu.RLock()
 	port := a.probePortLocked(a.active)

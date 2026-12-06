@@ -46,11 +46,11 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime}:{runtime
   <label className="check"><input type="checkbox" aria-label="启用域名识别" disabled={disabled} checked={value.domain_identification===true} onChange={e=>onChange("domain_identification",e.target.checked)} />启用HTTP／TLS／QUIC域名识别</label>
   </div>
   <div className="form-grid">
-   <Field label="直连DNS上游" info="预置常用国内DNS的明确IP清单，可修改或清空；每行一个IP，最多32项。不修改系统DNS，不影响该IP的其他端口。开启DNS强制代理后，普通查询暂不使用此清单；明确指定直连的自定义规则仍可使用。">
-    <textarea aria-label="直连DNS上游" rows={5} disabled={disabled} value={text} onFocus={()=>{editing.current=true}} onBlur={()=>{editing.current=false;setText(servers.join("\n"))}} onChange={e=>{setText(e.target.value);onChange("dns_direct_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
+   <Field label="直连DNS" info="预置常用国内DNS的明确IP清单，可修改或清空；每行一个IP，最多32项。不修改系统DNS，不影响该IP的其他端口。开启DNS强制代理后，普通查询暂不使用此清单；明确指定直连的自定义规则仍可使用。">
+    <textarea aria-label="直连DNS" rows={5} disabled={disabled} value={text} onFocus={()=>{editing.current=true}} onBlur={()=>{editing.current=false;setText(servers.join("\n"))}} onChange={e=>{setText(e.target.value);onChange("dns_direct_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
    </Field>
-   <Field label="代理DNS上游" info="智能接管下，命中代理域名规则的查询使用此组上游，直连组故障时也作为备用，通过当前Xray节点发送真实DNS查询；首选失败后切换备用。每行一个IP，最多32项。">
-    <textarea aria-label="代理DNS上游" rows={5} disabled={disabled || value.lan_dns_intercept===false} value={proxyText} onFocus={()=>{proxyEditing.current=true}} onBlur={()=>{proxyEditing.current=false;setProxyText(proxyServers.join("\n"))}} onChange={e=>{setProxyText(e.target.value);onChange("dns_proxy_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
+   <Field label="代理DNS" info="智能接管下，命中代理域名规则的查询使用此组上游，直连组故障时也作为备用，通过当前Xray节点发送真实DNS查询；首选失败后切换备用。每行一个IP，最多32项。">
+    <textarea aria-label="代理DNS" rows={5} disabled={disabled || value.lan_dns_intercept===false} value={proxyText} onFocus={()=>{proxyEditing.current=true}} onBlur={()=>{proxyEditing.current=false;setProxyText(proxyServers.join("\n"))}} onChange={e=>{setProxyText(e.target.value);onChange("dns_proxy_servers",e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} />
    </Field>
   </div>
  </SettingsSection>;

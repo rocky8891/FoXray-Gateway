@@ -595,7 +595,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	if prepared != nil {
 		c = clone(prepared)
 	}
-	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "capture_exclusions", "dns_direct_servers", "domain_identification", "block_proxy_quic", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
+	for _, k := range []string{"enabled", "route_profile", "capture_host", "capture_lan", "selected", "mode", "vpn_exclusions", "capture_exclusions", "subscription_download_route", "dns_direct_servers", "domain_identification", "block_proxy_quic", "dns_force_proxy", "lan_dns_intercept", "dns_proxy_servers"} {
 		if v, ok := data[k]; ok {
 			c[k] = v
 		}
@@ -669,6 +669,9 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	return e
 }
 func validateConfig(c M) error {
+	if route, exists := c["subscription_download_route"]; exists && route != "current" && route != "direct" {
+		return errors.New("订阅下载路径无效")
+	}
 	if raw, exists := c["geo_strategy"]; exists {
 		mode, ok := raw.(string)
 		if !ok || (mode != "" && mode != "AsIs" && mode != "IPOnDemand" && mode != "IPIfNonMatch") {

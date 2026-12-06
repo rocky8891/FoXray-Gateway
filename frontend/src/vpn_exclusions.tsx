@@ -4,7 +4,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { list, record, type Dict } from "./api";
 import { MultiSelect } from "./multi_select";
-import { Button, Confirm, ErrorLine, Field, Modal, SettingsSection, Table, useResource } from "./ui";
+import { Button, Confirm, Empty, ErrorLine, Field, Modal, SettingsSection, Table, useResource } from "./ui";
 
 function useInterfaceOptions() {
   const resource = useResource<Dict>("/api/network/interfaces", 0);
@@ -24,10 +24,10 @@ export function VPNExclusionsEditor({ value, onChange, disabled }: {
   const interfaces = Array.isArray(policy.interfaces) ? policy.interfaces.map(String) : [];
   const selected = policy.mode === "custom" || policy.interface_override === true ? interfaces : [];
   const legacy = Array.isArray(policy.domains) ? policy.domains.length : 0;
-  return <SettingsSection className="vpn-exclusions-editor" title="接口排除"
+  return <SettingsSection className="vpn-exclusions-editor" title="接口直连"
     info="系统内置的 VPN 接口保护始终保留。这里选中的接口也沿用系统路由。">
     <div className="capture-interface-picker">
-        <MultiSelect label="额外排除接口" options={[...new Set([...names, ...interfaces])]} value={selected} limit={100} disabled={disabled}
+        <MultiSelect label="额外直连接口" options={[...new Set([...names, ...interfaces])]} value={selected} limit={100} disabled={disabled}
           onChange={items => onChange({ ...policy, interfaces: items, interface_override: true })} />
     </div>
     <ErrorLine error={error} />
@@ -79,9 +79,9 @@ export function CaptureExclusionsEditor({ value, onChange, disabled, captureHost
   const reset = () => { setQuery(""); setStatus("all"); setScope("all"); };
   const add = <Button variant="primary" disabled={disabled || rows.length >= 100} onClick={() => setEditing({ index: rows.length, rule: fresh() })}>新增排除</Button>;
   const unavailableScope = (rule: Dict) => !(rule.scope !== "lan" && captureHost || rule.scope !== "host" && captureLAN);
-  return <SettingsSection className="capture-rules-section" title="自定义排除" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
+  return <SettingsSection className="capture-rules-section" title="Bypass 白名单" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
     {!rows.length ? <div className="capture-rules-empty">
-      <div><strong>暂无自定义排除</strong><p className="small muted">可按接口、目标 IP 或端口，让指定流量绕过 Xray 接管。</p></div>
+      <div><Empty>暂无Bypass 白名单</Empty><p className="small muted">可按接口、目标 IP 或端口，让指定流量绕过 Xray 接管。</p></div>
       {add}
     </div> : <Table rows={visible} rowKey={row => String(row.index)} keepHeaders paginate={visible.length > 10} paginationResetKey={JSON.stringify([query, scope, status])} columnSizingKey={widthKey}
       toolbar={<div className="management-toolbar capture-rules-toolbar">

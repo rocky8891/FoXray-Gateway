@@ -53,6 +53,7 @@ import {
   Radio,
   CircleCheck,
   CircleMinus,
+  ChevronDown,
 } from "lucide-react";
 import {
   api,
@@ -1091,6 +1092,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
     capture_host: true,
     capture_lan: true,
     capture_exclusions: [],
+    subscription_download_route: "current",
     vpn_exclusions: { mode: "default", interfaces: [], cidrs: [], domains: [] },
     dns_direct_servers: DEFAULT_DIRECT_DNS,
     domain_identification: false,
@@ -1264,8 +1266,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} />
           <SettingsSection
             className="xray-capture-exclusions"
-            title="接管排除"
-            info="集中设置接口排除、自定义排除和节点直连。"
+            title="Xray Bypass"
+            info="在接管前绕过 Xray。系统自动保留本机与 LAN、规则集启用的私网及保留网段、受保护的 VPN 接口，以及已识别的节点地址。依赖域名、GeoSite 或应用协议识别的直连规则仍由 Xray 判断。"
           >
             <div className="xray-capture-exclusions-groups">
               <SettingsSection
@@ -1274,7 +1276,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
                 <details className="xray-advanced">
-                  <summary className="capture-node-trigger">查看与编辑直连地址</summary>
+                  <summary className="capture-node-trigger">查看与编辑直连地址<ChevronDown size={18} aria-hidden="true" /></summary>
                   <div className="form-grid">
                     <Field
                       label="手动直连地址"
@@ -1317,6 +1319,14 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 onChange={(v) => update("vpn_exclusions", v)}
                 disabled={state.read_only}
               />
+              <SettingsSection title="订阅直连" info="只影响 FoXray 下载订阅。代理故障时可改为直连并保存，再重试更新订阅。">
+                <div className="capture-interface-picker">
+                  <select aria-label="订阅下载路径" disabled={state.read_only} value={String(draft.subscription_download_route || "current")} onChange={e => update("subscription_download_route", e.target.value)}>
+                    <option value="current">跟随当前出口</option>
+                    <option value="direct">直连</option>
+                  </select>
+                </div>
+              </SettingsSection>
               <CaptureExclusionsEditor value={draft.capture_exclusions} onChange={v => update("capture_exclusions", v)} disabled={state.read_only} captureHost={draft.capture_host} captureLAN={draft.capture_lan} />
             </div>
           </SettingsSection>
@@ -1739,6 +1749,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         "active_rule_set",
                         "vpn_exclusions",
                         "capture_exclusions",
+                        "subscription_download_route",
                         "bypass_ips",
                         "dns_direct_servers",
                         "domain_identification",
