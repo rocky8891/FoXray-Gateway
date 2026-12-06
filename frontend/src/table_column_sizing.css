@@ -7,6 +7,14 @@
 .adaptive-table-tools .small { color:var(--muted); }
 .node-backups-panel > .page-heading { margin-block-end: var(--group-gap, 12px); }
 .node-backups-panel > .table-wrap { margin-block-start: 0; }
+.node-backups-panel > .table-wrap > table.balanced-columns.adaptive-columns {
+  width: max(100%, var(--adaptive-table-width)) !important;
+}
+.node-backups-panel col[data-column="version"] { width: auto !important; }
+:is(#root,body) .node-backups-panel .table-wrap > table.content-width-table[data-fixed-layout] :is(th,td)[data-column="name"] {
+  text-align: center !important;
+  padding-inline: 8px !important;
+}
 .table-wrap table.balanced-columns.adaptive-columns { table-layout:fixed!important; width:var(--adaptive-table-width)!important; min-width:var(--adaptive-table-width)!important; max-width:none!important; }
 .table-wrap table.adaptive-columns th { position:relative; padding-right:22px!important; }
 .adaptive-column-heading { display:inline-flex; align-items:center; width:max-content; max-width:none; white-space:nowrap; }
