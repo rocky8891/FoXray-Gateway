@@ -168,7 +168,7 @@ export function Tasks({
       removeEventListener("resize", align);
       removeEventListener("scroll", align);
     };
-  }, [toast, open]);
+  }, [toast, open, toastVisible, panelVisible]);
   useEffect(() => {
     const resize = () => setPageSize(innerHeight < 650 ? 3 : 5);
     addEventListener("resize", resize);
@@ -363,7 +363,7 @@ export function Tasks({
             className="task-center-panel"
             aria-label="任务中心"
             ref={panelRoot}
-            style={topDialog ? undefined : panelPosition}
+            style={panelPosition}
           >
             {detail ? (
               <div className="task-inline-detail">
@@ -555,7 +555,7 @@ export function Tasks({
           <aside
             className={"task-toast " + toastStatus}
             ref={toastRoot}
-            style={topDialog ? undefined : toastPosition}
+            style={toastPosition}
             aria-live="polite"
             role={toastStatus === "error" ? "alert" : "status"}
           >

@@ -7175,15 +7175,8 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 .flow-view-control { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .flow-view-control > select { min-height: 32px; width: auto; padding-block: 4px; font-size: 12px; }
 
-/* Native dialogs paint above body portals; feedback is hosted by the top dialog. */
-dialog:modal > :is(.task-toast, .task-center-panel) {
-  position: absolute;
-  inset: 56px 12px auto auto;
-  max-width: calc(100% - 24px);
-}
-dialog:modal > .task-center-panel {
-  max-height: calc(100% - 68px);
-}
+/* Keep feedback in the native dialog's top layer, anchored to the viewport. */
+dialog:modal > :is(.task-toast, .task-center-panel) { position: fixed; }
 dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wrap: anywhere; }
 
 .warp-candidate-feed-settings :is(.warp-feed-status, input[type="url"], textarea) {
