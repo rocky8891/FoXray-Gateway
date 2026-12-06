@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Download } from "lucide-react";
-import { Button, ErrorLine, Field, PageHeader, Panel, useResource } from "./ui";
+import { Button, ErrorLine, Field, PageHeader, Panel, SettingInfo, useResource } from "./ui";
 
 function ConfigBackupIcon() {
   return (
@@ -63,9 +63,11 @@ export function ConfigBackupSettings() {
         <p className="config-backup-export-description">导出 FoXray 管理服务配置、Xray 配置（含节点和订阅）、WireGuard 隧道配置，以及 WARP、网络连接、防火墙和 Komari 配置。</p>
         {status.data?.ready ? (
           <>
-            <label className="check"><input type="checkbox" checked={encrypted} disabled={busy} onChange={event => setEncrypted(event.target.checked)} />使用密码加密</label>
-            {encrypted ? <Field label="备份密码"><input ref={password} type="password" autoComplete="new-password" maxLength={256} disabled={busy} onKeyDown={event => { if (event.key === "Enter") void download(); }} /></Field>
-              : <p className="muted">ZIP 文件包含可直接读取的服务配置和密钥。</p>}
+            <div className="monitor-item-option">
+              <label className="check"><input type="checkbox" checked={encrypted} disabled={busy} onChange={event => setEncrypted(event.target.checked)} />使用密码加密</label>
+              <SettingInfo label="使用密码加密" text="勾选后导出加密备份；取消勾选后导出 ZIP，其中的服务配置和密钥可直接读取。" />
+            </div>
+            {encrypted && <Field label="备份密码"><input ref={password} type="password" autoComplete="new-password" maxLength={256} disabled={busy} onKeyDown={event => { if (event.key === "Enter") void download(); }} /></Field>}
             <Field label="服务器目录（可选）" hint="填写已存在的绝对路径。留空时由浏览器下载。"><input value={directory} onChange={event => setDirectory(event.target.value)} placeholder="例如 /var/backups/foxray" disabled={busy} /></Field>
             {location.protocol !== "https:" && <p className="hint">当前使用 HTTP，备份及加密密码会经过未加密连接。请在可信网络中操作。</p>}
             {savedPath && <p role="status">已保存到 <code>{savedPath}</code>。请从该目录通过 SSH/SFTP 安全下载。</p>}

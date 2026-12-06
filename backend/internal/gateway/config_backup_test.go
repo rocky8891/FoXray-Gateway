@@ -14,6 +14,19 @@ import (
 	"testing"
 )
 
+func TestBackupDirectoryAllowsTrailingSeparator(t *testing.T) {
+	dir := t.TempDir()
+	sep := string(filepath.Separator)
+	if got, ok := cleanBackupDirectory(dir + sep + sep); !ok || got != dir {
+		t.Fatalf("directory with trailing separators rejected: %q", got)
+	}
+	for _, bad := range []string{"relative" + sep, dir + sep + ".." + sep, dir + sep + "."} {
+		if _, ok := cleanBackupDirectory(bad); ok {
+			t.Errorf("accepted noncanonical directory %q", bad)
+		}
+	}
+}
+
 func TestConfigurationBackupRoundTrip(t *testing.T) {
 	app, system := t.TempDir(), t.TempDir()
 	write := func(root, name string, content []byte) {

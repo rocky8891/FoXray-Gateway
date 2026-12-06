@@ -467,10 +467,24 @@ func StageConfigBackup(backup, keyPath, dest string, readPassword func() (string
 	return extractConfigBackup(archive, dest)
 }
 
+func cleanBackupDirectory(directory string) (string, bool) {
+	clean := filepath.Clean(directory)
+	isSeparator := func(r rune) bool { return r <= 127 && os.IsPathSeparator(byte(r)) }
+	return clean, filepath.IsAbs(directory) && strings.TrimRightFunc(directory, isSeparator) == strings.TrimRightFunc(clean, isSeparator)
+}
+
 func (a *App) exportConfigBackup(w http.ResponseWriter, password, directory string) {
 	if len(password) > 1024 {
 		writeResponse(w, 400, M{"error": "备份密码过长"})
 		return
+	}
+	if directory != "" {
+		var valid bool
+		directory, valid = cleanBackupDirectory(directory)
+		if !valid {
+			writeResponse(w, 400, M{"error": "请输入已存在的服务器绝对目录"})
+			return
+		}
 	}
 	if !a.mutate.TryLock() {
 		writeResponse(w, 409, M{"error": "配置正在变更，请稍后重试"})
@@ -518,10 +532,6 @@ func (a *App) exportConfigBackup(w http.ResponseWriter, password, directory stri
 	}
 	name := "foxray-config-" + time.Now().UTC().Format("20060102-150405.000000000") + ext
 	if directory != "" {
-		if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
-			writeResponse(w, 400, M{"error": "请输入已存在的服务器绝对目录"})
-			return
-		}
 		resolved, err := filepath.EvalSymlinks(directory)
 		web, webErr := filepath.EvalSymlinks(a.ui)
 		if err != nil || resolved != directory || (webErr == nil && (resolved == web || insideBase(web, resolved))) {
