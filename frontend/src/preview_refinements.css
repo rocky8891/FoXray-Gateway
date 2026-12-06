@@ -1692,6 +1692,7 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
   min-height:0;
   margin:0 0 var(--managed-node-gap);
 }
+.managed-node-grid .management-card.overview-node-card .node-name { margin-bottom:0; }
 .managed-node-grid .management-card.overview-node-card .node-metric-surface > .node-metrics {
   grid-template-rows:repeat(2,1fr)!important;
   padding:var(--managed-node-inset)!important;
