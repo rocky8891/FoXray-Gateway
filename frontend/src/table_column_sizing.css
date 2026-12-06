@@ -5,6 +5,8 @@
 .adaptive-table-actions > :is(.connections-detail-tools,.statistics-detail-tools) { width:min(458px,100%); }
 @media(max-width:599px) { .adaptive-table-actions { flex-basis:100%; } }
 .adaptive-table-tools .small { color:var(--muted); }
+.node-backups-panel > .page-heading { margin-block-end: var(--group-gap, 12px); }
+.node-backups-panel > .table-wrap { margin-block-start: 0; }
 .table-wrap table.balanced-columns.adaptive-columns { table-layout:fixed!important; width:var(--adaptive-table-width)!important; min-width:var(--adaptive-table-width)!important; max-width:none!important; }
 .table-wrap table.adaptive-columns th { position:relative; padding-right:22px!important; }
 .adaptive-column-heading { display:inline-flex; align-items:center; width:max-content; max-width:none; white-space:nowrap; }

@@ -1016,6 +1016,7 @@ export function Table<T>({
   paginationResetKey,
   columnSizingKey,
   toolbar,
+  showAutoWidth = true,
   resizeInModal = false,
 }: {
   rows: T[];
@@ -1031,6 +1032,7 @@ export function Table<T>({
   paginationResetKey?: string;
   columnSizingKey?: string;
   toolbar?: ReactNode;
+  showAutoWidth?: boolean;
   resizeInModal?: boolean;
 }) {
   const edgeWidth = (c: Column<T>) => fixedTableColumnWidth(c, columns.indexOf(c), columns.length);
@@ -1078,8 +1080,8 @@ export function Table<T>({
   );
   return rows.length || keepHeaders || sizing.enabled ? (
     <>
-      {(!modalTable || resizeInModal) && (widthSlot ? createPortal(widthControl, widthSlot) : !toolbar && <div className="adaptive-table-tools">{widthControl}</div>)}
-      {toolbar && <div className="adaptive-table-tools">{!widthSlot && widthControl}<div className="adaptive-table-actions">{toolbar}</div></div>}
+      {showAutoWidth && (!modalTable || resizeInModal) && (widthSlot ? createPortal(widthControl, widthSlot) : !toolbar && <div className="adaptive-table-tools">{widthControl}</div>)}
+      {toolbar && <div className="adaptive-table-tools">{showAutoWidth && !widthSlot && widthControl}<div className="adaptive-table-actions">{toolbar}</div></div>}
       <div className="table-wrap" style={{ minHeight: reservedPageHeight }}>
         <table
           className={

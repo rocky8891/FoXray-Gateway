@@ -1994,7 +1994,7 @@ export function NodeBackups({ act }: { act: Act }) {
     [restore, setRestore] = useState<Dict | null>(null),
     [remove, setRemove] = useState<Dict | null>(null);
   return (
-    <Panel>
+    <Panel className="node-backups-panel">
       <PageHeader
         title="节点与订阅备份"
         description="仅保存在服务器受限目录，最多 10 份；恢复前自动备份，不恢复 VPN 密钥或系统路由"
@@ -2013,6 +2013,8 @@ export function NodeBackups({ act }: { act: Act }) {
       <Table
         rows={backups.data?.items || []}
         rowKey={(r) => String(r.id)}
+        columnSizingKey="node-backups"
+        showAutoWidth={false}
         columns={[
           { key: "name", label: "名称", render: (r) => text(r.name) },
           {
@@ -2032,7 +2034,7 @@ export function NodeBackups({ act }: { act: Act }) {
             render: (r) => text(r.app_version),
           },
           {
-            key: "action",
+            key: "actions",
             label: "操作",
             render: (r) => (
               <>
