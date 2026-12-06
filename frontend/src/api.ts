@@ -52,6 +52,7 @@ export interface Node {
   geo?: { country?: string; ip?: string; checked_at?: number };
 }
 export interface Subscription {
+  url_display?: string;
   enabled?: boolean;
   created?: number | null;
   id: string;

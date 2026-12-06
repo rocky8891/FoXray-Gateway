@@ -52,11 +52,14 @@ func fixture(t *testing.T) (*App, *fakeRunner) {
 }
 func TestPublicStateCannotExposeNodeOrSubscriptionCredentials(t *testing.T) {
 	a, _ := fixture(t)
-	a.native = M{"nodes": []any{M{"id": "n1", "name": "test", "enabled": true, "priority": 20, "outbound": M{"type": "vless", "server": "203.0.113.1", "server_port": 443, "uuid": "synthetic-node-auth"}}}, "subscriptions": []any{M{"id": "s1", "name": "subscription", "url": "https://example.invalid/private-synthetic-url"}}}
+	a.native = M{"nodes": []any{M{"id": "n1", "name": "test", "enabled": true, "priority": 20, "outbound": M{"type": "vless", "server": "203.0.113.1", "server_port": 443, "uuid": "synthetic-node-auth"}}}, "subscriptions": []any{M{"id": "s1", "name": "subscription", "url": "https://example.invalid/private-synthetic-url?key=synthetic-query#synthetic-fragment"}}}
 	a.cfg["endpoints"] = []any{M{"id": "n1", "name": "test", "enabled": true, "kind": "native", "priority": 20}}
 	b, _ := json.Marshal(a.state())
-	if strings.Contains(string(b), "synthetic-node-auth") || strings.Contains(string(b), "private-synthetic-url") {
+	if strings.Contains(string(b), "synthetic-node-auth") || strings.Contains(string(b), "private-synthetic-url") || strings.Contains(string(b), "synthetic-query") || strings.Contains(string(b), "synthetic-fragment") {
 		t.Fatal("credential leaked into public state")
+	}
+	if !strings.Contains(string(b), `"url_display":"https://example.invalid/…"`) {
+		t.Fatal("subscription origin missing from public state")
 	}
 }
 func TestWireGuardJSONNeverContainsPrivateOrPresharedKey(t *testing.T) {

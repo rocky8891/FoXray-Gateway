@@ -1913,6 +1913,7 @@ export function Nodes({
       </div>
       {view === "grid" ? (
         <PaginatedCards
+          className="cards two managed-node-grid"
           total={state.nodes.length}
           selected={selected.length}
           resetKey={JSON.stringify(filters)}
@@ -2684,6 +2685,11 @@ export function Subscriptions({
               ),
             },
             {
+              key: "url_display",
+              label: "订阅地址",
+              render: (s) => <span title={s.url_display}>{s.url_display || "—"}</span>,
+            },
+            {
               key: "count",
               label: "节点数量",
               heading: sortHeading("count", "节点数量"),
@@ -2761,9 +2767,10 @@ export function Subscriptions({
               onChange={(e) => setEdit({ ...edit, name: e.target.value })}
             />
           </Field>
-          <Field
-            label={edit.id ? "订阅地址（留空保留原地址）" : "HTTPS 订阅地址"}
-          >
+          {!!edit.id && <Field label="当前订阅地址" hint="仅显示站点，隐藏可能包含凭据的路径及参数。">
+            <input readOnly value={String(edit.url_display || "—")} />
+          </Field>}
+          <Field label={edit.id ? "新订阅地址" : "HTTPS 订阅地址"} hint={edit.id ? "留空保留原地址" : undefined}>
             <input
               autoComplete="off"
               type="url"
@@ -2797,7 +2804,8 @@ export function Subscriptions({
             <Button
               variant="primary"
               onClick={() => {
-                void act("/api/native/subscription", edit).then((ok) => {
+                const { id, name, url, auto_update, interval } = edit;
+                void act("/api/native/subscription", { id, name, url, auto_update, interval }).then((ok) => {
                   if (ok) setEdit(null);
                 });
               }}

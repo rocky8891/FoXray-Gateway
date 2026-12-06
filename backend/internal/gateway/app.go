@@ -385,6 +385,14 @@ func (a *App) publicNative() M {
 			row[k] = s[k]
 		}
 		row["enabled"] = s["enabled"] != false
+		// Subscription paths and queries may themselves be bearer credentials.
+		if address, err := url.Parse(str(s["url"])); err == nil && address.Scheme == "https" && address.Hostname() != "" {
+			origin := url.URL{Scheme: address.Scheme, Host: address.Host}
+			row["url_display"] = origin.String()
+			if (address.Path != "" && address.Path != "/") || address.RawQuery != "" || address.Fragment != "" || address.User != nil {
+				row["url_display"] = origin.String() + "/…"
+			}
+		}
 		row["created"] = first(s["created"], s["created_at"])
 		count := 0
 		for _, n := range nodes {
