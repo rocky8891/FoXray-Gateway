@@ -2016,7 +2016,7 @@ export function NodeBackups({ act }: { act: Act }) {
         columnSizingKey="node-backups"
         showAutoWidth={false}
         columns={[
-          { key: "name", label: "名称", render: (r) => text(r.name) },
+          { key: "name", label: "名称", fixedWidth: 104, render: (r) => text(r.name) },
           {
             key: "created",
             label: "时间",
