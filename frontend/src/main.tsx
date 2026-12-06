@@ -364,7 +364,9 @@ function App() {
         setNotice(feedback ? { ...value, inline: true } : value);
       };
       const route = path.split("?")[0];
-      const operation = route === "/api/backups/delete"
+      const operation = route === "/api/backups/create"
+        ? "创建节点与订阅备份"
+        : route === "/api/backups/delete"
         ? "删除节点与订阅备份"
         : route === "/api/warp/candidate-feeds"
           ? record(data).operation === "refresh" ? "更新 WARP 候选清单" : "保存 WARP 候选清单"

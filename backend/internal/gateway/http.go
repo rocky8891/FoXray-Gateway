@@ -716,7 +716,24 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		return M{"ok": err == nil}, err
 
 	case "/api/backups/create":
-		return a.createBackup(str(d["name"]), "manual", uiAction)
+		name := str(d["name"])
+		j, e := a.submitUI(uiAction, "创建节点与订阅备份", "backup.create", func(ctx context.Context, j *Job) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			a.mutate.Lock()
+			defer a.mutate.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			row, err := a.createBackup(name, "manual")
+			if err != nil {
+				return errors.New("无法保存节点与订阅备份，请检查备份目录权限和可用空间")
+			}
+			a.stage(j, fmt.Sprintf("已创建备份「%s」。", str(row["name"])))
+			return nil
+		})
+		return M{"ok": e == nil, "id": j}, e
 	case "/api/backups/delete":
 		message, err := a.deleteBackup(str(d["id"]), uiAction)
 		return M{"ok": err == nil, "message": message}, err

@@ -606,7 +606,10 @@ func (a *App) createBackup(name, reason string, uiAction ...string) (M, error) {
 	}
 	delete(record, "data")
 	delete(record, "checksum")
-	a.audit("backup.create", "已创建节点订阅备份", true, M{"id": identity}, uiAction...)
+	// Manual backups are audited by the task runner, including failed writes.
+	if reason != "manual" {
+		a.audit("backup.create", "已创建节点订阅备份", true, M{"id": identity}, uiAction...)
+	}
 	return record, nil
 }
 func (a *App) deleteBackup(identity string, uiAction ...string) (string, error) {
