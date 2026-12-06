@@ -53,7 +53,6 @@ import {
   Radio,
   CircleCheck,
   CircleMinus,
-  ChevronDown,
 } from "lucide-react";
 import {
   api,
@@ -1276,7 +1275,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
                 <details className="xray-advanced">
-                  <summary className="capture-node-trigger">查看与编辑直连地址<ChevronDown size={18} aria-hidden="true" /></summary>
+                  <summary className="capture-node-trigger">查看与编辑直连地址</summary>
                   <div className="form-grid">
                     <Field
                       label="手动直连地址"
@@ -1320,7 +1319,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                     <option value="current">跟随当前出口</option>
                     <option value="direct">直连</option>
                   </select>
-                  <ChevronDown size={18} aria-hidden="true" />
                 </div>
               </SettingsSection>
               <VPNExclusionsEditor

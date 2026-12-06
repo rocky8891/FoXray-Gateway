@@ -601,13 +601,18 @@ textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px #00c99a15;
 }
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238b9baa' stroke-width='1.5'/%3E%3C/svg%3E");
+  --select-chevron-size: 16px;
+  --select-chevron-inset: 14px;
+}
 select {
   appearance: none;
   padding-right: 42px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%238b9baa' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-image: var(--select-chevron);
   background-repeat: no-repeat;
-  background-size: 16px;
-  background-position: right 14px center;
+  background-size: var(--select-chevron-size);
+  background-position: right var(--select-chevron-inset) center;
 }
 select option {
   background: var(--card);
@@ -5750,8 +5755,9 @@ main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline
 /* independent service-summary geometry. */
 main{width:var(--content-width,95%)!important}
 .overview-page .summary-v417{--summary-value-size:clamp(16px,1.45vw,28px);--summary-label-size:clamp(10px,.75vw,14px);container-type:normal!important;container-name:none!important;position:relative}
-.overview-page .summary-v417 .service-overview-heading{display:block!important;position:relative;height:28px;min-height:28px;grid-template-rows:none;flex:none;margin:0 0 6px;gap:0}
-.overview-page .summary-v417 .service-overview-title-row{height:28px;display:flex;align-items:center;justify-content:space-between}.overview-page .summary-v417 .service-overview-title-row>h2{font-size:18px;line-height:26px;gap:7px;white-space:nowrap}
+.overview-page{--home-card-heading-height:28px;--home-card-title-line-height:26px}
+.overview-page .summary-v417 .service-overview-heading{display:block!important;position:relative;height:var(--home-card-heading-height);min-height:var(--home-card-heading-height);grid-template-rows:none;flex:none;margin:0 0 6px;gap:0}
+.overview-page .summary-v417 .service-overview-title-row{height:var(--home-card-heading-height);display:flex;align-items:center;justify-content:space-between}.overview-page .summary-v417 .service-overview-title-row>h2{font-size:18px;line-height:var(--home-card-title-line-height);gap:7px;white-space:nowrap}
 .overview-page .summary-v417 .service-overview-heading>.service-overview-identity-row{position:absolute!important;top:0!important;left:120px!important;right:84px!important;height:28px;display:flex;align-items:center;justify-content:center;gap:0}
 .overview-page .summary-v417 .service-overview-identity{justify-content:center;font-size:11px!important;line-height:16px;min-width:0;white-space:nowrap;text-align:center}.overview-page .summary-v417 .service-overview-identity>strong{font-size:11px;line-height:16px}.overview-page .summary-v417 .service-identity-label,.overview-page .summary-v417 .service-badge{font-size:11px;line-height:16px}
 .overview-page .summary-v417.service-wireguard .service-overview-identity-row{right:0!important;left:150px!important}

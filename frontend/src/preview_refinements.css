@@ -1677,14 +1677,29 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
   :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-tools > .xray-connected-time { display:none; }
 }
 .managed-node-grid .management-card.overview-node-card {
-  --node-card-height:clamp(180px,calc((100dvh - var(--header-height) - 210px) / 3),230px);
+  --managed-node-inset:14px;
+  --managed-node-gap:8px;
+  height:100%!important;
   min-height:0!important;
+  padding:var(--managed-node-inset)!important;
+}
+.managed-node-grid .management-card.overview-node-card .node-heading {
+  min-height:0;
+  margin:0 0 var(--managed-node-gap);
+}
+.managed-node-grid .management-card.overview-node-card .node-metric-surface > .node-metrics {
+  grid-template-rows:repeat(2,1fr)!important;
+  padding:var(--managed-node-inset)!important;
+  gap:var(--managed-node-gap) var(--managed-node-inset)!important;
+}
+.managed-node-grid .management-card.overview-node-card .node-metrics > .metric:nth-child(n) {
+  gap:4px;
 }
 
 /* The equal grid uses one frame per track and a shared inner heading height. */
 .overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid {
   --exit-card-padding:14px;
-  --exit-heading-height:32px;
+  --exit-heading-height:var(--home-card-heading-height);
   --exit-heading-gap:8px;
 }
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info:has(>.node-card) > .current-exit-heading { display:none; }
@@ -1699,6 +1714,12 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 }
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info .node-heading { display:flex; }
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info .node-heading > .node-name { width:100%; min-width:0; }
+@media (min-width:1000px) {
+  .overview-page .dashboard-current .overview-layout-grid :is(.current-exit-node-title,.exit-chart-section .metric-heading) {
+    height:auto;
+    line-height:var(--home-card-title-line-height);
+  }
+}
 .overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid[data-card-count] > .exit-chart-section[data-monitor] {
   box-sizing:border-box; padding:var(--exit-card-padding)!important; margin:0;
 }
