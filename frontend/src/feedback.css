@@ -1,0 +1,37 @@
+:root {
+  --feedback-font-size: 12px;
+  --feedback-line-height: 1.5;
+  --feedback-info: var(--metric-blue);
+  --feedback-success: var(--metric-green);
+  --feedback-warning: var(--metric-orange);
+  --feedback-error: #ff829a;
+}
+[data-theme="light"] { --feedback-error: #a82342; }
+
+:is(p, span, small, div):is([role="status"], [role="alert"]),
+.hint, .read-only-banner, .error-line, .field-error, .setting-tooltip,
+.modal-save-feedback, .task-toast .task-toast-label {
+  font-size: var(--feedback-font-size);
+  line-height: var(--feedback-line-height);
+}
+
+:is(p, span, small, div)[role="status"] { color: var(--feedback-info); }
+:is(p, span, small, div):is([role="status"], [role="alert"]) { overflow-wrap: anywhere; }
+:is(p, span, small, div)[role="status"]:is(.accent, .good, [data-tone="success"]) { color: var(--feedback-success); }
+:is(.hint, .read-only-banner, [role="status"].fair) { color: var(--feedback-warning); }
+:is(p, span, small, div)[role="alert"], [role="status"].poor,
+.error-line, .field-error, .modal-save-feedback.error { color: var(--feedback-error); }
+.modal-save-feedback.success { color: var(--feedback-success); }
+.task-toast .task-toast-label { color: var(--feedback-info); }
+.task-toast.success .task-toast-label { color: var(--feedback-success); }
+.task-toast.partial .task-toast-label { color: var(--feedback-warning); }
+.task-toast.error .task-toast-label { color: var(--feedback-error); }
+
+.feedback-message {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, currentColor 8%, var(--card));
+}
+.feedback-message code { font-size: inherit; overflow-wrap: anywhere; }
