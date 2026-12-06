@@ -675,7 +675,7 @@ export function CurrentExitTraffic({
       <div className="page-heading">
         <h3 className="metric-heading tone-green">
           <ChartNoAxesCombined size={18} />
-          实时流量
+          <span className="exit-card-title-text">实时流量</span>
           <TrafficWindowControl
             module={module}
             compact

@@ -586,7 +586,7 @@ export function NodeCard({
                     aria-hidden="true"
                   />
                 )}
-                {node.name}
+                <span className={currentExitIcon ? "exit-card-title-text" : undefined}>{node.name}</span>
               </h3>
               {!currentExitIcon && <p>
                 {node.protocol} · {node.source}
@@ -695,7 +695,7 @@ function NodeLatencyTrend({
       <div className="chart-heading-row">
         <h3 className="metric-heading tone-blue">
           <TrueLatencyIcon size={18} />
-          {kind === "icmp" ? "ICMP延迟" : "真连接延迟"}
+          <span className="exit-card-title-text">{kind === "icmp" ? "ICMP延迟" : "真连接延迟"}</span>
         </h3>
         <span className="small muted">
           {rangeLabel}平均延迟：
@@ -769,7 +769,7 @@ function ConnectionTrend({
           <div className="connection-title-filter">
             <h3 className="metric-heading tone-purple">
               <ConnectionIcon size={18} />
-              {label} 模块活动连接数
+              <span className="exit-card-title-text">{label} 模块活动连接数</span>
             </h3>
             <div className="connection-protocol-control chart-inline-control">
               <IconSelect
@@ -1248,7 +1248,7 @@ export function Home({
               <section className="dashboard-node-info" data-monitor="info">
                 <h3 className="metric-heading current-exit-heading">
                   <GatewayIcon size={18} />
-                  当前出口
+                  <span className="exit-card-title-text">当前出口</span>
                   <ExitUptime since={state.state.active_since} />
                   <ExitStatusDot
                     node={current}
