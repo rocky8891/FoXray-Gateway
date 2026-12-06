@@ -31,15 +31,9 @@ export function VPNExclusionsEditor({ value, onChange, disabled }: {
   const legacy = Array.isArray(policy.domains) ? policy.domains.length : 0;
   return <SettingsSection className="vpn-exclusions-editor" title="接口直连"
     info="系统内置的 VPN 接口保护始终保留。这里选中的接口也沿用系统路由。">
-    <div className="capture-interface-row">
-      <div className="capture-interface-picker">
-        <MultiSelect label="额外直连接口" options={[...new Set([...automatic, ...names, ...interfaces])]} value={manual} locked={locked} limit={100 - overlapping.length} disabled={disabled}
-          onChange={items => onChange({ ...policy, interfaces: [...overlapping, ...items], interface_override: true })} />
-      </div>
-      {(automatic.length > 0 || manual.length > 0) && <div className="tunnel-state-tiles capture-interface-status" aria-label="直连接口状态">
-        {automatic.length > 0 && <div><span className="small muted">系统自动直连</span><strong>{automatic.join("、")}</strong></div>}
-        {manual.length > 0 && <div><span className="small muted">手动选择（保存后应用）</span><strong>{manual.join("、")}</strong></div>}
-      </div>}
+    <div className="capture-interface-picker">
+      <MultiSelect label="额外直连接口" options={[...new Set([...automatic, ...names, ...interfaces])]} value={manual} locked={locked} limit={100 - overlapping.length} disabled={disabled}
+        onChange={items => onChange({ ...policy, interfaces: [...overlapping, ...items], interface_override: true })} />
     </div>
     <ErrorLine error={error} />
     {legacy > 0 && <p className="small muted capture-exclusion-legacy">旧版域名排除 {legacy} 项保留原来的{policy.mode === "custom" ? "启用" : "停用"}状态。</p>}
