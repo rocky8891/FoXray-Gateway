@@ -33,11 +33,6 @@ export function useOverviewDrag(
             ].find((c) => el.classList.contains(c));
           if (id) result.push({ scope: "cards", id, element: el });
         });
-      element
-        .querySelectorAll<HTMLElement>(".overview-node-grid>.node-card")
-        .forEach((el) =>
-          result.push({ scope: "nodes", id: el.dataset.nodeId!, element: el }),
-        );
       for (const module of ["host", "xray", "warp"])
         element
           .querySelectorAll<HTMLElement>(

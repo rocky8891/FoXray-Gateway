@@ -6,7 +6,6 @@ import { hasChanges } from "./settings_save";
 import type { HomeRandomTheme } from "./overview_random_theme";
 import { MetricHover } from "./metric_hover";
 import { useAppearanceTheme } from "./theme_appearance";
-import { NodeManagementIcon } from "./requirement_icons";
 import { overviewSurfaceVariables } from "./overview_surfaces";
 import {
   ConnectionIcon,
@@ -764,12 +763,6 @@ export function OverviewViewPicker({
             label: "当前出口",
             icon: <GatewayIcon size={18} />,
             tone: "blue",
-          },
-          {
-            value: "nodes",
-            label: "节点一览",
-            icon: <NodeManagementIcon size={18} />,
-            tone: "purple",
           },
         ]}
       />

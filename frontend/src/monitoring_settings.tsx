@@ -225,7 +225,7 @@ export function MonitoringSettings({
   const [overviewView, setOverviewView] = useState<OverviewView | undefined>(() => {
     const saved = localStorage.getItem("foxray.monitor.settings.overview-view");
     return initialOverviewView ||
-      (saved === "services" || saved === "dashboard" || saved === "nodes" ? saved : undefined);
+      (saved === "nodes" ? "dashboard" : saved === "services" || saved === "dashboard" ? saved : undefined);
   });
   useEffect(() => {
     if (overviewView) localStorage.setItem("foxray.monitor.settings.overview-view", overviewView);

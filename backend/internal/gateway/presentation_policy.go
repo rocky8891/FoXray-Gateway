@@ -12,7 +12,7 @@ var overviewCards = []string{"info", "traffic", "https", "connections", "icmp", 
 var rangeUnits = map[string]int{"minute": 1, "hour": 60, "day": 1440, "month": 43200, "year": 525600}
 
 func defaultPresentation() M {
-	p := M{"home_header_auto_hide": false, "home_header_idle_seconds": 5, "overview_show_clock": false, "overview_show_data_status": false, "overview_color_schemes": M{}, "clock_source": "internet", "clock_server": "", "clock_timezone": "Asia/Shanghai", "nodes_limit": 0, "nodes_visibility_mode": "all", "nodes_visible_ids": []any{}, "service_custom_themes": []any{}, "overview_text": M{}, "overview_surfaces": M{}, "content_width_percent": 95, "module_width_percent": 95, "range_value": 24, "range_unit": "hour", "default_overview_view": "services", "services_host_style": "radial", "services_xray_style": "metrics", "services_warp_style": "radial-diamond-compact", "services_wireguard_layout": "metrics", "services_xray_order": []any{"upload", "download", "latency", "connections"}, "services_warp_order": []any{"upload", "download", "latency", "connections"}, "services_style": "metrics", "services_wireguard_count": 2, "services_wireguard_axis": "auto", "services_wireguard_diameter": 0, "services_wireguard_label_size": 14, "services_wireguard_value_size": 24, "services_wireguard_ring_opacity": 100, "services_wireguard_ring_shadow": 0, "services_wireguard_ring_color": "", "services_wireguard_style": "above", "services_host_order": []any{"cpu", "load", "memory", "root"}, "services_wireguard_interfaces": []any{}, "services_wireguard_metric_orders": M{}, "nodes_layout": "grid", "nodes_order": []any{}, "overview_independent": false, "overview_range_value": 24, "overview_range_unit": "hour", "services_layout": "top", "services_cards": []any{"service-host", "service-xray", "service-warp", "service-wireguard"}, "overview_layout": "grid", "overview_cards": []any{"info", "traffic", "https", "connections"}}
+	p := M{"home_header_auto_hide": false, "home_header_idle_seconds": 5, "overview_show_clock": false, "overview_show_data_status": false, "overview_color_schemes": M{}, "clock_source": "internet", "clock_server": "", "clock_timezone": "Asia/Shanghai", "service_custom_themes": []any{}, "overview_text": M{}, "overview_surfaces": M{}, "content_width_percent": 95, "module_width_percent": 95, "range_value": 24, "range_unit": "hour", "default_overview_view": "services", "services_host_style": "radial", "services_xray_style": "metrics", "services_warp_style": "radial-diamond-compact", "services_wireguard_layout": "metrics", "services_xray_order": []any{"upload", "download", "latency", "connections"}, "services_warp_order": []any{"upload", "download", "latency", "connections"}, "services_style": "metrics", "services_wireguard_count": 2, "services_wireguard_axis": "auto", "services_wireguard_diameter": 0, "services_wireguard_label_size": 14, "services_wireguard_value_size": 24, "services_wireguard_ring_opacity": 100, "services_wireguard_ring_shadow": 0, "services_wireguard_ring_color": "", "services_wireguard_style": "above", "services_host_order": []any{"cpu", "load", "memory", "root"}, "services_wireguard_interfaces": []any{}, "services_wireguard_metric_orders": M{}, "overview_independent": true, "overview_range_value": 1, "overview_range_unit": "hour", "services_layout": "top", "services_cards": []any{"service-host", "service-xray", "service-warp", "service-wireguard"}, "overview_layout": "grid", "overview_cards": []any{"info", "traffic", "https", "connections"}}
 	for _, module := range []string{"xray", "warp", "wireguard"} {
 		for view, sections := range monitorSectionOptions {
 			p["monitor_"+module+"_"+view+"_sections"] = clone(sections)
@@ -33,11 +33,24 @@ func (a *App) presentationPolicy() M {
 	defer a.mu.RUnlock()
 	p := defaultPresentation()
 	for k, v := range obj(a.settings["presentation"]) {
-		p[k] = clone(v)
+		if _, ok := p[k]; ok {
+			p[k] = clone(v)
+		}
 	}
 	seedServicePresentation(p, obj(a.settings["presentation"]))
+	normalizeRetiredOverview(p)
 	return p
 }
+
+func normalizeRetiredOverview(p M) {
+	for _, key := range []string{"nodes_limit", "nodes_visibility_mode", "nodes_visible_ids", "nodes_layout", "nodes_order"} {
+		delete(p, key)
+	}
+	if p["default_overview_view"] == "nodes" {
+		p["default_overview_view"] = "dashboard"
+	}
+}
+
 func seedServicePresentation(p, saved M) {
 	if saved["services_cards"] != nil {
 		return
@@ -93,6 +106,7 @@ func (a *App) savePresentation(input M) error {
 		}
 	}
 	seedServicePresentation(p, obj(a.settings["presentation"]))
+	normalizeRetiredOverview(p)
 	for k, v := range input {
 		if _, ok := p[k]; !ok {
 			return errors.New("页面布局设置包含未知字段")
@@ -196,29 +210,8 @@ func validatePresentation(p M) error {
 	if _, ok := p["overview_independent"].(bool); !ok {
 		return errors.New("主页独立时间范围必须为开关值")
 	}
-	if s := str(p["default_overview_view"]); s != "dashboard" && s != "services" && s != "nodes" {
+	if s := str(p["default_overview_view"]); s != "dashboard" && s != "services" {
 		return errors.New("主页默认样式无效")
-	}
-	if _, err := integer(p["nodes_limit"], 0, 4096); err != nil {
-		return errors.New("节点显示数量须为0～4096")
-	}
-	if s := str(p["nodes_visibility_mode"]); s != "all" && s != "selected" {
-		return errors.New("节点显示范围无效")
-	}
-	visibleIDs, ok := p["nodes_visible_ids"].([]any)
-	if !ok || len(visibleIDs) > 4096 {
-		return errors.New("显示节点列表无效")
-	}
-	seenNodes := map[string]bool{}
-	for _, raw := range visibleIDs {
-		id, ok := raw.(string)
-		if !ok || id == "" || len(id) > 128 || strings.ContainsAny(id, "\r\n\x00") || seenNodes[id] {
-			return errors.New("显示节点重复或无效")
-		}
-		seenNodes[id] = true
-	}
-	if s := str(p["nodes_layout"]); s != "grid" && s != "top" && s != "sidebar" && s != "single" {
-		return errors.New("节点一览排列方式无效")
 	}
 	if s := str(p["services_style"]); s != "metrics" && s != "metrics-left" && s != "radial" && s != "radial-diamond" && s != "radial-diamond-compact" && s != "radial-wave" && s != "radial-lightning" && s != "radial-reverse-lightning" && s != "radial-square" && s != "radial-mixed" {
 		return errors.New("服务总览卡片样式无效")
@@ -287,18 +280,6 @@ func validatePresentation(p M) error {
 			return errors.New("WireGuard主页接口重复或无效")
 		}
 		interfaceSeen[name] = true
-	}
-	order, ok := p["nodes_order"].([]any)
-	if !ok || len(order) > 4096 {
-		return errors.New("节点卡片顺序无效")
-	}
-	seen := map[string]bool{}
-	for _, v := range order {
-		id, ok := v.(string)
-		if !ok || id == "" || id == "warp" || len(id) > 128 || strings.ContainsAny(id, "\r\n\x00") || seen[id] {
-			return errors.New("节点卡片顺序重复或无效")
-		}
-		seen[id] = true
 	}
 	if !validOverviewLayout(str(p["overview_layout"]), len(arr(p["overview_cards"]))) {
 		return errors.New("主页排列方式无效")

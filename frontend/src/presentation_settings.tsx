@@ -1,6 +1,5 @@
 import { homeMotionEnabled, setHomeMotionEnabled } from "./home_header";
 import { PageBackgroundSettings } from "./page_background";
-import { NodeVisibilityPicker } from "./node_visibility_picker";
 import { hasChanges } from "./settings_save";
 import { SettingInfo } from "./ui";
 import { PageDisplayRangeIcon } from "./requirement_icons";
@@ -86,17 +85,17 @@ const defaults: Dict = {
   range_unit: "hour",
   overview_show_clock: false,
   overview_show_data_status: false,
-  overview_independent: false,
-  overview_range_value: 24,
+  overview_independent: true,
+  overview_range_value: 1,
   overview_range_unit: "hour",
   overview_layout: "grid",
   overview_cards: ["info", "traffic", "https", "connections"],
 };
 export function rangeHours(value: unknown, overview = false) {
   const p = record(value),
-    prefix = overview && p.overview_independent ? "overview_" : "";
+    prefix = overview && p.overview_independent !== false ? "overview_" : "";
   return (
-    Number(p[prefix + "range_value"] || 24) *
+    Number(p[prefix + "range_value"] || (prefix ? 1 : 24)) *
     (units[String(p[prefix + "range_unit"] || "hour")] || 1)
   );
 }
@@ -104,7 +103,6 @@ export function PresentationSettings({
   act,
   overview = false,
   services = false,
-  nodes = false,
   state,
   configureDefault = false,
   editorView,
@@ -115,7 +113,6 @@ export function PresentationSettings({
   act: Act;
   overview?: boolean;
   services?: boolean;
-  nodes?: boolean;
   state?: State;
   configureDefault?: boolean;
   editorView?: OverviewView;
@@ -127,7 +124,7 @@ export function PresentationSettings({
     <OverviewLayoutSettings
       act={act}
       state={state}
-      initialView={nodes ? "nodes" : services ? "services" : "dashboard"}
+      initialView={services ? "services" : "dashboard"}
       configureDefault={configureDefault}
       editorView={editorView}
       onEditorViewChange={onEditorViewChange}
@@ -416,7 +413,6 @@ function RangeUnit({
 const viewLabels: Record<OverviewView, string> = {
   services: "服务总览",
   dashboard: "当前出口",
-  nodes: "节点一览",
 };
 function OverviewLayoutSettings({
   act: performAct,
@@ -507,34 +503,11 @@ function OverviewLayoutSettings({
     };
   const p = { ...savedPresentation, ...draft },
     scoped = overviewPolicy(p, view),
-    prefix =
-      view === "services"
-        ? "services_"
-        : view === "nodes"
-          ? "nodes_"
-          : "overview_";
-  const nodeOptions = (state?.nodes || [])
-    .filter((n) => n.id !== "warp")
-    .map((n) => [n.id, n.name]);
-  const cards =
-    view === "nodes"
-      ? [
-          ...scoped.cards.filter((id) =>
-            nodeOptions.some(([key]) => key === id),
-          ),
-          ...nodeOptions
-            .map(([id]) => id)
-            .filter((id) => !scoped.cards.includes(id)),
-        ]
-      : scoped.cards;
-  const options =
-    view === "nodes"
-      ? nodeOptions
-      : OVERVIEW_CARDS.filter(([id]) =>
-          view === "services"
-            ? id.startsWith("service-")
-            : !id.startsWith("service-") || scoped.cards.includes(id),
-        );
+    prefix = view === "services" ? "services_" : "overview_";
+  const cards = scoped.cards;
+  const options = OVERVIEW_CARDS.filter(([id]) =>
+    view === "services" ? id.startsWith("service-") : !id.startsWith("service-") || cards.includes(id),
+  );
   const set = (key: string, value: unknown) =>
     setDraft({ ...draft, [key]: value });
   const surfaceError =
@@ -564,17 +537,8 @@ function OverviewLayoutSettings({
     Number(p.services_wireguard_ring_shadow || 0) < 0 ||
     Number(p.services_wireguard_ring_shadow || 0) > 40
       ? "圆环不透明度须为0～100，阴影须为0～40的整数"
-      : "") ||
-    (!Number.isInteger(Number(p.nodes_limit || 0)) ||
-    Number(p.nodes_limit || 0) < 0 ||
-    Number(p.nodes_limit || 0) > 4096
-      ? "节点显示数量须为0～4096的整数"
       : "");
   const setCards = (next: string[]) => {
-    if (view === "nodes") {
-      set("nodes_order", next);
-      return;
-    }
     setDraft({
       ...draft,
       [prefix + "cards"]: next,
@@ -590,13 +554,8 @@ function OverviewLayoutSettings({
     services_wireguard_metric_orders: {},
     services_layout: "grid",
     overview_layout: "grid",
-    nodes_layout: "grid",
     services_cards: SERVICE_CARDS,
     overview_cards: EXIT_CARDS,
-    nodes_order: [],
-    nodes_limit: 0,
-    nodes_visibility_mode: "all",
-    nodes_visible_ids: [],
     overview_text: {},
     overview_surfaces: {},
     services_style: "metrics",
@@ -616,8 +575,8 @@ function OverviewLayoutSettings({
     services_wireguard_ring_shadow: 0,
     overview_show_clock: false,
     overview_show_data_status: false,
-    overview_independent: false,
-    overview_range_value: 24,
+    overview_independent: true,
+    overview_range_value: 1,
     overview_range_unit: "hour",
     ...DEFAULT_SERVICE_THEME,
   };
@@ -775,19 +734,7 @@ function OverviewLayoutSettings({
             view === "services"
               ? DEFAULT_SERVICE_THEME.services_layout
               : "grid",
-          [prefix + (view === "nodes" ? "order" : "cards")]:
-            view === "services"
-              ? SERVICE_CARDS
-              : view === "nodes"
-                ? []
-                : EXIT_CARDS,
-          ...(view === "nodes"
-            ? {
-                nodes_limit: 0,
-                nodes_visibility_mode: "all",
-                nodes_visible_ids: [],
-              }
-            : {}),
+          [prefix + "cards"]: view === "services" ? SERVICE_CARDS : EXIT_CARDS,
         })
       }
       discard={() => setDraft({})}
@@ -845,8 +792,7 @@ function OverviewLayoutSettings({
         )}
       <div
         className={
-          "presentation-settings overview-layout-settings overview-settings-stack" +
-          (view === "nodes" ? " nodes-display-settings" : "")
+          "presentation-settings overview-layout-settings overview-settings-stack"
         }
       >
         <div className="overview-layout-scroll">
@@ -867,12 +813,11 @@ function OverviewLayoutSettings({
                     description={
                       <>
                         {
-                          "服务总览、当前出口和节点一览分别保存排列与自定义顺序。当前出口和服务总览提供三种排列，节点一览提供双列与单列；拖动预览或使用方向键调整，保存后应用，不改变监控采集、节点启用或转发服务。按住 Ctrl + Shift 可临时查看与主页同位置的预览，松开返回。"
+                          "服务总览和当前出口分别保存排列与自定义顺序。拖动预览或使用方向键调整，保存后应用，不改变监控采集、节点启用或转发服务。按住 Ctrl + Shift 可临时查看与主页同位置的预览，松开返回。"
                         }
                         <p>
                           {layoutEditorHelp(
                             String(scoped.layout),
-                            view === "nodes",
                           )}
                         </p>
                       </>
@@ -895,7 +840,6 @@ function OverviewLayoutSettings({
                 value={cards}
                 options={options}
                 layout={scoped.layout}
-                collection={view === "nodes"}
                 onChange={setCards}
               />
             )}
@@ -907,16 +851,9 @@ function OverviewLayoutSettings({
                 prefix + "layout",
                 "overview_show_clock",
                 "overview_show_data_status",
-                ...(view === "nodes"
-                  ? [
-                      "nodes_limit",
-                      "nodes_visibility_mode",
-                      "nodes_visible_ids",
-                    ]
-                  : []),
                 ...(configureDefault ? ["default_overview_view"] : []),
                 ...(view === "services" ? ["service_custom_themes"] : []),
-                prefix + (view === "nodes" ? "order" : "cards"),
+                prefix + "cards",
                 ...(view === "services"
                   ? [
                       "services_host_order",
@@ -939,7 +876,6 @@ function OverviewLayoutSettings({
             )}
           >
             <SettingsSection title="展示内容">
-              {view !== "nodes" ? (
                 <div className="monitor-items-options">
                   {options.map(([id, label]) => (
                     <label className="check" key={id}>
@@ -974,74 +910,13 @@ function OverviewLayoutSettings({
                     ))}
                   </div>
                 </div>
-              ) : (
-                <>
-                  <div className="form-grid node-display-fields">
-                    <Field
-                      label="显示数量"
-                      validateNumber
-                      info="0为全部；按已保存顺序截取，不改变节点启用状态。"
-                    >
-                      <NumberInput
-                        aria-label="节点显示数量"
-                        min={0}
-                        max={4096}
-                        value={Number(p.nodes_limit || 0)}
-                        onChange={(e) =>
-                          set("nodes_limit", Number(e.target.value))
-                        }
-                      />
-                    </Field>
-                    <Field label="显示节点">
-                      <NodeVisibilityPicker
-                        nodes={(state?.nodes || []).filter(
-                          (n) => n.id !== "warp",
-                        )}
-                        mode={String(p.nodes_visibility_mode || "all")}
-                        selected={
-                          Array.isArray(p.nodes_visible_ids)
-                            ? (p.nodes_visible_ids as string[])
-                            : []
-                        }
-                        onModeChange={(v) => set("nodes_visibility_mode", v)}
-                        onChange={(v) => set("nodes_visible_ids", v)}
-                      />
-                    </Field>
-                    <div
-                      className="field node-footer-field"
-                      role="group"
-                      aria-label="显示信息"
-                    >
-                      <span className="field-title">显示信息</span>
-                      <div className="overview-footer-options">
-                        {[
-                          ["overview_show_clock", "时间"],
-                          ["overview_show_data_status", "数据状态"],
-                        ].map(([key, label]) => (
-                          <label className="check" key={key}>
-                            <input
-                              type="checkbox"
-                              aria-label={label}
-                              checked={p[key] === true}
-                              onChange={(e) => set(key, e.target.checked)}
-                            />
-                            {label}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
             </SettingsSection>
-            {view !== "nodes" && (
-              <>
                 <div className="form-grid">
                   {configureDefault && (
                     <>
                       <Field
                         label="默认样式"
-                        info={<ul><li><strong>默认页面：</strong>可选择当前出口、服务总览或节点一览。</li><li><strong>生效时机：</strong>首次打开或重新进入一级主页时使用保存的默认项。</li><li><strong>临时切换：</strong>页面内切换视图不会覆盖已保存的默认项。</li></ul>}
+                        info={<ul><li><strong>默认页面：</strong>可选择当前出口或服务总览。</li><li><strong>生效时机：</strong>首次打开或重新进入一级主页时使用保存的默认项。</li><li><strong>临时切换：</strong>页面内切换视图不会覆盖已保存的默认项。</li></ul>}
                       >
                         <select
                           aria-label="主页默认样式"
@@ -1302,8 +1177,6 @@ function OverviewLayoutSettings({
                     })}
                   </div>
                 )}
-              </>
-            )}
           </OverviewSettingsCard>
           <OverviewSurfaceSettings
             presentation={p}
@@ -1623,7 +1496,7 @@ function OverviewPreview({
   const [size, setSize] = useState({ width: 1200, height: 680, scale: 0.6 });
   const policy = overviewPolicy(presentation, view);
   const root = useOverviewDrag(
-    !readonly && view !== "nodes",
+    !readonly,
     policy.layout,
     (scope, from, to, ids) => {
       for(const [key,value] of Object.entries(overviewOrderPatch(presentation,view,scope,from,to,ids)))onChange(key,value);
@@ -1638,7 +1511,7 @@ function OverviewPreview({
       if (!frame.current) return;
       const actual = [
         ...document.querySelectorAll<HTMLElement>(
-          "main>.overview-page>.overview-home>:is(.dashboard-current,.dashboard-nodes)",
+          "main>.overview-page>.overview-home>.dashboard-current",
         ),
       ].find((el) => !el.closest("dialog"));
       const box = actual?.getBoundingClientRect();
@@ -1649,7 +1522,7 @@ function OverviewPreview({
           100;
       const nodes =
         root.current?.querySelector<HTMLElement>(
-          view === "nodes" ? ".dashboard-nodes" : ".dashboard-current",
+          ".dashboard-current",
         ) || null;
       if (nodes !== observed) {
         contentObserver.disconnect();
@@ -1663,7 +1536,7 @@ function OverviewPreview({
           ),
         ) || 120;
       const contentHeight =
-        nodes && (view === "nodes" || document.body.clientWidth < 1000)
+        nodes && document.body.clientWidth < 1000
           ? Math.max(nodes.offsetHeight, nodes.scrollHeight)
           : actual?.classList.contains("dashboard-current")
             ? box!.height

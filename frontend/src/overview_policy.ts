@@ -1,5 +1,5 @@
 import { record, type Dict } from "./api";
-export type OverviewView = "services" | "dashboard" | "nodes";
+export type OverviewView = "services" | "dashboard";
 export const SERVICE_CARDS = [
   "service-host",
   "service-xray",
@@ -18,7 +18,7 @@ export const DEFAULT_SERVICE_THEME: Dict = {
 export const EXIT_CARDS = ["info", "traffic", "https", "connections"];
 export function defaultOverviewView(value: unknown): OverviewView {
   const v = record(value).default_overview_view;
-  return v === "dashboard" || v === "nodes" ? v : "services";
+  return v === "dashboard" || v === "nodes" ? "dashboard" : "services";
 }
 export function servicePreset(cards: unknown): cards is string[] {
   return (
@@ -39,11 +39,6 @@ export function overviewPolicy(
 ): { cards: string[]; layout: string } {
   const p = record(value) as Dict,
     legacy = servicePreset(p.overview_cards);
-  if (view === "nodes")
-    return {
-      cards: Array.isArray(p.nodes_order) ? (p.nodes_order as string[]) : [],
-      layout: "grid",
-    };
   const policy = view === "services"
     ? {
         cards:
@@ -167,9 +162,9 @@ export function wireguardMetricOrder(value: unknown, name: string): string[] {
 }
 export function overviewOrderPatch(presentation: Dict, view: OverviewView, scope: string, from: string, to: string, ids: string[]): Dict {
   const name=scope.startsWith("wireguard-metrics:")?scope.slice("wireguard-metrics:".length):null;
-  if (!name && !["host","xray","warp","wireguard","nodes","cards"].includes(scope)) return {};
+  if (!name && !["host","xray","warp","wireguard","cards"].includes(scope)) return {};
   const key=name?"services_wireguard_metric_orders": ["host","xray","warp"].includes(scope)?"services_"+scope+"_order"
-    :scope==="wireguard"?"services_wireguard_interfaces":scope==="nodes"?"nodes_order":(view==="services"?"services_":"overview_")+"cards";
+    :scope==="wireguard"?"services_wireguard_interfaces":(view==="services"?"services_":"overview_")+"cards";
   const base=name?wireguardMetricOrder(presentation,name):presentation[key] as string[]|undefined;
   const order=[...new Set([...(base||[]),...ids])], a=order.indexOf(from), b=order.indexOf(to);
   if(a<0||b<0||a===b)return {};

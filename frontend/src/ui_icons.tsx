@@ -134,7 +134,7 @@ const definitions: [RegExp, LucideIcon][] = [
   [/全部节点/, AllNodesIcon as LucideIcon],
   [/^全局$|^全局设置$/, GlobalSettingsIcon as LucideIcon],
   [/^服务管理$|FoXray 服务管理/, ServiceManagementIcon as LucideIcon],
-  [/节点管理|节点一览/, NodeManagementIcon as LucideIcon],
+  [/节点管理/, NodeManagementIcon as LucideIcon],
   [/^网络$|^网络管理$/, NetworkGlobeIcon as LucideIcon],
   [/^IP(?:\s?规则|地址|\s|$)/, IPRulesIcon as LucideIcon],
   [/未知规则/, UnknownRulesIcon as LucideIcon],

@@ -100,6 +100,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 	}
 	a.settings = M{"log_retention_days": 30, "measurement_retention_days": 30, "log_max_rows": 10000, "chart_refresh_seconds": 15}
 	_ = readJSON(filepath.Join(base, "manager-settings.json"), &a.settings)
+	normalizeRetiredOverview(obj(a.settings["presentation"]))
 	a.loadMonitorData()
 	a.icmp = M{"enabled": false, "interval": 60, "count": 20, "size": 56, "timeout": 2}
 	_ = readJSON(filepath.Join(base, "icmp-policy.json"), &a.icmp)

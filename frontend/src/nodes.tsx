@@ -10,9 +10,8 @@ import {
 import { ListFilter, SortHeading } from "./list_controls";
 import type { HomeRandomTheme } from "./overview_random_theme";
 import { RandomThemeIcon, RestoreThemeIcon } from "./requirement_icons";
-import { useRef, useLayoutEffect } from "react";
+import { useRef } from "react";
 import { ConnectedTime } from "./connected_time";
-import { AllNodesIcon } from "./log_icons";
 import { TrueLatencyIcon } from "./requirement_icons";
 import { useOverviewDrag } from "./overview_editor";
 import { ConnectionIcon, GatewayIcon, ThemePaletteIcon } from "./monitor_icons";
@@ -34,7 +33,7 @@ import {
   CHART_MARGIN,
 } from "./chart_layout";
 import { CurrentExitTraffic } from "./traffic";
-import { useMemo, useState, useEffect, useCallback, memo } from "react";
+import { useState, useEffect, useCallback, memo } from "react";
 import {
   LineChart,
   Line,
@@ -47,10 +46,6 @@ import {
 import {
   Search,
   Pencil,
-  List,
-  LayoutGrid,
-  CheckCircle2,
-  XCircle,
   Save,
   X,
   Award,
@@ -994,49 +989,6 @@ function ExitUptime({ since }: { since?: number }) {
     </span>
   );
 }
-type NodeTableSort = { key: string; direction: number };
-export function sortOverviewNodes(nodes: Node[], sort: NodeTableSort | null) {
-  if (!sort) return nodes;
-  const value = (node: Node): string | number | null | undefined => {
-    switch (sort.key) {
-      case "name":
-        return node.name;
-      case "group":
-        return node.subscription ? "订阅节点" : "独立节点";
-      case "protocol":
-        return node.protocol;
-      case "status":
-        return node.active ? "当前出口" : node.status;
-      case "score":
-        return node.enabled ? node.score?.score : null;
-      case "latency":
-        return node.metrics.latency_ms != null && node.metrics.latency_ms >= 0
-          ? node.metrics.latency_ms
-          : null;
-      case "speed":
-        return node.metrics.bandwidth_kib_s != null &&
-          node.metrics.bandwidth_kib_s >= 0
-          ? node.metrics.bandwidth_kib_s
-          : null;
-      default:
-        return null;
-    }
-  };
-  return nodes
-    .map((node, index) => ({ node, index }))
-    .sort((a, b) => {
-      const x = value(a.node),
-        y = value(b.node);
-      if (x == null || y == null)
-        return x == null ? (y == null ? a.index - b.index : 1) : -1;
-      const compared =
-        typeof x === "number" && typeof y === "number"
-          ? x - y
-          : String(x).localeCompare(String(y), "zh-CN");
-      return compared * sort.direction || a.index - b.index;
-    })
-    .map((row) => row.node);
-}
 export function Home({
   state,
   page = "dashboard",
@@ -1054,9 +1006,6 @@ export function Home({
   onLayout?: (view: OverviewView) => void;
   randomTheme?: HomeRandomTheme;
 }) {
-  const [tableView, setTableView] = useState(false);
-  const [tableSort, setTableSort] = useState<NodeTableSort | null>(null);
-  const [status, setStatus] = useState("all");
   const [editing, setEditing] = useState(false),
     [editDraft, setEditDraft] = useState<Dict>({}),
     [savingLayout, setSavingLayout] = useState(false);
@@ -1085,11 +1034,7 @@ export function Home({
   const wgExtraCards = servicesView && splitWireGuardCards(presentation)
     ? Math.max(0, Math.min(wgSlots, list(wireguard.data?.items).length) - 1)
     : 0;
-  const current = state.nodes.find((n) => n.active),
-    enabled = state.nodes.filter((n) => n.id !== "warp" && n.enabled).length,
-    nodes = filterNodes(state, { ...filterDefaults, status }).filter(
-      (n) => n.id !== "warp",
-    );
+  const current = state.nodes.find((n) => n.active);
   const module = current?.id === "warp" ? "warp" : "xray";
   const monitors = {
     ...record(record(state.monitoring_items)[module]),
@@ -1113,42 +1058,6 @@ export function Home({
   if (!shown.includes("connections")) chartMonitors.connections = false;
   const summary = record(record(state.connection_monitor)[module]);
   const currentCard = current ? overviewNode(state, current) : null;
-  const groups = useMemo(() => {
-    const map = new Map<string, Node[]>();
-    for (const node of nodes) {
-      const group = groupName(node, state);
-      map.set(group, [...(map.get(group) || []), node]);
-    }
-    return [...map.entries()].sort(
-      (a, b) => Number(b[0] === "独立节点") - Number(a[0] === "独立节点"),
-    );
-  }, [nodes, state]);
-  const allOrderedNodes = groups
-    .flatMap(([, members]) => members)
-    .sort((a, b) => {
-      const ai = shown.indexOf(a.id),
-        bi = shown.indexOf(b.id);
-      return (
-        (ai < 0 ? Number.MAX_SAFE_INTEGER : ai) -
-        (bi < 0 ? Number.MAX_SAFE_INTEGER : bi)
-      );
-    });
-  const selectedNodes = Array.isArray(presentation.nodes_visible_ids)
-    ? (presentation.nodes_visible_ids as string[])
-    : [];
-  const orderedNodes = allOrderedNodes
-    .filter(
-      (n) =>
-        presentation.nodes_visibility_mode !== "selected" ||
-        selectedNodes.includes(n.id),
-    )
-    .slice(
-      0,
-      Number(presentation.nodes_limit) > 0
-        ? Number(presentation.nodes_limit)
-        : undefined,
-    );
-
   const move = useCallback(
     (scope: string, from: string, to: string, ids: string[]) => {
       setEditDraft((old) => {
@@ -1173,36 +1082,11 @@ export function Home({
     [page, state.manager_settings.presentation],
   );
   const editRoot = useOverviewDrag(
-    editing && page !== "nodes" && !savingLayout,
-    page === "nodes" ? (layout === "single" ? "single" : "grid") : renderedLayout,
+    editing && !savingLayout,
+    renderedLayout,
     move,
   );
-  const [viewportCapacity,setViewportCapacity] = useState(6);
-  useLayoutEffect(() => {
-    if (preview || page !== "nodes") return;
-    const panel = editRoot.current?.querySelector<HTMLElement>(".dashboard-nodes");
-    if (!panel) return;
-    const measure = () => {
-      const columns = tableView || layout === "single" || panel.clientWidth < 680 ? 1 : 2;
-      panel.style.setProperty("--home-node-columns", String(columns));
-      const css=getComputedStyle(panel),footer=panel.querySelector<HTMLElement>(".resource-pagination");
-      const viewport=panel.querySelector<HTMLElement>(".paged-overview,.overview-node-table>.table-wrap");
-      const usable=Math.max(50,viewport?.clientHeight||panel.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom)-(footer?.offsetHeight||44)-16);
-      const head=panel.querySelector("thead")?.getBoundingClientRect().height||40;
-      const count=tableView?Math.max(1,Math.floor((usable-head)/72)):Math.max(1,Math.floor((usable+10)/230))*columns;
-      setViewportCapacity(old=>old===count?old:Math.min(100,count));
-      const rowCount=Math.max(1,Math.floor((usable+10)/230));
-      panel.style.setProperty("--home-node-card-height",Math.min(230,Math.floor((usable-10*(rowCount-1))/rowCount))+"px");
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    const footer = panel.querySelector(".resource-pagination");
-    if (footer) observer.observe(footer);
-    measure();
-    return () => observer.disconnect();
-  }, [page, preview, tableView, layout, editRoot]);
   const editControls =
-    page !== "nodes" &&
     (act || preview) &&
     (editing ? (
       <>
@@ -1260,7 +1144,6 @@ export function Home({
       ref={editRoot}
       className={
         "overview-home" +
-        (page === "nodes" ? " nodes-default-view" : "") +
         (editing ? " overview-editing" : "")
       }
       style={{ display: "contents" }}
@@ -1318,43 +1201,6 @@ export function Home({
           )}
           <div className="overview-edit-controls">{editControls}</div>
           {page === "dashboard" && <OverviewTimeControl range={timeRange} />}
-          {page === "nodes" && (
-            <>
-              <Button
-                title={tableView ? "切换宫格" : "切换列表"}
-                onClick={() => setTableView(!tableView)}
-              >
-                {tableView ? <LayoutGrid size={18} /> : <List size={18} />}
-              </Button>
-              <div className="overview-node-filter">
-                <IconSelect
-                  label="主页节点筛选"
-                  value={status}
-                  onChange={setStatus}
-                  options={[
-                    {
-                      value: "enabled",
-                      label: `启用节点 · ${enabled}`,
-                      icon: <CheckCircle2 size={18} />,
-                      tone: "green",
-                    },
-                    {
-                      value: "disabled",
-                      label: `停用节点 · ${state.nodes.filter((n) => n.id !== "warp").length - enabled}`,
-                      icon: <XCircle size={18} />,
-                      tone: "orange",
-                    },
-                    {
-                      value: "all",
-                      label: "全部节点",
-                      icon: <AllNodesIcon size={18} />,
-                      tone: "blue",
-                    },
-                  ]}
-                />
-              </div>
-            </>
-          )}
         </HomeTools>
       )}
       {(page === "dashboard" || servicesView) && (
@@ -1457,63 +1303,6 @@ export function Home({
                 monitors={chartMonitors}
               />
             )}
-          </div>
-        </Panel>
-      )}
-      {page === "nodes" && (
-        <Panel className="dashboard-nodes">
-          <div
-            id="overview-node-list"
-            className={
-              tableView
-                ? "overview-node-table"
-                : "overview-node-grid nodes-layout-" + layout
-            }
-            style={
-              {
-                "--node-secondary-count": Math.max(1, orderedNodes.length - 1),
-              } as React.CSSProperties
-            }
-          >
-            {tableView && orderedNodes.length > 0 ? (
-              <NodeTable
-                nodes={sortOverviewNodes(orderedNodes, tableSort)}
-                autoPageSize={preview ? undefined : viewportCapacity}
-                sort={tableSort || undefined}
-                onSort={(key) =>
-                  setTableSort((old) => ({
-                    key,
-                    direction:
-                      old?.key === key
-                        ? -old.direction
-                        : ["score", "speed"].includes(key)
-                          ? -1
-                          : 1,
-                  }))
-                }
-                actions={() => null}
-                showActions={false}
-              />
-            ) : (
-              <PaginatedCards
-                className="paged-overview"
-                autoPageSize={preview ? undefined : viewportCapacity}
-                resetKey={orderedNodes.map((n) => n.id).join(",")}
-              >
-                {orderedNodes.map((node) => (
-                  <NodeCard
-                    key={node.id}
-                    node={node.id === current?.id ? currentCard! : node}
-                    connectedSince={
-                      node.active ? state.state.active_since : undefined
-                    }
-                    overview
-                    monitors={monitors}
-                  />
-                ))}
-              </PaginatedCards>
-            )}
-            {!orderedNodes.length && <Empty>暂无符合显示设置的节点</Empty>}
           </div>
         </Panel>
       )}

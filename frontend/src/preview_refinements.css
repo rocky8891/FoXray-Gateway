@@ -103,7 +103,7 @@ html:has(main>.overview-page) main>.overview-page,
 html:has(main>.overview-page) main>.overview-page>.overview-home {
   flex:1 !important; height:0 !important; min-height:0 !important; display:flex !important; flex-direction:column;
 }
-html:has(main>.overview-page) main>.overview-page :is(.dashboard-current,.dashboard-nodes) {
+html:has(main>.overview-page) main>.overview-page .dashboard-current {
   flex:1; height:100% !important; min-height:0 !important; margin:0 !important; padding:12px !important;
   display:flex; flex-direction:column; overflow:hidden;
 }
@@ -116,26 +116,8 @@ html:has(main>.overview-page) #root .dashboard-current .dashboard-exit-grid>sect
   height:auto !important; min-height:0 !important; min-width:0; overflow:hidden;
 }
 html:has(main>.overview-page) .dashboard-current .dashboard-node-info>.node-card { min-height:0 !important; height:100% !important; }
-html:has(main>.overview-page) .dashboard-nodes :is(.overview-node-grid,.overview-node-table) {
-  flex:1; min-height:0 !important; height:100% !important; display:flex !important; flex-direction:column; align-items:stretch !important; overflow:hidden;
-}
-html:has(main>.overview-page) .overview-node-grid>.paged-overview {
-  display:grid !important; flex:1; min-height:0; min-width:0; width:100%; gap:10px;
-  grid-template-columns:repeat(var(--home-node-columns,2),minmax(0,1fr));
-  grid-template-rows:repeat(var(--home-node-rows,2),minmax(0,1fr));
-}
-html:has(main>.overview-page) #root .paged-overview>.overview-node-card { height:100% !important; min-height:0 !important; margin:0 !important; width:100% !important; padding:10px !important; overflow:hidden; }
-html:has(main>.overview-page) .dashboard-nodes .resource-pagination { flex:none; margin-top:8px; }
-html:has(main>.overview-page) .overview-node-table>.table-wrap { flex:1; min-height:0; overflow-x:auto; overflow-y:hidden; }
 html:has(main>.overview-page) .dashboard-current .exit-chart-section { display:flex; flex-direction:column; min-height:0 !important; }
 html:has(main>.overview-page) .exit-chart-section>:is(.chart,.current-flow-chart,.host-chart) { flex:1; height:0 !important; min-height:0 !important; }
-html:has(main>.overview-page) .overview-node-table .table-wrap table.balanced-columns { display:table; min-width:var(--table-min-width) !important; }
-html:has(main>.overview-page) .overview-node-table .table-wrap table.balanced-columns colgroup { display:table-column-group; }
-html:has(main>.overview-page) .overview-node-table .table-wrap thead { display:table-header-group; }
-html:has(main>.overview-page) .overview-node-table .table-wrap tbody { display:table-row-group; }
-html:has(main>.overview-page) .overview-node-table .table-wrap tr { display:table-row; }
-html:has(main>.overview-page) .overview-node-table .table-wrap :is(th,td) { display:table-cell; padding:8px !important; }
-html:has(main>.overview-page) .overview-node-table .table-wrap td::before { display:none; }
 @media(max-width:999px) {
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid { display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; grid-template-rows:repeat(2,minmax(0,1fr)) !important; gap:8px; }
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid>section { grid-column:auto !important; grid-row:auto !important; }
@@ -613,21 +595,6 @@ body .overview-footer > .data-freshness {
   justify-content: center;
   flex-wrap: wrap;
 }
-.overview-page .dashboard-nodes {
-  padding-bottom: 16px !important;
-  min-height: 0 !important;
-  height: auto !important;
-}
-.overview-page .dashboard-nodes #overview-node-list {
-  height: auto !important;
-  min-height: 0 !important;
-  align-content: start;
-  grid-auto-rows: auto !important;
-}
-.overview-page .dashboard-nodes .overview-node-grid > .resource-pagination {
-  align-self: start;
-  margin-bottom: 0 !important;
-}
 .version-panel {
   background: var(--card);
   border: 1px solid var(--line);
@@ -1082,7 +1049,7 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
   pointer-events: auto;
   transition: transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1), visibility 0s;
 }
-.home-tools-dock :is(.overview-view-picker, .overview-random-theme-tools, .overview-time-tool, .overview-node-filter, .icon-select) {
+.home-tools-dock :is(.overview-view-picker, .overview-random-theme-tools, .overview-time-tool, .icon-select) {
   width: var(--button-height-regular);
   min-width: var(--button-height-regular);
   max-width: var(--button-height-regular);
@@ -1247,9 +1214,6 @@ main:has(> .overview-page) {
   align-items: center;
   gap: 6px;
 }
-.node-display-fields {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
 .overview-footer-options {
   display: flex;
   align-items: center;
@@ -1394,9 +1358,6 @@ main:has(> .overview-page) {
   }
   .save-all-footer > div:first-child > :is(p, span) {
     grid-row: 3;
-  }
-  .node-display-fields {
-    grid-template-columns: 1fr;
   }
   .zone-summary-values {
     justify-content: flex-start;
@@ -1611,15 +1572,6 @@ main:has(> .overview-page) {
     flex-basis: 100%;
   }
 }
-
-/* Page size is a user choice; scroll the chosen page within the overview. */
-html:has(main>.overview-page) .overview-node-grid>.paged-overview {
-  grid-template-rows:none;
-  grid-auto-rows:var(--home-node-card-height,230px);
-  overflow-y:auto;
-  align-content:start;
-}
-html:has(main>.overview-page) .overview-node-table>.table-wrap {overflow-y:auto}
 @media(min-width:721px) {
   .table-wrap table.balanced-columns:has(th.node-column-name) {min-width:1184px!important}
   .table-wrap table.balanced-columns:has(th.node-column-name) :is(th,td)[data-column] {width:auto!important;white-space:nowrap!important}

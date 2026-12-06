@@ -101,7 +101,7 @@ export function HomeTools({
 
   useLayoutEffect(() => {
     const rail = edge.current;
-    const card = document.querySelector("main > .overview-page .overview-home > :is(.dashboard-current, .dashboard-nodes)");
+    const card = document.querySelector("main > .overview-page .overview-home > .dashboard-current");
     const buttons = rail?.querySelector(".overview-side-tools");
     if (!rail || !card || !buttons) return;
     const measure = () => {
