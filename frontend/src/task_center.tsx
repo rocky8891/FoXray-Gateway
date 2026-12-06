@@ -24,7 +24,13 @@ export type OperationNotice = {
   operation?: string;
   taskId?: string;
   inline?: boolean;
+  modalOrder?: string;
 };
+export function topOperationDialog() {
+  return Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal"))
+    .reduce<HTMLDialogElement | null>((top, dialog) =>
+      !top || Number(dialog.dataset.foxrayModalOrder || 0) >= Number(top.dataset.foxrayModalOrder || 0) ? dialog : top, null);
+}
 type Detail = { task: Task } | { notice: OperationNotice };
 const visibleTask = (task: Task) =>
   !(task.source === "automatic" && task.group === "probe.latency");
@@ -72,14 +78,13 @@ export function Tasks({
   const [detail, setDetail] = useState<Detail | null>(null),
     [toast, setToast] = useState<OperationNotice | null>(null);
   const [topDialog, setTopDialog] = useState<HTMLDialogElement | null>(null);
+  const [detailModalOrder, setDetailModalOrder] = useState<string>();
+  const activeModalOrder = topDialog ? topDialog.dataset.foxrayModalOrder || "" : undefined;
+  const toastInOrigin = !!topDialog && toast?.modalOrder === activeModalOrder;
+  const toastVisible = !!toast && (!topDialog || toastInOrigin);
+  const panelVisible = open && (!topDialog || (!!detail && detailModalOrder === activeModalOrder));
   useLayoutEffect(() => {
-    const update = () => {
-      let top: HTMLDialogElement | null = null;
-      for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog:modal")) {
-        if (!top || Number(dialog.dataset.foxrayModalOrder || 0) >= Number(top.dataset.foxrayModalOrder || 0)) top = dialog;
-      }
-      setTopDialog(top);
-    };
+    const update = () => setTopDialog(topOperationDialog());
     update();
     const observer = new MutationObserver(update);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-foxray-modal-order"] });
@@ -203,10 +208,10 @@ export function Tasks({
     manualTask?.status ||
     (toast?.kind === "info" ? "running" : toast?.kind || "success");
   useEffect(() => {
-    if (!toast || !terminalStatus(toastStatus) || topDialog) return;
+    if (!toast || !terminalStatus(toastStatus) || toastInOrigin) return;
     const timer = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(timer);
-  }, [toast, toastStatus, topDialog]);
+  }, [toast, toastStatus, toastInOrigin]);
   useEffect(() => {
     if (detail && "task" in detail && !terminal(detail.task)) {
       const latest = tasks.find((t) => t.id === detail.task.id);
@@ -314,6 +319,7 @@ export function Tasks({
     setToast(null);
     onClear();
     setDetail(value);
+    setDetailModalOrder(activeModalOrder);
     setOpen(true);
     if ("task" in value && terminal(value.task)) markRead(taskReadKeys(value.task));
     if ("notice" in value) {
@@ -351,7 +357,7 @@ export function Tasks({
           {count > 99 ? "99+" : count}
         </span>
       </button>
-      {open &&
+      {panelVisible &&
         createPortal(
           <section
             className="task-center-panel"
@@ -544,7 +550,7 @@ export function Tasks({
           </section>,
           topDialog || document.body,
         )}
-      {toast &&
+      {toastVisible && toast &&
         createPortal(
           <aside
             className={"task-toast " + toastStatus}

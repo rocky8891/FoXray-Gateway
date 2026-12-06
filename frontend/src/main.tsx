@@ -10,7 +10,7 @@ import { OverviewFooter } from "./overview_footer";
 import { labelIcon } from "./ui_icons";
 import type { OverviewView } from "./overview_policy";
 import { useCompactSelects } from "./compact_selects";
-import { Tasks, type OperationNotice } from "./task_center";
+import { Tasks, topOperationDialog, type OperationNotice } from "./task_center";
 import { TrafficWindowContext } from "./traffic_window";
 import { RangeDefaultsContext } from "./time_range";
 import { rangeHours } from "./presentation_settings";
@@ -359,9 +359,11 @@ function App() {
     cancelRandom = useRef<() => Promise<void>>(() => Promise.resolve());
   const act: Act = useCallback(
     async (path, data, receive, feedback) => {
+      const dialog = topOperationDialog();
+      const modalOrder = dialog ? dialog.dataset.foxrayModalOrder || "" : undefined;
       const publishNotice = (value: OperationNotice) => {
         feedback?.(value);
-        setNotice(feedback ? { ...value, inline: true } : value);
+        setNotice({ ...value, inline: !!feedback, modalOrder });
       };
       const route = path.split("?")[0];
       const operation = route === "/api/backups/create"
