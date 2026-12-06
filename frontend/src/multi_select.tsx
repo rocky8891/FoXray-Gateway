@@ -11,6 +11,7 @@ export function MultiSelect({
   disabled = false,
   limit = 50,
   itemName = "接口",
+  locked = {},
 }: {
   label: string;
   options: string[];
@@ -19,6 +20,7 @@ export function MultiSelect({
   disabled?: boolean;
   limit?: number;
   itemName?: string;
+  locked?: Record<string, string>;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
@@ -29,7 +31,9 @@ export function MultiSelect({
   const rows = options.filter((v) =>
       v.toLowerCase().includes(query.toLowerCase()),
     ),
-    all = rows.length > 0 && rows.every((v) => value.includes(v));
+    selectable = rows.filter((v) => !Object.hasOwn(locked, v)),
+    all = selectable.length > 0 && selectable.every((v) => value.includes(v)),
+    exceedsLimit = new Set([...value, ...selectable]).size > limit;
   const close = (focus = false) => {
     setOpen(false);
     if (focus) trigger.current?.focus();
@@ -84,7 +88,7 @@ export function MultiSelect({
         onClick={() => setOpen(!open)}
       >
         <span>{value.length ? `已选 ${value.length} 个${itemName}` : `选择${itemName}`}</span>
-        <ChevronDown size={18} />
+        <ChevronDown size={18} aria-hidden="true" />
       </button>
       {open && !disabled &&
         createPortal(
@@ -120,22 +124,22 @@ export function MultiSelect({
                 type="checkbox"
                 aria-label={`全选筛选${itemName}`}
                 checked={all}
-                disabled={!rows.length || !all && new Set([...value, ...rows]).size > limit}
+                disabled={!selectable.length || !all && exceedsLimit}
                 title={
-                  new Set([...value, ...rows]).size > limit
+                  exceedsLimit
                     ? `最多选择${limit}个${itemName}，请缩小筛选范围或逐项选择`
                     : undefined
                 }
                 ref={(el) => {
                   if (el)
                     el.indeterminate =
-                      !all && rows.some((v) => value.includes(v));
+                      !all && selectable.some((v) => value.includes(v));
                 }}
                 onChange={(e) =>
                   onChange(
                     e.target.checked
-                      ? [...new Set([...value, ...rows])].slice(0, limit)
-                      : value.filter((v) => !rows.includes(v)),
+                      ? [...new Set([...value, ...selectable])].slice(0, limit)
+                      : value.filter((v) => !selectable.includes(v)),
                   )
                 }
               />
@@ -146,9 +150,9 @@ export function MultiSelect({
                 <label className="check" key={name}>
                   <input
                     type="checkbox"
-                    aria-label={`选择${itemName} ${name}`}
-                    checked={value.includes(name)}
-                    disabled={!value.includes(name) && value.length >= limit}
+                    aria-label={`选择${itemName} ${name}${Object.hasOwn(locked, name) ? `（${locked[name]}）` : ""}`}
+                    checked={Object.hasOwn(locked, name) || value.includes(name)}
+                    disabled={Object.hasOwn(locked, name) || !value.includes(name) && value.length >= limit}
                     onChange={(e) =>
                       onChange(
                         e.target.checked
@@ -158,6 +162,7 @@ export function MultiSelect({
                     }
                   />
                   <span>{name}</span>
+                  {Object.hasOwn(locked, name) && <small className="muted">{locked[name]}</small>}
                 </label>
               ))}
               {!rows.length && (

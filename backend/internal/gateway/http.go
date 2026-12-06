@@ -361,7 +361,11 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/network/firewall":
 		writeResponse(w, 200, a.network.FirewallView(q.Get("driver"), q.Get("zone"), r.Context()))
 	case path == "/api/network/interfaces":
-		writeResponse(w, 200, a.network.InterfaceSnapshot())
+		snapshot := a.network.InterfaceSnapshot()
+		if q.Get("view") == "xray-bypass" {
+			snapshot["automatic_bypass_interfaces"] = a.vpnDevices()
+		}
+		writeResponse(w, 200, snapshot)
 	case path == "/api/network/wireguard/client-template":
 		profile, e := readWG(q.Get("name"))
 		if e != nil {

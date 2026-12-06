@@ -6,12 +6,13 @@ import { list, record, type Dict } from "./api";
 import { MultiSelect } from "./multi_select";
 import { Button, Confirm, Empty, ErrorLine, Field, Modal, SettingsSection, Table, useResource } from "./ui";
 
-function useInterfaceOptions() {
-  const resource = useResource<Dict>("/api/network/interfaces", 0);
+function useInterfaceOptions(forBypass = false) {
+  const resource = useResource<Dict>(forBypass ? "/api/network/interfaces?view=xray-bypass" : "/api/network/interfaces", 0);
   const names = list(resource.data?.items)
     .map(row => String(row.ifname || row.name || ""))
     .filter(name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/.test(name));
-  return { names, error: resource.error };
+  const automatic = resource.data?.automatic_bypass_interfaces;
+  return { names, automatic: Array.isArray(automatic) ? names.filter(name => automatic.includes(name)) : [], error: resource.error };
 }
 
 export function VPNExclusionsEditor({ value, onChange, disabled }: {
@@ -20,18 +21,27 @@ export function VPNExclusionsEditor({ value, onChange, disabled }: {
   disabled: boolean;
 }) {
   const policy = record(value);
-  const { names, error } = useInterfaceOptions();
+  const { names, automatic, error } = useInterfaceOptions(true);
   const interfaces = Array.isArray(policy.interfaces) ? policy.interfaces.map(String) : [];
   const selected = policy.mode === "custom" || policy.interface_override === true ? interfaces : [];
+  const manual = selected.filter(name => !automatic.includes(name));
+  // Keep explicit settings for overlapping interfaces: they can also match LAN ingress.
+  const overlapping = selected.filter(name => automatic.includes(name));
+  const locked = Object.fromEntries(automatic.map(name => [name, "系统自动直连"]));
   const legacy = Array.isArray(policy.domains) ? policy.domains.length : 0;
   return <SettingsSection className="vpn-exclusions-editor" title="接口直连"
     info="系统内置的 VPN 接口保护始终保留。这里选中的接口也沿用系统路由。">
-    <div className="capture-interface-picker">
-        <MultiSelect label="额外直连接口" options={[...new Set([...names, ...interfaces])]} value={selected} limit={100} disabled={disabled}
-          onChange={items => onChange({ ...policy, interfaces: items, interface_override: true })} />
+    <div className="capture-interface-row">
+      <div className="capture-interface-picker">
+        <MultiSelect label="额外直连接口" options={[...new Set([...automatic, ...names, ...interfaces])]} value={manual} locked={locked} limit={100 - overlapping.length} disabled={disabled}
+          onChange={items => onChange({ ...policy, interfaces: [...overlapping, ...items], interface_override: true })} />
+      </div>
+      {(automatic.length > 0 || manual.length > 0) && <div className="tunnel-state-tiles capture-interface-status" aria-label="直连接口状态">
+        {automatic.length > 0 && <div><span className="small muted">系统自动直连</span><strong>{automatic.join("、")}</strong></div>}
+        {manual.length > 0 && <div><span className="small muted">手动选择（保存后应用）</span><strong>{manual.join("、")}</strong></div>}
+      </div>}
     </div>
     <ErrorLine error={error} />
-    {selected.length > 0 && <p className="small muted capture-exclusion-selection">{selected.join("、")}</p>}
     {legacy > 0 && <p className="small muted capture-exclusion-legacy">旧版域名排除 {legacy} 项保留原来的{policy.mode === "custom" ? "启用" : "停用"}状态。</p>}
   </SettingsSection>;
 }
