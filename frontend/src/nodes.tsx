@@ -574,7 +574,7 @@ export function NodeCard({
           <div className="node-title-line">
             <div className="node-title-copy">
               <h3
-                title={node.name}
+                title={currentExitIcon ? `${node.name}\n${node.protocol} · ${node.source}` : node.name}
                 className={
                   currentExitIcon ? "current-exit-node-title" : undefined
                 }
@@ -588,9 +588,9 @@ export function NodeCard({
                 )}
                 {node.name}
               </h3>
-              <p>
+              {!currentExitIcon && <p>
                 {node.protocol} · {node.source}
-              </p>
+              </p>}
             </div>
             <div className="node-title-tools">
               {overview && node.active && (
