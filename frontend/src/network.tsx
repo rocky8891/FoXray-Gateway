@@ -941,10 +941,10 @@ function WireGuardPeerManager({ name, peers, onClose, onToggle }: {
 
 function WireGuardPublicKey({ value, onChange }: { value: string; onChange?: (value: string) => void }) {
   const [visible, setVisible] = useState(false);
-  return <div className="wg-public-key-field">
+  return <div className="inline-visibility-control">
     <input type={visible ? "text" : "password"} autoComplete="off" value={value}
       readOnly={!onChange} onChange={event => onChange?.(event.target.value)} />
-    <Button type="button" variant="ghost" iconOnly aria-pressed={visible}
+    <Button type="button" variant="ghost" size="compact" iconOnly aria-pressed={visible}
       ariaLabel={visible ? "隐藏公钥" : "显示公钥"} title={visible ? "隐藏公钥" : "显示公钥"}
       onClick={() => setVisible(!visible)}>
       {visible ? <EyeOff size={16} /> : <Eye size={16} />}

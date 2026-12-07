@@ -6013,9 +6013,6 @@ main{width:var(--content-width,95%)!important}
 .subscription-edit-fields { display: grid; gap: var(--group-gap, 12px); }
 .subscription-edit-fields > :is(.field, .check) { margin: 0; }
 .subscription-address-field > .error-line { margin: 8px 0 0; }
-.subscription-address-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.subscription-address-editor > .field { margin: 0; min-width: 0; }
-.subscription-address-editor > .field input { width: 100%; min-width: 0; }
 .subscription-management .table-wrap .check{display:inline-flex;margin:0;gap:0}
 .chart-inline-control .icon-select-trigger{min-width:0;width:auto;min-height:24px;height:24px;padding:2px 6px;font-size:11px;line-height:18px;font-weight:500;gap:4px;white-space:nowrap}
 .chart-inline-control .icon-select-trigger>svg{width:12px;height:12px;flex:none}
@@ -7220,3 +7217,8 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .modal-save-feedback.error { color: var(--poor); }
 .modal-save-feedback > div { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
 .modal-save-feedback > :is(svg,button) { flex: none; }
+
+.inline-visibility-control { position: relative; min-width: 0; }
+.inline-visibility-control > input { width: 100%; min-width: 0; }
+.inline-visibility-control:has(> .button) > input { padding-inline-end: 42px; }
+.inline-visibility-control > .button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }

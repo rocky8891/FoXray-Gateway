@@ -224,41 +224,12 @@ export function VersionPanel({
         className="version-check-policy"
         aria-label={names[service] + "检查设置"}
       >
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={policy.enabled}
-            disabled={policyBusy || r.data?.read_only === true}
-            onChange={(e) => {
-              setPolicyDraft({ ...policy, enabled: e.target.checked });
-              setPolicyMessage("");
-            }}
-          />
-          自动检查新版本
-          <SettingInfo
-            label="自动检查新版本"
-            text="只控制版本信息检查；手动检查随时可用，不自动安装更新。"
-          />
-        </label>
         <label className="check-interval-label">
           检查间隔（小时）
-          <input
-            aria-label={names[service] + "检查间隔（小时）"}
-            type="number"
-            min={1}
-            max={168}
-            value={policy.interval_hours}
-            disabled={
-              !policy.enabled || policyBusy || r.data?.read_only === true
-            }
-            onChange={(e) => {
-              setPolicyDraft({
-                ...policy,
-                interval_hours: Number(e.target.value),
-              });
-              setPolicyMessage("");
-            }}
-          />
+          <SettingInfo label="检查间隔" text="0 表示关闭自动检查；启用时为 1～168 小时。手动检查仍可用。" />
+          <input aria-label={names[service] + "检查间隔（小时）"} type="number" min={0} max={168}
+            value={policy.enabled ? Number.isNaN(policy.interval_hours) ? "" : policy.interval_hours : 0} disabled={policyBusy || r.data?.read_only === true}
+            onChange={e => { const hours = e.target.valueAsNumber; setPolicyDraft({ enabled: hours !== 0, interval_hours: hours === 0 ? Number(savedPolicy.interval_hours || 24) : hours }); setPolicyMessage(""); }} />
         </label>
         <Button
           variant="primary"

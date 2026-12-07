@@ -1234,28 +1234,11 @@ export function RuleSetsEditor({
                 <option value="gfwlist-base64">GFWList（Base64 编码）</option>
               </select>
             </Field>
-            <Field label="更新间隔（小时，1～168）">
-              <NumberInput
-                type="number"
-                min={1}
-                max={168}
-                value={Number(edit.interval_hours || 24)}
-                onChange={(e) =>
-                  setEdit({ ...edit, interval_hours: Number(e.target.value) })
-                }
-              />
+            <Field label="更新间隔（小时）" hint="0 表示关闭自动更新；启用时为 1～168 小时。">
+              <NumberInput min={0} max={168} value={edit.auto_update ? Number(edit.interval_hours ?? 24) : 0}
+                onChange={e => setEdit({ ...edit, auto_update: Number(e.target.value) !== 0, interval_hours: e.target.value === "" ? "" : Number(e.target.value) || 24 })} />
             </Field>
           </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!edit.auto_update}
-              onChange={(e) =>
-                setEdit({ ...edit, auto_update: e.target.checked })
-              }
-            />
-            自动更新规则
-          </label>
           <div className="modal-actions">
             <Button disabled={readOnly} onClick={() => {
               const preset = templates.find(row => row.id === edit.id);
@@ -1264,7 +1247,7 @@ export function RuleSetsEditor({
             <Button onClick={() => setEdit(null)}>取消</Button>
             <Button
               variant="primary"
-              disabled={!edit.name}
+              disabled={!edit.name || (!!edit.auto_update && (!String(edit.source || "").trim() || !Number.isInteger(edit.interval_hours) || Number(edit.interval_hours) < 1 || Number(edit.interval_hours) > 168))}
               onClick={() => {
                 onChange(
                   sets.some((r) => r.id === edit.id)

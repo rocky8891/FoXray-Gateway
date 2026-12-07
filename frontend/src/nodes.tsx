@@ -2047,8 +2047,8 @@ function SubscriptionAddressField({ id, display, value, onChange }: { id: string
     }
   };
   return <div className="subscription-address-field">
-    <div className="subscription-address-editor">
-    <Field label="订阅地址" hint={id ? "留空保留原地址。通过 HTTPS 登录后可显示原地址并直接修改。" : "请输入 HTTPS 订阅地址。"}>
+    <Field label="订阅地址" hint={id ? "留空保留原地址。通过 HTTPS 登录后可显示原地址并直接修改。" : "请输入 HTTPS 订阅地址。"} checkboxGroup>
+      <div className="inline-visibility-control">
       <input autoComplete="off" spellCheck={false} type={visible ? "url" : "password"} value={original ?? value} placeholder={id ? display : undefined}
         onChange={e => {
           pending.current?.abort();
@@ -2056,14 +2056,14 @@ function SubscriptionAddressField({ id, display, value, onChange }: { id: string
           setError("");
           onChange(e.target.value);
         }} />
-    </Field>
-    <Button variant="ghost" size="regular" iconOnly
+    <Button variant="ghost" size="compact" iconOnly
       disabled={busy || (!!id && !secure && !value && !visible)}
       title={busy ? "正在读取订阅地址" : visible ? "隐藏订阅地址" : "显示订阅地址"}
       onClick={() => void toggleVisibility()}>
       {visible ? <EyeOff size={16} /> : <Eye size={16} />}
     </Button>
     </div>
+    </Field>
     <ErrorLine error={error} />
   </div>;
 }
@@ -2226,7 +2226,7 @@ export function Subscriptions({
         >
           停止更新
         </Button>
-        <Button onClick={() => setEdit({ ...s, url: "" })}>编辑</Button>
+        <Button onClick={() => setEdit({ ...s, url: "", interval: s.auto_update ? s.interval : 0, previousInterval: s.interval })}>编辑</Button>
         <Button
           variant="danger"
           onClick={() => {
@@ -2250,7 +2250,7 @@ export function Subscriptions({
         <Button
           variant="primary"
           onClick={() =>
-            setEdit({ name: "", url: "", interval: 3600, auto_update: false })
+            setEdit({ name: "", url: "", interval: 0, auto_update: false })
           }
         >
           添加订阅
@@ -2529,7 +2529,7 @@ export function Subscriptions({
                   type="button"
                   className="resource-name subscription-name-full"
                   title={s.name}
-                  onClick={() => setEdit({ ...s, url: "" })}
+                  onClick={() => setEdit({ ...s, url: "", interval: s.auto_update ? s.interval : 0, previousInterval: s.interval })}
                 >
                   {s.name}
                 </button>
@@ -2621,24 +2621,14 @@ export function Subscriptions({
           </Field>
           <SubscriptionAddressField key={String(edit.id || "new")} id={String(edit.id || "")} display={String(edit.url_display || "")} value={String(edit.url || "")}
             onChange={url => setEdit(old => old ? { ...old, url } : old)} />
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={!!edit.auto_update}
-              onChange={(e) =>
-                setEdit({ ...edit, auto_update: e.target.checked })
-              }
-            />
-            自动更新
-          </label>
-          <Field label="更新间隔（秒）">
+          <Field label="更新间隔（秒）" hint="0 表示关闭自动更新；自动更新间隔为 300～86400 秒。">
             <NumberInput
               type="number"
-              min={300}
+              min={0}
               max={86400}
-              value={Number(edit.interval)}
+              value={edit.interval === "" ? "" : Number(edit.interval)}
               onChange={(e) =>
-                setEdit({ ...edit, interval: Number(e.target.value) })
+                setEdit({ ...edit, interval: e.target.value === "" ? "" : Number(e.target.value) })
               }
             />
           </Field>
@@ -2647,9 +2637,11 @@ export function Subscriptions({
             <Button onClick={() => setEdit(null)}>取消</Button>
             <Button
               variant="primary"
+              disabled={edit.interval === "" || !Number.isInteger(Number(edit.interval)) || (Number(edit.interval) !== 0 && (Number(edit.interval) < 300 || Number(edit.interval) > 86400))}
               onClick={() => {
-                const { id, name, url, auto_update, interval } = edit;
-                void act("/api/native/subscription", { id, name, url, auto_update, interval }).then((ok) => {
+                const { id, name, url } = edit;
+                const seconds = Number(edit.interval);
+                void act("/api/native/subscription", { id, name, url, auto_update: seconds > 0, interval: seconds || (Number(edit.previousInterval) >= 300 && Number(edit.previousInterval) <= 86400 ? Number(edit.previousInterval) : 3600) }).then((ok) => {
                   if (ok) setEdit(null);
                 });
               }}

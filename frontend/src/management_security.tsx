@@ -328,14 +328,14 @@ export function ManagementHTTPSSettings() {
         {acme && <>
           <Field label="描述（可选）"><input name="description" maxLength={120} defaultValue={status.data?.description || ""} /></Field>
           <Field label="电子邮箱" hint={mode === "acme-http" ? "公网 80 端口须转发到网关，签发后自动续期" : "签发后自动检查续期"}><input type="email" name="email" key={`email-${current?.email}`} defaultValue={current?.email} required /></Field>
-          {mode === "cloudflare" && <Field label="Cloudflare API 令牌" hint={savedForDomain ? "已保存独立令牌，留空可继续使用" : "可独立填写。留空使用同域名的 Cloudflare DDNS 令牌或服务器凭据。"}>
-            <div className="https-token-control">
+          {mode === "cloudflare" && <Field label="Cloudflare API 令牌" checkboxGroup hint={savedForDomain ? "已保存独立令牌，留空可继续使用" : "可独立填写。留空使用同域名的 Cloudflare DDNS 令牌或服务器凭据。"}>
+            <div className="inline-visibility-control">
               {showToken && savedToken && !token ?
                 <input aria-label="已保存的 API 令牌" type="text" value={savedToken} readOnly autoComplete="off" /> :
                 <input aria-label="Cloudflare API 令牌" type={showToken ? "text" : "password"} name="cloudflare_token"
                   value={token} onChange={event => setToken(event.target.value)} autoComplete="new-password" maxLength={256}
                   placeholder={savedForDomain ? "••••••••••••" : "输入 API 令牌"} />}
-              {(savedForDomain || token) && <Button type="button" variant="ghost" disabled={tokenLoading}
+              {(savedForDomain || token) && <Button type="button" variant="ghost" size="compact" iconOnly disabled={tokenLoading}
                 title={showToken ? "隐藏令牌" : "显示令牌"} onClick={() => void toggleToken()}>
                 {showToken ? <EyeOff size={16} /> : <Eye size={16} />}
               </Button>}

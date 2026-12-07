@@ -54,6 +54,7 @@ export function ManagementDDNSSettings() {
 
   function formValues(form: HTMLFormElement) {
     const fields = new FormData(form);
+    const minutes = Number(fields.get("interval_minutes") ?? 5);
     return {
       domain: editor?.domain ?? String(fields.get("domain") ?? ""),
       provider: String(fields.get("provider") ?? ""),
@@ -61,8 +62,8 @@ export function ManagementDDNSSettings() {
       source,
       interface: String(fields.get("interface") ?? ""),
       ipv4: String(fields.get("ipv4") ?? ""),
-      interval_minutes: String(fields.get("interval_minutes") ?? "5"),
-      enabled: fields.has("enabled"),
+      interval_minutes: String(minutes === 0 ? editor?.interval_minutes ?? 5 : minutes),
+      enabled: minutes !== 0,
     };
   }
 
@@ -113,8 +114,7 @@ export function ManagementDDNSSettings() {
           {status.data?.interfaces?.map(item => <option key={item.name} value={item.name}>{item.name} ({item.ipv4})</option>)}
         </select></Field>}
         {source === "manual" && <Field label="公网 IPv4"><input name="ipv4" defaultValue={editor?.ipv4} required autoComplete="off" /></Field>}
-        <Field label="更新间隔（分钟）"><input name="interval_minutes" type="number" min={1} max={1440} defaultValue={editor?.interval_minutes ?? 5} required /></Field>
-        <label className="check"><input type="checkbox" name="enabled" defaultChecked={editor?.enabled ?? true} />自动更新</label>
+        <Field label="更新间隔（分钟）" hint="0 表示关闭自动更新；启用时为 1～1440 分钟。"><input name="interval_minutes" type="number" min={0} max={1440} defaultValue={editor?.enabled === false ? 0 : editor?.interval_minutes ?? 5} required /></Field>
         {testMessage && <p role="status" className="accent">{testMessage}</p>}
         <ErrorLine error={error} />
         <div className="modal-actions"><Button disabled={busy} onClick={() => { const form = editorForm.current; if (form) void testConnection(form); }}>测试连接</Button><Button disabled={busy} onClick={() => setEditor(undefined)}>取消</Button><Button type="submit" variant="primary" disabled={busy}>保存</Button></div>

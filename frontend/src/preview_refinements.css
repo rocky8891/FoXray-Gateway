@@ -1855,9 +1855,6 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   font-size: var(--button-text-size, 13px);
   line-height: 1.4;
 }
-.https-token-control { display: flex; gap: 6px; min-width: 0; align-items: stretch; }
-.https-token-control input { flex: 1; min-width: 0; }
-.https-token-control > .button { flex: none; }
 .modal-body :is(.modal-actions, .save-card-footer) {
   justify-content: flex-end;
   flex-wrap: wrap;
