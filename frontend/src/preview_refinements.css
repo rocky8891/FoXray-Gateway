@@ -1670,11 +1670,14 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-tools {
   grid-area:1 / 2; align-self:center; flex-direction:row; align-items:center; flex-wrap:nowrap; min-height:0;
 }
-.dashboard-node-info .node-card.overview-node-card .node-title-line { grid-template-rows:auto; }
-.overview-page .dashboard-exit-grid :is(.dashboard-node-info,.exit-chart-section) :is(.current-exit-node-title,h3.metric-heading):has(>.exit-card-title-text) {
+.dashboard-node-info .node-card.overview-node-card .node-title-line { grid-template-rows:minmax(var(--home-card-heading-height), auto); align-content:start; }
+.overview-page .dashboard-exit-grid :is(.service-overview-title-row > h2, .current-exit-node-title, h3.metric-heading:has(>.exit-card-title-text)) {
   display:flex; align-items:center; gap:var(--home-card-title-gap);
+  margin:0; padding:0; height:auto; min-height:var(--home-card-heading-height);
+  font-size:var(--home-card-title-font-size)!important;
+  line-height:var(--home-card-title-line-height);
 }
-.overview-page .dashboard-exit-grid :is(.dashboard-node-info,.exit-chart-section) :is(.current-exit-node-title,h3.metric-heading):has(>.exit-card-title-text) > svg {
+.overview-page .dashboard-exit-grid :is(.service-overview-title-row > h2, .current-exit-node-title, h3.metric-heading:has(>.exit-card-title-text)) > svg {
   width:var(--home-card-title-icon-size); height:var(--home-card-title-icon-size); flex:none;
 }
 .current-exit-node-title > .exit-card-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -1704,38 +1707,42 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 
 /* The equal grid uses one frame per track and a shared inner heading height. */
 .overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid {
-  --exit-card-padding:14px;
   --exit-heading-height:var(--home-card-heading-height);
   --exit-heading-gap:8px;
 }
-.overview-page .dashboard-current .overview-layout-grid .dashboard-node-info:has(>.node-card) > .current-exit-heading { display:none; }
+.overview-page .dashboard-current .dashboard-node-info:has(>.node-card) > .current-exit-heading { display:none; }
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info > .node-card.overview-node-card {
   height:100%!important; min-height:0!important; max-height:100%; flex:1!important;
-  padding:var(--exit-card-padding)!important;
 }
-.overview-page .dashboard-current .overview-layout-grid .dashboard-node-info .node-heading,
 .overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid > .exit-chart-section[data-monitor] > :is(.page-heading,.chart-heading-row) {
   box-sizing:border-box; height:var(--exit-heading-height)!important; min-height:var(--exit-heading-height)!important;
   margin:0 0 var(--exit-heading-gap); flex:none; align-items:center; align-content:center;
 }
-.overview-page .dashboard-current .overview-layout-grid .dashboard-node-info .node-heading { display:flex; }
-.overview-page .dashboard-current .overview-layout-grid .dashboard-node-info .node-heading > .node-name { width:100%; min-width:0; }
-@media (min-width:1000px) {
-  .overview-page .dashboard-current .overview-layout-grid :is(.current-exit-node-title,.exit-chart-section .metric-heading) {
-    height:auto;
-    line-height:var(--home-card-title-line-height);
-  }
+.overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > :is(.service-overview-card,.exit-chart-section),
+.overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > .dashboard-node-info > .node-card.overview-node-card {
+  padding:var(--home-card-inset)!important;
 }
-.overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid[data-card-count] > .exit-chart-section[data-monitor] {
-  box-sizing:border-box; padding:var(--exit-card-padding)!important; margin:0;
+.overview-page .dashboard-current .dashboard-exit-grid .dashboard-node-info .node-heading {
+  display:flex; align-items:flex-start; flex:none; min-height:var(--home-card-heading-height); margin:0 0 8px;
+}
+.overview-page .dashboard-current .dashboard-exit-grid .dashboard-node-info .node-heading > .node-name { width:100%; min-width:0; margin:0; }
+.overview-page .dashboard-current .dashboard-exit-grid > .exit-chart-section[data-monitor] {
+  box-sizing:border-box; margin:0;
+}
+.overview-page .dashboard-current .dashboard-exit-grid[data-card-count] > .exit-chart-section[data-monitor] > :is(.page-heading,.chart-heading-row) {
+  align-items:flex-start; align-content:flex-start; justify-content:space-between;
+  padding:0; margin-inline:0;
 }
 .overview-page .dashboard-current .overview-layout-grid > .exit-chart-section[data-monitor] > :is(.chart,.current-flow-chart) {
   width:100%; min-height:0!important; height:0!important; flex:1; margin:0; padding:10px;
 }
 @media (max-width:599px) {
-  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid.overview-layout-grid {
+  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] {
     grid-template-columns:minmax(0,1fr)!important; grid-template-rows:none!important;
     grid-auto-rows:minmax(230px,1fr)!important; overflow:auto; --exit-heading-height:60px;
+  }
+  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > section {
+    grid-column:auto!important; grid-row:auto!important;
   }
 }
 .management-toolbar:has(.cross-zone-toolbar-actions) > .actions { order: 3; }
