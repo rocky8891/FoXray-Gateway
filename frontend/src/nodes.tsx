@@ -2006,6 +2006,61 @@ function EditNode({
     </Modal>
   );
 }
+function SubscriptionAddressField({ id, display, value, onChange }: { id: string; display: string; value: string; onChange: (value: string) => void }) {
+  const [original, setOriginal] = useState<string | undefined>();
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<AbortController | null>(null);
+  const secure = location.protocol === "https:";
+  useEffect(() => () => pending.current?.abort(), []);
+  const toggleVisibility = async () => {
+    if (visible) {
+      setVisible(false);
+      setOriginal(undefined);
+      return;
+    }
+    if (!id || value) {
+      setVisible(true);
+      return;
+    }
+    if (pending.current || !secure) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ url: string }>("/api/management/subscription-address", { id }, controller.signal);
+      if (!controller.signal.aborted) {
+        setOriginal(result.url);
+        setVisible(true);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+  };
+  return <>
+    <div className="subscription-address-editor">
+    <Field label="订阅地址" hint={id ? "留空保留原地址。通过 HTTPS 登录后可显示原地址并直接修改。" : "请输入 HTTPS 订阅地址。"}>
+      <input autoComplete="off" spellCheck={false} type={visible ? "url" : "password"} value={original ?? value} placeholder={id ? display : undefined}
+        onChange={e => {
+          pending.current?.abort();
+          setOriginal(undefined);
+          setError("");
+          onChange(e.target.value);
+        }} />
+    </Field>
+    <Button disabled={busy || (!!id && !secure && !value && !visible)} onClick={() => void toggleVisibility()}>{busy ? "正在读取…" : visible ? "隐藏" : "显示"}</Button>
+    </div>
+    <ErrorLine error={error} />
+  </>;
+}
+
 export function Subscriptions({
   state,
   act,
@@ -2556,17 +2611,8 @@ export function Subscriptions({
               onChange={(e) => setEdit({ ...edit, name: e.target.value })}
             />
           </Field>
-          {!!edit.id && <Field label="当前订阅地址" hint="仅显示站点，隐藏可能包含凭据的路径及参数。">
-            <input readOnly value={String(edit.url_display || "—")} />
-          </Field>}
-          <Field label={edit.id ? "新订阅地址" : "HTTPS 订阅地址"} hint={edit.id ? "留空保留原地址" : undefined}>
-            <input
-              autoComplete="off"
-              type="url"
-              value={String(edit.url)}
-              onChange={(e) => setEdit({ ...edit, url: e.target.value })}
-            />
-          </Field>
+          <SubscriptionAddressField key={String(edit.id || "new")} id={String(edit.id || "")} display={String(edit.url_display || "")} value={String(edit.url || "")}
+            onChange={url => setEdit(old => old ? { ...old, url } : old)} />
           <label className="check">
             <input
               type="checkbox"

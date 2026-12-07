@@ -319,6 +319,51 @@ func TestManagementCloudflareTokenRevealRequiresHTTPSAndSession(t *testing.T) {
 	}
 }
 
+func TestSubscriptionAddressRevealRequiresAuthenticatedHTTPS(t *testing.T) {
+	app, _ := fixture(t)
+	app.readonly = false
+	const id, address = "0123456789abcdef", "https://example.invalid/demo?fixture=sample"
+	app.native["subscriptions"] = []any{M{"id": id, "url": address}}
+	guard, err := NewManagementSecurity(app, "127.0.0.1:18880")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	guard.users["fixture"] = managementUser{Digest: make([]byte, 32), Salt: make([]byte, 16)}
+	session := strings.Repeat("a", 64)
+	guard.sessions[sha256.Sum256([]byte(session))] = managementSession{"fixture", time.Now().Add(time.Hour)}
+	request := func(scheme, target string, signedIn bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, scheme+"://127.0.0.1"+target, strings.NewReader(`{"id":"`+id+`"}`))
+		r.RemoteAddr = "127.0.0.1:49200"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", scheme+"://127.0.0.1")
+		if signedIn {
+			r.AddCookie(&http.Cookie{Name: managementCookieName(r), Value: session})
+		}
+		w := httptest.NewRecorder()
+		guard.ServeHTTP(w, r)
+		return w
+	}
+	const endpoint = "/api/management/subscription-address"
+	for _, tt := range []struct {
+		scheme   string
+		signedIn bool
+		status   int
+	}{{"https", false, 401}, {"http", true, 403}, {"https", true, 200}} {
+		w := request(tt.scheme, endpoint, tt.signedIn)
+		if w.Code != tt.status || strings.Contains(w.Body.String(), address) != (tt.status == 200) {
+			t.Fatalf("unexpected reveal response: %d", w.Code)
+		}
+		if tt.status == 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("reveal response must not be cached")
+		}
+	}
+	guard.mode = "off"
+	if w := request("https", endpoint, false); w.Code != 403 {
+		t.Fatal("disabled login must not allow reveal")
+	}
+}
+
 func TestHomeMonitorSurvivesManagementExpiryWithoutManagementAccess(t *testing.T) {
 	app, _ := fixture(t)
 	app.readonly = false

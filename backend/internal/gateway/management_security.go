@@ -282,6 +282,39 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.ddns.serve(w, r, g.app.readonly)
 		return
 	}
+	if route == "/api/management/subscription-address" {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeResponse(w, 405, M{"error": "请求方法无效"})
+			return
+		}
+		if r.TLS == nil || mode == "off" || initial || g.app.readonly {
+			writeResponse(w, 403, M{"error": "请通过 HTTPS 登录后查看完整订阅地址"})
+			return
+		}
+		input, err := managementInput(w, r, 2048)
+		if err != nil || !regexpID(str(input["id"])) {
+			writeResponse(w, 400, M{"error": "订阅标识无效"})
+			return
+		}
+		g.app.mu.RLock()
+		var address string
+		for _, value := range arr(g.app.native["subscriptions"]) {
+			row := obj(value)
+			if str(row["id"]) == str(input["id"]) {
+				address = str(row["url"])
+				break
+			}
+		}
+		g.app.mu.RUnlock()
+		if address == "" {
+			writeResponse(w, 404, M{"error": "订阅地址不存在"})
+			return
+		}
+		writeResponse(w, 200, M{"url": address})
+		return
+	}
 	if route == "/api/management/https/cloudflare-token" {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
