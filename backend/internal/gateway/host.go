@@ -9,18 +9,23 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type HostMonitor struct {
-	app                       *App
-	mu                        sync.Mutex
-	current, previous, policy M
-	window                    []M
-	lastFlush, lastCleanup    time.Time
-	done                      chan struct{}
-	wake                      chan struct{}
-	started                   bool
+	app                           *App
+	mu                            sync.Mutex
+	current, previous, policy     M
+	window                        []M
+	lastFlush                     time.Time
+	linkStates                    map[string]string
+	pendingLinks                  []M
+	writeFailures, droppedSamples atomic.Int64
+	writeWait                     monitorDuration
+	done                          chan struct{}
+	wake                          chan struct{}
+	started                       bool
 }
 
 func NewHostMonitor(a *App) (*HostMonitor, error) {
@@ -30,7 +35,7 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 	if err := installHostNetworkSeries(a.histdb); err != nil {
 		return nil, err
 	}
-	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256}
+	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256, "history_extra_interfaces": []any{}}
 	_ = readJSON(filepath.Join(a.base, "host-monitor-policy.json"), &policy)
 	return &HostMonitor{app: a, current: M{"supported": false, "status": "等待采样"}, policy: policy, lastFlush: time.Now(), done: make(chan struct{}), wake: make(chan struct{}, 1)}, nil
 }
@@ -78,7 +83,7 @@ func hostRates(previous, current M, elapsed float64) {
 		for _, v := range arr(current[kind]) {
 			r := obj(v)
 			before := old[str(r["name"])]
-			if before == nil {
+			if before == nil || (kind == "interfaces" && (r["link_state"] != nil || before["link_state"] != nil) && (r["link_state"] != "up" || before["link_state"] != "up" || r["ifindex"] != before["ifindex"])) {
 				continue
 			}
 			fields := map[string]string{"receive_total": "download_bps", "send_total": "upload_bps"}
@@ -115,6 +120,27 @@ func hostRates(previous, current M, elapsed float64) {
 }
 func hostAggregate(window []M) M {
 	latest := clone(window[len(window)-1])
+	// Keep valid samples from earlier in the window if a link went down
+	// before the final observation. Their coverage excludes the downtime.
+	interfaces := map[string]M{}
+	order := []string{}
+	for _, sample := range window {
+		for _, value := range arr(sample["interfaces"]) {
+			row := obj(value)
+			name := str(row["name"])
+			if interfaces[name] == nil {
+				order = append(order, name)
+			}
+			interfaces[name] = row
+		}
+	}
+	if len(order) > 0 {
+		rows := make([]any, 0, len(order))
+		for _, name := range order {
+			rows = append(rows, clone(interfaces[name]))
+		}
+		latest["interfaces"] = rows
+	}
 	for _, key := range []string{"cpu_percent", "cpu_hi", "cpu_si", "cpu_st", "memory_percent", "memory_used", "memory_free", "memory_shared", "memory_buff_cache", "memory_available", "load1", "load5", "load15"} {
 		sum, count := 0., 0.
 		for _, s := range window {
@@ -185,7 +211,7 @@ func (h *HostMonitor) collect() {
 	if !h.app.monitorModuleEnabled("host") {
 		return
 	}
-	interfaces, _ := h.app.interfaceCounters()
+	interfaces, interfaceErr := h.app.interfaceCounters()
 	raw, e := hostRaw(interfaces)
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -204,16 +230,20 @@ func (h *HostMonitor) collect() {
 	}
 	h.current = raw
 	historyRow := clone(raw)
+	h.filterNetworkHistory(historyRow, interfaceErr == nil)
 	delete(historyRow, "cpu_per_core")
 	for _, key := range []string{"user", "nice", "system", "idle", "iowait"} {
 		delete(historyRow, "cpu_"+key)
 	}
 	h.window = append(h.window, historyRow)
 	if len(h.window) > 1800 {
-		h.window = h.window[len(h.window)-1800:]
+		h.droppedSamples.Add(int64(len(h.window) - 1800))
+		h.window = append([]M(nil), h.window[len(h.window)-1800:]...)
 	}
 	if time.Since(h.lastFlush) >= time.Duration(h.app.historyInterval("host", "metrics"))*time.Second {
-		_ = h.flushLocked()
+		if err := h.flushLocked(); err != nil {
+			h.writeFailures.Add(1)
+		}
 		h.lastFlush = time.Now()
 	}
 }
@@ -226,22 +256,26 @@ func (h *HostMonitor) flushLocked() error {
 	if e != nil {
 		return e
 	}
-	if _, e = h.app.histdb.Exec("INSERT OR REPLACE INTO host_samples(t,payload) VALUES(?,?)", sample["time"], string(b)); e != nil {
+	queued := time.Now()
+	tx, e := h.app.histdb.Begin()
+	h.writeWait.observe(time.Since(queued))
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec("INSERT INTO host_samples(t,payload) VALUES(?,?)", sample["time"], string(b)); e != nil {
+		return e
+	}
+	for _, row := range h.pendingLinks {
+		if _, e = tx.Exec("INSERT OR IGNORE INTO host_link_events(name,t,state,physical) VALUES(?,?,?,?)", row["name"], row["time"], row["state"], row["physical"]); e != nil {
+			return e
+		}
+	}
+	if e = tx.Commit(); e != nil {
 		return e
 	}
 	h.window = nil
-	if time.Since(h.lastCleanup) < 5*time.Minute {
-		return nil
-	}
-	h.lastCleanup = time.Now()
-	var size, count int64
-	_ = h.app.histdb.QueryRow("SELECT COALESCE(SUM(length(payload)+64),0),COUNT(*) FROM host_samples").Scan(&size, &count)
-	budget := num(h.app.monitorDataPolicy("host", "metrics")["max_storage_mb"]) * 1024 * 1024
-	if float64(size) > budget && count > 0 {
-		drop := min(count, int64(float64(count)*(float64(size)-budget)/float64(size))+1)
-		_, _ = h.app.histdb.Exec("DELETE FROM host_samples WHERE rowid IN (SELECT rowid FROM host_samples ORDER BY t LIMIT ?)", min(drop, 2000))
-	}
-	_, _ = h.app.histdb.Exec("DELETE FROM host_samples WHERE rowid IN (SELECT rowid FROM host_samples WHERE t<? ORDER BY t LIMIT 2000)", now()-num(h.app.monitorDataPolicy("host", "metrics")["retention_days"])*86400)
+	h.pendingLinks = nil
 	return nil
 }
 func (h *HostMonitor) start() {
@@ -285,7 +319,7 @@ func (h *HostMonitor) snapshot() M {
 	defer h.mu.Unlock()
 	policy := clone(h.policy)
 	policy["storage_interval"] = h.app.historyInterval("host", "metrics")
-	return M{"current": clone(h.current), "policy": policy, "effective_interval": num(h.app.monitorDataPolicy("host", "metrics")["interval"])}
+	return M{"current": clone(h.current), "policy": policy, "effective_interval": num(h.app.monitorDataPolicy("host", "metrics")["interval"]), "performance": M{"write_wait": h.writeWait.snapshot(), "cleanup": h.app.historyCleanupTime.snapshot(), "write_failures": h.writeFailures.Load(), "dropped_samples": h.droppedSamples.Load()}}
 }
 func (h *HostMonitor) history(q url.Values) M {
 	end := now()
@@ -422,6 +456,18 @@ func (h *HostMonitor) configure(input M) error {
 	}
 	if _, ok := next["enabled"].(bool); !ok {
 		return errors.New("监控开关无效")
+	}
+	extras, ok := next["history_extra_interfaces"].([]any)
+	if !ok || len(extras) > 32 {
+		return errors.New("最多可额外记录 32 个接口")
+	}
+	seen := map[string]bool{}
+	for _, v := range extras {
+		name := str(v)
+		if iface(name) != nil || seen[name] {
+			return errors.New("历史接口名称无效或重复")
+		}
+		seen[name] = true
 	}
 	path := filepath.Join(h.app.base, "host-monitor-policy.json")
 	stored := M{}

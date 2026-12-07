@@ -134,6 +134,12 @@ func hostRaw(interfaces []any) (M, error) {
 		row := obj(value)
 		_, err := os.Stat(filepath.Join("/sys/class/net", str(row["name"]), "device"))
 		row["physical"] = err == nil
+		directory := filepath.Join("/sys/class/net", str(row["name"]))
+		state, _ := os.ReadFile(filepath.Join(directory, "operstate"))
+		carrier, _ := os.ReadFile(filepath.Join(directory, "carrier"))
+		index, _ := os.ReadFile(filepath.Join(directory, "ifindex"))
+		row["ifindex"] = strings.TrimSpace(string(index))
+		row["link_state"] = hostLinkState(strings.TrimSpace(string(state)), strings.TrimSpace(string(carrier)))
 		row["upload_bps"], row["download_bps"] = nil, nil
 	}
 	r["interfaces"] = interfaces

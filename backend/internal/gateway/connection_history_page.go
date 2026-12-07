@@ -54,7 +54,7 @@ func (m *ConnectionMonitor) historySummaries() M {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	summaries := m.currentSummaries()
-	summaries["performance"] = M{"collection": m.collectTime.snapshot(), "write_wait": m.writeWait.snapshot(), "rows": m.collectRows.Load()}
+	summaries["performance"] = M{"collection": m.collectTime.snapshot(), "write_wait": m.writeWait.snapshot(), "cleanup": m.app.historyCleanupTime.snapshot(), "write_failures": m.historyWriteFailures.Load(), "rows": m.collectRows.Load()}
 	return summaries
 }
 

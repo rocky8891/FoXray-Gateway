@@ -26,25 +26,21 @@ func connectionRange(q url.Values) (float64, float64, bool) {
 	return start, end, end > start && end-start <= 365*86400
 }
 
-func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
-	db := m.app.histdb
-	if db == nil {
-		return
-	}
-	var err error
-	if !m.historyReady {
-		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS business_flows(id TEXT PRIMARY KEY,module TEXT,first REAL,last REAL,payload TEXT);
+func installBusinessHistory(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS business_flows(id TEXT PRIMARY KEY,module TEXT,first REAL,last REAL,payload TEXT);
 CREATE INDEX IF NOT EXISTS business_flow_time ON business_flows(module,last);
 CREATE INDEX IF NOT EXISTS business_flow_last ON business_flows(last);
 CREATE INDEX IF NOT EXISTS business_flow_page ON business_flows(module,last,id);
 CREATE TABLE IF NOT EXISTS business_samples(t INTEGER,module TEXT,device TEXT,protocol TEXT,node TEXT,count INTEGER,upload REAL,download REAL,PRIMARY KEY(t,module,device,protocol,node));
 CREATE INDEX IF NOT EXISTS business_sample_scope ON business_samples(module,t);
 CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEGER,PRIMARY KEY(node,t));`)
-		if err != nil {
-			m.setHistoryError("业务连接历史存储不可用")
-			return
-		}
-		m.historyReady = true
+	return err
+}
+
+func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
+	db := m.app.histdb
+	if db == nil {
+		return
 	}
 	if m.persisted == nil {
 		m.persisted = map[string]string{}
@@ -80,7 +76,6 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 		}
 		groups["host|"+protocol] = M{"module": "host", "device": "", "node": "", "protocol": protocol, "count": value, "upload": nil, "download": nil}
 	}
-	minute := int64(stamp/60) * 60
 	// Each healthy module gets a zero bucket even when there are no flows.
 	for module, summary := range m.summaries {
 		if yes(obj(summary)["_deferred"]) {
@@ -119,6 +114,7 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 	tx, err := db.Begin()
 	m.writeWait.observe(time.Since(queued))
 	if err != nil {
+		m.historyWriteFailures.Add(1)
 		m.setHistoryError("业务连接历史写入失败")
 		return
 	}
@@ -152,17 +148,13 @@ CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEG
 		err = tx.Commit()
 	}
 	if err != nil {
+		m.historyWriteFailures.Add(1)
 		m.setHistoryError("业务连接历史写入失败")
 	} else {
 		m.setHistoryError("")
 		m.lastPersist = stamp
 		m.persisted = signatures
 		m.pendingGroups = map[string]M{}
-		if m.lastBusinessCleanup == 0 || minute-m.lastBusinessCleanup >= 300 {
-			if m.pruneBusinessHistory(db, stamp) == nil {
-				m.lastBusinessCleanup = minute
-			}
-		}
 	}
 }
 
@@ -178,27 +170,25 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 		if _, err = db.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) AND t<? ORDER BY t LIMIT 2000)", module, businessSampleModule(module), cutoff); err != nil {
 			break
 		}
-		var bytes, count int64
-		err = db.QueryRow("SELECT COALESCE(SUM(length(payload)+128),0),COUNT(*) FROM business_flows WHERE module=?", module).Scan(&bytes, &count)
+		var bytes, count, samples, nodeCount int64
+		bytes, count, err = historyUsage(db, "business_flows", module)
 		if err != nil {
-			break
+			return err
 		}
-		var samples int64
-		err = db.QueryRow("SELECT COUNT(*) FROM business_samples WHERE module IN (?,?)", module, businessSampleModule(module)).Scan(&samples)
+		_, samples, err = historyUsage(db, "business_samples", module)
 		if err != nil {
-			break
+			return err
 		}
 		nodeScope := "0=1"
 		if module != "host" {
 			nodeScope = monitorScope(module)
 		}
 		if _, err = db.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE ("+nodeScope+") AND t<? ORDER BY t LIMIT 2000)", cutoff); err != nil {
-			break
+			return err
 		}
-		var nodeCount int64
-		err = db.QueryRow("SELECT COUNT(*) FROM business_node_samples WHERE " + nodeScope).Scan(&nodeCount)
+		_, nodeCount, err = historyUsage(db, "business_node_samples", module)
 		if err != nil {
-			break
+			return err
 		}
 		budget := int64(num(policy["max_storage_mb"]) * 1024 * 1024)
 		detailExcess := bytes - min(budget, 256*1024*1024)

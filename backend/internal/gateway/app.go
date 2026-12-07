@@ -17,6 +17,8 @@ import (
 )
 
 type App struct {
+	historyCleanupTime                      monitorDuration
+	historyCleanupDone                      chan struct{}
 	measurementMu                           sync.Mutex
 	publicRulesMu                           sync.Mutex
 	publicRules                             M
@@ -187,6 +189,13 @@ func New(base, ui string, readonly bool) (*App, error) {
 	if e != nil {
 		return nil, e
 	}
+	if e = installBusinessHistory(a.histdb); e != nil {
+		return nil, e
+	}
+	if e = installHistoryUsage(a.histdb); e != nil {
+		return nil, e
+	}
+
 	a.traffic, e = NewTraffic(a)
 	if e != nil {
 		return nil, e
@@ -240,6 +249,9 @@ func openDB(path string) (*sql.DB, error) {
 }
 func (a *App) Close() {
 	a.cancel()
+	if a.historyCleanupDone != nil {
+		<-a.historyCleanupDone
+	}
 	if a.host != nil {
 		a.host.close()
 	}
@@ -493,6 +505,8 @@ func (a *App) Start() {
 		a.traffic.start()
 		a.host.start()
 		a.connections.start()
+		a.historyCleanupDone = make(chan struct{})
+		go a.runHistoryCleanup()
 		go func() {
 			t := time.NewTicker(time.Second)
 			defer t.Stop()

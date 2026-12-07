@@ -34,22 +34,21 @@ type ConnectionMonitor struct {
 		at  float64
 		dev string
 	}
-	sampleAt            map[string]float64
-	historyError        string
-	historyReady        bool
-	lastPersist         float64
-	persisted           map[string]string
-	pendingGroups       map[string]M
-	lastBusinessCleanup int64
-	lastHistory         int64
-	staleAfter          float64
-	app                 *App
-	mu                  sync.RWMutex
-	transport           []M
-	rows                []M
-	summaries           M
-	at                  float64
-	previous            map[string]M
+	sampleAt             map[string]float64
+	historyError         string
+	historyWriteFailures atomic.Int64
+	lastPersist          float64
+	persisted            map[string]string
+	pendingGroups        map[string]M
+	lastHistory          int64
+	staleAfter           float64
+	app                  *App
+	mu                   sync.RWMutex
+	transport            []M
+	rows                 []M
+	summaries            M
+	at                   float64
+	previous             map[string]M
 }
 
 func newConnectionMonitor(a *App) *ConnectionMonitor {
@@ -503,37 +502,35 @@ func (m *ConnectionMonitor) collect() {
 	m.saveBusinessHistory(rows, stamp)
 	minute := int64(stamp/60) * 60
 	if minute != m.lastHistory && m.app.histdb != nil {
-		if _, err := m.app.histdb.Exec("CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEGER,PRIMARY KEY(node,t))"); err == nil {
-			known := append([]string{}, knownWG...)
-			for _, v := range nodes {
-				if obj(v)["enabled"] != false {
-					known = append(known, str(obj(v)["id"]))
-				}
+		known := append([]string{}, knownWG...)
+		for _, v := range nodes {
+			if obj(v)["enabled"] != false {
+				known = append(known, str(obj(v)["id"]))
 			}
-			if yes(components["warp"]) {
-				known = append(known, "warp")
-			}
-			for _, r := range rows {
-				if str(r["module"]) == "wireguard" {
-					known = append(known, str(r["node_id"]))
-				}
-			}
-			for _, id := range uniq(known) {
-				module := "xray"
-				if id == "warp" {
-					module = "warp"
-				} else if strings.HasPrefix(id, "wg:") {
-					module = "wireguard"
-				}
-				if !deferred[module] && yes(obj(summaries[module])["available"]) && !yes(obj(summaries[module])["partial"]) && !yes(obj(obj(summaries[module])["node_unavailable"])[id]) {
-					_, _ = m.app.histdb.Exec("INSERT OR REPLACE INTO business_node_samples(node,t,count) VALUES(?,?,?)", id, minute, counts[id])
-				}
-			}
-			for _, module := range []string{"xray", "warp", "wireguard"} {
-				_, _ = m.app.histdb.Exec("DELETE FROM business_node_samples WHERE ("+monitorScope(module)+") AND t<?", float64(minute)-num(a.monitorDataPolicy(module, "connections")["retention_days"])*86400)
-			}
-			m.lastHistory = minute
 		}
+		if yes(components["warp"]) {
+			known = append(known, "warp")
+		}
+		for _, r := range rows {
+			if str(r["module"]) == "wireguard" {
+				known = append(known, str(r["node_id"]))
+			}
+		}
+		for _, id := range uniq(known) {
+			module := "xray"
+			if id == "warp" {
+				module = "warp"
+			} else if strings.HasPrefix(id, "wg:") {
+				module = "wireguard"
+			}
+			if !deferred[module] && yes(obj(summaries[module])["available"]) && !yes(obj(summaries[module])["partial"]) && !yes(obj(obj(summaries[module])["node_unavailable"])[id]) {
+				if _, err := m.app.histdb.Exec("INSERT INTO business_node_samples(node,t,count) VALUES(?,?,?) ON CONFLICT(node,t) DO UPDATE SET count=excluded.count", id, minute, counts[id]); err != nil {
+					m.historyWriteFailures.Add(1)
+				}
+			}
+		}
+
+		m.lastHistory = minute
 	}
 }
 func jsonDecode(raw string, value any) error { return json.Unmarshal([]byte(raw), value) }

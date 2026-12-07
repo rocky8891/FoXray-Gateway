@@ -14,6 +14,7 @@ import {
 } from "./monitor_icons";
 import { defaultOverviewView, type OverviewView } from "./overview_policy";
 import { IconSelect } from "./icon_select";
+import { MultiSelect } from "./multi_select";
 import { MonitorItemsSettings } from "./monitor_items";
 import { labelIcon } from "./ui_icons";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
@@ -61,6 +62,7 @@ import {
   Field,
   PageHeader,
   SettingsSection,
+  SettingInfo,
   Panel,
   useResource,
   Modal,
@@ -816,9 +818,13 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   const networkBucket = Number(network.data?.bucket_seconds || 0);
   const networkStart = Number(network.data?.start);
   const networkEnd = Number(network.data?.end);
-  const networkPoints = useMemo(() => network.data?.complete === true
-    ? flowChartPoints(list(network.data.items), networkBucket, [networkStart, networkEnd], uploadDownload)
-    : [], [network.data, networkBucket, networkStart, networkEnd]);
+  const networkPoints = useMemo(() => {
+    if (network.data?.complete !== true) return [];
+    const points = flowChartPoints(list(network.data.items), networkBucket, [networkStart, networkEnd], uploadDownload);
+    if (nic === "physical" || nic === "all") return points;
+    const gaps = list(network.data.link_events).filter(row => row.state === "down").map(row => ({ time: Number(row.time) }));
+    return [...points, ...gaps].sort((a, b) => Number(a.time) - Number(b.time));
+  }, [network.data, networkBucket, networkStart, networkEnd, nic]);
   const net = useMemo(
     () =>
       items.map((r) => {
@@ -1250,6 +1256,11 @@ export function HostSettings({ act, embedded = false }: { act: Act; embedded?: b
   const current = record(resource.data?.current),
     set = (key: string, value: unknown) =>
       setForm((old) => ({ ...old, [key]: value }));
+  const extraInterfaces = Array.isArray(form?.history_extra_interfaces) ? form.history_extra_interfaces.map(String) : [];
+  const extraInterfaceOptions = [...new Set([
+    ...list(current.interfaces).filter(row => row.physical !== true).map(row => String(row.name || "")).filter(name => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/.test(name)),
+    ...extraInterfaces,
+  ])];
   const Container = embedded ? "div" : Panel;
   return (
     <Container className="compact-settings-card host-metric-settings">
@@ -1332,6 +1343,10 @@ export function HostSettings({ act, embedded = false }: { act: Act; embedded?: b
                 </select>
               </Field>
             </div>
+            <div className="field">
+              <span className="field-title">额外记录历史的接口<SettingInfo label="额外记录历史的接口" text="服务器默认只记录链路在线的物理网卡。可额外选择桥接、Bond 或 VLAN；实时列表仍显示所有接口。" /></span>
+              <MultiSelect label="额外记录历史的接口" options={extraInterfaceOptions} value={extraInterfaces} onChange={value => set("history_extra_interfaces", value)} limit={32} />
+            </div>
           </SettingsSection>
           <div className={embedded ? undefined : "form-footer"}>
             <SaveCard
@@ -1350,6 +1365,7 @@ export function HostSettings({ act, embedded = false }: { act: Act; embedded?: b
                   default_cpu: "cpu_percent",
                   default_memory: "memory_percent",
                   default_partition: "/",
+                  history_extra_interfaces: [],
                 })
               }
               discard={() =>

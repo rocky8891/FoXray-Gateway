@@ -8,7 +8,9 @@ import (
 )
 
 func installHostNetworkSeries(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS host_network_sequence_index(t REAL PRIMARY KEY);
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS host_link_events(name TEXT,t REAL,state TEXT,physical INTEGER,PRIMARY KEY(name,t)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS host_link_event_time ON host_link_events(t);
+CREATE TABLE IF NOT EXISTS host_network_sequence_index(t REAL PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS host_network_sequences(t REAL,name TEXT,physical INTEGER,up REAL,down REAL,up_s REAL,down_s REAL,up_peak REAL,down_peak REAL,PRIMARY KEY(t,name)) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS host_network_sequence_insert AFTER INSERT ON host_samples BEGIN
   DELETE FROM host_network_sequences WHERE t=NEW.t;
@@ -72,6 +74,21 @@ func (h *HostMonitor) networkHistory(start, end float64, q url.Values) M {
 		if err == nil {
 			err = rows.Err()
 		}
+		rows.Close()
 	}
-	return M{"items": items, "start": start, "end": end, "bucket_seconds": width, "complete": err == nil}
+	events := []M{}
+	if err == nil {
+		changes, e := h.app.historyReader().QueryContext(ctx, `SELECT name,t,state FROM host_link_events WHERE t BETWEEN ? AND ? AND (?='all' OR (?='physical' AND physical=1) OR name=?) ORDER BY t DESC LIMIT 300`, start, end, device, device, device)
+		if e == nil {
+			defer changes.Close()
+			for changes.Next() {
+				var name, state string
+				var stamp float64
+				if changes.Scan(&name, &stamp, &state) == nil {
+					events = append(events, M{"name": name, "time": stamp, "state": state})
+				}
+			}
+		}
+	}
+	return M{"items": items, "link_events": events, "start": start, "end": end, "bucket_seconds": width, "complete": err == nil}
 }
