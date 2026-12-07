@@ -2549,18 +2549,7 @@ export function Subscriptions({
         <Modal
           title={edit.id ? "编辑订阅" : "添加订阅"}
           onClose={() => setEdit(null)}
-          notice={{ content: edit.id ? "当前地址已脱敏；新地址留空时保留原地址。" : "请填写 HTTPS 订阅地址。启用自动更新后，系统按设定间隔刷新订阅。" }}
-          footer={<>
-            <Button onClick={() => setEdit(null)}>取消</Button>
-            <Button variant="primary" highlighted onClick={() => {
-              const { id, name, url, auto_update, interval } = edit;
-              void act("/api/native/subscription", { id, name, url, auto_update, interval }).then((ok) => {
-                if (ok) setEdit(null);
-              });
-            }}>保存</Button>
-          </>}
         >
-          <div className="modal-horizontal-form">
           <Field label="名称">
             <input
               value={String(edit.name)}
@@ -2599,6 +2588,19 @@ export function Subscriptions({
               }
             />
           </Field>
+          <div className="modal-actions">
+            <Button onClick={() => setEdit(null)}>取消</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                const { id, name, url, auto_update, interval } = edit;
+                void act("/api/native/subscription", { id, name, url, auto_update, interval }).then((ok) => {
+                  if (ok) setEdit(null);
+                });
+              }}
+            >
+              保存
+            </Button>
           </div>
         </Modal>
       )}

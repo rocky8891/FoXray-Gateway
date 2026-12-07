@@ -1,5 +1,4 @@
 import "./info_spacing.css";
-import "./modal_sections.css";
 import { InfoContent } from "./info_content";
 import { ActionMenu, type MenuAction } from "./action_menu";
 import { useTableColumnSizing } from "./table_column_sizing";
@@ -302,7 +301,6 @@ export function Button({
   variant = "secondary",
   disabled = false,
   type = "button",
-  form,
   title,
   size,
   iconOnly,
@@ -314,7 +312,6 @@ export function Button({
   variant?: "primary" | "secondary" | "danger" | "ghost";
   disabled?: boolean;
   type?: "button" | "submit";
-  form?: string;
   title?: string;
   size?: "regular" | "compact";
   iconOnly?: boolean;
@@ -364,7 +361,6 @@ export function Button({
         (iconOnly ?? !caption(children).trim()) ? "true" : undefined
       }
       type={type}
-      form={form}
       disabled={disabled}
       onClick={onClick}
       title={title}
@@ -490,15 +486,11 @@ export function Modal({
   copyText,
   inlineCopy = false,
   feedback,
-  notice,
-  footer,
 }: {
   className?: string;
   copyText?: string;
   inlineCopy?: boolean;
   feedback?: ReactNode;
-  notice?: { tone?: "info" | "warning"; content: ReactNode };
-  footer?: ReactNode;
   title: string;
   description?: ReactNode;
   children: ReactNode;
@@ -532,7 +524,7 @@ export function Modal({
     <dialog
       ref={ref}
       aria-label={title}
-      className={"modal " + (wide ? "wide " : "") + (notice || footer ? "modal-sectioned " : "") + className}
+      className={"modal " + (wide ? "wide " : "") + className}
     >
       <div className="modal-heading">
         <h2 aria-label={title}>
@@ -543,10 +535,6 @@ export function Modal({
           <X size={20} />
         </Button>
       </div>
-      {notice && <div className="modal-context-notice" data-tone={notice.tone || "info"}>
-        {notice.tone === "warning" ? <AlertCircle size={16} aria-hidden="true" /> : <InfoIcon size={16} aria-hidden="true" />}
-        <div>{notice.content}</div>
-      </div>}
       {feedback}
       <div className="modal-body">
         {copyText !== undefined && !inlineCopy && (
@@ -558,7 +546,6 @@ export function Modal({
           <ModalTableContext.Provider value>{children}</ModalTableContext.Provider>
         </DetailsCopyContext.Provider>
       </div>
-      {footer && <div className="modal-section-footer">{footer}</div>}
     </dialog>
   );
 }
@@ -579,12 +566,8 @@ export function Confirm({
 }) {
   const [checked, setChecked] = useState(false);
   return (
-    <Modal title={title} onClose={onClose}
-      notice={{ tone: danger ? "warning" : "info", content: <div className="confirm-message">{message}</div> }}
-      footer={<>
-        <Button onClick={onClose}>取消</Button>
-        <Button variant={danger ? "danger" : "primary"} highlighted={!danger} disabled={!!ack && !checked} onClick={onConfirm}>确认执行</Button>
-      </>}>
+    <Modal title={title} onClose={onClose}>
+      <div className="confirm-message">{message}</div>
       {ack && (
         <label className="check">
           <input
@@ -595,6 +578,16 @@ export function Confirm({
           {ack}
         </label>
       )}
+      <div className="modal-actions">
+        <Button onClick={onClose}>取消</Button>
+        <Button
+          variant={danger ? "danger" : "primary"}
+          disabled={!!ack && !checked}
+          onClick={onConfirm}
+        >
+          确认执行
+        </Button>
+      </div>
     </Modal>
   );
 }
