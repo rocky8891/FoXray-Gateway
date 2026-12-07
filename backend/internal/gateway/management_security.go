@@ -294,7 +294,9 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		input, err := managementInput(w, r, 2048)
-		if err != nil || !regexpID(str(input["id"])) {
+		// Subscription IDs are looked up verbatim, including IDs from legacy imports.
+		id := str(input["id"])
+		if err != nil || strings.TrimSpace(id) == "" {
 			writeResponse(w, 400, M{"error": "订阅标识无效"})
 			return
 		}
@@ -302,7 +304,7 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var address string
 		for _, value := range arr(g.app.native["subscriptions"]) {
 			row := obj(value)
-			if str(row["id"]) == str(input["id"]) {
+			if str(row["id"]) == id {
 				address = str(row["url"])
 				break
 			}

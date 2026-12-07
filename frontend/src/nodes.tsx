@@ -45,6 +45,8 @@ import {
 } from "recharts";
 import {
   Search,
+  Eye,
+  EyeOff,
   Pencil,
   Save,
   X,
@@ -2055,7 +2057,12 @@ function SubscriptionAddressField({ id, display, value, onChange }: { id: string
           onChange(e.target.value);
         }} />
     </Field>
-    <Button disabled={busy || (!!id && !secure && !value && !visible)} onClick={() => void toggleVisibility()}>{busy ? "正在读取…" : visible ? "隐藏" : "显示"}</Button>
+    <Button variant="ghost" size="regular" iconOnly
+      disabled={busy || (!!id && !secure && !value && !visible)}
+      title={busy ? "正在读取订阅地址" : visible ? "隐藏订阅地址" : "显示订阅地址"}
+      onClick={() => void toggleVisibility()}>
+      {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+    </Button>
     </div>
     <ErrorLine error={error} />
   </>;

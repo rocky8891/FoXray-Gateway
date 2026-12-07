@@ -322,7 +322,7 @@ func TestManagementCloudflareTokenRevealRequiresHTTPSAndSession(t *testing.T) {
 func TestSubscriptionAddressRevealRequiresAuthenticatedHTTPS(t *testing.T) {
 	app, _ := fixture(t)
 	app.readonly = false
-	const id, address = "0123456789abcdef", "https://example.invalid/demo?fixture=sample"
+	const id, address = "legacy-subscription-01", "https://example.invalid/demo?fixture=sample"
 	app.native["subscriptions"] = []any{M{"id": id, "url": address}}
 	guard, err := NewManagementSecurity(app, "127.0.0.1:18880")
 	if err != nil {
