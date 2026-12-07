@@ -2046,7 +2046,7 @@ function SubscriptionAddressField({ id, display, value, onChange }: { id: string
       }
     }
   };
-  return <>
+  return <div className="subscription-address-field">
     <div className="subscription-address-editor">
     <Field label="订阅地址" hint={id ? "留空保留原地址。通过 HTTPS 登录后可显示原地址并直接修改。" : "请输入 HTTPS 订阅地址。"}>
       <input autoComplete="off" spellCheck={false} type={visible ? "url" : "password"} value={original ?? value} placeholder={id ? display : undefined}
@@ -2065,7 +2065,7 @@ function SubscriptionAddressField({ id, display, value, onChange }: { id: string
     </Button>
     </div>
     <ErrorLine error={error} />
-  </>;
+  </div>;
 }
 
 export function Subscriptions({
@@ -2612,6 +2612,7 @@ export function Subscriptions({
           title={edit.id ? "编辑订阅" : "添加订阅"}
           onClose={() => setEdit(null)}
         >
+          <div className="subscription-edit-fields">
           <Field label="名称">
             <input
               value={String(edit.name)}
@@ -2641,6 +2642,7 @@ export function Subscriptions({
               }
             />
           </Field>
+          </div>
           <div className="modal-actions">
             <Button onClick={() => setEdit(null)}>取消</Button>
             <Button

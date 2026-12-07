@@ -6010,6 +6010,9 @@ main{width:var(--content-width,95%)!important}
 .subscription-management .table-wrap th[data-column="name"] .sort-heading{justify-content:flex-start}
 .subscription-management .table-wrap :is(th,td):is([data-column="serial"],[data-column="selected"]){padding-inline:8px}
 .subscription-name-full{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.6}
+.subscription-edit-fields { display: grid; gap: var(--group-gap, 12px); }
+.subscription-edit-fields > :is(.field, .check) { margin: 0; }
+.subscription-address-field > .error-line { margin: 8px 0 0; }
 .subscription-address-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .subscription-address-editor > .field { margin: 0; min-width: 0; }
 .subscription-address-editor > .field input { width: 100%; min-width: 0; }
