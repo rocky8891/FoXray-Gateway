@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { SVGProps } from "react";
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 export function TrueLatencyIcon({ size = 20, ...props }: IconProps) {
@@ -213,7 +214,37 @@ export function TrafficRangeIcon({ size = 14, ...props }: IconProps) {
 }
 
 export function RandomThemeIcon({size=20,...props}:IconProps) {
-  return <svg width={size} height={size} viewBox="0 0 1024 1024" aria-hidden="true" data-icon="RandomThemeIcon" {...props}><image href="/icons/gateway-rotor-spectrum.svg" width="1024" height="1024"/></svg>;
+  const id = useId();
+  return (
+    <svg width={size} height={size} viewBox="0 0 1024 1024" aria-hidden="true" data-icon="RandomThemeIcon" {...props}>
+      <defs>
+        <linearGradient id={`${id}-blade-0`} gradientUnits="userSpaceOnUse" x1="370" y1="70" x2="512" y2="512">
+          <stop offset="0" stopColor="#FFE18C" />
+          <stop offset=".52" stopColor="#FFB65E" />
+          <stop offset="1" stopColor="#FF8A65" />
+        </linearGradient>
+        <linearGradient id={`${id}-blade-1`} gradientUnits="userSpaceOnUse" x1="950" y1="380" x2="512" y2="512">
+          <stop offset="0" stopColor="#A2E8FF" />
+          <stop offset=".52" stopColor="#62CAFF" />
+          <stop offset="1" stopColor="#5E9FFF" />
+        </linearGradient>
+        <linearGradient id={`${id}-blade-2`} gradientUnits="userSpaceOnUse" x1="650" y1="955" x2="512" y2="512">
+          <stop offset="0" stopColor="#C9B7FF" />
+          <stop offset=".52" stopColor="#A28AFF" />
+          <stop offset="1" stopColor="#7C78F5" />
+        </linearGradient>
+        <linearGradient id={`${id}-blade-3`} gradientUnits="userSpaceOnUse" x1="70" y1="650" x2="512" y2="512">
+          <stop offset="0" stopColor="#94F5CE" />
+          <stop offset=".52" stopColor="#42DFB8" />
+          <stop offset="1" stopColor="#26BFBF" />
+        </linearGradient>
+      </defs>
+      <path d="M446.836364 90.763636v363.054546H195.490909c-34.909091 0-58.181818-39.563636-37.236364-69.818182l207.127273-318.836364c23.272727-34.909091 81.454545-18.618182 81.454546 25.6z" fill={`url(#${id}-blade-0)`} />
+      <path d="M933.236364 456.145455H567.854545V202.472727c0-34.909091 39.563636-58.181818 69.818182-37.236363L956.509091 372.363636c37.236364 25.6 20.945455 83.781818-23.272727 83.781819z" fill={`url(#${id}-blade-1)`} />
+      <path d="M565.527273 933.236364V567.854545h253.672727c34.909091 0 58.181818 39.563636 37.236364 69.818182l-207.127273 318.836364c-25.6 37.236364-83.781818 20.945455-83.781818-23.272727z" fill={`url(#${id}-blade-2)`} />
+      <path d="M90.763636 567.854545h363.054546v253.672728c0 34.909091-39.563636 58.181818-69.818182 37.236363L67.490909 651.636364c-37.236364-25.6-20.945455-83.781818 23.272727-83.781819z" fill={`url(#${id}-blade-3)`} />
+    </svg>
+  );
 }
 
 export function RestoreThemeIcon({ size = 20, ...props }: IconProps) {
