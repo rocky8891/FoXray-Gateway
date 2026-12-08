@@ -896,7 +896,7 @@ export function ServiceOverviewCards({
                   : "fair"
                 : "muted"
             }
-            identity={`总数 / 已连接：${allInterfaces.length} / ${activeInterfaceCount} · 显示 ${interfaces.length}个`}
+            identity={wg.data ? `总数 / 已连接：${allInterfaces.length} / ${activeInterfaceCount} · 显示 ${interfaces.length}个` : undefined}
           />
           <div className="service-overview-surface service-tunnel-list">
             {interfaces.length ? (

@@ -5693,6 +5693,7 @@ main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline
 
 /* shared overview toolbar, compact tables and radial summaries. */
 .overview-page .dashboard-current>.overview-heading-row{min-height:44px;height:44px;margin:0 0 12px;align-items:center;flex-wrap:nowrap}
+.overview-layout-loading{display:grid;place-items:center;height:100%;min-height:180px;text-align:center}
 .overview-page .dashboard-current{padding:var(--panel-padding)!important}
 .overview-page .overview-title-controls{align-items:center;min-width:0}.overview-page .overview-view-picker{flex:none}.overview-page .overview-title-controls>.small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .layout-preview-collection.layout-preview-single{grid-template-columns:1fr!important;grid-template-rows:none!important}

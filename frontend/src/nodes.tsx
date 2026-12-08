@@ -1030,10 +1030,13 @@ export function Home({
   const servicesView = page === "services";
   const wireguard = useResource<Dict>("/api/network/wireguard", 15000, shown.includes("service-wireguard"));
   const wgCount = Number(presentation.services_wireguard_count || 2);
-  const wgSlots = splitWireGuardCards(presentation)
+  const splitWireGuard = servicesView && splitWireGuardCards(presentation);
+  // The interface list determines the grid structure only in split mode.
+  const waitingForOverviewLayout = !preview && splitWireGuard && !!state.components.wireguard && !wireguard.data;
+  const wgSlots = splitWireGuard
     ? Math.max(0, Math.min(wgCount, 4 - shown.filter(id => id !== "service-wireguard").length))
     : wgCount;
-  const wgExtraCards = servicesView && splitWireGuardCards(presentation)
+  const wgExtraCards = splitWireGuard
     ? Math.max(0, Math.min(wgSlots, list(wireguard.data?.items).length) - 1)
     : 0;
   const current = state.nodes.find((n) => n.active);
@@ -1216,7 +1219,18 @@ export function Home({
           {state.config.interval === 0 && (
             <p className="hint">检测间隔为 0：周期检测与自动选优已关闭。</p>
           )}
-          <div
+          {waitingForOverviewLayout ? (
+            <div className="overview-layout-loading" aria-busy={!wireguard.error}>
+              <Empty>
+                {wireguard.error ? (
+                  <>
+                    <ErrorLine error="无法读取 WireGuard 接口，暂不能显示服务总览。" />
+                    <Button onClick={() => void wireguard.refresh()}>重试</Button>
+                  </>
+                ) : <span role="status">正在读取服务总览…</span>}
+              </Empty>
+            </div>
+          ) : <div
             className={`dashboard-exit-grid overview-layout-${renderedLayout}`}
             data-overview-anchor={visibleCards[0]}
             data-card-count={visibleCards.length + wgExtraCards}
@@ -1305,7 +1319,7 @@ export function Home({
                 monitors={chartMonitors}
               />
             )}
-          </div>
+          </div>}
         </Panel>
       )}
     </div>
