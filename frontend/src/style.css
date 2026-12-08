@@ -6045,7 +6045,6 @@ main{width:var(--content-width,95%)!important}
 .modal:has(.overview-layout-settings){width:min(1040px,calc(var(--layout-width,100vw) - 32px));max-width:1040px;height:min(900px,calc(100dvh - 32px));max-height:calc(100dvh - 32px);border-radius:var(--radius-modal)}
 .modal:has(.overview-layout-settings)>.modal-heading{height:58px;min-height:58px;padding:12px 24px;gap:12px}
 .modal:has(.overview-layout-settings)>.modal-heading h2{font-size:20px;line-height:28px;font-weight:600}
-.modal:has(.overview-layout-settings)>.modal-heading>.button{min-height:32px;width:32px;height:32px;padding:4px;border-radius:var(--radius-xs)}
 .modal:has(.overview-layout-settings)>.modal-body{display:flex;flex:1;min-height:0;overflow:hidden;padding:0;scrollbar-gutter:auto}
 .modal .panel.overview-layout-settings{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;border:0;border-radius:0;background:transparent;padding:0!important}
 .overview-layout-scroll{padding:16px 24px 12px;min-width:0}
@@ -6080,7 +6079,6 @@ main{width:var(--content-width,95%)!important}
 
 /* one layout heading, complete previews and content-sized selectors. */
 .modal>.modal-heading,.modal:has(.overview-layout-settings)>.modal-heading{height:48px;min-height:48px;padding:6px 16px;margin:8px 8px 0;border:1px solid var(--line);border-radius:var(--radius-section)}
-.modal>.modal-heading>.button,.modal:has(.overview-layout-settings)>.modal-heading>.button{width:28px;height:28px;min-height:28px;padding:4px;border-radius:var(--radius-xs)}
 .modal:has(.overview-layout-settings)>.modal-heading .overview-view-picker .icon-select-trigger{font-size:16px;line-height:22px;height:32px;min-height:32px;padding:4px 8px;border:0;background:transparent;border-radius:var(--radius-xs)}
 .overview-layout-settings .overview-preview-frame{overflow:visible}
 :is(.overview-page,.monitoring-module-page,.overview-layout-settings) select[data-compact-select]{width:var(--select-content-width)!important;max-width:100%;min-width:0!important;padding-inline:8px 24px!important;background-position:right 6px center!important;text-overflow:ellipsis}
