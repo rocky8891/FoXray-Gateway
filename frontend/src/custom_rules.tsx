@@ -1058,12 +1058,10 @@ export function RuleSetsEditor({
           onClose={() => { setSelected(""); setManageSources(false); setRestoreOpen(false); setSystemEdit(undefined); setImportOpen(false); onClearSaveFeedback?.(); }}
           wide
         >
-          <div className="management-toolbar rule-details-toolbar">
+          <div className="management-toolbar modal-top-actions">
             <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
-            <div className="rule-details-actions">
             <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || saveFeedback?.kind === "info" || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
             <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
-            </div>
           </div>
           <ErrorLine error={updateError} />
           {updateMessage && <p className="small" role="status">{updateMessage}</p>}
@@ -1142,7 +1140,7 @@ export function RuleSetsEditor({
               直连规则源：{exceptionSource(chosen)}
               {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
             </p>}
-            <div className="actions">
+            <div className="modal-top-actions">
               <Button onClick={() => setEdit(structuredClone(chosen))}>
                 配置{ruleSourceLabel(chosen)}
               </Button>

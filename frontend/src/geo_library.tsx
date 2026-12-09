@@ -73,7 +73,7 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       {strategySaved && <p className="small accent geo-strategy-note" role="status">匹配策略已保存并应用。</p>}
     </div>}
     <p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p>
-    <div className="actions">
+    <div className="modal-top-actions">
       <Button disabled={readOnly || busy || !defaultSource} onClick={() => { setSource(defaultSource); setPreview(undefined); }}>恢复默认来源</Button>
       <Button disabled={readOnly || busy} onClick={() => void run("preview")}>{busy ? "处理中…" : "下载并预览"}</Button>
       <Button variant="primary" disabled={readOnly || busy || !preview?.token || strings(preview?.missing).length > 0} onClick={() => void run("apply")}>保存并应用</Button>

@@ -1116,11 +1116,20 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
   border-radius: var(--radius-xs) 0 0 var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
+.modal > .modal-body:has(> :is(.modal-top-actions, .modal-detail-tools):first-child) {
+  padding-block-start: var(--group-gap);
+}
+.modal .modal-top-actions,
 .modal-detail-tools {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0;
+}
+.modal > .modal-body > :is(.modal-top-actions, .modal-detail-tools) {
+  margin-block-end: var(--group-gap);
 }
 .modal-detail-tools > .copy-details {
   position: static;
