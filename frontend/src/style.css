@@ -7231,3 +7231,5 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .inline-visibility-control > input { width: 100%; min-width: 0; }
 .inline-visibility-control:has(> .button) > input { padding-inline-end: 42px; }
 .inline-visibility-control > .button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
+
+.diagnostic-target-port:disabled { opacity: .5; cursor: not-allowed; }

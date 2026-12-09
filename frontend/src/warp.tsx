@@ -25,7 +25,6 @@ import {
   bandwidth,
   type Dict,
   type Task,
-  type Plan,
 } from "./api";
 import {
   SettingInfo,
@@ -45,7 +44,7 @@ import {
 } from "./ui";
 import { ServicePanel } from "./views";
 import type { Act } from "./nodes";
-export function WarpPage({ act }: { act: Act }) {
+export function WarpPage({ act, xrayActive }: { act: Act; xrayActive: boolean }) {
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   const [metrics, setMetrics] = useWarpMetricSelection(
     "foxray.warp.candidate-test.metrics",
@@ -951,29 +950,20 @@ export function WarpPage({ act }: { act: Act }) {
           }}
         />
       )}
-      {tab === "settings" && <WarpSettings act={act} />}
+      {tab === "settings" && <WarpSettings act={act} xrayActive={xrayActive} />}
       {tab === "dns" && <DNSPage act={act} initialScope="warp" />}
     </>
   );
 }
-export function WarpSettings({ act }: { act: Act }) {
+export function WarpSettings({ act, xrayActive }: { act: Act; xrayActive: boolean }) {
   const services = useResource<{ services: Record<string, Dict> }>(
     "/api/services",
     15000,
   );
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   const mode = useResource<{active: boolean; dns_active?: boolean}>("/api/warp/host-mode", 2500);
-  const [plan, setPlan] = useState<Plan>();
-  const [modeError, setModeError] = useState("");
-  const previewMode = async (enable: boolean, upgrade = false) => {
-    setModeError("");
-    try { setPlan(await api<Plan>("/api/network/plan", {kind: "warp-host", operation: upgrade ? "replace" : enable ? "enable" : "disable"})); }
-    catch (e) { setModeError(errorMessage(e)); }
-  };
   return (
     <div className="module-service-settings warp-service-settings">
-    {plan && <Confirm title={plan.summary} message={<ul>{plan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
-      onClose={() => setPlan(undefined)} onConfirm={() => { setPlan(undefined); void act("/api/network/apply", {id:plan.id}).then(() => mode.refresh()); }} />}
     <SettingsSaveProvider expected={2}>
       <ServicePanel
         service="warp"
@@ -982,16 +972,11 @@ export function WarpSettings({ act }: { act: Act }) {
         act={act}
       />
       <Panel className="warp-host-mode-panel">
-        <PageHeader title="主机代理模式" icon={<ProxyModeIcon size={20} />} />
-        <Field label="代理模式">
-          <select aria-label="WARP 主机代理模式" value={mode.data?.active ? "warp-host" : "off"} disabled={!mode.data}
-            onChange={e => void previewMode(e.target.value === "warp-host")}>
-            <option value="off">不接管主机</option>
-            <option value="warp-host">仅 WARP 接管主机</option>
-          </select>
-        </Field>
-        {mode.data?.active && mode.data.dns_active === false && <Button onClick={() => void previewMode(true, true)}>应用 WARP DNS 修复</Button>}
-        <ErrorLine error={modeError || mode.error} />
+        <PageHeader title="主机代理模式" icon={<ProxyModeIcon size={20} />} actions={
+          <Button onClick={() => window.dispatchEvent(new CustomEvent("foxray:navigate", { detail: "proxy-settings" }))}>前往代理与 DNS</Button>
+        } />
+        <p role="status">{mode.error ? "无法读取接管状态" : !mode.data ? "读取中…" : mode.data.active ? "仅 WARP 接管主机" : xrayActive ? "由 Xray 管理接管" : "未启用主机接管"}</p>
+        <ErrorLine error={mode.error} />
       </Panel>
       <WarpMonitorSettings act={act} />
       <ErrorLine error={scout.error} />

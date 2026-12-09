@@ -99,13 +99,15 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 		protocol = "tls"
 	}
 	p := int(num(data["port"]))
-	if p == 0 {
+	if protocol == "icmp" {
+		p = 0
+	} else if p == 0 {
 		p = 443
 		if protocol == "dns" || protocol == "dns_tcp" {
 			p = 53
 		}
 	}
-	if p < 1 || p > 65535 {
+	if protocol != "icmp" && (p < 1 || p > 65535) {
 		return errors.New("端口无效")
 	}
 	scope := str(data["scope"])
@@ -149,7 +151,10 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 		a.jobDetail(j, "LAN 为规则模拟；以下实际连接由网关发起，不能代替客户端实测")
 	}
 	if firewallResult == nil {
-		result["parameters"] = M{"target": host, "port": p, "scope": scope, "source": source, "protocol": protocol}
+		result["parameters"] = M{"target": host, "scope": scope, "source": source, "protocol": protocol}
+		if protocol != "icmp" {
+			obj(result["parameters"])["port"] = p
+		}
 	}
 	result["resolved_ip"], result["route"], result["expected"] = target, raw, expected
 	ok := false

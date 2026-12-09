@@ -269,7 +269,7 @@ export function XrayHub({
   refresh: () => Promise<void>;
 }) {
   const state = scopedState(fullState, "xray");
-  const [tab, setTab] = useTab("foxray.xray.tab", "nodes");
+  const [tab, setTab] = useTab("foxray.xray.tab", "nodes", fullState.components.xray ? undefined : "proxy");
   return (
     <div className="module-page">
       <ModuleHeading
@@ -357,7 +357,7 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
       ) : active === "xray" ? (
         <XrayPage state={scopedState(state, "xray")} act={act} />
       ) : active === "warp" ? (
-        <WarpSettings act={act} />
+        <WarpSettings act={act} xrayActive={state.proxy.enabled === true} />
       ) : active === "monitoring" ? (
         <MonitoringSettings state={state} act={act} module={settingsTarget} />
       ) : active === "logs" ? (

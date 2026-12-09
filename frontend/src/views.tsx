@@ -1037,6 +1037,7 @@ export function ServicePanel({
 export function XrayPage({ state, act }: { state: State; act: Act }) {
   const warpMode = useResource<{ active: boolean; dns_active?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
+  const [prepareXray, setPrepareXray] = useState(false);
   const [warpModeError, setWarpModeError] = useState("");
   const [warpModeBusy, setWarpModeBusy] = useState(false);
   const changeWarpMode = async (enable: boolean, upgrade = false) => {
@@ -1093,6 +1094,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       route_profile: String(chosen?.profile ?? previous.route_profile), enabled: enabled ?? previous.enabled }));
     setDirty(true);
   };
+  const xrayActive = state.proxy.enabled === true;
+  const takeover = warpMode.data?.active ? "warp-host" : draft.enabled ? "xray" : "off";
+  const showXrayPolicy = takeover === "xray";
   const proxyDefaults = {
     enabled: false,
     custom_rules: [],
@@ -1187,24 +1191,27 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
   );
   return (
     <div className="xray-settings-page module-service-settings">
-      {warpPlan && <Confirm title={warpPlan.summary} message={<ul>{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
+      {warpPlan && <Confirm title={warpPlan.summary} message={<>
+        <ul>{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
+          {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
+        {!!warpPlan.preview?.length && <details><summary>查看变更明细</summary><pre className="command-preview">{warpPlan.preview.join("\n")}</pre></details>}
+      </>}
         onClose={() => setWarpPlan(undefined)} onConfirm={() => { setWarpPlan(undefined); void act("/api/network/apply", {id:warpPlan.id}).then(() => warpMode.refresh()); }} />}
-      <ErrorLine error={warpModeError || warpMode.error} />
       {warpMode.data?.active && warpMode.data.dns_active === false && <Button disabled={state.read_only || warpModeBusy} onClick={() => void changeWarpMode(true, true)}>应用 WARP DNS 修复</Button>}
-      <ServicePanel
+      {state.components.xray && <ServicePanel
         service="xray"
         data={services.data?.services.xray}
         error={services.error}
         act={act}
-      />
+      />}
       <div className="xray-config-form">
         <Panel className="xray-proxy-panel">
           <PageHeader
             title="代理、DNS 与分流"
             icon={<ProxyModeIcon size={20} />}
-            description="选择分流模式和接管范围；只接管 IPv4 公网 TCP／UDP"
+            description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
           />
-          <SettingsSection title="分流模式" className="xray-routing-section">
+          <SettingsSection title="接管模式" className="xray-routing-section">
             <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>
@@ -1225,24 +1232,44 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
             </div>
             <div className="form-grid" aria-label="分流与接管">
-              <Field label="代理模式">
-                <select
-                  aria-label="代理模式"
-                  value={warpMode.data?.active ? "warp-host" : draft.enabled ? routingSetID : "off"}
-                  disabled={state.read_only || warpModeBusy}
+              <Field label="接管模式">
+                <select aria-label="接管模式" value={takeover}
+                  disabled={state.read_only || warpModeBusy || (state.components.warp && !warpMode.data)}
                   onChange={event => {
-                    const id = event.target.value;
-                    if (warpMode.data?.active) { if (id !== "warp-host") void changeWarpMode(false); return; }
-                    if (id === "warp-host") { void changeWarpMode(true); return; }
-                    if (id === "off") update("enabled", false);
-                    else chooseRoutingSet(routingSets, id, true);
-                  }}
-                >
-                  <option value="off">关闭代理</option>
+                    const next = event.target.value;
+                    setWarpModeError("");
+                    setPrepareXray(warpMode.data?.active === true && next === "xray");
+                    if (next === "warp-host") {
+                      if (xrayActive) setConfirm("disable-for-warp");
+                      else void changeWarpMode(true);
+                    } else if (warpMode.data?.active) {
+                      void changeWarpMode(false);
+                    } else if (next === "off" && xrayActive) {
+                      setConfirm("disable");
+                    } else {
+                      update("enabled", next === "xray");
+                    }
+                  }}>
+                  <option value="off">关闭接管</option>
                   {state.components.warp && <option value="warp-host">仅 WARP 接管主机</option>}
-                  {routingSets.map(set => <option disabled={warpMode.data?.active === true} key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
+                  {state.components.xray && <option value="xray">Xray 接管</option>}
                 </select>
+                <ErrorLine error={warpModeError || warpMode.error} />
               </Field>
+              <p className="small muted" role="status">{takeover === "warp-host"
+                ? "仅接管本机公网 IPv4 网页流量。关闭 WARP 接管并确认后，可启用 Xray。"
+                : takeover === "xray"
+                  ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
+                  : "主机使用系统路由；WARP 隧道仍可独立连接。"}</p>
+            </div>
+          </SettingsSection>
+          {takeover === "warp-host" && <SettingsSection title="分流与 DNS">
+            <p>公网 DNS 经 WARP、内网使用原解析器。</p>
+            {warpMode.data?.dns_active === false && <p className="small muted">当前仍在使用旧接管规则，请应用 WARP DNS 修复。</p>}
+          </SettingsSection>}
+          {showXrayPolicy && <>
+          <SettingsSection title="分流与 DNS" className="xray-routing-section">
+            <div className="form-grid">
               <Field
                 checkboxGroup
                 label="接管范围"
@@ -1373,8 +1400,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               })
             }
           />
+          </>}
         </Panel>
-        <Panel className="xray-detection-panel">
+        {state.components.xray && <Panel className="xray-detection-panel">
           <PageHeader
             title="节点检测"
             description="真连接延迟和 ICMP 独立采集；关闭周期检测后仍可手动检测"
@@ -1481,8 +1509,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               })
             }
           />
-        </Panel>
-        <Panel className="xray-selection-panel">
+        </Panel>}
+        {showXrayPolicy && <Panel className="xray-selection-panel">
           <PageHeader
             title="出口与主备顺序"
             description="配置主出口和备选出口。按优先级切换时，以连续的真实连接检测为准。"
@@ -1671,8 +1699,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               )
             }
           />
-        </Panel>
-        <div
+        </Panel>}
+        {state.components.xray && !(takeover === "warp-host" && draft.enabled) && <div
           className="save-all-footer xray-savebar"
           role="region"
           aria-label="Xray 配置保存"
@@ -1731,12 +1759,14 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               全部保存并应用
             </Button>
           </div>
-        </div>
+        </div>}
       </div>
       {confirm && (
         <Confirm
           title={
-            confirm === "rules"
+            confirm === "disable-for-warp"
+              ? "先关闭 Xray 接管"
+              : confirm === "rules"
               ? "保存并应用规则集"
               : confirm === "save" || confirm === "proxy"
               ? "应用 Xray 配置"
@@ -1746,7 +1776,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           }
           message={
             <p>
-              {confirm === "rules"
+              {confirm === "disable-for-warp"
+                ? "关闭 Xray 后，流量会暂时恢复系统路径；随后打开 WARP 预览。取消 WARP 预览不会重新启用 Xray。WARP 应用后仍须在 120 秒内确认。"
+                : confirm === "rules"
                 ? "应用白名单与规则集。已有代理连接可能短暂中断。"
                 : confirm === "proxy"
                 ? "应用本卡片的代理开关、分流模式、接管范围与规则集；已有代理连接可能短暂中断。"
@@ -1766,6 +1798,15 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           onConfirm={() => {
             const action = confirm;
             setConfirm("");
+            if (action === "disable-for-warp" || action === "disable") {
+              setWarpModeBusy(true);
+              void act("/api/config", { enabled: false }).then(async ok => {
+                if (!ok) return;
+                setDraft(previous => ({ ...previous, enabled: false }));
+                if (action === "disable-for-warp") await changeWarpMode(true);
+              }).finally(() => setWarpModeBusy(false));
+              return;
+            }
             void act(
               action === "save" || action === "proxy" || action === "rules"
                 ? "/api/config"
@@ -1822,6 +1863,7 @@ export function Diagnostics({ act }: { act: Act }) {
     scope: "host",
     source: "",
   });
+  const isICMP = data.protocol === "icmp";
   const set = (k: string, v: unknown) => setData((old) => ({ ...old, [k]: v }));
   return (
     <>
@@ -1852,13 +1894,15 @@ export function Diagnostics({ act }: { act: Act }) {
               <option value="icmp">ICMP</option>
             </select>
           </Field>
-          <Field label="目标端口">
+          <Field label="目标端口" hint={isICMP ? "ICMP 探测不使用端口。" : undefined}>
             <input
-              disabled={data.protocol === "icmp"}
+              aria-label="目标端口"
+              className="diagnostic-target-port"
+              disabled={isICMP}
               type="number"
               min={1}
               max={65535}
-              value={Number(data.port)}
+              value={isICMP ? "" : Number(data.port)}
               onChange={(e) => set("port", Number(e.target.value))}
             />
           </Field>
@@ -1883,7 +1927,7 @@ export function Diagnostics({ act }: { act: Act }) {
         <Button
           variant="primary"
           disabled={diagnostic.pending}
-          onClick={() => void diagnostic.run("/api/diagnostics", data)}
+          onClick={() => void diagnostic.run("/api/diagnostics", { ...data, port: isICMP ? undefined : data.port })}
         >
           {diagnostic.pending ? "正在诊断…" : "开始探测"}
         </Button>
