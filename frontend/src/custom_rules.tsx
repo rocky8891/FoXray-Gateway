@@ -755,6 +755,7 @@ export function RuleSetsEditor({
   legacy,
   profile,
   saved,
+  appliedID,
   nodes = [],
   saveFeedback,
   onClearSaveFeedback,
@@ -767,6 +768,7 @@ export function RuleSetsEditor({
   legacy: Dict[];
   profile: string;
   saved: Dict[];
+  appliedID: string;
   nodes?: Node[];
   onSave: () => void;
   saveFeedback?: OperationNotice | null;
@@ -786,6 +788,8 @@ export function RuleSetsEditor({
   ];
   const sets = value.length ? value : defaults,
     activeID = active || String(sets[0]?.id || "current");
+  const savedName = String(saved.find(r => r.id === appliedID)?.name || "当前规则");
+  const appliedName = appliedID === "preset_gfwlist" && ["GFWList 分流", "GFWList分流"].includes(savedName) ? "GFW 分流" : savedName;
   const [selected, setSelected] = useState(""),
     [edit, setEdit] = useState<Dict | null>(null),
     [manageSources, setManageSources] = useState(false),
@@ -905,9 +909,8 @@ export function RuleSetsEditor({
     <details className="custom-routing" open>
       <summary>
         <span className="rule-sets-caption">规则集</span>
-        <span className="rule-sets-active" title="草稿中选定的规则集">
-          活动：{String(sets.find((r) => r.id === activeID)?.name || "当前规则")}
-        </span>
+        <span className="rule-sets-active" title="已保存并应用的规则集">活动：{appliedName}</span>
+        {activeID !== appliedID && <span className="rule-sets-active rule-sets-draft">待应用：{String(sets.find(r => r.id === activeID)?.name || "当前规则")}</span>}
         <SettingInfo
           label="分流规则使用"
           text={
@@ -957,12 +960,13 @@ export function RuleSetsEditor({
             { key: "serial", label: "序号", fixedWidth: 72, render: (_, i) => i + 1 },
             {
               key: "active",
-              label: "活动",
+              label: "切换选择",
               render: (r) => (
                 <input
                   type="radio"
                   name="active-rule-set"
-                  aria-label={"设为活动规则集 " + r.name}
+                  aria-label={"选择待应用规则集 " + r.name}
+                  disabled={readOnly}
                   checked={r.id === activeID}
                   onChange={() => onChange(sets, String(r.id))}
                 />
@@ -975,6 +979,7 @@ export function RuleSetsEditor({
                 <button
                   type="button"
                   className="rule-set-name"
+                  data-applied={r.id === appliedID || undefined}
                   title="查看规则明细"
                   onClick={() => setSelected(String(r.id))}
                 >
@@ -1022,7 +1027,7 @@ export function RuleSetsEditor({
                     更新
                   </Button>
                   <Button
-                    disabled={readOnly || protectedSet(r) || r.id === activeID}
+                    disabled={readOnly || protectedSet(r) || r.id === activeID || r.id === appliedID}
                     onClick={() => setRemove(String(r.id))}
                   >
                     删除
@@ -1271,7 +1276,7 @@ export function RuleSetsEditor({
           onClose={() => setRemove(null)}
           onConfirm={() => {
             onChange(
-              sets.filter((r) => r.id !== remove || protectedSet(r) || r.id === activeID),
+              sets.filter((r) => r.id !== remove || protectedSet(r) || r.id === activeID || r.id === appliedID),
               activeID,
             );
             setRemove(null);

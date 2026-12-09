@@ -1296,6 +1296,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               <RuleSetsEditor
                 value={routingSets}
                 active={routingSetID}
+                appliedID={String(state.config.active_rule_set || "current")}
                 legacy={list(draft.custom_rules)}
                 profile={draft.route_profile}
                 saved={list(state.config.rule_sets)}
