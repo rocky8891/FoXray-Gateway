@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var dnsInterface = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
@@ -61,8 +62,14 @@ func (n *Network) dnsProfile(iface string) (M, error) {
 	if e != nil {
 		return nil, errors.New("无法读取当前生效DNS")
 	}
-	return M{"interface": iface, "uuid": uuid, "dns4": lines[0], "ignore4": lines[1], "dns6": lines[2], "ignore6": lines[3], "runtime_servers": strings.Fields(runtime)}, nil
+	return M{"interface": iface, "uuid": uuid, "dns4": lines[0], "ignore4": lines[1], "dns6": lines[2], "ignore6": lines[3], "runtime_servers": parseRuntimeDNSServers(runtime)}, nil
 }
+
+// nmcli may join multiple addresses in one field with a vertical bar.
+func parseRuntimeDNSServers(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool { return r == '|' || unicode.IsSpace(r) })
+}
+
 func warpResolverTarget() (string, error) {
 	target, e := filepath.EvalSymlinks("/etc/netns/foxray-warp/resolv.conf")
 	if e != nil || target != "/etc/netns/foxray-warp/resolv.conf" && target != "/etc/foxray/warp-netns-resolv.conf" {

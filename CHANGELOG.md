@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.218
+
+修复接口当前生效 DNS 列表误显示 NetworkManager 的竖线分隔符。
+
 ## v0.9.217
 
 仅 WARP 接管本机和 LAN 时可独立选择 LAN DNS 模式。默认沿用客户端设置。智能接管优先走 WARP，公网解析失败后可回退直连。强制模式将公网 DNS 限定在 WARP，内网域名保留内网解析。
