@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.219
+
+仅 WARP 接管使用统一的保存按钮。确认后的接管范围和 LAN DNS 模式在开机并连接 WARP 后自动恢复。
+
 ## v0.9.218
 
 修复接口当前生效 DNS 列表误显示 NetworkManager 的竖线分隔符。

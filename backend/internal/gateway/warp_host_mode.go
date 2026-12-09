@@ -126,6 +126,28 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	if !explicitDNS {
 		dnsMode = "client"
 	}
+	if !enable {
+		active, err := a.warpHostTableExists()
+		if err != nil {
+			return err
+		}
+		if !active && n.ownedItem("warp-host", "capture") != nil {
+			p.Summary = "取消 WARP 接管开机恢复"
+			p.Warnings = []string{"确认后清除已保存的接管范围和 LAN DNS 模式。"}
+			p.persist = M{"operation": "delete", "item": M{"id": "capture"}}
+			p.precondition = func() error {
+				active, err := a.warpHostTableExists()
+				if err != nil {
+					return err
+				}
+				if active {
+					return errors.New("WARP 接管状态已变化，请重新预览")
+				}
+				return nil
+			}
+			return nil
+		}
+	}
 	var previousRules string
 	if upgrade || !enable {
 		var err error
@@ -222,7 +244,15 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		return err
 	}
 	p.precondition = check
-	p.Warnings = []string{"仅接管本机公网 IPv4 网页流量；内网、SSH、LAN 转发、IPv6 保留原路由；公网 DNS 走 WARP，内网 DNS 保留原解析器。应用后请在 120 秒内验证并确认；重启主机后需重新启用。"}
+	item := M{"id": "capture", "capture_lan": lan, "lan_dns_mode": dnsMode}
+	if lan && enable {
+		item["interface"], item["lan_cidr"] = topology.Interface, topology.LAN
+	}
+	p.persist = M{"operation": "replace", "item": item}
+	if !enable {
+		p.persist["operation"] = "delete"
+	}
+	p.Warnings = []string{"仅接管本机公网 IPv4 网页流量；内网、SSH、LAN 转发、IPv6 保留原路由；公网 DNS 走 WARP，内网 DNS 保留原解析器。应用后请在 120 秒内验证并确认；确认后保存，开机时等待 WARP 连通再恢复。"}
 	if enable && lan {
 		p.Warnings = []string{
 			fmt.Sprintf("接管本机和 %s 上 %s 客户端的公网 IPv4 TCP 80/443 和 UDP 443。客户端需将 FoXray 设为 IPv4 网关。", topology.Interface, topology.LAN),
@@ -231,7 +261,7 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 				"smart":  "接管经过本机的 LAN IPv4 DNS。公网优先经 WARP，失败可使用直连上游，内网保留内网解析。",
 				"force":  "接管经过本机的 LAN IPv4 DNS。公网查询仅经 WARP，内网保留内网解析。",
 			}[dnsMode] + "请从 LAN 客户端验证 DNS 和公网 HTTPS。120 秒未确认会自动回退。",
-			"现有防火墙的转发拒绝规则仍有效。主机重启后需重新启用接管。",
+			"现有防火墙的转发拒绝规则仍有效。确认后保存接管范围与 DNS 模式，开机时等待 WARP 连通再恢复。",
 		}
 	}
 	if enable {

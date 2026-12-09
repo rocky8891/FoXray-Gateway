@@ -1035,16 +1035,23 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
-  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string }>("/api/warp/host-mode", 2500, state.components.warp);
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
+  const [warpDraft, setWarpDraft] = useState<{
+    mode: string; captureLAN: boolean; lanDNSMode: string;
+  }>();
   const [prepareXray, setPrepareXray] = useState(false);
   const [warpModeError, setWarpModeError] = useState("");
   const [warpModeBusy, setWarpModeBusy] = useState(false);
   const changeWarpMode = async (enable: boolean, upgrade = false, captureLAN?: boolean, lanDNSMode?: string) => {
     setWarpModeBusy(true); setWarpModeError("");
     try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable", capture_lan: captureLAN, lan_dns_mode: lanDNSMode})); }
-    catch (e) { setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览"); }
+    catch (e) {
+      setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览");
+      return false;
+    }
     finally { setWarpModeBusy(false); }
+    return true;
   };
   const [ruleSaveFeedback, setRuleSaveFeedback] = useState<OperationNotice | null>(null);
   const [draft, setDraft] = useState<Config>(structuredClone(state.config)),
@@ -1096,7 +1103,28 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
   };
   const xrayActive = state.proxy.enabled === true;
   const takeover = warpMode.data?.active ? "warp-host" : draft.enabled ? "xray" : "off";
-  const showXrayPolicy = takeover === "xray";
+  const savedWarp = {
+    mode: takeover,
+    captureLAN: warpMode.data?.lan_active === true,
+    lanDNSMode: warpMode.data?.lan_dns_mode || "client",
+  };
+  const warpConfig = warpDraft ?? savedWarp;
+  const showWarpSave = takeover === "warp-host" || warpDraft !== undefined ||
+    (!warpMode.data?.active && warpMode.data?.restore_on_start === true);
+  const canSaveWarp = warpDraft !== undefined ||
+    (warpMode.data?.active === true && (!warpMode.data.restore_on_start || warpMode.data.dns_active === false)) ||
+    (warpMode.data?.active === false && warpMode.data.restore_on_start === true);
+  const showXrayPolicy = takeover === "xray" && !warpDraft;
+  const saveWarpConfig = async () => {
+    const enable = warpConfig.mode === "warp-host";
+    setPrepareXray(!enable && warpConfig.mode === "xray" && warpMode.data?.active === true);
+    if (enable && xrayActive) {
+      setConfirm("disable-for-warp");
+      return true;
+    }
+    return changeWarpMode(enable, enable && warpMode.data?.active === true,
+      warpConfig.captureLAN, warpConfig.lanDNSMode);
+  };
   const proxyDefaults = {
     enabled: false,
     custom_rules: [],
@@ -1196,8 +1224,14 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
           {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
         {!!warpPlan.preview?.length && <details><summary>查看变更明细</summary><pre className="command-preview">{warpPlan.preview.join("\n")}</pre></details>}
       </>}
-        onClose={() => setWarpPlan(undefined)} onConfirm={() => { setWarpPlan(undefined); void act("/api/network/apply", {id:warpPlan.id}).then(() => warpMode.refresh()); }} />}
-      {warpMode.data?.active && warpMode.data.dns_active === false && <Button disabled={state.read_only || warpModeBusy} onClick={() => void changeWarpMode(true, true)}>应用 WARP DNS 修复</Button>}
+        onClose={() => setWarpPlan(undefined)} onConfirm={() => {
+          setWarpPlan(undefined);
+          setWarpModeBusy(true);
+          void act("/api/network/apply", {id: warpPlan.id}).then(async ok => {
+            if (ok) setWarpDraft(undefined);
+            await warpMode.refresh();
+          }).finally(() => setWarpModeBusy(false));
+        }} />}
       {state.components.xray && <ServicePanel
         service="xray"
         data={services.data?.services.xray}
@@ -1240,22 +1274,21 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
             </div>
             <div className="form-grid" aria-label="分流与接管">
-              <Field label="接管模式" info={takeover === "warp-host"
-                ? `接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。启用 LAN 接管后，同一范围也适用于经本机转发的 LAN 流量。${warpMode.data?.dns_active === false ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。" : "公网 DNS 经 WARP，内网使用原解析器。"}关闭 WARP 接管并确认后，可启用 Xray。`
+              <Field label="接管模式" info={warpConfig.mode === "warp-host"
+                ? "接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。选中本机 + LAN 时，也接管经本机转发的同类流量。确认保存后，开机等待 WARP 连通再恢复。"
                 : takeover === "xray"
                   ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
                   : "主机使用系统路由；WARP 隧道仍可独立连接。"}>
-                <select aria-label="接管模式" value={takeover}
+                <select aria-label="接管模式" value={warpConfig.mode}
                   disabled={state.read_only || warpModeBusy || (state.components.warp && !warpMode.data)}
                   onChange={event => {
                     const next = event.target.value;
                     setWarpModeError("");
-                    setPrepareXray(warpMode.data?.active === true && next === "xray");
-                    if (next === "warp-host") {
-                      if (xrayActive) setConfirm("disable-for-warp");
-                      else void changeWarpMode(true);
-                    } else if (warpMode.data?.active) {
-                      void changeWarpMode(false);
+                    if (next === "warp-host" || warpMode.data?.active || warpMode.data?.restore_on_start) {
+                      setWarpDraft({ ...warpConfig, mode: next });
+                    } else if (warpDraft) {
+                      setWarpDraft(undefined);
+                      update("enabled", next === "xray");
                     } else if (next === "off" && xrayActive) {
                       setConfirm("disable");
                     } else {
@@ -1268,21 +1301,21 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 </select>
                 <ErrorLine error={warpModeError || warpMode.error} />
               </Field>
-              {warpMode.data?.active && (
+              {warpConfig.mode === "warp-host" && (
                 <Field label="WARP 接管范围" info="LAN 客户端需将 FoXray 设为 IPv4 网关。启用后请从客户端验证 HTTPS，再确认保留变更。">
-                  <select aria-label="WARP 接管范围" value={warpMode.data.lan_active ? "host-lan" : "host"}
+                  <select aria-label="WARP 接管范围" value={warpConfig.captureLAN ? "host-lan" : "host"}
                     disabled={state.read_only || warpModeBusy}
-                    onChange={event => { setPrepareXray(false); void changeWarpMode(true, true, event.target.value === "host-lan"); }}>
+                    onChange={event => setWarpDraft({ ...warpConfig, captureLAN: event.target.value === "host-lan" })}>
                     <option value="host">仅本机</option>
                     <option value="host-lan">本机 + LAN</option>
                   </select>
                 </Field>
               )}
-              {warpMode.data?.active && warpMode.data.lan_active && (
+              {warpConfig.mode === "warp-host" && warpConfig.captureLAN && (
                 <Field label="LAN DNS 模式" info="接管经过 FoXray 的 IPv4 TCP/UDP 53 查询。内网域名使用内网 DNS。智能接管允许公网查询在 WARP 失败时回退直连，强制模式仅走 WARP。">
-                  <select aria-label="LAN DNS 模式" value={warpMode.data.lan_dns_mode || "client"}
+                  <select aria-label="LAN DNS 模式" value={warpConfig.lanDNSMode}
                     disabled={state.read_only || warpModeBusy}
-                    onChange={event => void changeWarpMode(true, true, true, event.target.value)}>
+                    onChange={event => setWarpDraft({ ...warpConfig, lanDNSMode: event.target.value })}>
                     <option value="client">沿用客户端设置</option>
                     <option value="smart">智能接管</option>
                     <option value="force">公网 DNS 强制走 WARP</option>
@@ -1335,6 +1368,15 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               />
             )}
           </SettingsSection>
+          {showWarpSave && <SaveCard
+            title="WARP 代理配置"
+            dirty={canSaveWarp}
+            disabled={state.read_only || warpModeBusy || !warpMode.data || !canSaveWarp}
+            localActionsEnabled={!state.read_only && !warpModeBusy && !!warpMode.data}
+            defaults={() => setWarpDraft({ ...warpConfig, captureLAN: false, lanDNSMode: "client" })}
+            discard={() => { setWarpDraft(undefined); setWarpModeError(""); }}
+            save={saveWarpConfig}
+          />}
           {showXrayPolicy && <>
           <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} />
           <SettingsSection
@@ -1828,7 +1870,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               void act("/api/config", { enabled: false }).then(async ok => {
                 if (!ok) return;
                 setDraft(previous => ({ ...previous, enabled: false }));
-                if (action === "disable-for-warp") await changeWarpMode(true);
+                if (action === "disable-for-warp") await changeWarpMode(true, false, warpConfig.captureLAN, warpConfig.lanDNSMode);
               }).finally(() => setWarpModeBusy(false));
               return;
             }

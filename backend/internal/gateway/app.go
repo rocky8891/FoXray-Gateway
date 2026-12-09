@@ -555,6 +555,7 @@ func (a *App) Start() {
 				if e := a.network.reconcile(); e != nil {
 					a.audit("network.reconcile", "持久网络规则未全部恢复", false, nil)
 				}
+				a.network.restoreWarpCapture()
 			}()
 		}
 	})
