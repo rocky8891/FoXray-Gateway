@@ -249,12 +249,13 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 503, M{"error": "无法读取主机接管状态"})
 			return
 		}
-		dnsActive := false
+		dnsActive, lanActive := false, false
 		if active {
 			rules, _ := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
+			lanActive = strings.Contains(rules, "chain lan_prerouting")
 			dnsActive = strings.Contains(rules, "chain dns_output") && yes(a.warpHostDNS.status()["ready"])
 		}
-		writeResponse(w, 200, M{"active": active, "dns_active": dnsActive})
+		writeResponse(w, 200, M{"active": active, "dns_active": dnsActive, "lan_active": lanActive})
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":

@@ -1035,14 +1035,14 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
-  const warpMode = useResource<{ active: boolean; dns_active?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [prepareXray, setPrepareXray] = useState(false);
   const [warpModeError, setWarpModeError] = useState("");
   const [warpModeBusy, setWarpModeBusy] = useState(false);
-  const changeWarpMode = async (enable: boolean, upgrade = false) => {
+  const changeWarpMode = async (enable: boolean, upgrade = false, captureLAN?: boolean) => {
     setWarpModeBusy(true); setWarpModeError("");
-    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable"})); }
+    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable", capture_lan: captureLAN})); }
     catch (e) { setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览"); }
     finally { setWarpModeBusy(false); }
   };
@@ -1216,7 +1216,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               <div>
                 <span>当前出口</span>
                 <strong className={current?.name ? "accent" : undefined} title={current?.name}>
-                  {warpMode.data?.active ? "WARP（本机 TCP/UDP 流量）" : current?.name || "未启用 Xray 出口"}
+                  {warpMode.data?.active ? warpMode.data.lan_active ? "WARP（本机 + LAN）" : "WARP（本机 TCP/UDP 流量）" : current?.name || "未启用 Xray 出口"}
                 </strong>
               </div>
               <div>
@@ -1227,7 +1227,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
               <div>
                 <span>已保存的接管范围</span>
-                <strong className="accent">{scope}</strong>
+                <strong className="accent">{warpMode.data?.active ? (warpMode.data.lan_active ? "本机 + LAN" : "本机") : scope}</strong>
               </div>
               <div>
                 <span>入站嗅探</span>
@@ -1241,7 +1241,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             </div>
             <div className="form-grid" aria-label="分流与接管">
               <Field label="接管模式" info={takeover === "warp-host"
-                ? `接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。${warpMode.data?.dns_active === false ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。" : "公网 DNS 经 WARP，内网使用原解析器。"}关闭 WARP 接管并确认后，可启用 Xray。`
+                ? `接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。启用 LAN 接管后，同一范围也适用于经本机转发的 LAN 流量。${warpMode.data?.dns_active === false ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。" : "公网 DNS 经 WARP，内网使用原解析器。"}关闭 WARP 接管并确认后，可启用 Xray。`
                 : takeover === "xray"
                   ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
                   : "主机使用系统路由；WARP 隧道仍可独立连接。"}>
@@ -1263,11 +1263,21 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                     }
                   }}>
                   <option value="off">关闭接管</option>
-                  {state.components.warp && <option value="warp-host">仅 WARP 接管主机</option>}
+                  {state.components.warp && <option value="warp-host">仅 WARP 接管</option>}
                   {state.components.xray && <option value="xray">Xray 接管</option>}
                 </select>
                 <ErrorLine error={warpModeError || warpMode.error} />
               </Field>
+              {warpMode.data?.active && (
+                <Field label="WARP 接管范围" info="LAN 客户端需将 FoXray 设为 IPv4 网关。启用后请从客户端验证 HTTPS，再确认保留变更。">
+                  <select aria-label="WARP 接管范围" value={warpMode.data.lan_active ? "host-lan" : "host"}
+                    disabled={state.read_only || warpModeBusy}
+                    onChange={event => { setPrepareXray(false); void changeWarpMode(true, true, event.target.value === "host-lan"); }}>
+                    <option value="host">仅本机</option>
+                    <option value="host-lan">本机 + LAN</option>
+                  </select>
+                </Field>
+              )}
               {showXrayPolicy && (
                 <Field
                   checkboxGroup

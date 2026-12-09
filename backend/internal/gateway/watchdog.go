@@ -247,6 +247,10 @@ func runRollbackStep(runner Runner, step Step) error {
 		return errors.New("回退命令无效")
 	}
 	switch step.Args[0] {
+	case "sysctl":
+		if len(step.Args) != 3 || step.Args[1] != "-qw" || step.Args[2] != "net.ipv4.ip_forward=0" {
+			return errors.New("回退 sysctl 不在允许列表")
+		}
 	case "ip", "systemctl", "firewall-cmd", "nft", "iptables", "ip6tables", "nmcli":
 	default:
 		exe, err := os.Executable()

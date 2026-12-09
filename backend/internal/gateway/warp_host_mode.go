@@ -3,11 +3,14 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 )
 
 const warpHostTable = "foxray_warp_host"
+const warpCaptureBypassIPv4 = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3"
 const warpHostRules = `table ip foxray_warp_host {
  chain output {
   type route hook output priority -125; policy accept;
@@ -15,7 +18,7 @@ const warpHostRules = `table ip foxray_warp_host {
   socket mark != 0 return
   ct direction reply return
   fib daddr type { local, broadcast, multicast } return
-  ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } return
+  ip daddr { ` + warpCaptureBypassIPv4 + ` } return
   tcp sport { 22, 18880, 18443, 18444 } return
   tcp dport { 80, 443 } meta mark set 0x40000000
   udp dport 443 meta mark set 0x40000000
@@ -33,6 +36,29 @@ const warpHostRules = `table ip foxray_warp_host {
  }
 }
 `
+
+func warpHostRulesForLAN(t Topology) string {
+	lan := fmt.Sprintf(` chain lan_prerouting {
+  type filter hook prerouting priority -125; policy accept;
+  iifname != %[1]q return
+  ip saddr != %[2]s return
+  meta mark != 0 return
+  ct direction reply return
+  fib daddr type { local, broadcast, multicast } return
+  ip daddr { %[3]s } return
+  ip daddr %[2]s return
+  tcp dport { 80, 443 } meta mark set 0x40000000 ct mark set 0x40000000
+  udp dport 443 meta mark set 0x40000000 ct mark set 0x40000000
+ }
+ chain lan_forward {
+  type filter hook forward priority -125; policy accept;
+  iifname %[1]q ip saddr %[2]s meta mark 0x40000000 oifname "CloudflareWARP" accept
+  iifname %[1]q ip saddr %[2]s meta mark 0x40000000 drop
+  iifname "CloudflareWARP" oifname %[1]q ip daddr %[2]s ct direction reply ct mark 0x40000000 ct state established,related accept
+ }
+`, t.Interface, t.LAN, warpCaptureBypassIPv4)
+	return strings.TrimSuffix(warpHostRules, "}\n") + lan + "}\n"
+}
 
 func (a *App) warpHostTableExists() (bool, error) {
 	rows, err := a.command(4, "", "nft", "list", "tables")
@@ -55,9 +81,40 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	}
 	enable := op != "disable"
 	upgrade := op == "replace"
+	lan, explicitLAN := data["capture_lan"].(bool)
+	if data["capture_lan"] != nil && !explicitLAN {
+		return errors.New("LAN 接管范围无效")
+	}
+	var previousRules string
+	if upgrade || !enable {
+		var err error
+		previousRules, err = a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
+		if err != nil {
+			return errors.New("无法读取现有 WARP 接管规则")
+		}
+		if upgrade && !explicitLAN {
+			lan = strings.Contains(previousRules, "chain lan_prerouting")
+		}
+	}
+	rules := warpHostRules
+	var topology Topology
+	var enableForward bool
+	if enable && lan {
+		var err error
+		topology, err = CheckTopology()
+		if err != nil || topology.Interface == "CloudflareWARP" || topology.Interface == "fw-uplink" {
+			return errors.New("无法确认 LAN 网卡和 IPv4 网段，请检查网关拓扑配置")
+		}
+		rules = warpHostRulesForLAN(topology)
+		forward, err := a.command(4, "", "sysctl", "-n", "net.ipv4.ip_forward")
+		if err != nil || (strings.TrimSpace(forward) != "0" && strings.TrimSpace(forward) != "1") {
+			return errors.New("无法读取 IPv4 转发状态")
+		}
+		enableForward = strings.TrimSpace(forward) == "0"
+	}
 	priority := []string{"pref", "16077", "fwmark", "0x40000000/0xffffffff", "lookup", "65743"}
 	command := func(op string) Step { return Step{Args: append([]string{"ip", "-4", "rule", op}, priority...)} }
-	add := Step{Args: []string{"nft", "-f", "-"}, Input: warpHostRules}
+	add := Step{Args: []string{"nft", "-f", "-"}, Input: rules}
 	remove := Step{Args: []string{"nft", "delete", "table", "ip", warpHostTable}}
 	check := func() error {
 		present, err := a.warpHostTableExists()
@@ -75,8 +132,24 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		if enable && !upgrade && strings.TrimSpace(raw) != "" || (upgrade || !enable) && strings.Join(strings.Fields(raw), " ") != expected {
 			return errors.New("WARP 接管策略优先级冲突或规则已变化")
 		}
+		if upgrade || !enable {
+			current, err := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
+			if err != nil || current != previousRules {
+				return errors.New("WARP 接管规则已变化，请重新预览")
+			}
+		}
 		if !enable {
 			return nil
+		}
+		if lan {
+			current, err := CheckTopology()
+			if err != nil || current != topology {
+				return errors.New("LAN 拓扑已变化，请重新预览")
+			}
+			forward, err := a.command(4, "", "sysctl", "-n", "net.ipv4.ip_forward")
+			if err != nil || strings.TrimSpace(forward) != map[bool]string{true: "0", false: "1"}[enableForward] {
+				return errors.New("IPv4 转发状态已变化，请重新预览")
+			}
 		}
 		a.mu.RLock()
 		applied := a.applied
@@ -91,11 +164,11 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		if err != nil || !strings.Contains(table, "via 10.254.253.2 dev CloudflareWARP") {
 			return errors.New("WARP 专用路由不可用")
 		}
-		rules := warpHostRules
+		candidate := rules
 		if upgrade {
-			rules = "delete table ip " + warpHostTable + "\n" + rules
+			candidate = "delete table ip " + warpHostTable + "\n" + candidate
 		}
-		_, err = a.command(5, rules, "nft", "-c", "-f", "-")
+		_, err = a.command(5, candidate, "nft", "-c", "-f", "-")
 		return err
 	}
 	if err := check(); err != nil {
@@ -103,24 +176,49 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	}
 	p.precondition = check
 	p.Warnings = []string{"仅接管本机公网 IPv4 网页流量；内网、SSH、LAN 转发、IPv6 保留原路由；公网 DNS 走 WARP，内网 DNS 保留原解析器。应用后请在 120 秒内验证并确认；重启主机后需重新启用。"}
+	if enable && lan {
+		p.Warnings = []string{
+			fmt.Sprintf("接管本机和 %s 上 %s 客户端的公网 IPv4 TCP 80/443 和 UDP 443。客户端需将 FoXray 设为 IPv4 网关。", topology.Interface, topology.LAN),
+			"LAN DNS 使用客户端原有设置。请从 LAN 客户端验证公网 HTTPS 出口后再确认。120 秒未确认会自动回退。",
+			"现有防火墙的转发拒绝规则仍有效。主机重启后需重新启用接管。",
+		}
+	}
 	if enable {
 		p.Summary = "启用仅 WARP 接管主机"
 		p.applyFiles = a.warpHostDNS.start
 		p.steps = []Step{command("add"), add}
 		p.undo = []Step{command("del"), remove}
 		if upgrade {
-			old, err := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
-			if err != nil {
-				return err
-			}
 			prefix := "delete table ip " + warpHostTable + "\n"
-			p.steps = []Step{{Args: add.Args, Input: prefix + warpHostRules}}
-			p.undo = []Step{{Args: add.Args, Input: prefix + old + "\n"}}
+			p.steps = []Step{{Args: add.Args, Input: prefix + rules}}
+			p.undo = []Step{{Args: add.Args, Input: prefix + previousRules + "\n"}}
+		}
+		if lan {
+			p.Summary = "应用仅 WARP 接管本机和 LAN"
+		}
+		if enableForward {
+			p.steps = append([]Step{{Args: []string{"sysctl", "-qw", "net.ipv4.ip_forward=1"}}}, p.steps...)
+			p.undo = append([]Step{{Args: []string{"sysctl", "-qw", "net.ipv4.ip_forward=0"}}}, p.undo...)
 		}
 		p.postcondition = func() error {
 			out, err := a.command(4, "", "ip", "-4", "route", "get", "1.1.1.1", "mark", "0x40000000")
 			if err != nil || !strings.Contains(out, "dev CloudflareWARP") {
 				return errors.New("WARP 接管路由核验失败，已触发回退")
+			}
+			if lan {
+				forward, err := a.command(4, "", "sysctl", "-n", "net.ipv4.ip_forward")
+				if err != nil || strings.TrimSpace(forward) != "1" {
+					return errors.New("IPv4 转发未启用，已触发回退")
+				}
+				prefix := netip.MustParsePrefix(topology.LAN)
+				source := prefix.Addr()
+				if prefix.Bits() < 31 {
+					source = source.Next().Next()
+				}
+				out, err := a.command(4, "", "ip", "-4", "route", "get", "1.1.1.1", "from", source.String(), "iif", topology.Interface, "mark", "0x40000000")
+				if err != nil || !strings.Contains(out, "dev CloudflareWARP") {
+					return errors.New("LAN 到 WARP 的转发路由核验失败，已触发回退")
+				}
 			}
 			ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 			defer cancel()
@@ -132,12 +230,8 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	} else {
 		p.Summary = "关闭仅 WARP 接管主机"
 		p.steps = []Step{remove, command("del")}
-		old, err := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
-		if err != nil {
-			return err
-		}
 		p.applyFiles = a.warpHostDNS.start
-		p.undo = []Step{{Args: add.Args, Input: old + "\n"}, command("add")}
+		p.undo = []Step{{Args: add.Args, Input: previousRules + "\n"}, command("add")}
 	}
 	return nil
 }
