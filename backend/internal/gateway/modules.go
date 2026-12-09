@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
@@ -93,7 +94,7 @@ func (a *App) moduleInventory() M {
 		}
 		row := M{"enabled": yes(config[name]), "installed": binary != "", "path": binary, "unit": unit}
 		if name == "komari" {
-			row["url"] = str(config["komari_url"])
+			row["url"], row["url_has_query"] = komariURLSummary(str(config["komari_url"]))
 			row["manual_only"] = true
 		}
 		result[name] = row
@@ -102,48 +103,83 @@ func (a *App) moduleInventory() M {
 }
 func normalizeKomariURL(raw string) (string, error) {
 	u, e := url.Parse(strings.TrimSpace(raw))
-	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("Komari URL 须为不含认证信息、查询参数和片段的 HTTP/HTTPS 地址")
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" {
+		return "", errors.New("Komari URL 须为 HTTP/HTTPS 地址；支持查询参数，不支持用户名、密码或片段")
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/"
+	if _, err := url.ParseQuery(u.RawQuery); err != nil {
+		return "", errors.New("Komari URL 查询参数格式无效")
+	}
+	if u.RawQuery == "" && !u.ForceQuery {
+		// Keep the existing base-address convention; a URL carrying a query may be a specific endpoint.
+		u.Path = strings.TrimRight(u.Path, "/") + "/"
+		if u.RawPath != "" {
+			u.RawPath = strings.TrimRight(u.RawPath, "/") + "/"
+		}
+	}
 	return u.String(), nil
 }
+
+func komariURLSummary(address string) (string, bool) {
+	u, err := url.Parse(address)
+	if err != nil {
+		return "", false
+	}
+	hasQuery := u.RawQuery != ""
+	u.User, u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = nil, "", "", "", false
+	return u.String(), hasQuery
+}
+
 func probeKomari(ctx context.Context, raw string) (M, error) {
 	address, e := normalizeKomariURL(raw)
 	if e != nil {
 		return nil, e
 	}
-	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 3 || req.URL.User != nil || req.URL.RawQuery != "" {
+	u, _ := url.Parse(address)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Timeout: 8 * time.Second, Jar: jar, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 || req.URL.User != nil || (u.RawQuery != "" && (req.URL.Scheme != u.Scheme || !strings.EqualFold(req.URL.Host, u.Host))) || (u.RawQuery == "" && req.URL.RawQuery != "") {
 			return errors.New("Komari 跳转不可验证")
 		}
+		req.Header.Del("Referer")
 		return nil
 	}}
-	req, _ := http.NewRequestWithContext(ctx, "GET", address+"api/version", nil)
-	response, e := client.Do(req)
-	if e == nil {
-		defer response.Body.Close()
-		data, _ := limitedRead(response.Body, 65536)
-		m := M{}
-		_ = json.Unmarshal(data, &m)
-		meta := m
-		if obj(m["data"])["version"] != nil {
-			meta = obj(m["data"])
+	if u.RawQuery == "" {
+		endpoint := u.JoinPath("api/version")
+		req, err := http.NewRequestWithContext(ctx, "GET", endpoint.String(), nil)
+		if err != nil {
+			return nil, errors.New("Komari URL 无效")
 		}
-		if response.StatusCode == 200 && meta["version"] != nil && meta["hash"] != nil {
-			return M{"url": address, "reachable": true, "recognized": true}, nil
+		response, err := client.Do(req)
+		if err == nil {
+			data, _ := limitedRead(response.Body, 65536)
+			response.Body.Close()
+			m := M{}
+			_ = json.Unmarshal(data, &m)
+			meta := m
+			if obj(m["data"])["version"] != nil {
+				meta = obj(m["data"])
+			}
+			if response.StatusCode == 200 && meta["version"] != nil && meta["hash"] != nil {
+				return M{"url": address, "reachable": true, "recognized": true}, nil
+			}
 		}
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", address, nil)
-	response, e = client.Do(req)
+	req, e := http.NewRequestWithContext(ctx, "GET", address, nil)
+	if e != nil {
+		return nil, errors.New("Komari URL 无效")
+	}
+	response, e := client.Do(req)
 	if e != nil {
 		return nil, errors.New("Komari 地址连接失败，请确认 URL 和服务监听地址")
 	}
 	defer response.Body.Close()
-	data, _ := limitedRead(response.Body, 262144)
-	if response.StatusCode < 200 || response.StatusCode >= 400 {
+	if response.StatusCode == 401 || response.StatusCode == 403 {
+		return nil, errors.New("Komari 拒绝访问，请检查认证参数是否有效")
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, errors.New("Komari 页面未返回可用响应")
 	}
+	data, _ := limitedRead(response.Body, 262144)
 	return M{"url": address, "reachable": true, "recognized": strings.Contains(strings.ToLower(string(data)), "komari")}, nil
 }
 func (a *App) changeModule(ctx context.Context, j *Job, data M) error {

@@ -402,6 +402,14 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	if e := a.moduleRequestAllowed(r.URL.Path, d); e != nil {
 		return nil, e
 	}
+	if r.URL.Path == "/api/modules/komari-check" || (r.URL.Path == "/api/modules" && str(d["module"]) == "komari") {
+		if _, hasQuery := komariURLSummary(str(d["url"])); hasQuery {
+			signedIn, _ := r.Context().Value(managementSignedInKey{}).(bool)
+			if !signedIn || r.TLS == nil {
+				return nil, errors.New("请通过 HTTPS 登录 FoXray 后提交带认证参数的 Komari URL")
+			}
+		}
+	}
 	switch r.URL.Path {
 	case "/api/modules":
 		name := str(d["module"])
@@ -428,13 +436,22 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	case "/api/modules/komari-check":
 		address := str(d["url"])
 		if address == "" {
+			a.mu.RLock()
+			address = str(a.components["komari_url"])
+			a.mu.RUnlock()
+		}
+		if address == "" {
 			host, _, _ := net.SplitHostPort(r.Host)
 			if host == "" {
 				host = r.Host
 			}
 			address = "http://" + net.JoinHostPort(host, "25774") + "/"
 		}
-		return probeKomari(r.Context(), address)
+		result, err := probeKomari(r.Context(), address)
+		if err == nil {
+			result["url"], result["url_has_query"] = komariURLSummary(str(result["url"]))
+		}
+		return result, err
 	case "/api/system/policy":
 		e := a.host.configure(d)
 		if e == nil {

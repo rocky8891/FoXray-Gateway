@@ -567,7 +567,7 @@ function App() {
         break;
       case "monitor":
         content = state.components.komari ? (
-          <Komari url={state.components.komari_url || ""} />
+          <Komari url={state.components.komari_url || ""} hasQuery={!!state.components.komari_url_has_query} />
         ) : null;
         break;
       case "settings":

@@ -44,7 +44,7 @@ func TestFreshModuleDefaultsAndKomariManualOnly(t *testing.T) {
 			t.Fatal("unselected module enabled", name)
 		}
 	}
-	for _, address := range []string{"file:///tmp/test", "http://name:secret@example.invalid/", "https://example.invalid/?token=synthetic", "javascript:alert(1)"} {
+	for _, address := range []string{"file:///tmp/test", "http://name:secret@example.invalid/", "https://example.invalid/#fragment", "javascript:alert(1)"} {
 		if _, err := normalizeKomariURL(address); err == nil {
 			t.Fatal("unsafe URL accepted")
 		}
@@ -79,5 +79,72 @@ func TestCPUBreakdownAndMemoryHistoryPreserveMissingValues(t *testing.T) {
 	aggregate := hostAggregate([]M{{"memory_used": 100, "cpu_hi": 2}, {"memory_used": 200, "cpu_hi": 4}})
 	if num(aggregate["memory_used"]) != 150 || num(aggregate["cpu_hi"]) != 3 {
 		t.Fatal("new metrics not aggregated")
+	}
+}
+
+func TestKomariQueryURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/entry" || r.URL.Query().Get("temp_key") != "fixture value" {
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("<title>Komari</title>"))
+	}))
+	defer srv.Close()
+	address := srv.URL + "/entry?temp_key=fixture%20value"
+	row, err := probeKomari(context.Background(), address)
+	if err != nil || !yes(row["recognized"]) || row["url"] != address {
+		t.Fatal("query link was not verified and preserved")
+	}
+	a, _ := fixture(t)
+	a.readonly = false
+	if err := a.changeModule(context.Background(), &Job{}, M{"module": "komari", "enabled": true, "url": address}); err != nil {
+		t.Fatal("failed to save authenticated Komari link", err)
+	}
+	var stored M
+	if readJSON(filepath.Join(a.base, "components.json"), &stored) != nil || stored["komari_url"] != address {
+		t.Fatal("saved Komari link lost its authentication query")
+	}
+	state := obj(a.state()["components"])
+	inventory := obj(obj(a.moduleInventory()["modules"])["komari"])
+	if state["komari_url"] != srv.URL+"/entry" || !yes(state["komari_url_has_query"]) || inventory["url"] != srv.URL+"/entry" {
+		t.Fatal("Komari summaries exposed the private query or lost its marker")
+	}
+}
+
+func TestKomariQueryRedirect(t *testing.T) {
+	const value = "example-value"
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("authentication probe followed a cross-origin redirect")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/external":
+			http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound)
+		case "/entry":
+			if r.URL.Query().Get("temp_key") != value {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "fixture_session", Value: "passed", Path: "/"})
+			http.Redirect(w, r, "/dashboard", http.StatusFound)
+		case "/dashboard":
+			cookie, err := r.Cookie("fixture_session")
+			if err != nil || cookie.Value != "passed" || r.Referer() != "" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte("<title>Komari dashboard</title>"))
+		}
+	}))
+	defer srv.Close()
+	row, err := probeKomari(context.Background(), srv.URL+"/entry?temp_key="+value)
+	if err != nil || !yes(row["recognized"]) {
+		t.Fatal("same-origin authentication redirect failed")
+	}
+	if _, err := probeKomari(context.Background(), srv.URL+"/external?temp_key="+value); err == nil {
+		t.Fatal("cross-origin authentication redirect was accepted")
 	}
 }

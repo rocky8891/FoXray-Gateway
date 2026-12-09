@@ -2,17 +2,37 @@ import { SettingInfo } from "./ui";
 import { ProductIcon } from "./product_icons";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import { useState } from "react";
-import { Boxes, Monitor } from "lucide-react";
+import { Boxes, Eye, EyeOff, Monitor } from "lucide-react";
 import { api, record, text, type Dict, type State, type Task } from "./api";
 import { Button, Field, Panel, PageHeader, ErrorLine, useResource } from "./ui";
 import type { Act } from "./nodes";
 
 export function ModuleSettings({ state }: { state: State; act: Act }) {
   const resource = useResource<Dict>("/api/modules", 5000);
-  const [url, setURL] = useState(state.components.komari_url || ""),
+  const savedURL = state.components.komari_url || "";
+  const hasQuery = !!state.components.komari_url_has_query;
+  const [draftURL, setURL] = useState<string>(),
+    [revealedURL, setRevealedURL] = useState(""),
+    [visible, setVisible] = useState(false),
+    [revealing, setRevealing] = useState(false),
     [terms, setTerms] = useState(false),
     [check, setCheck] = useState(""),
     [error, setError] = useState("");
+  const url = draftURL ?? (hasQuery ? revealedURL : savedURL);
+  const urlChanged = draftURL !== undefined && !!draftURL.trim() && (hasQuery || draftURL.trim() !== savedURL);
+  const resetURL = () => { setURL(undefined); setVisible(false); setRevealedURL(""); setCheck(""); };
+  const toggleURL = async () => {
+    if (visible) { setVisible(false); setRevealedURL(""); return; }
+    if (draftURL !== undefined || !hasQuery) { setVisible(true); return; }
+    setRevealing(true);
+    setError("");
+    try {
+      const result = await api<Dict>("/api/management/komari-address", {});
+      setRevealedURL(text(result.url));
+      setVisible(true);
+    } catch (e) { setError(e instanceof Error ? e.message : "无法读取 Komari 地址"); }
+    finally { setRevealing(false); }
+  };
   const [desired, setDesired] = useState<Record<string, boolean>>({});
   const definitions = [
     {
@@ -81,25 +101,31 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                   <details className="module-connection-options">
                     <summary>连接地址与检测</summary>
                     <Field
-                      label="Komari URL"
-                      titleExtra={<small className="module-current-url">当前 URL：{state.components.komari_url || "未配置"}</small>}
-                      hint="留空自动检测本机 25774 端口；不允许包含认证信息或 Token"
+                      label="Komari URL" checkboxGroup
+                      titleExtra={<small className="module-current-url">当前 URL：{savedURL || "未配置"}{hasQuery ? "（已隐藏查询参数）" : ""}</small>}
+                      hint="支持 temp_key 等查询参数；留空保留已保存地址，首次配置时检测 25774 端口。建议使用 HTTPS。"
                     >
-                      <input
-                        value={url}
+                      <div className="inline-visibility-control">
+                      <input aria-label="Komari URL" type={visible ? "text" : "password"} autoComplete="new-password"
+                        disabled={revealing} value={url}
                         onChange={(e) => {
                           setURL(e.target.value);
                           setCheck("");
                         }}
-                        placeholder="http://监控服务器:25774/"
+                        placeholder={hasQuery ? "••••••••••••" : "https://监控服务器:25774/"}
                       />
+                      <Button type="button" variant="ghost" size="compact" iconOnly disabled={revealing}
+                        title={visible ? "隐藏 Komari URL" : "显示 Komari URL"} onClick={() => void toggleURL()}>
+                        {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </Button>
+                      </div>
                     </Field>
                     <Button
                       onClick={() => {
                         setError("");
-                        void api<Dict>("/api/modules/komari-check", { url })
+                        void api<Dict>("/api/modules/komari-check", { url: draftURL?.trim() || "" })
                           .then((r) => {
-                            setURL(text(r.url));
+                            if (!hasQuery && !r.url_has_query && !draftURL?.trim() && !savedURL) setURL(text(r.url));
                             setCheck(
                               r.recognized
                                 ? "已识别 Komari，可连接"
@@ -126,20 +152,20 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                 )}
                 <SaveCard
                   showActions={false}
- dirty={(desired[item.id] ?? enabled) !== enabled || (item.id === "komari" && url !== (state.components.komari_url || ""))}
+ dirty={(desired[item.id] ?? enabled) !== enabled || (item.id === "komari" && urlChanged)}
                   title={item.title + " 功能"}
                   defaults={() => {
                     setDesired((v) => ({
                       ...v,
                       [item.id]: item.id === "xray",
                     }));
-                    if (item.id === "komari") setURL("");
+                    if (item.id === "komari") resetURL();
                     if (item.id === "warp") setTerms(false);
                   }}
                   discard={() => {
                     setDesired((v) => ({ ...v, [item.id]: enabled }));
                     if (item.id === "komari")
-                      setURL(state.components.komari_url || "");
+                      resetURL();
                     if (item.id === "warp") setTerms(false);
                   }}
                   disabled={state.read_only}
@@ -149,7 +175,7 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                     if (
                       next === enabled &&
                       (item.id !== "komari" ||
-                        url === (state.components.komari_url || "")) &&
+                        !urlChanged) &&
                       (item.id !== "warp" || !terms)
                     )
                       return Promise.resolve(true);
@@ -158,7 +184,7 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                         const submitted = await api<Dict>("/api/modules", {
                           module: item.id,
                           enabled: next,
-                          url,
+                          ...(item.id === "komari" && urlChanged ? { url: draftURL?.trim() } : {}),
                           accept_terms: terms,
                         });
                         if (!submitted.id) return !!submitted.ok;
@@ -170,6 +196,7 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                             (t) => t.id === submitted.id,
                           );
                           if (task?.status === "success") {
+                            if (item.id === "komari") resetURL();
                             void resource.refresh();
                             return true;
                           }

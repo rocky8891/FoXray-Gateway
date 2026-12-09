@@ -22,6 +22,7 @@ import (
 )
 
 type managementAuthorizedKey struct{}
+type managementSignedInKey struct{}
 
 func managementCookieName(r *http.Request) string {
 	if r.TLS != nil {
@@ -282,6 +283,26 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.ddns.serve(w, r, g.app.readonly)
 		return
 	}
+	if route == "/api/management/komari-address" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeResponse(w, 405, M{"error": "请求方法无效"})
+			return
+		}
+		if r.TLS == nil || mode == "off" || g.app.readonly {
+			writeResponse(w, 403, M{"error": "请通过 HTTPS 登录后访问带认证参数的 Komari 地址"})
+			return
+		}
+		if _, err := managementInput(w, r, 1024); err != nil {
+			writeResponse(w, 400, M{"error": "请求无效"})
+			return
+		}
+		g.app.mu.RLock()
+		address := str(g.app.components["komari_url"])
+		g.app.mu.RUnlock()
+		writeResponse(w, 200, M{"url": address})
+		return
+	}
 	if route == "/api/management/subscription-address" {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
@@ -358,7 +379,8 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.app.exportConfigBackup(w, str(input["password"]), str(input["directory"]))
 		return
 	}
-	g.app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), managementAuthorizedKey{}, true)))
+	ctx := context.WithValue(r.Context(), managementAuthorizedKey{}, true)
+	g.app.ServeHTTP(w, r.WithContext(context.WithValue(ctx, managementSignedInKey{}, username != "" && mode != "off")))
 }
 
 func (g *ManagementSecurity) localHealthProbe(r *http.Request, peer net.IP) bool {

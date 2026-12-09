@@ -1046,13 +1046,27 @@ function WarpPolicy({
     </Panel>
   );
 }
-export function Komari({ url }: { url: string }) {
+export function Komari({ url, hasQuery }: { url: string; hasQuery: boolean }) {
   const [height, setHeight] = useState(1100);
-  const src = url || `${window.location.protocol}//${window.location.hostname}:25774/`;
-  const origin = new URL(src).origin;
+  const [connection, setConnection] = useState<{ base: string; url?: string; error?: string }>();
+  useEffect(() => {
+    if (!hasQuery) return;
+    let cancelled = false;
+    void api<Dict>("/api/management/komari-address", {}).then(result => {
+      if (!cancelled) setConnection({ base: url, url: text(result.url) });
+    }).catch(error => {
+      if (!cancelled) setConnection({ base: url, error: errorMessage(error) });
+    });
+    return () => { cancelled = true; };
+  }, [url, hasQuery]);
+  const src = hasQuery ? (connection?.base === url ? connection.url : undefined) : url || `${window.location.protocol}//${window.location.hostname}:25774/`;
+  const target = src ? new URL(src) : null;
+  const origin = target?.origin || "";
+  const embed = target && !hasQuery && !(location.protocol === "https:" && target.protocol === "http:");
+  const manage = target && !hasQuery ? new URL("admin", target).href : src;
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.origin !== origin || e.data?.type !== "foxray:komari-height")
+      if (!origin || e.origin !== origin || e.data?.type !== "foxray:komari-height")
         return;
       const value = Number(e.data.height);
       if (Number.isInteger(value) && value >= 200 && value < 50000)
@@ -1066,19 +1080,22 @@ export function Komari({ url }: { url: string }) {
       <PageHeader
         title="Komari监控"
         description="完整嵌入服务器监控页面，管理与设置可在新标签页打开"
-        actions={
+        actions={manage && (
           <a
             className="button secondary"
-            href={src + "admin"}
+            href={manage}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Komari 管理 ↗
+            {hasQuery || !embed ? "打开 Komari ↗" : "Komari 管理 ↗"}
           </a>
-        }
+        )}
       />
-      <iframe
-        title="Komari监控主页"
+      {hasQuery && !src && (connection?.base === url && connection.error
+        ? <ErrorLine error={connection.error} /> : <Empty>正在读取 Komari 地址…</Empty>)}
+      {src && !embed && <Empty>{hasQuery ? "请在新标签页打开带认证参数的 Komari。" : "浏览器不允许在 HTTPS 页面嵌入 HTTP，请使用「打开 Komari」。"}</Empty>}
+      {embed && <iframe
+        title="Komari监控主页" referrerPolicy="no-referrer"
         src={src}
         className="komari-frame"
         style={{ height }}
@@ -1090,7 +1107,7 @@ export function Komari({ url }: { url: string }) {
           )
         }
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-      />
+      />}
     </Panel>
   );
 }

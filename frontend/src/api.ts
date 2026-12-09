@@ -111,6 +111,7 @@ export interface State {
     wireguard: boolean;
     komari: boolean;
     komari_url?: string;
+    komari_url_has_query?: boolean;
   };
   manager_settings: Dict;
   icmp_policy: Dict;

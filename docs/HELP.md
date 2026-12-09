@@ -250,7 +250,7 @@ Cloudflare Origin CA 与浏览器公开信任证书用途不同，直接访问�
 
 ### Komari URL
 
-留空自动检测本机 25774 端口；不允许包含认证信息或 Token
+支持 `temp_key` 等 URL 查询参数。留空保留已保存地址，首次配置时检测 25774 端口。设置摘要隐藏查询参数；通过 HTTPS 登录 FoXray 后可查看完整地址，带参数的 Komari 在新标签页打开。建议 Komari 也启用 HTTPS。
 
 <a name="reference-system"></a>
 
