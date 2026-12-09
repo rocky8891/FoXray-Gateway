@@ -1216,7 +1216,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               <div>
                 <span>当前出口</span>
                 <strong className={current?.name ? "accent" : undefined} title={current?.name}>
-                  {warpMode.data?.active ? "WARP（本机网页流量）" : current?.name || "未启用 Xray 出口"}
+                  {warpMode.data?.active ? "WARP（本机 TCP/UDP 流量）" : current?.name || "未启用 Xray 出口"}
                 </strong>
               </div>
               <div>
@@ -1241,7 +1241,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             </div>
             <div className="form-grid" aria-label="分流与接管">
               <Field label="接管模式" info={takeover === "warp-host"
-                ? "仅接管本机公网 IPv4 网页流量。关闭 WARP 接管并确认后，可启用 Xray。"
+                ? `接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。${warpMode.data?.dns_active === false ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。" : "公网 DNS 经 WARP，内网使用原解析器。"}关闭 WARP 接管并确认后，可启用 Xray。`
                 : takeover === "xray"
                   ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
                   : "主机使用系统路由；WARP 隧道仍可独立连接。"}>
@@ -1297,9 +1297,6 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 </Field>
               )}
             </div>
-            {takeover === "warp-host" && <p className="small muted">{warpMode.data?.dns_active === false
-              ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。"
-              : "公网 DNS 经 WARP、内网使用原解析器。"}</p>}
             {showXrayPolicy && (
               <RuleSetsEditor
                 value={routingSets}
