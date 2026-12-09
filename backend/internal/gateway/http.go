@@ -243,6 +243,13 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.warp())
 	case path == "/api/warp/candidate-feeds":
 		writeResponse(w, 200, a.warpFeedView(q.Get("source")))
+	case path == "/api/warp/host-mode":
+		active, err := a.warpHostTableExists()
+		if err != nil {
+			writeResponse(w, 503, M{"error": "无法读取主机接管状态"})
+			return
+		}
+		writeResponse(w, 200, M{"active": active})
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":

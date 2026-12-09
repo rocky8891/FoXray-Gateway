@@ -285,6 +285,8 @@ func (n *Network) Preview(data M) (*NetworkPlan, error) {
 	p := &NetworkPlan{ID: id(), Kind: kind, Status: "preview", Created: now(), Warnings: []string{}, Preview: []string{}}
 	var e error
 	switch kind {
+	case "warp-host":
+		e = n.planWarpHost(p, data)
 	case "dns":
 		e = n.planDNS(p, data)
 	case "interfaces":

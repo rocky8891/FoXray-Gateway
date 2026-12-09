@@ -24,6 +24,7 @@ import {
   bandwidth,
   type Dict,
   type Task,
+  type Plan,
 } from "./api";
 import {
   SettingInfo,
@@ -773,6 +774,8 @@ export function WarpPage({ act }: { act: Act }) {
                         ? "官方连接未通过"
                       : r.official_ok === true
                         ? "官方连接已验证"
+                      : r.discovery_unconfirmed
+                        ? "上次通过，本次未确认"
                       : r.tested && r.probe_profile !== "official-sni-v1"
                         ? "旧检测结果，请重测"
                       : r.durable
@@ -874,12 +877,12 @@ export function WarpPage({ act }: { act: Act }) {
                       label={text(r.endpoint)}
                       items={[
                         {
-                          label: "检测",
-                          disabled: busy || !metrics.length,
+                          label: "只复测此端点",
+                          disabled: busy,
                           onClick: () =>
                             void action("scan", {
                               endpoints: [r.endpoint],
-                              metrics: metrics,
+                              metrics: ["latency", "loss"],
                             }),
                         },
                         {
@@ -958,8 +961,28 @@ export function WarpSettings({ act }: { act: Act }) {
     15000,
   );
   const scout = useResource<Dict>("/api/warp/scout", 15000);
+  const mode = useResource<{active: boolean}>("/api/warp/host-mode", 2500);
+  const [plan, setPlan] = useState<Plan>();
+  const [modeError, setModeError] = useState("");
+  const previewMode = async (enable: boolean) => {
+    setModeError("");
+    try { setPlan(await api<Plan>("/api/network/plan", {kind: "warp-host", operation: enable ? "enable" : "disable"})); }
+    catch (e) { setModeError(errorMessage(e)); }
+  };
   return (
     <div className="module-service-settings warp-service-settings">
+    <SettingsSection title="主机代理模式">
+      <Field label="代理模式">
+        <select aria-label="WARP 主机代理模式" value={mode.data?.active ? "warp-host" : "off"} disabled={!mode.data}
+          onChange={e => void previewMode(e.target.value === "warp-host")}>
+          <option value="off">不接管主机</option>
+          <option value="warp-host">仅 WARP 接管主机</option>
+        </select>
+      </Field>
+      <ErrorLine error={modeError || mode.error} />
+    </SettingsSection>
+    {plan && <Confirm title={plan.summary} message={<ul>{plan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
+      onClose={() => setPlan(undefined)} onConfirm={() => { setPlan(undefined); void act("/api/network/apply", {id:plan.id}).then(() => mode.refresh()); }} />}
     <SettingsSaveProvider expected={2}>
       <ServicePanel
         service="warp"

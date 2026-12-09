@@ -65,6 +65,7 @@ import {
   type Dict,
   type Node,
   type Operation,
+  type Plan,
   type State,
 } from "./api";
 import {
@@ -1033,6 +1034,16 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
+  const warpMode = useResource<{ active: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
+  const [warpPlan, setWarpPlan] = useState<Plan>();
+  const [warpModeError, setWarpModeError] = useState("");
+  const [warpModeBusy, setWarpModeBusy] = useState(false);
+  const changeWarpMode = async (enable: boolean) => {
+    setWarpModeBusy(true); setWarpModeError("");
+    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:enable ? "enable" : "disable"})); }
+    catch (e) { setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览"); }
+    finally { setWarpModeBusy(false); }
+  };
   const [ruleSaveFeedback, setRuleSaveFeedback] = useState<OperationNotice | null>(null);
   const [draft, setDraft] = useState<Config>(structuredClone(state.config)),
     [dirty, setDirty] = useState(false),
@@ -1174,6 +1185,9 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
   );
   return (
     <div className="xray-settings-page module-service-settings">
+      {warpPlan && <Confirm title={warpPlan.summary} message={<ul>{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
+        onClose={() => setWarpPlan(undefined)} onConfirm={() => { setWarpPlan(undefined); void act("/api/network/apply", {id:warpPlan.id}).then(() => warpMode.refresh()); }} />}
+      <ErrorLine error={warpModeError || warpMode.error} />
       <ServicePanel
         service="xray"
         data={services.data?.services.xray}
@@ -1191,7 +1205,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               <div>
                 <span>当前出口</span>
                 <strong className={current?.name ? "accent" : undefined} title={current?.name}>
-                  {current?.name || "未启用 Xray 出口"}
+                  {warpMode.data?.active ? "WARP（本机网页流量）" : current?.name || "未启用 Xray 出口"}
                 </strong>
               </div>
               <div>
@@ -1209,16 +1223,20 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
             <div className="form-grid" aria-label="分流与接管">
               <Field label="代理模式">
                 <select
-                  value={draft.enabled ? routingSetID : "off"}
-                  disabled={state.read_only}
+                  aria-label="代理模式"
+                  value={warpMode.data?.active ? "warp-host" : draft.enabled ? routingSetID : "off"}
+                  disabled={state.read_only || warpModeBusy}
                   onChange={event => {
                     const id = event.target.value;
+                    if (warpMode.data?.active) { if (id !== "warp-host") void changeWarpMode(false); return; }
+                    if (id === "warp-host") { void changeWarpMode(true); return; }
                     if (id === "off") update("enabled", false);
                     else chooseRoutingSet(routingSets, id, true);
                   }}
                 >
                   <option value="off">关闭代理</option>
-                  {routingSets.map(set => <option key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
+                  {state.components.warp && <option value="warp-host">仅 WARP 接管主机</option>}
+                  {routingSets.map(set => <option disabled={warpMode.data?.active === true} key={String(set.id)} value={String(set.id)}>{String(set.name)}</option>)}
                 </select>
               </Field>
               <Field

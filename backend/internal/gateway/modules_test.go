@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func TestDisableModulesDoesNotStopServicesOrModifyProxy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if fingerprint(a.cfg) != before || len(f.calls) != 0 {
+	if fingerprint(a.cfg) != before || !slices.EqualFunc(f.calls, [][]string{{"nft", "list", "tables"}}, slices.Equal[[]string]) {
 		t.Fatal("hiding modules modified forwarding or services")
 	}
 	for _, p := range []struct {

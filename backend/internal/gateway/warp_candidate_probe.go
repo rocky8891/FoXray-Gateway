@@ -70,7 +70,12 @@ func (a *App) probeScoutCandidate(ctx context.Context, env scoutProbeEnvironment
 	result["probe_profile"], result["probe_sni"] = scoutProbeProfile, scoutMASQUESNI
 	if runErr != nil || readErr != nil || child.Err() != nil {
 		result["durable"] = false
-		result["probe_error"] = "独立候选隧道检测失败或超时"
+		if errors.Is(child.Err(), context.DeadlineExceeded) {
+			result["probe_timeout"] = true
+			result["probe_error"] = "独立候选隧道检测超时"
+		} else {
+			result["probe_error"] = "独立候选隧道检测未完成或未获得报告"
+		}
 	} else if !yes(result["durable"]) {
 		result["probe_error"] = "候选隧道未通过认证或连通性检测"
 	}
@@ -101,6 +106,9 @@ func mergeScoutMetrics(old, measured M, metrics []string) M {
 		result[key] = measured[key]
 	}
 	delete(result, "probe_error")
+	if yes(measured["durable"]) {
+		delete(result, "discovery_unconfirmed")
+	}
 	if measured["probe_error"] != nil {
 		result["probe_error"] = measured["probe_error"]
 	}

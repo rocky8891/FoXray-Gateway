@@ -190,6 +190,11 @@ func (a *App) changeModule(ctx context.Context, j *Job, data M) error {
 		return errors.New("模块名称无效")
 	}
 	enabled := yes(data["enabled"])
+	if name == "warp" && !enabled {
+		if active, err := a.warpHostTableExists(); err != nil || active {
+			return errors.New("请先关闭仅 WARP 接管主机")
+		}
+	}
 	a.mu.RLock()
 	next := clone(a.components)
 	a.mu.RUnlock()

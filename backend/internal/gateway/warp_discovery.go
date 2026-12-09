@@ -201,8 +201,15 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 	}
 	rows := []any{}
-	passed := 0
-	for i, candidate := range short {
+	passed, timedOut, tested := 0, 0, 0
+	failedPreviouslyVerified := map[string]bool{}
+	portLabel := strconv.Itoa(port)
+	if port == 0 {
+		portLabel = "清单端口"
+	}
+	a.stage(j, fmt.Sprintf("%s · %s · 准备验证 %d 个候选", protocol, portLabel, len(short)))
+	for i := 0; i < len(short); i++ {
+		candidate := short[i]
 		if ctx.Err() != nil {
 			return errors.New("端点发现已取消，原候选列表保留")
 		}
@@ -210,6 +217,25 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		child, cancel := context.WithTimeout(ctx, 20*time.Second)
 		r := a.probeScoutCandidate(child, env, protocol, candidate.target, true)
 		cancel()
+		tested++
+		if yes(r["probe_timeout"]) {
+			timedOut++
+		}
+		wasVerified := slices.ContainsFunc(previous, func(value any) bool {
+			old := obj(value)
+			return old["endpoint"] == candidate.target && yes(old["durable"])
+		})
+		if wasVerified && !yes(r["durable"]) && ctx.Err() == nil {
+			a.stage(j, "补测上次通过的端点 · "+candidate.target)
+			retry, stop := context.WithTimeout(ctx, 20*time.Second)
+			r = a.probeScoutCandidate(retry, env, protocol, candidate.target, true)
+			stop()
+			tested++
+			if yes(r["probe_timeout"]) {
+				timedOut++
+			}
+			failedPreviouslyVerified[candidate.target] = !yes(r["durable"])
+		}
 		r["tcp_connect_ms"] = candidate.ms
 		for _, oldValue := range previous {
 			old := obj(oldValue)
@@ -257,16 +283,27 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	}
 	sort.SliceStable(rows, func(i, k int) bool { return scoutQuality(obj(rows[i])) > scoutQuality(obj(rows[k])) })
 	if passed == 0 {
-		return errors.New("本轮未发现通过官方同域名隧道验证的端点；原候选与原隧道保留")
+		for _, value := range previous {
+			row := obj(value)
+			if failedPreviouslyVerified[str(row["endpoint"])] {
+				row["discovery_unconfirmed"] = true
+			}
+		}
+		if len(failedPreviouslyVerified) > 0 {
+			if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
+				return errors.New("复测状态保存失败，原候选保留")
+			}
+		}
+		return fmt.Errorf("%s · %s：验证 %d 次，超时 %d 次，通过 0 个；原候选与原隧道保留", protocol, portLabel, tested, timedOut)
 	}
 	backup := obj(state["previous"])
 	backup[protocol] = clone(previous)
 	collections[protocol] = rows
 	state["collections"], state["previous"] = collections, backup
-	state["discovery"] = M{"sampled": len(targets), "reachable": len(ready), "verified": passed, "finished": now(), "profile": scoutProbeProfile, "source": source}
+	state["discovery"] = M{"sampled": len(targets), "reachable": len(ready), "verified": passed, "attempts": tested, "timeouts": timedOut, "protocol": protocol, "port": port, "finished": now(), "profile": scoutProbeProfile, "source": source}
 	if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 		return err
 	}
-	a.stage(j, fmt.Sprintf("采样%d个，连通%d个，真实隧道通过%d个；候选已按质量排序，当前端点未切换", len(targets), len(ready), passed))
+	a.stage(j, fmt.Sprintf("%s · %s：验证 %d 次，超时 %d 次，通过 %d 个；候选已按质量排序，当前端点未切换", protocol, portLabel, tested, timedOut, passed))
 	return nil
 }

@@ -1342,10 +1342,10 @@ export function HostSettings({ act, embedded = false }: { act: Act; embedded?: b
                   ))}
                 </select>
               </Field>
-            </div>
-            <div className="field">
+              <div className="field">
               <span className="field-title">额外记录历史的接口<SettingInfo label="额外记录历史的接口" text="服务器默认只记录链路在线的物理网卡。可额外选择桥接、Bond 或 VLAN；实时列表仍显示所有接口。" /></span>
               <MultiSelect label="额外记录历史的接口" options={extraInterfaceOptions} value={extraInterfaces} onChange={value => set("history_extra_interfaces", value)} limit={32} />
+              </div>
             </div>
           </SettingsSection>
           <div className={embedded ? undefined : "form-footer"}>

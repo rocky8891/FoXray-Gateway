@@ -605,6 +605,9 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	}
 	target := str(c["selected"])
 	if yes(c["enabled"]) {
+		if active, err := a.warpHostTableExists(); err != nil || active {
+			return errors.New("请先关闭仅 WARP 接管，或检查主机接管状态")
+		}
 		if _, err := CheckTopology(); err != nil {
 			return err
 		}
