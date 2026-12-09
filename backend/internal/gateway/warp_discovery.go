@@ -181,8 +181,22 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if endpointValid(pinned) {
 		short = append(short, reachable{pinned, 0})
 	}
+	// Recheck recently verified endpoints in the selected built-in scope before sampling new ones.
+	if source == "builtin" {
+		for _, value := range previous {
+			row := obj(value)
+			target := str(row["endpoint"])
+			_, candidatePort, _ := net.SplitHostPort(target)
+			if len(short) >= 3 {
+				break
+			}
+			if target != pinned && yes(row["durable"]) && endpointValid(target) && candidatePort == strconv.Itoa(port) && (len(selected) == 0 || selected[0] == nil || selected[0].matches(target, port)) && !slices.ContainsFunc(short, func(r reachable) bool { return r.target == target }) {
+				short = append(short, reachable{target: target})
+			}
+		}
+	}
 	for _, r := range ready {
-		if r.target != pinned && len(short) < 10 {
+		if len(short) < 10 && !slices.ContainsFunc(short, func(existing reachable) bool { return existing.target == r.target }) {
 			short = append(short, r)
 		}
 	}

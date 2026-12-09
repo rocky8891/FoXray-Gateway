@@ -68,8 +68,13 @@ export function WarpPage({ act }: { act: Act }) {
       ? saved
       : "tunnel";
   });
-  const [protocol, setProtocol] = useState("masque-h2"),
-    [port, setPort] = useState(443),
+  const current = record(scout.data?.current);
+  const activeProtocol = current.protocol === "WireGuard" || current.transport === "WireGuard" ? "wg"
+    : current.transport === "MASQUE TCP" || current.masque_options === "h2-only" ? "masque-h2"
+    : current.protocol === "MASQUE" ? "masque" : "masque-h2";
+  const [chosenProtocol, setProtocol] = useState<string>();
+  const protocol = chosenProtocol ?? activeProtocol;
+  const [port, setPort] = useState(0),
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [confirm, setConfirm] = useState<Dict | null>(null),
     [failure, setFailure] = useState("");
@@ -185,8 +190,7 @@ export function WarpPage({ act }: { act: Act }) {
       clearTimeout(timer);
     };
   }, [pendingTask, runningOperation, scout.refreshLatest, candidateFeeds.refreshLatest]);
-  const current = record(scout.data?.current),
-    sourceRows = list(record(scout.data?.collections)[protocol]).map(
+  const sourceRows = list(record(scout.data?.collections)[protocol]).map(
       (r, index) => ({ ...r, rank: index + 1 }),
     ),
     protocols = record(scout.data?.protocols),
@@ -321,7 +325,10 @@ export function WarpPage({ act }: { act: Act }) {
         : "未记录";
   const defaultPortForSource = (source: string, tunnel: string) => {
     if (source !== "builtin") return "";
-    return tunnel === "wg" ? "2408" : "443";
+    const allowed = Array.isArray(protocols[tunnel]) ? (protocols[tunnel] as number[]) : [];
+    const verified = list(record(scout.data?.collections)[tunnel]).find(row =>
+      row.durable === true && allowed.includes(Number(String(row.endpoint).split(":").at(-1))));
+    return verified ? String(verified.endpoint).split(":").at(-1)! : tunnel === "wg" ? "2408" : "443";
   };
   const protocolFields = (
     <div className="form-grid">
