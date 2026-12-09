@@ -107,12 +107,7 @@ function App() {
   const [diagnosticTab, setDiagnosticTab] = useState("path");
   useEffect(() => {
     const handler = (event: Event) => {
-      if ((event as CustomEvent).detail === "proxy-settings") {
-        localStorage.setItem("foxray.xray.tab", "proxy");
-        localStorage.setItem("foxray.page", "xray");
-        setPage("xray");
-        pageScroll.current?.scrollTo({ top: 0 });
-      } else if ((event as CustomEvent).detail === "wireguard") {
+      if ((event as CustomEvent).detail === "wireguard") {
         setPage("wireguard");
         localStorage.setItem("foxray.page", "wireguard");
         pageScroll.current?.scrollTo({ top: 0 });
@@ -479,7 +474,7 @@ function App() {
   const navComponents = components ?? cachedNavigation;
   const available = navigation.filter(
     ([id]) =>
-      (id !== "xray" || navComponents?.xray) &&
+      (id !== "xray" || navComponents?.xray || navComponents?.warp) &&
       (id !== "wireguard" || navComponents?.wireguard) &&
       (id !== "warp" || navComponents?.warp) &&
       (id !== "monitor" || navComponents?.komari),
@@ -537,7 +532,7 @@ function App() {
         break;
       case "warp":
         content = state.components.warp ? (
-          <WarpPage act={act} xrayActive={state.proxy.enabled === true} />
+          <WarpPage act={act} />
         ) : (
           <Panel>WARP 组件未部署。</Panel>
         );

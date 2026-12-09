@@ -1,4 +1,3 @@
-import { ProxyModeIcon } from "./requirement_icons";
 import { hasChanges } from "./settings_save";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
@@ -44,7 +43,7 @@ import {
 } from "./ui";
 import { ServicePanel } from "./views";
 import type { Act } from "./nodes";
-export function WarpPage({ act, xrayActive }: { act: Act; xrayActive: boolean }) {
+export function WarpPage({ act }: { act: Act }) {
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   const [metrics, setMetrics] = useWarpMetricSelection(
     "foxray.warp.candidate-test.metrics",
@@ -950,18 +949,17 @@ export function WarpPage({ act, xrayActive }: { act: Act; xrayActive: boolean })
           }}
         />
       )}
-      {tab === "settings" && <WarpSettings act={act} xrayActive={xrayActive} />}
+      {tab === "settings" && <WarpSettings act={act} />}
       {tab === "dns" && <DNSPage act={act} initialScope="warp" />}
     </>
   );
 }
-export function WarpSettings({ act, xrayActive }: { act: Act; xrayActive: boolean }) {
+export function WarpSettings({ act }: { act: Act }) {
   const services = useResource<{ services: Record<string, Dict> }>(
     "/api/services",
     15000,
   );
   const scout = useResource<Dict>("/api/warp/scout", 15000);
-  const mode = useResource<{active: boolean; dns_active?: boolean}>("/api/warp/host-mode", 2500);
   return (
     <div className="module-service-settings warp-service-settings">
     <SettingsSaveProvider expected={2}>
@@ -971,13 +969,6 @@ export function WarpSettings({ act, xrayActive }: { act: Act; xrayActive: boolea
         error={services.error}
         act={act}
       />
-      <Panel className="warp-host-mode-panel">
-        <PageHeader title="主机代理模式" icon={<ProxyModeIcon size={20} />} actions={
-          <Button onClick={() => window.dispatchEvent(new CustomEvent("foxray:navigate", { detail: "proxy-settings" }))}>前往代理与 DNS</Button>
-        } />
-        <p role="status">{mode.error ? "无法读取接管状态" : !mode.data ? "读取中…" : mode.data.active ? "仅 WARP 接管主机" : xrayActive ? "由 Xray 管理接管" : "未启用主机接管"}</p>
-        <ErrorLine error={mode.error} />
-      </Panel>
       <WarpMonitorSettings act={act} />
       <ErrorLine error={scout.error} />
       <WarpPolicy data={scout.data} act={act} refresh={scout.refresh} />

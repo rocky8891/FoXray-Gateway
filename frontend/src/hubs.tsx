@@ -276,9 +276,7 @@ export function XrayHub({
         title="Xray 管理"
         description="代理模式、核心服务、节点与订阅集中管理"
         tabs={[
-          ["nodes", "节点管理"],
-          ["subscriptions", "订阅管理"],
-          ["backups", "备份"],
+          ...(fullState.components.xray ? [["nodes", "节点管理"], ["subscriptions", "订阅管理"], ["backups", "备份"]] : []),
           ["proxy", "设置"],
         ]}
         value={tab === "dns" ? "proxy" : tab}
@@ -357,7 +355,7 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
       ) : active === "xray" ? (
         <XrayPage state={scopedState(state, "xray")} act={act} />
       ) : active === "warp" ? (
-        <WarpSettings act={act} xrayActive={state.proxy.enabled === true} />
+        <WarpSettings act={act} />
       ) : active === "monitoring" ? (
         <MonitoringSettings state={state} act={act} module={settingsTarget} />
       ) : active === "logs" ? (

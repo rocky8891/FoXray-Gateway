@@ -1207,7 +1207,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       <div className="xray-config-form">
         <Panel className="xray-proxy-panel">
           <PageHeader
-            title="代理、DNS 与分流"
+            title="代理配置"
             icon={<ProxyModeIcon size={20} />}
             description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
           />
@@ -1232,7 +1232,11 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
             </div>
             <div className="form-grid" aria-label="分流与接管">
-              <Field label="接管模式">
+              <Field label="接管模式" info={takeover === "warp-host"
+                ? "仅接管本机公网 IPv4 网页流量。关闭 WARP 接管并确认后，可启用 Xray。"
+                : takeover === "xray"
+                  ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
+                  : "主机使用系统路由；WARP 隧道仍可独立连接。"}>
                 <select aria-label="接管模式" value={takeover}
                   disabled={state.read_only || warpModeBusy || (state.components.warp && !warpMode.data)}
                   onChange={event => {
@@ -1256,61 +1260,55 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 </select>
                 <ErrorLine error={warpModeError || warpMode.error} />
               </Field>
-              <p className="small muted" role="status">{takeover === "warp-host"
-                ? "仅接管本机公网 IPv4 网页流量。关闭 WARP 接管并确认后，可启用 Xray。"
-                : takeover === "xray"
-                  ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
-                  : "主机使用系统路由；WARP 隧道仍可独立连接。"}</p>
+              {showXrayPolicy && (
+                <Field
+                  checkboxGroup
+                  label="接管范围"
+                  hint="可以只接管本机、只接管 LAN，或同时接管"
+                >
+                  <div className="checks xray-capture-options">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        disabled={state.read_only}
+                        checked={draft.capture_host}
+                        onChange={(e) => update("capture_host", e.target.checked)}
+                      />
+                      本机流量
+                    </label>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        disabled={state.read_only}
+                        checked={draft.capture_lan}
+                        onChange={(e) => update("capture_lan", e.target.checked)}
+                      />
+                      LAN 流量
+                    </label>
+                  </div>
+                </Field>
+              )}
             </div>
+            {takeover === "warp-host" && <p className="small muted">{warpMode.data?.dns_active === false
+              ? "当前仍在使用旧接管规则，请应用 WARP DNS 修复。"
+              : "公网 DNS 经 WARP、内网使用原解析器。"}</p>}
+            {showXrayPolicy && (
+              <RuleSetsEditor
+                value={routingSets}
+                active={routingSetID}
+                legacy={list(draft.custom_rules)}
+                profile={draft.route_profile}
+                saved={list(state.config.rule_sets)}
+                nodes={state.nodes}
+                readOnly={Boolean(state.read_only)}
+                saveFeedback={ruleSaveFeedback}
+                onClearSaveFeedback={() => setRuleSaveFeedback(null)}
+                onSave={() => setConfirm("rules")}
+                onChange={chooseRoutingSet}
+              />
+            )}
           </SettingsSection>
-          {takeover === "warp-host" && <SettingsSection title="分流与 DNS">
-            <p>公网 DNS 经 WARP、内网使用原解析器。</p>
-            {warpMode.data?.dns_active === false && <p className="small muted">当前仍在使用旧接管规则，请应用 WARP DNS 修复。</p>}
-          </SettingsSection>}
           {showXrayPolicy && <>
-          <SettingsSection title="分流与 DNS" className="xray-routing-section">
-            <div className="form-grid">
-              <Field
-                checkboxGroup
-                label="接管范围"
-                hint="可以只接管本机、只接管 LAN，或同时接管"
-              >
-                <div className="checks xray-capture-options">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      disabled={state.read_only}
-                      checked={draft.capture_host}
-                      onChange={(e) => update("capture_host", e.target.checked)}
-                    />
-                    本机流量
-                  </label>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      disabled={state.read_only}
-                      checked={draft.capture_lan}
-                      onChange={(e) => update("capture_lan", e.target.checked)}
-                    />
-                    LAN 流量
-                  </label>
-                </div>
-              </Field>
-            </div>
-            <RuleSetsEditor
-              value={routingSets}
-              active={routingSetID}
-              legacy={list(draft.custom_rules)}
-              profile={draft.route_profile}
-              saved={list(state.config.rule_sets)}
-              nodes={state.nodes}
-              readOnly={Boolean(state.read_only)}
-              saveFeedback={ruleSaveFeedback}
-              onClearSaveFeedback={() => setRuleSaveFeedback(null)}
-              onSave={() => setConfirm("rules")}
-              onChange={chooseRoutingSet}
-            />
-          </SettingsSection>
           <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} />
           <SettingsSection
             className="xray-capture-exclusions"
