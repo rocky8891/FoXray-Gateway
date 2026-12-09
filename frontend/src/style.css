@@ -2329,7 +2329,7 @@ table td:first-child {
 }
 .xray-runtime-summary {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 24px;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--line);

@@ -1955,6 +1955,9 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   padding-inline: 8px !important;
 }
 
+.module-service-settings .xray-routing-section {
+  grid-template-columns: minmax(0, 1fr);
+}
 .xray-routing-section > .xray-runtime-summary {
   margin: 0 0 12px;
 }
