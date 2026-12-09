@@ -606,7 +606,7 @@ body .overview-footer > .data-freshness {
   margin-bottom: 0;
 }
 .modal > .modal-body {
-  padding: 16px 20px 20px;
+  padding-block: 16px 20px;
 }
 .modal-body > .form-grid {
   margin-top: 0;
@@ -661,7 +661,7 @@ body .overview-footer > .data-freshness {
     max-width: 100px;
   }
   .modal > .modal-body {
-    padding: 12px 16px 16px;
+    padding-block: 12px 16px;
   }
 }
 @media (max-width: 1000px) {
@@ -1989,12 +1989,11 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   border-top: 0;
 }
 
-/* Match the confirmation content to the shared modal heading inset. */
-.modal.warp-plan-confirm > .modal-body {
-  padding-inline: 16px;
-  scrollbar-gutter: auto;
+.modal:not(:has(.overview-layout-settings)) > .modal-body {
+  padding-inline-start: var(--modal-content-inset);
+  padding-inline-end: max(0px, calc(var(--modal-content-inset) - var(--modal-scrollbar-width, 0px)));
 }
-.warp-plan-warnings {
+.confirm-message > ul {
   list-style: none;
   padding: 0;
   margin: 0 0 var(--group-gap);

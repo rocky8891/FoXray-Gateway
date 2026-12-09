@@ -510,12 +510,19 @@ export function Modal({
       d.showModal();
       d.dataset.foxrayModalOrder = String(++modalOrder);
     }
+    const body = d?.querySelector<HTMLElement>(":scope > .modal-body");
+    const syncGutter = () => {
+      if (body) body.style.setProperty("--modal-scrollbar-width", `${body.offsetWidth - body.clientWidth}px`);
+    };
+    const observer = new ResizeObserver(syncGutter);
+    if (body) { syncGutter(); observer.observe(body); }
     const handler = (e: Event) => {
       e.preventDefault();
       close.current();
     };
     d?.addEventListener("cancel", handler);
     return () => {
+      observer.disconnect();
       d?.removeEventListener("cancel", handler);
       d?.close();
     };
@@ -556,7 +563,6 @@ export function Confirm({
   onClose,
   danger = false,
   ack,
-  className,
 }: {
   title: string;
   message: ReactNode;
@@ -564,11 +570,10 @@ export function Confirm({
   onClose: () => void;
   danger?: boolean;
   ack?: string;
-  className?: string;
 }) {
   const [checked, setChecked] = useState(false);
   return (
-    <Modal title={title} onClose={onClose} className={className}>
+    <Modal title={title} onClose={onClose}>
       <div className="confirm-message">{message}</div>
       {ack && (
         <label className="check">
