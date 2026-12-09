@@ -556,6 +556,7 @@ export function Confirm({
   onClose,
   danger = false,
   ack,
+  className,
 }: {
   title: string;
   message: ReactNode;
@@ -563,10 +564,11 @@ export function Confirm({
   onClose: () => void;
   danger?: boolean;
   ack?: string;
+  className?: string;
 }) {
   const [checked, setChecked] = useState(false);
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} className={className}>
       <div className="confirm-message">{message}</div>
       {ack && (
         <label className="check">

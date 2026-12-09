@@ -1988,3 +1988,17 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   padding-top: 0;
   border-top: 0;
 }
+
+/* Match the confirmation content to the shared modal heading inset. */
+.modal.warp-plan-confirm > .modal-body {
+  padding-inline: 16px;
+  scrollbar-gutter: auto;
+}
+.warp-plan-warnings {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--group-gap);
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}

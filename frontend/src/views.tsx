@@ -1191,8 +1191,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
   );
   return (
     <div className="xray-settings-page module-service-settings">
-      {warpPlan && <Confirm title={warpPlan.summary} message={<>
-        <ul>{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
+      {warpPlan && <Confirm title={warpPlan.summary} className="warp-plan-confirm" message={<>
+        <ul className="warp-plan-warnings" role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
           {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
         {!!warpPlan.preview?.length && <details><summary>查看变更明细</summary><pre className="command-preview">{warpPlan.preview.join("\n")}</pre></details>}
       </>}
