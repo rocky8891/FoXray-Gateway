@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.196
+
+- 统一 Komari 连接设置的字号、折叠区行距和验证按钮间距。
+
 ## v0.9.195
 
 - 恢复带认证参数的 Komari 页面内嵌；HTTPS 管理页可通过独立、需要登录的 HTTPS 转发入口嵌入 HTTP Komari。

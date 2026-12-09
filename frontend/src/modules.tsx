@@ -137,7 +137,7 @@ export function ModuleSettings({ state }: { state: State; act: Act }) {
                     >
                       自动检测 / 验证 URL
                     </Button>
-                    <p className="small muted">{check}</p>
+                    {check && <p className="module-connection-feedback" role="status" data-tone={check === "已识别 Komari，可连接" ? "success" : "warning"}>{check}</p>}
                   </details>
                 )}
                 {item.id === "warp" && (

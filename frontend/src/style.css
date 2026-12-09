@@ -3325,14 +3325,24 @@ select {
   grid-auto-rows: 1fr;
 }
 .module-connection-options {
-  margin: 6px 0;
+  min-width: 0;
 }
 .module-connection-options > summary {
   cursor: pointer;
   color: var(--muted);
+  font-size: var(--button-text-size);
+  line-height: var(--button-line-height);
 }
-.module-connection-options[open] > .field {
-  margin-top: 10px;
+.module-connection-options[open] > :is(.field, .button, .module-connection-feedback) {
+  margin-block-start: var(--group-gap);
+}
+.module-connection-options .module-connection-feedback {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--metric-orange);
+}
+.module-connection-options .module-connection-feedback[data-tone="success"] {
+  color: var(--accent);
 }
 .data-freshness {
   margin: 10px 0 0;
