@@ -14,3 +14,5 @@ func dnsLocalUDP(oob []byte) string { return "" }
 func writeDNSReplyUDP(conn *net.UDPConn, raw []byte, peer *net.UDPAddr, local string) {
 	conn.WriteToUDP(raw, peer)
 }
+
+func dnsOriginalTCPPort(conn net.Conn, port uint16) string { return "" }

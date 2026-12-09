@@ -1035,14 +1035,14 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
-  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [prepareXray, setPrepareXray] = useState(false);
   const [warpModeError, setWarpModeError] = useState("");
   const [warpModeBusy, setWarpModeBusy] = useState(false);
-  const changeWarpMode = async (enable: boolean, upgrade = false, captureLAN?: boolean) => {
+  const changeWarpMode = async (enable: boolean, upgrade = false, captureLAN?: boolean, lanDNSMode?: string) => {
     setWarpModeBusy(true); setWarpModeError("");
-    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable", capture_lan: captureLAN})); }
+    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable", capture_lan: captureLAN, lan_dns_mode: lanDNSMode})); }
     catch (e) { setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览"); }
     finally { setWarpModeBusy(false); }
   };
@@ -1275,6 +1275,17 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                     onChange={event => { setPrepareXray(false); void changeWarpMode(true, true, event.target.value === "host-lan"); }}>
                     <option value="host">仅本机</option>
                     <option value="host-lan">本机 + LAN</option>
+                  </select>
+                </Field>
+              )}
+              {warpMode.data?.active && warpMode.data.lan_active && (
+                <Field label="LAN DNS 模式" info="接管经过 FoXray 的 IPv4 TCP/UDP 53 查询。内网域名使用内网 DNS。智能接管允许公网查询在 WARP 失败时回退直连，强制模式仅走 WARP。">
+                  <select aria-label="LAN DNS 模式" value={warpMode.data.lan_dns_mode || "client"}
+                    disabled={state.read_only || warpModeBusy}
+                    onChange={event => void changeWarpMode(true, true, true, event.target.value)}>
+                    <option value="client">沿用客户端设置</option>
+                    <option value="smart">智能接管</option>
+                    <option value="force">公网 DNS 强制走 WARP</option>
                   </select>
                 </Field>
               )}

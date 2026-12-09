@@ -41,7 +41,9 @@ func dnsOriginalUDP(oob []byte) string {
 	}
 	return ""
 }
-func dnsOriginalTCP(conn net.Conn) string {
+func dnsOriginalTCP(conn net.Conn) string { return dnsOriginalTCPPort(conn, 0) }
+
+func dnsOriginalTCPPort(conn net.Conn, port uint16) string {
 	tcp, ok := conn.(*net.TCPConn)
 	if !ok {
 		return ""
@@ -58,6 +60,9 @@ func dnsOriginalTCP(conn net.Conn) string {
 	})
 	runtime.KeepAlive(data)
 	if err != nil || callErr != 0 || length < 8 || binary.NativeEndian.Uint16(data[:2]) != unix.AF_INET {
+		return ""
+	}
+	if port != 0 && binary.BigEndian.Uint16(data[2:4]) != port {
 		return ""
 	}
 	return net.IP(data[4:8]).String()

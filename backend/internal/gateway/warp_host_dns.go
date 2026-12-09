@@ -61,6 +61,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	d.app.mu.RLock()
 	private := warpPrivateName(d.app.cfg, name)
 	servers, _ := resolverServers(d.app.cfg, "dns_proxy_servers", defaultProxyDNSServers())
+	direct, _ := directDNSServers(d.app.cfg)
 	d.app.mu.RUnlock()
 	if !private {
 		rawConfig, _ := os.ReadFile("/etc/resolv.conf")
@@ -82,8 +83,16 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	}
 	dialer := warpDialer()
 	if private {
-		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok {
+		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
+		}
+		if d.warpLANMode != "" {
+			if ip := net.ParseIP(original); ip == nil || !ip.IsPrivate() {
+				original = currentTopology().DNS
+			}
+			if ip := net.ParseIP(original); ip == nil || !ip.IsPrivate() {
+				return dnsErrorReply(raw, 2, false)
+			}
 		}
 		if ip := net.ParseIP(original); ip == nil || ip.To4() == nil {
 			return dnsErrorReply(raw, 2, false)
@@ -91,6 +100,18 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 		servers = []string{original}
 		dialer = originalDNSDialer()
 	}
+	if response := tryWarpDNSUpstreams(ctx, dialer, servers, raw); response != nil {
+		return response
+	}
+	if !private && d.warpLANMode == "smart" {
+		if response := tryWarpDNSUpstreams(ctx, directDialer(), direct, raw); response != nil {
+			return response
+		}
+	}
+	return dnsErrorReply(raw, 2, false)
+}
+
+func tryWarpDNSUpstreams(ctx context.Context, dialer *net.Dialer, servers []string, raw []byte) []byte {
 	for _, server := range servers {
 		child, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		response, err := exchangeWarpDNS(child, dialer, server, raw)
@@ -99,5 +120,5 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 			return response
 		}
 	}
-	return dnsErrorReply(raw, 2, false)
+	return nil
 }

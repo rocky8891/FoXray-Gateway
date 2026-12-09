@@ -24,6 +24,7 @@ const lanDNSProxyPort = 16954
 type LANResolver struct {
 	app                         *App
 	warpHost                    bool
+	warpLANMode                 string
 	mu                          sync.Mutex
 	udp                         *net.UDPConn
 	tcp                         net.Listener
@@ -132,6 +133,9 @@ func (d *LANResolver) start() error {
 	host, port := "0.0.0.0", lanDNSPort
 	if d.warpHost {
 		host, port = "127.0.0.1", 1054
+		if d.warpLANMode != "" {
+			host, port = "0.0.0.0", warpLANDNSPort(d.warpLANMode)
+		}
 	}
 	tcp, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
@@ -172,6 +176,12 @@ func (d *LANResolver) serveUDP(conn *net.UDPConn) {
 			continue
 		}
 		original := dnsOriginalUDP(oob[:on])
+		if d.warpLANMode != "" {
+			original = dnsOriginalConntrack(peer.String(), warpLANDNSPort(d.warpLANMode))
+			if original == "" {
+				continue
+			}
+		}
 		local := dnsLocalUDP(oob[:on])
 		select {
 		case d.slots <- struct{}{}:
@@ -226,6 +236,12 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 				raw := make([]byte, n)
 				if _, err := io.ReadFull(conn, raw); err != nil {
 					return
+				}
+				if d.warpLANMode != "" {
+					original = dnsOriginalTCPPort(conn, 53)
+					if original == "" {
+						return
+					}
 				}
 				response := d.resolve(d.app.ctx, raw, original, "tcp")
 				if len(response) == 0 {

@@ -37,7 +37,29 @@ const warpHostRules = `table ip foxray_warp_host {
 }
 `
 
-func warpHostRulesForLAN(t Topology) string {
+func warpLANDNSPort(mode string) int {
+	if mode == "force" {
+		return 1056
+	}
+	return 1055
+}
+
+func warpLANDNSMode(rules string) string {
+	if strings.Contains(rules, "chain lan_dns_force {") {
+		return "force"
+	}
+	if strings.Contains(rules, "chain lan_dns_smart {") {
+		return "smart"
+	}
+	return "client"
+}
+
+func (a *App) activeWarpLANDNSMode() (string, error) {
+	rules, err := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
+	return warpLANDNSMode(rules), err
+}
+
+func warpHostRulesForLAN(t Topology, dnsMode string) string {
 	lan := fmt.Sprintf(` chain lan_prerouting {
   type filter hook prerouting priority -125; policy accept;
   iifname != %[1]q return
@@ -57,6 +79,18 @@ func warpHostRulesForLAN(t Topology) string {
   iifname "CloudflareWARP" oifname %[1]q ip daddr %[2]s ct direction reply ct mark 0x40000000 ct state established,related accept
  }
 `, t.Interface, t.LAN, warpCaptureBypassIPv4)
+	if dnsMode != "client" {
+		lan += fmt.Sprintf(` chain lan_dns_%[1]s {
+  type nat hook prerouting priority -100; policy accept;
+  iifname %[2]q ip saddr %[3]s meta mark 0 meta l4proto { tcp, udp } th dport 53 redirect to :%[4]d
+ }
+ chain lan_dns_input {
+  type filter hook input priority -5; policy accept;
+  iifname %[2]q ip saddr %[3]s meta l4proto { tcp, udp } th dport %[4]d ct status dnat ct original proto-dst 53 accept
+  meta l4proto { tcp, udp } th dport %[4]d drop
+ }
+`, dnsMode, t.Interface, t.LAN, warpLANDNSPort(dnsMode))
+	}
 	return strings.TrimSuffix(warpHostRules, "}\n") + lan + "}\n"
 }
 
@@ -85,6 +119,13 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	if data["capture_lan"] != nil && !explicitLAN {
 		return errors.New("LAN 接管范围无效")
 	}
+	dnsMode, explicitDNS := data["lan_dns_mode"].(string)
+	if data["lan_dns_mode"] != nil && (!explicitDNS || (dnsMode != "client" && dnsMode != "smart" && dnsMode != "force")) {
+		return errors.New("LAN DNS 模式无效")
+	}
+	if !explicitDNS {
+		dnsMode = "client"
+	}
 	var previousRules string
 	if upgrade || !enable {
 		var err error
@@ -95,6 +136,12 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		if upgrade && !explicitLAN {
 			lan = strings.Contains(previousRules, "chain lan_prerouting")
 		}
+		if upgrade && !explicitDNS {
+			dnsMode = warpLANDNSMode(previousRules)
+		}
+	}
+	if !lan {
+		dnsMode = "client"
 	}
 	rules := warpHostRules
 	var topology Topology
@@ -105,7 +152,7 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		if err != nil || topology.Interface == "CloudflareWARP" || topology.Interface == "fw-uplink" {
 			return errors.New("无法确认 LAN 网卡和 IPv4 网段，请检查网关拓扑配置")
 		}
-		rules = warpHostRulesForLAN(topology)
+		rules = warpHostRulesForLAN(topology, dnsMode)
 		forward, err := a.command(4, "", "sysctl", "-n", "net.ipv4.ip_forward")
 		if err != nil || (strings.TrimSpace(forward) != "0" && strings.TrimSpace(forward) != "1") {
 			return errors.New("无法读取 IPv4 转发状态")
@@ -179,13 +226,25 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	if enable && lan {
 		p.Warnings = []string{
 			fmt.Sprintf("接管本机和 %s 上 %s 客户端的公网 IPv4 TCP 80/443 和 UDP 443。客户端需将 FoXray 设为 IPv4 网关。", topology.Interface, topology.LAN),
-			"LAN DNS 使用客户端原有设置。请从 LAN 客户端验证公网 HTTPS 出口后再确认。120 秒未确认会自动回退。",
+			map[string]string{
+				"client": "LAN DNS 使用客户端原有设置。",
+				"smart":  "接管经过本机的 LAN IPv4 DNS。公网优先经 WARP，失败可使用直连上游，内网保留内网解析。",
+				"force":  "接管经过本机的 LAN IPv4 DNS。公网查询仅经 WARP，内网保留内网解析。",
+			}[dnsMode] + "请从 LAN 客户端验证 DNS 和公网 HTTPS。120 秒未确认会自动回退。",
 			"现有防火墙的转发拒绝规则仍有效。主机重启后需重新启用接管。",
 		}
 	}
 	if enable {
 		p.Summary = "启用仅 WARP 接管主机"
-		p.applyFiles = a.warpHostDNS.start
+		p.applyFiles = func() error {
+			if err := a.warpHostDNS.start(); err != nil {
+				return err
+			}
+			if dnsMode != "client" {
+				return a.warpLANDNS[dnsMode].start()
+			}
+			return nil
+		}
 		p.steps = []Step{command("add"), add}
 		p.undo = []Step{command("del"), remove}
 		if upgrade {

@@ -33,6 +33,7 @@ type App struct {
 	connections                             *ConnectionMonitor
 	lanDNS                                  *LANResolver
 	warpHostDNS                             *LANResolver
+	warpLANDNS                              map[string]*LANResolver
 	routes                                  *routeObserver
 	updateMu                                sync.Mutex
 	listener                                string
@@ -87,6 +88,12 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a.lanDNS = newLANResolver(a)
 	a.warpHostDNS = newLANResolver(a)
 	a.warpHostDNS.warpHost = true
+	a.warpLANDNS = map[string]*LANResolver{}
+	for _, mode := range []string{"smart", "force"} {
+		resolver := newLANResolver(a)
+		resolver.warpHost, resolver.warpLANMode = true, mode
+		a.warpLANDNS[mode] = resolver
+	}
 	a.monitoringItems = defaultMonitorItems()
 	_ = readJSON(filepath.Join(base, "monitoring-items.json"), &a.monitoringItems)
 	a.monitoringItems["host"] = canonicalHostMonitorItems(obj(a.monitoringItems["host"]))
@@ -506,6 +513,9 @@ func (a *App) Start() {
 		if !a.readonly {
 			if active, _ := a.warpHostTableExists(); active {
 				_ = a.warpHostDNS.start()
+				if mode, err := a.activeWarpLANDNSMode(); err == nil && mode != "client" {
+					_ = a.warpLANDNS[mode].start()
+				}
 			}
 		}
 		if !a.readonly && a.applied && (yes(a.cfg["capture_lan"]) || yes(a.cfg["capture_host"])) && yes(a.cfg["lan_dns_intercept"]) {

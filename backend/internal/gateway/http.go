@@ -250,12 +250,14 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dnsActive, lanActive := false, false
+		lanDNSMode := "client"
 		if active {
 			rules, _ := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
 			lanActive = strings.Contains(rules, "chain lan_prerouting")
+			lanDNSMode = warpLANDNSMode(rules)
 			dnsActive = strings.Contains(rules, "chain dns_output") && yes(a.warpHostDNS.status()["ready"])
 		}
-		writeResponse(w, 200, M{"active": active, "dns_active": dnsActive, "lan_active": lanActive})
+		writeResponse(w, 200, M{"active": active, "dns_active": dnsActive, "lan_active": lanActive, "lan_dns_mode": lanDNSMode})
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":
