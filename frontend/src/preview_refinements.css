@@ -1961,6 +1961,19 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
 .xray-routing-section > .xray-runtime-summary {
   margin: 0 0 12px;
 }
+.xray-sniffing-value {
+  display: flex;
+  align-items: baseline;
+  gap: var(--button-gap);
+  min-width: 0;
+  white-space: nowrap;
+}
+.xray-sniffing-value > strong { flex: none; }
+.xray-sniffing-value > small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .xray-routing-section > .custom-routing {
   margin-top: 12px;
   padding-top: 0;

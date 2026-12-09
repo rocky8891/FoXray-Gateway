@@ -1231,10 +1231,12 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
               </div>
               <div>
                 <span>入站嗅探</span>
-                <strong className={xrayService.sniffing_enabled === true ? "accent" : "muted"}>
-                  {xrayService.sniffing_enabled === true ? "已启用" : xrayService.sniffing_enabled === false ? "未启用" : xrayService.state === "inactive" ? "核心未运行" : "未确认"}
-                </strong>
-                {xrayService.sniffing_enabled === true && <small className="muted">{String(xrayService.sniffing_reason || "核心配置")}</small>}
+                <div className="xray-sniffing-value">
+                  <strong className={xrayService.sniffing_enabled === true ? "accent" : "muted"}>
+                    {xrayService.sniffing_enabled === true ? "已启用" : xrayService.sniffing_enabled === false ? "未启用" : xrayService.state === "inactive" ? "核心未运行" : "未确认"}
+                  </strong>
+                  {xrayService.sniffing_enabled === true && <small className="muted" title={String(xrayService.sniffing_reason || "核心配置")}>{String(xrayService.sniffing_reason || "核心配置")}</small>}
+                </div>
               </div>
             </div>
             <div className="form-grid" aria-label="分流与接管">
