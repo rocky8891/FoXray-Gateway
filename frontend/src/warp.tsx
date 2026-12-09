@@ -393,7 +393,7 @@ export function WarpPage({ act }: { act: Act }) {
               <div>
                 <span className="small muted">实际端点／配置端点</span>
                 <strong>
-                  {text(current.endpoint_address || current.override)}
+                  {text(current.endpoint_address || current.endpoint || current.override)}
                 </strong>
               </div>
               <div>
