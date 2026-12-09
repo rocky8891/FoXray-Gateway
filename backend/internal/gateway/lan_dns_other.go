@@ -8,7 +8,7 @@ func enableDNSOriginalDestination(conn *net.UDPConn) error { return nil }
 func dnsOriginalUDP(oob []byte) string                     { return "" }
 func dnsOriginalTCP(conn net.Conn) string                  { return "" }
 
-func dnsOriginalConntrack(peer string) string { return "" }
+func dnsOriginalConntrack(peer string, listenerPort int) string { return "" }
 
 func dnsLocalUDP(oob []byte) string { return "" }
 func writeDNSReplyUDP(conn *net.UDPConn, raw []byte, peer *net.UDPAddr, local string) {

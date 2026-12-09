@@ -257,7 +257,7 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		return dnsErrorReply(raw, 5, false)
 	}
 	if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && dnsNeedsOriginalIP(c) {
-		resolved := dnsOriginalConntrack(peer)
+		resolved := dnsOriginalConntrack(peer, lanDNSPort)
 		if resolved == "" {
 			return dnsErrorReply(raw, 2, false)
 		}

@@ -63,7 +63,7 @@ func dnsOriginalTCP(conn net.Conn) string {
 	return net.IP(data[4:8]).String()
 }
 
-func dnsOriginalConntrack(peer string) string {
+func dnsOriginalConntrack(peer string, listenerPort int) string {
 	host, port, err := net.SplitHostPort(peer)
 	if err != nil {
 		return ""
@@ -79,7 +79,7 @@ func dnsOriginalConntrack(peer string) string {
 	result := ""
 	for _, flow := range flows {
 		f, r := flow.Forward, flow.Reverse
-		if f.Protocol != unix.IPPROTO_UDP || !f.SrcIP.Equal(net.ParseIP(host)) || int(f.SrcPort) != number || f.DstPort != 53 || r.SrcPort != lanDNSPort {
+		if f.Protocol != unix.IPPROTO_UDP || !f.SrcIP.Equal(net.ParseIP(host)) || int(f.SrcPort) != number || f.DstPort != 53 || int(r.SrcPort) != listenerPort {
 			continue
 		}
 		candidate := f.DstIP.String()

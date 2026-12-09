@@ -82,6 +82,9 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	}
 	dialer := warpDialer()
 	if private {
+		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok {
+			original = dnsOriginalConntrack(peer, 1054)
+		}
 		if ip := net.ParseIP(original); ip == nil || ip.To4() == nil {
 			return dnsErrorReply(raw, 2, false)
 		}
