@@ -314,7 +314,7 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 			eps = append(eps, e)
 		}
 	}
-	if selected["warp"] && a.moduleEnabled("warp") {
+	if (selected["warp"] || len(ids) == 0 && str(c["mode"]) == "ordered") && a.moduleEnabled("warp") {
 		found := false
 		for _, e := range eps {
 			found = found || str(e["id"]) == "warp"
@@ -432,7 +432,10 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 						result[k] = old[k]
 					}
 				}
-				result["failures"] = 0
+				result["failures"], result["success_streak"] = 0, 0
+				if yes(result["ok"]) {
+					result["success_streak"] = num(old["success_streak"]) + 1
+				}
 				if !yes(result["ok"]) {
 					result["failures"] = num(old["failures"]) + 1
 				}
@@ -521,6 +524,13 @@ func (a *App) periodic() {
 	}
 }
 func (a *App) autoSelect() {
+	a.mu.RLock()
+	ordered := str(a.cfg["mode"]) == "ordered"
+	a.mu.RUnlock()
+	if ordered {
+		a.autoSelectOrdered()
+		return
+	}
 	a.mu.Lock()
 	if !yes(a.components["xray"]) || (!a.applied && !yes(a.cfg["fallback_active"])) || !latencyDetectionEnabled(a.cfg) || num(a.cfg["interval"]) == 0 {
 		a.mu.Unlock()

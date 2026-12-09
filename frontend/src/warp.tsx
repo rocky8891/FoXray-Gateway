@@ -961,12 +961,12 @@ export function WarpSettings({ act }: { act: Act }) {
     15000,
   );
   const scout = useResource<Dict>("/api/warp/scout", 15000);
-  const mode = useResource<{active: boolean}>("/api/warp/host-mode", 2500);
+  const mode = useResource<{active: boolean; dns_active?: boolean}>("/api/warp/host-mode", 2500);
   const [plan, setPlan] = useState<Plan>();
   const [modeError, setModeError] = useState("");
-  const previewMode = async (enable: boolean) => {
+  const previewMode = async (enable: boolean, upgrade = false) => {
     setModeError("");
-    try { setPlan(await api<Plan>("/api/network/plan", {kind: "warp-host", operation: enable ? "enable" : "disable"})); }
+    try { setPlan(await api<Plan>("/api/network/plan", {kind: "warp-host", operation: upgrade ? "replace" : enable ? "enable" : "disable"})); }
     catch (e) { setModeError(errorMessage(e)); }
   };
   return (
@@ -979,6 +979,7 @@ export function WarpSettings({ act }: { act: Act }) {
           <option value="warp-host">仅 WARP 接管主机</option>
         </select>
       </Field>
+      {mode.data?.active && mode.data.dns_active === false && <Button onClick={() => void previewMode(true, true)}>应用 WARP DNS 修复</Button>}
       <ErrorLine error={modeError || mode.error} />
     </SettingsSection>
     {plan && <Confirm title={plan.summary} message={<ul>{plan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}

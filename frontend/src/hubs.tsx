@@ -4,7 +4,6 @@ import { ConnectionIcon } from "./monitor_icons";
 import { monitorEnabled } from "./monitor_items";
 import { IconSelect } from "./icon_select";
 import { Activity, ChartNoAxesCombined } from "lucide-react";
-import { DNSPage } from "./dns";
 import { ConnectionsPage } from "./connections";
 import { UpdateBadge } from "./version_panel";
 import { labelIcon } from "./ui_icons";
@@ -279,19 +278,16 @@ export function XrayHub({
         tabs={[
           ["nodes", "节点管理"],
           ["subscriptions", "订阅管理"],
-          ["dns", "DNS"],
           ["backups", "备份"],
-          ["proxy", "设置"],
+          ["proxy", "代理与 DNS"],
         ]}
-        value={tab}
+        value={tab === "dns" ? "proxy" : tab}
         onChange={setTab}
       />
       {tab === "nodes" ? (
         <Nodes state={state} act={act} refresh={refresh} />
       ) : tab === "subscriptions" ? (
         <Subscriptions state={state} act={act} refresh={refresh} />
-      ) : tab === "dns" ? (
-        <DNSPage act={act} />
       ) : tab === "backups" ? (
         <NodeBackups act={act} />
       ) : (

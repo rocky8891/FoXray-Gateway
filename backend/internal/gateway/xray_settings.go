@@ -80,7 +80,7 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		}
 	}
 	networkConfig := clone(next)
-	for _, key := range []string{"speed_enabled", "speed_url", "speed_timeout", "speed_size_mb", "speed_concurrency", "latency_concurrency", "latency_enabled", "interval", "timeout", "latency_url", "mode", "failures", "hold", "improvement", "confirmations", "score_metrics", "score_weights", "score_latency_window_minutes", "score_latency_min_samples"} {
+	for _, key := range []string{"speed_enabled", "speed_url", "speed_timeout", "speed_size_mb", "speed_concurrency", "latency_concurrency", "latency_enabled", "interval", "timeout", "latency_url", "mode", "exit_order", "failures", "hold", "improvement", "confirmations", "score_metrics", "score_weights", "score_latency_window_minutes", "score_latency_min_samples"} {
 		networkConfig[key] = oldConfig[key]
 	}
 	routingChanged := fingerprint(routingComparable(networkConfig)) != fingerprint(routingComparable(oldConfig))

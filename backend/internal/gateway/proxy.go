@@ -122,7 +122,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 			eps = append(eps, e)
 		}
 	}
-	if len(eps) == 0 {
+	if len(eps) == 0 && selected != "warp" {
 		return a.engineTelemetry(M{"log": M{"access": "none", "error": "none", "loglevel": "none"}, "inbounds": ins, "outbounds": []any{M{"tag": "out-direct", "protocol": "freedom", "settings": M{}}}, "routing": M{"rules": rules}}), nil
 	}
 	ins = append(ins, M{"tag": "tun", "protocol": "tun", "settings": M{"name": "vpm-tun", "mtu": 1280, "gateway": []string{"10.253.254.1/30"}, "autoSystemRoutingTable": []any{}, "autoOutboundsInterface": "", "autoSystemDnsToGateway": false}})
@@ -179,6 +179,9 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		outs = append(outs, out)
 		ins = append(ins, M{"tag": "probe-" + identity, "listen": "127.0.0.1", "port": 16100 + i, "protocol": "http", "settings": M{}})
 		rules = append(rules, M{"type": "field", "inboundTag": []string{"probe-" + identity}, "outboundTag": tag})
+	}
+	if selected == "warp" {
+		outs = append(outs, warpEngineOutbound())
 	}
 	if selected == "direct" {
 		outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
@@ -267,11 +270,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		}
 		for _, rule := range custom {
 			if obj(rule)["outboundTag"] == "out-warp" && !tags["out-warp"] {
-				outs = append(outs, M{
-					"tag": "out-warp", "protocol": "freedom",
-					"settings":       M{"domainStrategy": "UseIPv4"},
-					"streamSettings": M{"sockopt": M{"interface": "CloudflareWARP"}},
-				})
+				outs = append(outs, warpEngineOutbound())
 				break
 			}
 		}
@@ -611,13 +610,13 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 		if _, err := CheckTopology(); err != nil {
 			return err
 		}
-		if target == "warp" || target == "direct" {
+		if target == "direct" {
 			return errors.New("启用 Xray 请先选择原生节点")
 		}
-		valid := false
+		valid := target == "warp" && a.moduleEnabled("warp") && yes(a.warp()["connected"])
 		for _, v := range arr(c["endpoints"]) {
 			e := obj(v)
-			if e["id"] == target && yes(e["enabled"]) {
+			if target != "warp" && e["id"] == target && yes(e["enabled"]) {
 				valid = true
 			}
 		}
@@ -728,8 +727,11 @@ func validateConfig(c M) error {
 	if p := str(c["route_profile"]); p != "bypass_cn" && p != "global" && p != "gfwlist" {
 		return errors.New("分流模式无效")
 	}
-	if mode := str(c["mode"]); mode != "manual" && mode != "auto" {
+	if mode := str(c["mode"]); mode != "manual" && mode != "auto" && mode != "ordered" {
 		return errors.New("选择模式无效")
+	}
+	if err := validateExitOrder(c); err != nil {
+		return err
 	}
 	if yes(c["enabled"]) && !yes(c["capture_host"]) && !yes(c["capture_lan"]) {
 		return errors.New("至少选择一种接管范围")

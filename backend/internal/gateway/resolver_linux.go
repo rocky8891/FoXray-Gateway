@@ -44,12 +44,25 @@ func directDialer() *net.Dialer {
 	}}
 }
 
+func originalDNSDialer() *net.Dialer {
+	return &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+		var e error
+		if err := raw.Control(func(fd uintptr) { e = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_MARK, 65743) }); err != nil {
+			return err
+		}
+		return e
+	}}
+}
+
 func warpDialer() *net.Dialer {
 	makeDial := func() *net.Dialer {
 		return &net.Dialer{Control: func(network, address string, raw syscall.RawConn) error {
 			var e error
 			err := raw.Control(func(fd uintptr) {
-				e = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, "CloudflareWARP")
+				e = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_MARK, 65743)
+				if e == nil {
+					e = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, "CloudflareWARP")
+				}
 			})
 			if err != nil {
 				return err

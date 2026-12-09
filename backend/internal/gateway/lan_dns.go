@@ -23,6 +23,7 @@ const lanDNSProxyPort = 16954
 
 type LANResolver struct {
 	app                         *App
+	warpHost                    bool
 	mu                          sync.Mutex
 	udp                         *net.UDPConn
 	tcp                         net.Listener
@@ -128,12 +129,16 @@ func (d *LANResolver) start() error {
 	if d.udp != nil && d.tcp != nil {
 		return nil
 	}
-	tcp, err := net.Listen("tcp4", net.JoinHostPort("0.0.0.0", strconv.Itoa(lanDNSPort)))
+	host, port := "0.0.0.0", lanDNSPort
+	if d.warpHost {
+		host, port = "127.0.0.1", 1054
+	}
+	tcp, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		d.issue = "智能DNS监听端口不可用，原转发设置保持"
 		return errors.New(d.issue)
 	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: lanDNSPort})
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(host), Port: port})
 	if err != nil {
 		tcp.Close()
 		d.issue = "智能DNS UDP监听不可用，原转发设置保持"
@@ -239,6 +244,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	question, err := parseDNSQuestion(raw)
 	if err != nil || raw[2]&0x80 != 0 {
 		return dnsErrorReply(raw, 1, false)
+	}
+	if d.warpHost {
+		return d.resolveWarpHost(ctx, raw, question.name, original)
 	}
 	d.app.mu.RLock()
 	applied := d.app.applied
@@ -374,7 +382,7 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 				return "block", false
 			}
 			if r["action"] == "warp" {
-				return "proxy", false
+				return "warp", false
 			}
 			return str(r["action"]), false
 		}
@@ -440,6 +448,9 @@ func dnsDomainMatches(domain, rule string) bool {
 	return domain == rule || strings.HasSuffix(domain, "."+rule)
 }
 func exchangeLANQuery(ctx context.Context, action, server string, query []byte) ([]byte, error) {
+	if action == "warp" {
+		return exchangeWarpDNS(ctx, warpDialer(), server, query)
+	}
 	port := lanDNSProxyPort
 	if action == "direct" {
 		port = lanDNSDirectPort

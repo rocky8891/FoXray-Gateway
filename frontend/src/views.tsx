@@ -1034,13 +1034,13 @@ export function ServicePanel({
   );
 }
 export function XrayPage({ state, act }: { state: State; act: Act }) {
-  const warpMode = useResource<{ active: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpModeError, setWarpModeError] = useState("");
   const [warpModeBusy, setWarpModeBusy] = useState(false);
-  const changeWarpMode = async (enable: boolean) => {
+  const changeWarpMode = async (enable: boolean, upgrade = false) => {
     setWarpModeBusy(true); setWarpModeError("");
-    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:enable ? "enable" : "disable"})); }
+    try { setWarpPlan(await api<Plan>("/api/network/plan", {kind:"warp-host", operation:upgrade ? "replace" : enable ? "enable" : "disable"})); }
     catch (e) { setWarpModeError(e instanceof Error ? e.message : "无法生成接管预览"); }
     finally { setWarpModeBusy(false); }
   };
@@ -1125,6 +1125,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
   };
   const switchDefaults = {
     mode: "manual",
+    exit_order: [],
     selected: state.config.selected,
     failures: 3,
     hold: 300,
@@ -1188,6 +1189,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       {warpPlan && <Confirm title={warpPlan.summary} message={<ul>{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
         onClose={() => setWarpPlan(undefined)} onConfirm={() => { setWarpPlan(undefined); void act("/api/network/apply", {id:warpPlan.id}).then(() => warpMode.refresh()); }} />}
       <ErrorLine error={warpModeError || warpMode.error} />
+      {warpMode.data?.active && warpMode.data.dns_active === false && <Button disabled={state.read_only || warpModeBusy} onClick={() => void changeWarpMode(true, true)}>应用 WARP DNS 修复</Button>}
       <ServicePanel
         service="xray"
         data={services.data?.services.xray}
@@ -1197,7 +1199,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
       <div className="xray-config-form">
         <Panel className="xray-proxy-panel">
           <PageHeader
-            title="代理设置"
+            title="代理、DNS 与分流"
             description="选择分流模式和接管范围；只接管 IPv4 公网 TCP／UDP"
           />
           <SettingsSection title="分流模式" className="xray-routing-section">
@@ -1480,8 +1482,8 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
         </Panel>
         <Panel className="xray-selection-panel">
           <PageHeader
-            title="自动切换"
-            description="手动选择固定节点；自动模式按照所选指标的综合评分选优"
+            title="出口与主备顺序"
+            description="配置主出口和备选出口。按优先级切换时，以连续的真实连接检测为准。"
           />
           <SettingsSection title="节点选择">
             <div className="form-grid">
@@ -1493,6 +1495,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 >
                   <option value="manual">手动选择</option>
                   <option value="auto">按综合评分自动选择</option>
+                  <option value="ordered">按主备顺序自动切换</option>
                 </select>
               </Field>
               <Field
@@ -1522,9 +1525,23 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                         {node.active ? "（当前出口）" : ""}
                       </option>
                     ))}
+                  {state.components.warp && <option value="warp">WARP（内置出口）</option>}
                 </select>
               </Field>
             </div>
+            {draft.mode === "ordered" && <Field label="主备出口排序" checkboxGroup hint="从上到下依次为主出口和备用出口。全部不可用时保留当前出口。">
+              <div>
+                {(Array.isArray(draft.exit_order) ? draft.exit_order.map(String) : []).map((id, index, order) => <div className="actions" key={id}>
+                  <span>{index + 1}. {id === "warp" ? "WARP（内置出口）" : state.nodes.find(node => node.id === id)?.name || "已移除的出口"}</span>
+                  <Button disabled={state.read_only || index === 0} onClick={() => {const next = [...order]; [next[index-1], next[index]] = [next[index], next[index-1]]; update("exit_order", next);}}>上移</Button>
+                  <Button disabled={state.read_only} onClick={() => update("exit_order", order.filter(e => e !== id))}>移除</Button>
+                </div>)}
+                <select aria-label="添加主备出口" value="" disabled={state.read_only} onChange={e => {if (e.target.value) update("exit_order", [...(Array.isArray(draft.exit_order) ? draft.exit_order : []), e.target.value]);}}>
+                  <option value="">添加出口…</option>
+                  {([...state.nodes.filter(node => node.enabled && node.id !== "warp" && node.id !== "direct"), ...(state.components.warp ? [{id:"warp",name:"WARP（内置出口）"}] : [])]).filter(node => !(Array.isArray(draft.exit_order) && draft.exit_order.includes(node.id))).map(node => <option key={node.id} value={node.id}>{node.name}</option>)}
+                </select>
+              </div>
+            </Field>}
           </SettingsSection>
           <div className="xray-section-divider settings-section">
             <div className="xray-subheading">
@@ -1617,7 +1634,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 ["improvement", "评分改善阈值（分）", 0, 100],
                 ["confirmations", "连续确认次数", 1, 20],
               ],
-              draft.mode !== "auto",
+              draft.mode === "manual",
             )}
           </div>
           <SaveCard
@@ -1637,6 +1654,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
                 Object.fromEntries(
                   [
                     "mode",
+                    "exit_order",
                     "selected",
                     "failures",
                     "hold",
