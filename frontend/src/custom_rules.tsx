@@ -909,8 +909,6 @@ export function RuleSetsEditor({
     <details className="custom-routing" open>
       <summary>
         <span className="rule-sets-caption">规则集</span>
-        <span className="rule-sets-active" title="已保存并应用的规则集">活动：{appliedName}</span>
-        {activeID !== appliedID && <span className="rule-sets-active rule-sets-draft">待应用：{String(sets.find(r => r.id === activeID)?.name || "当前规则")}</span>}
         <SettingInfo
           label="分流规则使用"
           text={
@@ -927,6 +925,8 @@ export function RuleSetsEditor({
             </ul>
           }
         />
+        <span className="rule-sets-active" title="已保存并应用的规则集">活动：{appliedName}</span>
+        {activeID !== appliedID && <span className="rule-sets-active rule-sets-draft">待应用：{String(sets.find(r => r.id === activeID)?.name || "当前规则")}</span>}
       </summary>
 
       <div className="management-toolbar">
