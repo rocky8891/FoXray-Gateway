@@ -257,7 +257,6 @@
   margin-inline: 8px 0;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  background: var(--accent-bg);
   color: var(--accent);
   font-size: 12px;
   font-weight: 650;
@@ -269,7 +268,6 @@
   font-weight: 400;
 }
 .rule-set-list .rule-set-name[data-applied] {
-  background: var(--accent-bg);
   font-weight: 650;
 }
 
