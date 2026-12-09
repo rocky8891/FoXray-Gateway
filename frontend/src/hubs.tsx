@@ -279,7 +279,7 @@ export function XrayHub({
           ["nodes", "节点管理"],
           ["subscriptions", "订阅管理"],
           ["backups", "备份"],
-          ["proxy", "代理与 DNS"],
+          ["proxy", "设置"],
         ]}
         value={tab === "dns" ? "proxy" : tab}
         onChange={setTab}
