@@ -146,6 +146,15 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 	a.jobDetail(j, "目标："+host+" → "+target)
 	a.jobDetail(j, "内核原始路由："+strings.TrimSpace(raw))
 	expected, smartLANDNS := a.expectedDiagnosticPath(scope, protocol, host, target)
+	warpExpected, warpProbe := a.warpDiagnosticRoute(scope, protocol, target, p)
+	observeWarp := func(string) bool { return false }
+	if warpProbe {
+		expected = warpExpected
+		result["warp_interface_observation"] = "未确认：未观测到与本次探测连接匹配的出站包"
+		var stop func()
+		observeWarp, stop = observeWarpDiagnostic(target, p)
+		defer stop()
+	}
 	a.jobDetail(j, "预计路径："+expected)
 	if scope == "lan" {
 		a.jobDetail(j, "LAN 为规则模拟；以下实际连接由网关发起，不能代替客户端实测")
@@ -159,7 +168,7 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 	result["resolved_ip"], result["route"], result["expected"] = target, raw, expected
 	ok := false
 	started := time.Now()
-	if protocol != "icmp" {
+	if protocol != "icmp" && !warpProbe {
 		result["route_observer"] = a.routingWebhookStatus()
 	}
 	if protocol == "icmp" {
@@ -242,7 +251,13 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 		}
 	}
 
-	if protocol != "icmp" {
+	if warpProbe {
+		if observeWarp(str(result["local_source"])) {
+			result["actual_interface"] = "CloudflareWARP"
+			result["warp_interface_observation"] = "已观测：CloudflareWARP（匹配本次连接的出站 TCP SYN）"
+		}
+		a.jobDetail(j, "本次出站接口："+str(result["warp_interface_observation"]))
+	} else if protocol != "icmp" {
 		node := M{"status": "unconfirmed", "note": "未收到本次连接匹配的核心事件；不推断实际出站"}
 		if protocol == "tcp" {
 			node["note"] = "纯TCP测试不发送应用数据，可能尚未触发TUN后的核心路由；未观测到事件时不推断实际出站"

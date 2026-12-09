@@ -273,7 +273,8 @@ export function DiagnosticReport({
           <dt>配置接管判断（非实际路径）</dt>
           <dd>{String(d.expected || "未取得路径")}</dd>
         </div>
-        {p.protocol!=="icmp" && <div>
+        {Boolean(d.warp_interface_observation) && <div><dt>本次出站接口</dt><dd>{String(d.warp_interface_observation)}</dd></div>}
+        {p.protocol!=="icmp" && !d.warp_interface_observation && <div>
           <dt>本次实际节点</dt>
           <dd>{record(d.actual_node).status === "observed" ? String(record(d.actual_node).display) : String(record(d.actual_node).note || "未确认：未收到本次连接匹配的核心事件")}</dd>
         </div>
