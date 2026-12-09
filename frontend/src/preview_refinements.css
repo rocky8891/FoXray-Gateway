@@ -1646,13 +1646,15 @@ main:has(> .overview-page) {
 
 /* Match the first card title to the service panels on Xray and WireGuard. */
 main[data-module-page] > .panel:nth-child(1 of .panel) > .page-heading,
-main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nth-child(1 of .panel) > .page-heading {
+main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nth-child(1 of .panel) > .page-heading,
+.module-service-settings > .warp-host-mode-panel > .page-heading {
   align-items: flex-start;
   min-height: 32px;
   margin-block: 0 var(--group-gap);
 }
 main[data-module-page] > .panel:nth-child(1 of .panel) > .page-heading h2,
-main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nth-child(1 of .panel) > .page-heading h2 {
+main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nth-child(1 of .panel) > .page-heading h2,
+.module-service-settings > .warp-host-mode-panel > .page-heading h2 {
   font-size: 20px;
   line-height: 28px;
 }

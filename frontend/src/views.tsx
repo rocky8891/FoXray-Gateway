@@ -1,3 +1,4 @@
+import { ProxyModeIcon } from "./requirement_icons";
 import { compareMonitorLatency, compareRecentWireGuard, validMonitorLatency } from "./monitor_latency_order";
 import { LogDetailHeading } from "./log_detail_heading";
 import { HomeHeaderToggleIcon } from "./home_header";
@@ -1200,6 +1201,7 @@ export function XrayPage({ state, act }: { state: State; act: Act }) {
         <Panel className="xray-proxy-panel">
           <PageHeader
             title="代理、DNS 与分流"
+            icon={<ProxyModeIcon size={20} />}
             description="选择分流模式和接管范围；只接管 IPv4 公网 TCP／UDP"
           />
           <SettingsSection title="分流模式" className="xray-routing-section">

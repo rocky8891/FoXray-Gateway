@@ -1,3 +1,4 @@
+import { ProxyModeIcon } from "./requirement_icons";
 import { hasChanges } from "./settings_save";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
@@ -971,17 +972,6 @@ export function WarpSettings({ act }: { act: Act }) {
   };
   return (
     <div className="module-service-settings warp-service-settings">
-    <SettingsSection title="主机代理模式">
-      <Field label="代理模式">
-        <select aria-label="WARP 主机代理模式" value={mode.data?.active ? "warp-host" : "off"} disabled={!mode.data}
-          onChange={e => void previewMode(e.target.value === "warp-host")}>
-          <option value="off">不接管主机</option>
-          <option value="warp-host">仅 WARP 接管主机</option>
-        </select>
-      </Field>
-      {mode.data?.active && mode.data.dns_active === false && <Button onClick={() => void previewMode(true, true)}>应用 WARP DNS 修复</Button>}
-      <ErrorLine error={modeError || mode.error} />
-    </SettingsSection>
     {plan && <Confirm title={plan.summary} message={<ul>{plan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
       onClose={() => setPlan(undefined)} onConfirm={() => { setPlan(undefined); void act("/api/network/apply", {id:plan.id}).then(() => mode.refresh()); }} />}
     <SettingsSaveProvider expected={2}>
@@ -991,6 +981,18 @@ export function WarpSettings({ act }: { act: Act }) {
         error={services.error}
         act={act}
       />
+      <Panel className="warp-host-mode-panel">
+        <PageHeader title="主机代理模式" icon={<ProxyModeIcon size={20} />} />
+        <Field label="代理模式">
+          <select aria-label="WARP 主机代理模式" value={mode.data?.active ? "warp-host" : "off"} disabled={!mode.data}
+            onChange={e => void previewMode(e.target.value === "warp-host")}>
+            <option value="off">不接管主机</option>
+            <option value="warp-host">仅 WARP 接管主机</option>
+          </select>
+        </Field>
+        {mode.data?.active && mode.data.dns_active === false && <Button onClick={() => void previewMode(true, true)}>应用 WARP DNS 修复</Button>}
+        <ErrorLine error={modeError || mode.error} />
+      </Panel>
       <WarpMonitorSettings act={act} />
       <ErrorLine error={scout.error} />
       <WarpPolicy data={scout.data} act={act} refresh={scout.refresh} />
