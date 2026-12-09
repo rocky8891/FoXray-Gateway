@@ -1,5 +1,9 @@
 # FoXray Gateway 发行记录
 
+## v0.9.195
+
+- 恢复带认证参数的 Komari 页面内嵌；HTTPS 管理页可通过独立、需要登录的 HTTPS 转发入口嵌入 HTTP Komari。
+
 ## v0.9.194
 
 - Komari URL 支持 temp_key 等认证查询参数；设置默认隐藏查询参数，通过 HTTPS 登录后可查看，带参数的地址在新标签页打开。

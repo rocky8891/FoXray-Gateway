@@ -56,6 +56,9 @@ type loginAttempt struct {
 }
 
 type ManagementSecurity struct {
+	komariServer    *http.Server
+	komariUpstream  *url.URL
+	komariPort      string
 	app             *App
 	mu              sync.Mutex
 	users           map[string]managementUser
@@ -108,6 +111,9 @@ func NewManagementSecurity(app *App, address string) (*ManagementSecurity, error
 	}
 	guard.tls = newManagementTLS(app.base, address, guard, app.audit)
 	guard.tls.ddns = guard.ddns
+	if err := guard.startKomariBridge(address); err != nil {
+		_ = app.audit("komari.embed", err.Error(), false, nil)
+	}
 	return guard, nil
 }
 
@@ -300,7 +306,7 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.app.mu.RLock()
 		address := str(g.app.components["komari_url"])
 		g.app.mu.RUnlock()
-		writeResponse(w, 200, M{"url": address})
+		writeResponse(w, 200, M{"url": address, "embed_url": g.komariEmbedAddress(r, address)})
 		return
 	}
 	if route == "/api/management/subscription-address" {
@@ -596,7 +602,13 @@ func (g *ManagementSecurity) saveUser(w http.ResponseWriter, r *http.Request, ac
 	writeResponse(w, 200, M{"ok": true, "relogin": actor != "" && oldName == actor})
 }
 
-func (g *ManagementSecurity) Close() { g.ddns.cancel(); g.tls.close() }
+func (g *ManagementSecurity) Close() {
+	if g.komariServer != nil {
+		_ = g.komariServer.Close()
+	}
+	g.ddns.cancel()
+	g.tls.close()
+}
 
 func managementPort(address string) string {
 	host, _, err := net.SplitHostPort(address)

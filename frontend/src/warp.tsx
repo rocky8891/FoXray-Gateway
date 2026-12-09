@@ -1048,22 +1048,23 @@ function WarpPolicy({
 }
 export function Komari({ url, hasQuery }: { url: string; hasQuery: boolean }) {
   const [height, setHeight] = useState(1100);
-  const [connection, setConnection] = useState<{ base: string; url?: string; error?: string }>();
+  const [connection, setConnection] = useState<{ base: string; url?: string; embedURL?: string; error?: string }>();
   useEffect(() => {
-    if (!hasQuery) return;
+    if (!hasQuery && !(location.protocol === "https:" && url.startsWith("http:"))) return;
     let cancelled = false;
     void api<Dict>("/api/management/komari-address", {}).then(result => {
-      if (!cancelled) setConnection({ base: url, url: text(result.url) });
+      if (!cancelled) setConnection({ base: url, url: text(result.url), embedURL: text(result.embed_url) });
     }).catch(error => {
       if (!cancelled) setConnection({ base: url, error: errorMessage(error) });
     });
     return () => { cancelled = true; };
   }, [url, hasQuery]);
   const src = hasQuery ? (connection?.base === url ? connection.url : undefined) : url || `${window.location.protocol}//${window.location.hostname}:25774/`;
-  const target = src ? new URL(src) : null;
+  const frameURL = connection?.base === url && connection.embedURL ? connection.embedURL : src;
+  const target = frameURL ? new URL(frameURL) : null;
   const origin = target?.origin || "";
-  const embed = target && !hasQuery && !(location.protocol === "https:" && target.protocol === "http:");
-  const manage = target && !hasQuery ? new URL("admin", target).href : src;
+  const embed = target && !(location.protocol === "https:" && target.protocol === "http:");
+  const manage = target && !hasQuery ? new URL("admin", target).href : frameURL;
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!origin || e.origin !== origin || e.data?.type !== "foxray:komari-height")
@@ -1093,10 +1094,10 @@ export function Komari({ url, hasQuery }: { url: string; hasQuery: boolean }) {
       />
       {hasQuery && !src && (connection?.base === url && connection.error
         ? <ErrorLine error={connection.error} /> : <Empty>正在读取 Komari 地址…</Empty>)}
-      {src && !embed && <Empty>{hasQuery ? "请在新标签页打开带认证参数的 Komari。" : "浏览器不允许在 HTTPS 页面嵌入 HTTP，请使用「打开 Komari」。"}</Empty>}
+      {src && !embed && <Empty>HTTPS 管理页无法内嵌仅提供 HTTP 的 Komari。请在功能模块中填写可访问的 HTTPS Komari 地址。</Empty>}
       {embed && <iframe
         title="Komari监控主页" referrerPolicy="no-referrer"
-        src={src}
+        src={frameURL}
         className="komari-frame"
         style={{ height }}
         scrolling="no"

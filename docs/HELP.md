@@ -250,7 +250,7 @@ Cloudflare Origin CA 与浏览器公开信任证书用途不同，直接访问�
 
 ### Komari URL
 
-支持 `temp_key` 等 URL 查询参数。留空保留已保存地址，首次配置时检测 25774 端口。设置摘要隐藏查询参数；通过 HTTPS 登录 FoXray 后可查看完整地址，带参数的 Komari 在新标签页打开。建议 Komari 也启用 HTTPS。
+支持 `temp_key` 等 URL 查询参数。留空保留已保存地址，首次配置时检测 25774 端口。设置摘要隐藏查询参数；通过 HTTPS 登录 FoXray 后可查看完整地址，查询参数不影响页面内嵌；从 HTTPS 的 FoXray 可直接内嵌 HTTPS Komari，或由独立 HTTPS 转发入口加载 HTTP Komari。
 
 <a name="reference-system"></a>
 
