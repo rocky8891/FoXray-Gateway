@@ -84,6 +84,8 @@
 .diagnostic-log-panel .table-wrap table { font-size: 13px; }
 .diagnostic-log-panel .table-wrap th { font-size: 12px; }
 .diagnostic-log-panel .table-wrap td { font-size: 13px; }
+.diagnostic-log-panel .table-wrap :is(th,td) { vertical-align:middle; }
+:is(#root,body) .diagnostic-log-panel .table-wrap table :is(th,td).diagnostic-log-serial[data-column] { text-align:center!important; padding-inline:8px!important; }
 
 .table-wrap table.adaptive-columns :is(th, td)[data-column]:first-child,
 .table-wrap table.adaptive-columns :is(th, td)[data-column]:last-child {

@@ -1231,7 +1231,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
       {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","分流"],["exclusions","直连"],["exits","自动切换"],["dns","DNS"],["dns-diagnostic","DNS诊断"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
-      {network && <Panel className="proxy-overview"><PageHeader title="运行状态" description="显示已应用状态；下方表单中的修改保存后生效。" />            <div className="xray-runtime-summary" aria-label="当前代理状态">
+      {network && <Panel className="proxy-overview"><PageHeader title="代理状态" description="显示已应用状态；下方表单中的修改保存后生效。" />            <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>
                 <strong className={current?.name ? "accent" : undefined} title={current?.name}>
@@ -2095,6 +2095,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
           rows={table.rows}
           rowKey={(r) => r.id}
           columns={table.columns([
+            { key: "serial", label: "序号", fixedWidth: 42, className: "diagnostic-log-serial", render: (_, index) => index + 1 },
             { key: "time", label: "时间", className: "diagnostic-log-time", render: (r) => <span className="diagnostic-log-timestamp">{timestamp(r.time)}</span> },
             ...(!scope ? [{
               key: "type",

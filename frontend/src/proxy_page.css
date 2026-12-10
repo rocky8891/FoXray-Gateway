@@ -9,7 +9,12 @@
 .proxy-page .dns-panel > .field { margin-top:12px; }
 .proxy-page .dns-panel .dns-server-grid { margin-top:12px; }
 .proxy-page .dns-panel .save-card-footer { margin-top:12px; }
-.proxy-page .dns-policy-panel > .xray-observation-policy { margin:0 0 12px; padding:0; border:0; background:none; }
+#root .proxy-page .dns-policy-section { display:grid; gap:12px; margin:12px 0 0; padding:0; border:0; background:none; }
+#root .proxy-page .dns-policy-section > .xray-observation-policy { margin:0; padding:0; border:0; background:none; }
+#root .proxy-page .dns-policy-section > :is(.dns-server-grid,.dns-private-upstream),
+#root .proxy-page .dns-policy-section .field { margin:0; }
+.proxy-page .proxy-dns-status-grid .proxy-status-label { display:flex; align-items:center; gap:8px; }
+.proxy-page .proxy-dns-status-grid .proxy-status-label > .setting-info { margin:0; }
 .proxy-page .dns-resolver-panel > .form-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .dns-resolver-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .dns-resolver-actions > .check,.dns-resolver-actions > .actions { margin:0; }
