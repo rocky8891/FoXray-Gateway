@@ -1230,7 +1230,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","分流"],["exclusions","直连"],["dns","DNS"],["exits","自动切换"],["dns-diagnostic","DNS诊断"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
+      {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","分流"],["exclusions","直连"],["exits","自动切换"],["dns","DNS"],["dns-diagnostic","DNS诊断"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
       {network && <Panel className="proxy-overview"><PageHeader title="运行状态" description="显示已应用状态；下方表单中的修改保存后生效。" />            <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>

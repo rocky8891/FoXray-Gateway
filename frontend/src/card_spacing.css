@@ -1,5 +1,5 @@
-/* A 42px header centers a 28px title at a fixed 32px inset. */
-:root { --card-title-top:32px; --card-header-height:42px; }
+/* A 42px header centers a 28px title at a fixed 16px inset. */
+:root { --card-title-top:16px; --card-header-height:42px; }
 #root .panel:has(> .page-heading,> .log-detail-heading,> .host-status > .page-heading) {
   padding-block-start:calc(var(--card-title-top) - 7px) !important;
 }
@@ -29,8 +29,8 @@
 #root .panel > .page-heading .page-title-row > h2,
 #root .panel > :is(.log-detail-heading,.host-status) > .page-heading .page-title-row > h2 { align-self:start; }
 #root .panel > .log-detail-heading > .page-heading h2 > svg { width:20px; height:20px; }
-#root .firewall-workspace .firewall-service-bar { padding-block-start:25px; }
-#root .firewall-workspace .firewall-layout-section { padding-block-start:25px; }
+#root .firewall-workspace .firewall-service-bar { padding-block-start:calc(var(--card-title-top) - 7px); }
+#root .firewall-workspace .firewall-layout-section { padding-block-start:calc(var(--card-title-top) - 7px); }
 #root .firewall-workspace .firewall-service-identity { align-self:flex-start; padding-block-start:7px; }
 #root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
 #root .firewall-workspace .firewall-detail-heading > h3 { align-self:flex-start; margin-block:7px 0; line-height:28px; }
