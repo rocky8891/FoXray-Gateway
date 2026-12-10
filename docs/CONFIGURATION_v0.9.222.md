@@ -89,3 +89,5 @@ FoXray、Xray-core、WARP 和 WireGuard 工具版本独立比较与更新。
 部署完成会启动 dnsmasq 并开启开机自启。新安装使用 dnsmasq 本地缓存入口，连接 FoXray 的统一 DNS 策略适配器；业务流量代理仍由 Xray/WARP 执行。现有运行中的 dnsmasq 配置及域名清单保留，不自动覆盖。
 
 安装器在启动管理服务后运行 `foxray --setup-dns`；该操作在系统 DNS 切换前验证真实应答，失败恢复原文件与服务设置。`/etc/NetworkManager/conf.d/90-foxray-local-dns.conf` 使 NetworkManager 保留受管本地解析器；上游在代理 → DNS 编辑，用户无需手动修改文件。设置备份位于运行目录 private/dns-bootstrap。升级后记录 dnsmasq_ready 状态，未完成时在升级结果中明确提示。
+
+WARP 使用 systemd 文件系统保护并移除 CAP_SYS_ADMIN，保留网络命名空间中的网络管理能力，防止解除 DNS 文件挂载后覆盖宿主机解析器。检测到旧隔离失效时，部署步骤会修复并重连一次，验证通过才切换宿主机 DNS。

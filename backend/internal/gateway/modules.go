@@ -434,7 +434,10 @@ func (a *App) ensureModule(ctx context.Context, j *Job, name string, terms bool)
 				return e
 			}
 		}
-		return a.moduleRun(ctx, "systemctl", "daemon-reload")
+		if e := a.moduleRun(ctx, "systemctl", "daemon-reload"); e != nil {
+			return e
+		}
+		return ensureWarpDNSProtection(ctx)
 	default:
 		return errors.New("此模块只能手动部署")
 	}

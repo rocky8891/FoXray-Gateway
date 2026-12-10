@@ -98,6 +98,9 @@ func SetupDNSMasq(base string) (result M, err error) {
 			return nil, errors.New("自动安装 dnsmasq 失败")
 		}
 	}
+	if e := ensureWarpDNSProtection(ctx); e != nil {
+		return nil, e
+	}
 	active := dnsSetupActive(ctx, "systemctl", "is-active", "--quiet", "dnsmasq")
 	enabled := dnsSetupActive(ctx, "systemctl", "is-enabled", "--quiet", "dnsmasq")
 	if active && !managedDNSMasq() && !fresh {
@@ -138,8 +141,19 @@ func SetupDNSMasq(base string) (result M, err error) {
 		}
 	}
 	// A real, validated DNS response is required before changing system DNS.
-	if e := verifyLocalDNS(ctx, systemDNSPort); e != nil {
-		return nil, e
+	var policyErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		policyErr = verifyLocalDNS(ctx, systemDNSPort)
+		if policyErr == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if policyErr != nil {
+		return nil, policyErr
 	}
 	paths := []string{"/etc/dnsmasq.conf", managedDNSMasqFile, "/etc/NetworkManager/conf.d/90-foxray-local-dns.conf", "/etc/resolv.conf"}
 	snapshots := []dnsSetupFile{}
