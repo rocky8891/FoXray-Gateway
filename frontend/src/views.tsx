@@ -1279,7 +1279,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         error={services.error}
         act={act}
       />}
-      {!network && <Panel><PageHeader title="代理设置" description="代理、接管排除、DNS 和分流统一在一级菜单「代理」中配置。" actions={<Button onClick={openProxyRouting}>前往代理</Button>} /></Panel>}
+      {!network && <Panel className="panel-action-bar"><PageHeader title="代理设置" description="代理、接管排除、DNS 和分流统一在一级菜单「代理」中配置。" actions={<Button onClick={openProxyRouting}>前往代理</Button>} /></Panel>}
       <div className="xray-config-form">
         {network && ["routing","exclusions"].includes(proxyTab) && <Panel className="xray-proxy-panel">
           <PageHeader

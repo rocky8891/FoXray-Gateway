@@ -35,3 +35,28 @@
 #root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
 #root .firewall-workspace .firewall-detail-heading > h3 { align-self:flex-start; margin-block:7px 0; line-height:28px; }
 /* Small metric tiles, node cards and chart plot areas retain their 14px inset. */
+
+/* Action-only cards need no reserved space for a following content section. */
+#root :is(.panel.panel-action-bar, .save-all-footer) {
+  padding-block:8px !important;
+  min-height:0;
+  align-items:center;
+}
+#root .panel.panel-action-bar:has(> .page-heading) { padding-block-start:8px !important; }
+#root .panel.panel-action-bar > .page-heading {
+  margin-block:0;
+  flex-wrap:wrap;
+  gap:12px;
+}
+#root .panel.panel-action-bar > .page-heading > div:first-child {
+  padding-block:0;
+  align-self:center;
+}
+#root :is(.panel-action-bar > .page-heading, .save-all-footer) h2 {
+  line-height:var(--card-title-line-height);
+  padding-inline-end:0;
+}
+#root :is(.panel-action-bar > .page-heading, .save-all-footer) h2 > .setting-info {
+  position:static;
+  align-self:center !important;
+}
