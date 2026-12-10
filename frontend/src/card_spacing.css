@@ -1,0 +1,37 @@
+/* A 42px header centers a 28px title at a fixed 32px inset. */
+:root { --card-title-top:32px; --card-header-height:42px; }
+#root .panel:has(> .page-heading,> .log-detail-heading,> .host-status > .page-heading) {
+  padding-block-start:calc(var(--card-title-top) - 7px) !important;
+}
+#root .panel > .page-heading,
+#root .panel > .log-detail-heading > .page-heading,
+#root .panel > .host-status > .page-heading {
+  min-height:var(--card-header-height) !important;
+  height:auto !important;
+  margin-block:0 var(--group-gap);
+  align-items:center;
+}
+#root .panel > .page-heading h2,
+#root .panel > .log-detail-heading > .page-heading h2,
+#root .panel > .host-status > .page-heading h2 {
+  font-size:var(--card-title-size) !important;
+  line-height:var(--card-title-line-height);
+  margin:0;
+}
+#root .panel > .page-heading > div:first-child,
+#root .panel > .log-detail-heading > .page-heading > div:first-child,
+#root .panel > .host-status > .page-heading > div:first-child {
+  align-self:flex-start;
+  padding-block:7px;
+}
+#root .panel > .page-heading .page-title-row,
+#root .panel > :is(.log-detail-heading,.host-status) > .page-heading .page-title-row { align-items:start; }
+#root .panel > .page-heading .page-title-row > h2,
+#root .panel > :is(.log-detail-heading,.host-status) > .page-heading .page-title-row > h2 { align-self:start; }
+#root .panel > .log-detail-heading > .page-heading h2 > svg { width:20px; height:20px; }
+#root .firewall-workspace .firewall-service-bar { padding-block-start:25px; }
+#root .firewall-workspace .firewall-layout-section { padding-block-start:25px; }
+#root .firewall-workspace .firewall-service-identity { align-self:flex-start; padding-block-start:7px; }
+#root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
+#root .firewall-workspace .firewall-detail-heading > h3 { align-self:flex-start; margin-block:7px 0; line-height:28px; }
+/* Small metric tiles, node cards and chart plot areas retain their 14px inset. */

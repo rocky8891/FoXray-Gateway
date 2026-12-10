@@ -4,17 +4,23 @@
 .proxy-page > .xray-config-form > .panel { margin:0; min-width:0; }
 .proxy-page :is(.proxy-overview,.dns-path-panel) .xray-runtime-summary { margin:0; padding:0; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .proxy-page :is(.proxy-overview,.dns-path-panel) .xray-runtime-summary > div { padding:14px; border:1px solid var(--line); border-radius:var(--radius); min-width:0; gap:8px; }
-.proxy-page .proxy-dns-status-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.proxy-page .dns-path-panel .xray-runtime-summary.proxy-dns-status-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
 .proxy-page .dns-panel > .xray-observation-policy { margin-bottom:12px; }
 .proxy-page .dns-panel > .field { margin-top:12px; }
 .proxy-page .dns-panel .dns-server-grid { margin-top:12px; }
 .proxy-page .dns-panel .save-card-footer { margin-top:12px; }
-.proxy-page .xray-advanced > .dns-panel { margin-top:12px; }
+.proxy-page .dns-policy-panel > .xray-observation-policy { margin:0 0 12px; padding:0; border:0; background:none; }
+.proxy-page .dns-resolver-panel > .form-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.dns-resolver-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.dns-resolver-actions > .check,.dns-resolver-actions > .actions { margin:0; }
+.dns-resolver-actions > .actions { margin-inline-start:auto; }
+.proxy-page .proxy-dns-status-grid small { font-size:12px; line-height:18px; }
+.proxy-page .proxy-dns-status-grid strong { overflow-wrap:anywhere; }
 @media(max-width:1100px) {
- .proxy-page :is(.proxy-overview,.dns-path-panel) .xray-runtime-summary,.proxy-page .proxy-dns-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .proxy-page :is(.proxy-overview,.dns-path-panel) .xray-runtime-summary,.proxy-page .dns-path-panel .xray-runtime-summary.proxy-dns-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media(max-width:600px) {
- .proxy-page .proxy-dns-status-grid { grid-template-columns:minmax(0,1fr); }
+ .proxy-page .dns-path-panel .xray-runtime-summary.proxy-dns-status-grid,.proxy-page .dns-resolver-panel > .form-grid { grid-template-columns:minmax(0,1fr); }
 }
 
 .proxy-page .proxy-status-value { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0; }

@@ -2,7 +2,7 @@ import { DNSDiagnostic } from "./dns_diagnostic";
 import { ModuleHeading } from "./hubs";
 import { DNSManager } from "./dns_manager";
 import { openProxyRouting } from "./proxy_navigation";
-import { ProxyModeIcon } from "./requirement_icons";
+import { ProxySplitIcon, ProxyDirectIcon } from "./requirement_icons";
 import { compareMonitorLatency, compareRecentWireGuard, validMonitorLatency } from "./monitor_latency_order";
 import { LogDetailHeading } from "./log_detail_heading";
 import { HomeHeaderToggleIcon } from "./home_header";
@@ -1163,6 +1163,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     speed_size_mb: 50,
     speed_concurrency: 1,
   };
+  const dnsKeys = ["dns_direct_servers", "dns_proxy_servers", "dns_private_upstreams", "lan_dns_intercept", "dns_force_proxy", "domain_identification", "block_proxy_quic"];
+  const dnsPage = network && proxyTab === "dns";
+  const dnsDefaults = Object.fromEntries(dnsKeys.map(key => [key, proxyDefaults[key as keyof typeof proxyDefaults]]));
+  const dnsDirty = hasChanges(Object.fromEntries(dnsKeys.map(key => [key, draft[key]])), state.config);
   const switchDefaults = {
     mode: "manual",
     exit_order: [],
@@ -1280,7 +1284,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         {network && ["routing","exclusions"].includes(proxyTab) && <Panel className="xray-proxy-panel">
           <PageHeader
             title={proxyTab === "exclusions" ? "直连" : "分流"}
-            icon={<ProxyModeIcon size={20} />}
+            icon={proxyTab === "exclusions" ? <ProxyDirectIcon size={20} /> : <ProxySplitIcon size={20} />}
             description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
           />
           {proxyTab === "routing" && <><SettingsSection title="接管模式" className="xray-routing-section">
@@ -1783,7 +1787,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           />
         </Panel>}
         {network && !showXrayPolicy && ["exclusions","exits"].includes(proxyTab) && <Panel><PageHeader title={proxyTab === "exclusions" ? "直连" : "自动切换"} description="当前未启用 Xray 接管；请先在分流中选择 Xray。" /></Panel>}
-        {state.components.xray && !(network && proxyTab === "dns-diagnostic") && !(takeover === "warp-host" && draft.enabled) && <div
+        {(state.components.xray || dnsPage) && !(network && proxyTab === "dns-diagnostic") && (dnsPage || !(takeover === "warp-host" && draft.enabled)) && <div
           className="save-all-footer xray-savebar"
           role="region"
           aria-label={network ? "代理与分流配置保存" : "Xray 检测配置保存"}
@@ -1792,7 +1796,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             <h2 className="metric-heading tone-green">
               {labelIcon("配置与同步", 20)}
               配置与同步
-              <SettingInfo label="配置与同步" text={network ? "统一保存本页代理、分流、DNS 上游与出口草稿；系统解析器和 dnsmasq 采用各自的网络变更预览。" : "保存节点检测与 ICMP 配置。"} />
+              <SettingInfo label="配置与同步" text={dnsPage ? "保存本页 DNS 策略与上游草稿。系统解析器和 dnsmasq 转发规则通过各自的网络变更预览应用。" : network ? "统一保存本页代理、分流、DNS 上游与出口草稿；系统解析器和 dnsmasq 采用各自的网络变更预览。" : "保存节点检测与 ICMP 配置。"} />
             </h2>
             {dirty && <span role="status">{`涉及 ${changed} 个配置项；保存后统一应用。`}</span>}
           </div>
@@ -1800,6 +1804,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             <Button
               disabled={state.read_only}
               onClick={() => {
+                if (dnsPage) { restoreCard(dnsDefaults); return; }
                 restoreCard({
                   ...(network ? { ...proxyDefaults, ...switchDefaults, rule_sets: draft.rule_sets, active_rule_set: draft.active_rule_set, route_profile: draft.route_profile } : detectDefaults),
                 });
@@ -1812,11 +1817,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 });
               }}
             >
-              全部恢复默认
+              {dnsPage ? "恢复默认" : "全部恢复默认"}
             </Button>
             <Button
               disabled={state.read_only}
               onClick={() => {
+                if (dnsPage) { restoreCard(dnsDefaults, true); return; }
                 setDraft(structuredClone(state.config));
                 setIcmpDraft(structuredClone(state.icmp_policy));
                 setDirty(false);
@@ -1826,15 +1832,15 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             </Button>
             <Button
               variant="primary"
-              highlighted={dirty}
+              highlighted={dnsPage ? dnsDirty : dirty}
               disabled={
-                sum !== 100 || !draft.score_metrics.length || state.read_only
+                state.read_only || (!dnsPage && (sum !== 100 || !draft.score_metrics.length))
               }
               onClick={() => {
-                if (dirty) setConfirm("save");
+                if (dnsPage ? dnsDirty : dirty) setConfirm(dnsPage ? "save-dns" : "save");
               }}
             >
-              全部保存并应用
+              {dnsPage ? "保存并应用" : "全部保存并应用"}
             </Button>
           </div>
         </div>}
@@ -1846,6 +1852,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               ? "先关闭 Xray 接管"
               : confirm === "rules"
               ? "保存并应用规则集"
+              : confirm === "save-dns"
+              ? "应用 DNS 策略与上游"
               : confirm === "save" || confirm === "proxy"
               ? network ? "应用代理与分流配置" : "应用 Xray 检测配置"
               : confirm === "enable"
@@ -1858,6 +1866,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 ? "关闭 Xray 后，流量会暂时恢复系统路径；随后打开 WARP 预览。取消 WARP 预览不会重新启用 Xray。WARP 应用后仍须在 120 秒内确认。"
                 : confirm === "rules"
                 ? "应用白名单与规则集。已有代理连接可能短暂中断。"
+                : confirm === "save-dns"
+                ? "保存并应用 DNS 策略与上游；已有解析请求可能短暂重试。"
                 : confirm === "proxy"
                 ? "应用本卡片的代理开关、分流模式、接管范围与规则集；已有代理连接可能短暂中断。"
                 : confirm === "save"
@@ -1886,10 +1896,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               return;
             }
             void act(
-              action === "save" || action === "proxy" || action === "rules"
+              action === "save" || action === "save-dns" || action === "proxy" || action === "rules"
                 ? "/api/config"
                 : "/api/proxy",
-              action === "save"
+              action === "save-dns"
+                ? Object.fromEntries(dnsKeys.map(key => [key, draft[key]]))
+                : action === "save"
                 ? { ...Object.fromEntries(Object.keys(network ? {...proxyDefaults, ...switchDefaults} : detectDefaults).map(k => [k, draft[k]])), ...(!network ? {icmp_policy: icmpDraft} : {}) }
                 : action === "rules"
                   ? { rule_sets: routingSets, active_rule_set: routingSetID, route_profile: draft.route_profile }
@@ -1920,6 +1932,9 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               undefined,
               action === "rules" ? setRuleSaveFeedback : undefined,
             ).then((ok) => {
+              if (ok && action === "save-dns") {
+                setDirty(Object.keys(draft).some(key => !dnsKeys.includes(key) && JSON.stringify(draft[key]) !== JSON.stringify(state.config[key])) || hasChanges(icmpDraft, state.icmp_policy));
+              }
               if (ok && (action === "save" || action === "proxy" || action === "rules")) setDirty(false);
               if (action === "proxy") {
                 proxySave.current?.(ok);

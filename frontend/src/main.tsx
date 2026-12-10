@@ -66,6 +66,7 @@ import "./network_interaction.css";
 import "./select_menus.css";
 import "./release_098.css";
 import "./feedback.css";
+import "./card_spacing.css";
 const navigation: [Page, string][] = [
   ["overview", "主页"],
   ["monitoring", "监控"],

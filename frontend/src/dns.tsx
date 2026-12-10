@@ -17,11 +17,13 @@ export function DNSPage({
   initialScope = "host",
   readOnly = false,
   warpEnabled = true,
+  onApplied,
 }: {
   act: Act;
   initialScope?: string;
   readOnly?: boolean;
   warpEnabled?: boolean;
+  onApplied?: () => void;
 }) {
   const [automatic, setAutomatic] = useState(false);
   const [scope, setScope] = useState(initialScope),
@@ -43,7 +45,7 @@ export function DNSPage({
       ? profile.runtime_servers || r.data?.servers
       : r.data?.servers) as string[]) || [];
   return (
-    <Panel className="dns-panel">
+    <Panel className="dns-panel dns-resolver-panel">
       <PageHeader
         title="系统与 WARP 解析器"
         icon={<DnsIcon size={20} />}
@@ -66,7 +68,7 @@ export function DNSPage({
       />
       <ErrorLine error={error || r.error || String(r.data?.error || "")} />
       <div className="form-grid">
-        <Field label="DNS范围">
+        <Field label="DNS 范围">
           <select
             value={scope}
             onChange={(e) => {
@@ -95,15 +97,17 @@ export function DNSPage({
             </select>
           </Field>
         )}
+        {scope === "host" && <Field label="DNS 分配方式"><select aria-label="DNS 分配方式" value={automatic?"auto":"manual"} onChange={e=>setAutomatic(e.target.value==="auto")}><option value="manual">手动指定</option><option value="auto">自动获取（DHCP / RA）</option></select></Field>}
       </div>
-      {scope === "host" && <Field label="DNS 分配方式"><select aria-label="DNS 分配方式" value={automatic?"auto":"manual"} onChange={e=>setAutomatic(e.target.value==="auto")}><option value="manual">手动指定</option><option value="auto">自动获取（DHCP / RA）</option></select></Field>}
       <div className="dns-server-grid">
-        <Field label="当前生效DNS">
-          <textarea readOnly value={effective.join("\n")} />
+        <Field label="当前生效 DNS">
+          <textarea rows={3} aria-label="当前生效 DNS" readOnly value={effective.join("\n")} />
         </Field>
-        <Field label="新DNS服务器" hint="每行一个IP，1～6个">
+        <Field label="新 DNS 服务器" info="每行一个 IP，1～6 个。系统 DNS 建议保留本地 dnsmasq 入口；WARP 设置仅修改隔离解析器。">
           <textarea
-            disabled={scope === "host" && automatic}
+            rows={3}
+            aria-label="新 DNS 服务器"
+            disabled={readOnly || scope === "host" && automatic}
             value={servers}
             onChange={(e) => setServers(e.target.value)}
             placeholder="1.1.1.1&#10;223.5.5.5"
@@ -111,7 +115,7 @@ export function DNSPage({
         </Field>
       </div>
 
-      <label className="check">
+      <div className="dns-resolver-actions"><label className="check">
         <input
           type="checkbox"
           checked={ack}
@@ -145,7 +149,7 @@ export function DNSPage({
         >
           生成变更预览
         </Button>
-      </div>
+      </div></div>
       {plan && (
         <Modal title="DNS变更预览" onClose={() => setPlan(null)} wide>
           <h3>{plan.summary}</h3>
@@ -160,6 +164,7 @@ export function DNSPage({
               if (await act("/api/network/apply", { id: plan.id })) {
                 setPlan(null);
                 void r.refresh();
+                onApplied?.();
               }
             }}
           >
