@@ -1,0 +1,6 @@
+.dns-diagnostic-report.diagnostic-failed > .log-detail-heading .metric-heading > svg { color:var(--feedback-error); }
+@media(max-width:650px) {
+ .dns-diagnostic-report .log-detail-heading > .page-heading { flex-wrap:wrap; gap:12px; }
+ .dns-diagnostic-report .log-detail-heading > .page-heading > div:first-child { flex:1 0 100%; }
+ .dns-diagnostic-report .log-detail-heading > .page-heading > .actions { margin-inline-start:auto; justify-content:flex-end; }
+}

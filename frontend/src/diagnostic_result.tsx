@@ -205,6 +205,24 @@ function FirewallDiagnosticFacts({ data, onRefresh }: { data: Dict; onRefresh?: 
   </>;
 }
 
+function DNSDiagnosticFacts({data:d}:{data:Dict}) {
+ const p=record(d.parameters),flows=list(d.probe_connections);
+ return <dl className="diagnostic-facts">
+  <div><dt>查询域名与记录类型</dt><dd>{String(p.query||p.domain||"—")} · A</dd></div>
+  <div><dt>请求填写的 DNS 服务器</dt><dd>{String(p.server||p.target||"—")}:{String(p.port||53)}</dd></div>
+  <div><dt>诊断范围</dt><dd>{p.scope === "lan" ? "LAN 规则模拟；实际请求由网关发起" : "网关本机"}</dd></div>
+  <div><dt>诊断路径选择</dt><dd>{String(d.path||"未完成")}</dd></div>
+  <div><dt>DNS 应答耗时</dt><dd>{d.dns_query_ms!=null?Number(d.dns_query_ms).toFixed(2)+" ms":"未取得"}</dd></div>
+  <div><dt>应答验证</dt><dd>{d.dns_response_verified===true?"有效 A 记录应答已验证":"未获得有效 A 记录应答"}</dd></div>
+  <div><dt>实际 DNS 上游</dt><dd>{String(d.dns_actual_upstream||"未单独观测；不能用请求填写的地址代替")}</dd></div>
+  <div><dt>备用上游</dt><dd>{d.fallback_used==null?"未观测":d.fallback_used?"已使用备用":"首选响应"}</dd></div>
+  <div><dt>DNS 应答地址</dt><dd>{Array.isArray(d.dns_answers)&&d.dns_answers.length?d.dns_answers.join("、"):"无应答地址"}</dd></div>
+  <div><dt>实际查询传输协议</dt><dd>{flows.length?[...new Set(flows.map(v=>String(v.network).toUpperCase()))].join(" → "):"未建立"}</dd></div>
+  {flows.length>0&&<div><dt>本次查询连接端点</dt><dd>{flows.map((v,i)=><div key={i}>{String(v.network).toUpperCase()} · {String(v.source)} → {String(v.target)}</div>)}</dd></div>}
+  {d.dns_routing_mode!=null&&<div><dt>DNS 诊断机制</dt><dd>{String(d.dns_routing_mode)}</dd></div>}
+ </dl>;
+}
+
 export function diagnosticDisplayMessage(operation: Operation): string {
   const details = record(operation.details);
   const params = record(details.parameters || record(details.legacy_result).parameters);
@@ -212,7 +230,7 @@ export function diagnosticDisplayMessage(operation: Operation): string {
   const firewall = params.kind === "firewall";
   const target = String(params.target || params.host || params.destination || "");
   const safeTarget = /^[\p{L}\p{N}_.:%[\]-]+$/u.test(target) ? target : "";
-  const name = firewall ? "防火墙规则诊断" : "路径探测";
+  const name = firewall ? "防火墙规则诊断" : params.kind === "dns" ? "DNS诊断" : "路径探测";
   return safeTarget ? name + " · " + safeTarget : name;
 }
 
@@ -239,20 +257,21 @@ export function DiagnosticReport({
       : String(p.protocol).startsWith("dns")
         ? passed ? "DNS应答验证通过" : "DNS查询未通过"
         : passed ? "连接测试通过" : "连接测试未通过";
-  const firewall = p.kind === "firewall";
+  const firewall = p.kind === "firewall", dns = p.kind === "dns";
   const body = (
     <>
       <LogDetailHeading
-        title={firewall ? "防火墙规则诊断结果" : "路径探测诊断结果"}
+        title={firewall ? "防火墙规则诊断结果" : dns ? "DNS诊断结果" : "路径探测诊断结果"}
         copyText={copyText}
         icon={passed && !tcpOnly ? <CheckCircle2 size={20} /> : <CircleAlert size={20} />}
         description={timestamp(operation.time)}
+        actions={dns && onRefresh ? <Button onClick={()=>onRefresh(p)}>重新执行</Button> : undefined}
       />
       <p className={passed ? tcpOnly ? "fair" : "good" : "poor"} role="status">
         <strong>{firewall ? d.firewall ? "规则推演完成" : "规则推演未完成" : resultTitle}</strong> ·{" "}
         {diagnosticDisplayMessage(operation)}
       </p>
-      {firewall ? <FirewallDiagnosticFacts data={d} onRefresh={onRefresh} /> : <dl className="diagnostic-facts">
+      {firewall ? <FirewallDiagnosticFacts data={d} onRefresh={onRefresh} /> : dns ? <DNSDiagnosticFacts data={d}/> : <dl className="diagnostic-facts">
         <div>
           <dt>{d.dns_routing_mode ? "请求填写的DNS目标" : "目标"}</dt>
           <dd>
@@ -335,8 +354,8 @@ export function DiagnosticReport({
     </>
   );
   return embedded ? (
-    <div className="diagnostic-report">{body}</div>
+    <div className={"diagnostic-report"+(dns?" dns-diagnostic-report"+(!passed?" diagnostic-failed":""):"")}>{body}</div>
   ) : (
-    <Panel className="diagnostic-report">{body}</Panel>
+    <Panel className={"diagnostic-report"+(dns?" dns-diagnostic-report"+(!passed?" diagnostic-failed":""):"")}>{body}</Panel>
   );
 }

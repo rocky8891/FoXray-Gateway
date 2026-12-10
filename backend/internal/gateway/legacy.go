@@ -33,7 +33,7 @@ func (a *App) legacyDiagnostic(identity string) M {
 }
 func (a *App) diagnosticHistory(before string, diagnosticKind ...string) M {
 	current := a.operations(before, "diagnostic.", diagnosticKind...)
-	if len(diagnosticKind) > 0 && diagnosticKind[0] == "firewall" {
+	if len(diagnosticKind) > 0 && (diagnosticKind[0] == "firewall" || diagnosticKind[0] == "dns") {
 		return current
 	}
 	items, _ := current["items"].([]M)

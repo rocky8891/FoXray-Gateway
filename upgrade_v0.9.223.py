@@ -1,4 +1,4 @@
-"""FoXray Gateway 0.9.213 management-only deployment; see upgrade_v0.9.213_README.md."""
+"""FoXray Gateway 0.9.223 management-only deployment; see upgrade_v0.9.223_README.md."""
 import argparse
 import hashlib
 import io
@@ -11,7 +11,7 @@ import time
 import urllib.request
 import zipfile
 
-VERSION = "0.9.213"
+VERSION = "0.9.223"
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()

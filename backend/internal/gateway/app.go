@@ -344,7 +344,9 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 		case "firewall":
 			q += " AND action='diagnostic.result' AND json_extract(details,'$.parameters.kind')='firewall'"
 		case "path":
-			q += " AND COALESCE(json_extract(details,'$.parameters.kind'),'')!='firewall'"
+			q += " AND COALESCE(json_extract(details,'$.parameters.kind'),'') NOT IN ('firewall','dns')"
+		case "dns":
+			q += " AND action='diagnostic.result' AND json_extract(details,'$.parameters.kind')='dns'"
 		}
 	}
 	q += " ORDER BY t DESC LIMIT 50"

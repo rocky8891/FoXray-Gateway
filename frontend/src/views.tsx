@@ -1,3 +1,4 @@
+import { DNSDiagnostic } from "./dns_diagnostic";
 import { ModuleHeading } from "./hubs";
 import { DNSManager } from "./dns_manager";
 import { openProxyRouting } from "./proxy_navigation";
@@ -1039,7 +1040,7 @@ export function ServicePanel({
 }
 export function XrayPage({ state, act, variant = "service" }: { state: State; act: Act; variant?: "service" | "network" }) {
   const network = variant === "network";
-  const [proxyTab,setProxyTab]=useState(()=>{const saved=localStorage.getItem("foxray.proxy.tab")||"routing";return ["routing","exclusions","dns","exits"].includes(saved)?saved:"routing"});
+  const [proxyTab,setProxyTab]=useState(()=>{const saved=localStorage.getItem("foxray.proxy.tab")||"routing";return ["routing","exclusions","dns","exits","dns-diagnostic"].includes(saved)?saved:"routing"});
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
@@ -1225,7 +1226,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","接管与分流"],["exclusions","接管排除"],["dns","DNS"],["exits","出口选择"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
+      {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","分流"],["exclusions","直连"],["dns","DNS"],["exits","自动切换"],["dns-diagnostic","DNS诊断"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
       {network && <Panel className="proxy-overview"><PageHeader title="运行状态" description="显示已应用状态；下方表单中的修改保存后生效。" />            <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>
@@ -1278,7 +1279,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
       <div className="xray-config-form">
         {network && ["routing","exclusions"].includes(proxyTab) && <Panel className="xray-proxy-panel">
           <PageHeader
-            title={proxyTab === "exclusions" ? "接管排除" : "接管与分流"}
+            title={proxyTab === "exclusions" ? "直连" : "分流"}
             icon={<ProxyModeIcon size={20} />}
             description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
           />
@@ -1482,6 +1483,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           </>}
         </Panel>}
         {network && proxyTab === "dns" && <DNSManager state={state} value={draft} onChange={update} act={act} />}
+        {network && proxyTab === "dns-diagnostic" && <DNSDiagnostic state={state} act={act} />}
         {!network && state.components.xray && <Panel className="xray-detection-panel">
           <PageHeader
             title="节点检测"
@@ -1780,8 +1782,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             }
           />
         </Panel>}
-        {network && !showXrayPolicy && ["exclusions","exits"].includes(proxyTab) && <Panel><PageHeader title={proxyTab === "exclusions" ? "接管排除" : "出口选择"} description="当前未启用 Xray 接管；请先在接管与分流中选择 Xray。" /></Panel>}
-        {state.components.xray && !(takeover === "warp-host" && draft.enabled) && <div
+        {network && !showXrayPolicy && ["exclusions","exits"].includes(proxyTab) && <Panel><PageHeader title={proxyTab === "exclusions" ? "直连" : "自动切换"} description="当前未启用 Xray 接管；请先在分流中选择 Xray。" /></Panel>}
+        {state.components.xray && !(network && proxyTab === "dns-diagnostic") && !(takeover === "warp-host" && draft.enabled) && <div
           className="save-all-footer xray-savebar"
           role="region"
           aria-label={network ? "代理与分流配置保存" : "Xray 检测配置保存"}
@@ -2018,8 +2020,8 @@ export function Diagnostics({ act }: { act: Act }) {
     </>
   );
 }
-export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: { act: Act; firewallOnly?: boolean; pathOnly?: boolean }) {
-  const scope = firewallOnly ? "firewall" : pathOnly ? "path" : "";
+export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dnsOnly = false, readOnly = false }: { act: Act; firewallOnly?: boolean; pathOnly?: boolean; dnsOnly?: boolean; readOnly?: boolean }) {
+  const scope = firewallOnly ? "firewall" : dnsOnly ? "dns" : pathOnly ? "path" : "";
   const widthKey = scope ? `logs-${scope}-diagnostics` : "logs-diagnostics";
   const { isLogRead: isWithinReadState, markRead, markAllLogsRead } = useReadState();
   const diagnostic = useDiagnosticRunner(act);
@@ -2041,15 +2043,16 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
       markRead(logReadKeys(diagnostic.result));
     }
   }, [diagnostic.result, markRead]);
-  const isFirewall = (row: Operation) => record(row.details?.parameters).kind === "firewall";
-  const logScope = (row: Operation) => isFirewall(row) ? "diagnostics-firewall" : "diagnostics-path";
+  const diagnosticKind = (row: Operation) => {const kind=record(row.details?.parameters).kind;return kind === "firewall" ? "firewall" : kind === "dns" ? "dns" : "path"};
+  const isFirewall = (row: Operation) => diagnosticKind(row) === "firewall";
+  const logScope = (row: Operation) => diagnosticKind(row) === "firewall" ? "diagnostics-firewall" : diagnosticKind(row) === "dns" ? "diagnostics-dns" : "diagnostics-path";
   const isLogRead = (row: Operation) => (isFirewall(row) && Boolean(row.details?.ui_action)) || isWithinReadState(logScope(row), row.time, logReadKeys(row));
   const rows = (history.data?.items || []).filter(row =>
     (row.action === "diagnostic.result" || row.action === "diagnostic.finished") &&
-    (!(scope || kind) || isFirewall(row) === ((scope || kind) === "firewall")),
+    (!(scope || kind) || diagnosticKind(row) === (scope || kind)),
   );
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
-  const type = (row: Operation) => isFirewall(row) ? "防火墙规则诊断" : "转发路径诊断";
+  const type = (row: Operation) => ({firewall:"防火墙规则诊断",dns:"DNS诊断",path:"转发路径诊断"}[diagnosticKind(row)]);
   const status = (row: Operation) => row.status === "success" ? "通过" : "未全部通过";
   const table = useLogTable(rows, { time: row => row.time, type, message: row => row.message, read, status }, "time");
   const exportColumns: [string, (row: Operation) => unknown][] = [["时间", row => timestamp(row.time)]];
@@ -2089,6 +2092,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
                         <option value="">全部诊断类型</option>
                         <option value="firewall">防火墙规则诊断</option>
                         <option value="path">转发路径诊断</option>
+                        <option value="dns">DNS诊断</option>
                       </select>
                     </Field>
                     <Button onClick={() => setKind("")}>重置</Button>
@@ -2113,7 +2117,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false }: {
                   <Button onClick={() => { setDetail(r); markRead(logReadKeys(r)); }}>查看日志</Button>
                   <Button
                     disabled={
-                      diagnostic.pending || !record(r.details).parameters
+                      readOnly || diagnostic.pending || !record(r.details).parameters
                     }
                     onClick={() =>
                       void diagnostic.run("/api/diagnostics/replay", {

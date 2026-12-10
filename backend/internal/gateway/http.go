@@ -801,6 +801,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		title := "目标路径诊断"
 		if str(d["kind"]) == "firewall" {
 			title = "防火墙规则诊断"
+		} else if str(d["kind"]) == "dns" {
+			title = "DNS诊断"
 		}
 		j, e := a.submitUI(uiAction, title, "diagnostic.run", func(ctx context.Context, j *Job) error { return a.diagnose(ctx, j, d) })
 		return M{"ok": e == nil, "id": j}, e

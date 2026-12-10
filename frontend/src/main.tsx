@@ -1,3 +1,4 @@
+import { DNSDiagnostic } from "./dns_diagnostic";
 import { ProxyPage } from "./proxy_page";
 import { ManagementGate, ManagementUserMenu } from "./management_security";
 import { preventCheckboxLabelActivation } from "./checkbox_activation";
@@ -88,7 +89,7 @@ const pageHeadings: Partial<Record<Page, [string, string]>> = {
   network: ["网络", "接口、静态路由与策略路由管理"],
   firewall: ["防火墙", "主机防火墙、访问规则与端口转发管理"],
   logs: ["日志", "操作、检测与出口切换日志统一查看"],
-  diagnostics: ["诊断", "检查目标转发路径与连接，查看历史诊断"],
+  diagnostics: ["诊断", "转发路径、防火墙与 DNS 诊断，结果与日志统一查看"],
   monitor: ["Komari", "嵌入式服务器监控与状态查看"],
   settings: ["设置", "应用设置、备份、服务与版本维护"],
 };
@@ -566,14 +567,14 @@ function App() {
         content = <>
           <SecondaryNav label="诊断分类">
             <div className="module-tabs" role="tablist" aria-label="诊断分类">
-              {[["path", "转发路径诊断"], ["firewall", "防火墙规则诊断"]].map(([id, title]) => (
+              {[["path", "转发路径诊断"], ["firewall", "防火墙规则诊断"], ["dns", "DNS诊断"]].map(([id, title]) => (
                 <button key={id} role="tab" aria-selected={diagnosticTab === id} onClick={() => setDiagnosticTab(id)}>
-                  {labelIcon(id === "path" ? "路径探测" : "规则诊断", 14)}{title}
+                  {labelIcon(id === "path" ? "路径探测" : id === "dns" ? "DNS诊断" : "规则诊断", 14)}{title}
                 </button>
               ))}
             </div>
           </SecondaryNav>
-          {diagnosticTab === "firewall" ? <FirewallDiagnosis act={act} /> : <Diagnostics act={act} />}
+          {diagnosticTab === "firewall" ? <FirewallDiagnosis act={act} /> : diagnosticTab === "dns" ? <DNSDiagnostic state={state} act={act} /> : <Diagnostics act={act} />}
         </>;
         break;
       case "monitor":

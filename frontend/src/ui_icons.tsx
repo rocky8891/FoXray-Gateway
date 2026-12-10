@@ -141,7 +141,7 @@ const definitions: [RegExp, LucideIcon][] = [
   [/防火墙/, FirewallIcon as LucideIcon],
   [/高级规则/, AdvancedRulesIcon as LucideIcon],
   [/^服务器/, ServerIcon as LucideIcon],
-  [/^代理$|代理模式|接管与分流|接管排除|出口选择/, ProxyModeIcon as LucideIcon],
+  [/^代理$|^分流$|^直连$|代理模式|接管与分流|接管排除|出口选择/, ProxyModeIcon as LucideIcon],
   [/节点检测/, NodeDetectionIcon as LucideIcon],
   [/自动切换/, AutoSwitchIcon as LucideIcon],
   [/真连接|^延迟$/, TrueLatencyIcon as LucideIcon],

@@ -1,7 +1,8 @@
+import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
-import { Button, Confirm, ErrorLine, Field, Modal, PageHeader, Panel, Table, useResource } from "./ui";
+import { Button, Confirm, ErrorLine, Field, Modal, PageHeader, Panel, useResource } from "./ui";
 import { SaveCard, hasChanges } from "./settings_save";
 import { DNSPage } from "./dns";
 import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS, XrayObservationPolicy } from "./xray_observation_policy";
@@ -14,25 +15,22 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
   const capture = useResource<Dict>("/api/warp/host-mode", 5000, state.components.warp);
   const [editing, setEditing] = useState<Dict | null>(null), [fresh, setFresh] = useState(""), [ack, setAck] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null), [error, setError] = useState("");
-  const [domain, setDomain] = useState("www.cloudflare.com"), [server, setServer] = useState(""), [mode, setMode] = useState("system");
   const saveDNS = useRef<((ok:boolean)=>void) | null>(null);
   const [confirmDNS, setConfirmDNS] = useState(false);
-  const [testing, setTesting] = useState(false), [result, setResult] = useState<Dict>();
   const defaults = { dns_private_upstreams: [] as Dict[], dns_direct_servers: DEFAULT_DIRECT_DNS, dns_proxy_servers: DEFAULT_PROXY_DNS };
   const selected = Object.fromEntries(Object.keys(defaults).map(key => [key, value[key]]));
   const reset = (discard: boolean) => Object.entries(defaults).forEach(([key, next]) => onChange(key, discard ? state.config[key] : next));
   const addresses = (v: unknown) => Array.isArray(v) ? v.map(String).join(" → ") || "未配置" : "读取中";
   return <>
-    <Panel className="dns-panel">
-      <PageHeader title="DNS 解析路径" description="显示当前配置链路。实际可达性请用下方查询测试验证；系统解析器地址不一定是最终上游。" actions={<Button onClick={() => { void r.refresh(); void host.refresh(); void warp.refresh(); void capture.refresh(); }}><RefreshCw size={16} />刷新</Button>} />
+    <Panel className="dns-panel dns-path-panel">
+      <PageHeader title="DNS 解析路径" description={<><p>显示当前配置链路。系统解析器地址不一定是最终上游；可达性在 DNS诊断中验证。</p><p>{r.data?.managed_forwarder?"本机 DNS：dnsmasq 缓存 → 当前代理分流策略 → 所选上游":"现有 dnsmasq 按原转发规则运行；下方可编辑实际读取的上游。"}</p></>} actions={<Button onClick={() => { void r.refresh(); void host.refresh(); void warp.refresh(); void capture.refresh(); }}><RefreshCw size={16} />刷新</Button>} />
       <ErrorLine error={r.error || host.error || capture.error} />
-      <div className="proxy-dns-status-grid">
-        <Field label="宿主机解析器"><div>{addresses(host.data?.servers)}</div></Field>
-        <Field label="本地转发服务"><div>{r.data ? r.data.dnsmasq_active ? "dnsmasq 运行中" : "dnsmasq 未运行" : "读取中"} · {r.data?.dnsmasq_enabled ? "开机自启" : "未确认开机自启"}</div></Field>
-        <Field label="当前接管模块"><div>{state.components.warp && !capture.data ? "未确认" : capture.data?.active ? "WARP" : state.proxy.enabled ? "Xray" : "系统路径"}</div></Field>
-        <Field label="LAN DNS 策略"><div>{capture.data?.active ? capture.data.lan_active ? ({client:"沿用客户端",smart:"智能接管，故障可回退直连",force:"公网强制 WARP"}[String(capture.data.lan_dns_mode) as "client"] || "未确认") : "未接管 LAN" : state.proxy.enabled && state.config.capture_lan ? state.config.lan_dns_intercept === false ? "未开启智能接管" : state.config.dns_force_proxy ? "智能接管 + 强制代理" : "按分流规则选择上游" : "沿用客户端"}</div></Field>
+      <div className="xray-runtime-summary proxy-dns-status-grid" aria-label="DNS 解析路径状态">
+        <div><span>宿主机解析器</span><strong className={host.data?.servers?"accent":"muted"} title={addresses(host.data?.servers)}>{addresses(host.data?.servers)}</strong></div>
+        <div><span>本地转发服务</span><div className="proxy-status-value"><strong className={r.data?.dnsmasq_active?"accent":"muted"}>{r.data?r.data.dnsmasq_active?"dnsmasq 运行中":"dnsmasq 未运行":"读取中"}</strong><small className="muted">{r.data?r.data.dnsmasq_enabled?"开机自启":"未开启自启":"未确认"}</small></div></div>
+        <div><span>当前接管模块</span><strong className={capture.data?.active||state.proxy.enabled?"accent":"muted"}>{state.components.warp&&!capture.data?"未确认":capture.data?.active?"WARP":state.proxy.enabled?"Xray":"系统路径"}</strong></div>
+        <div><span>LAN DNS 策略</span><strong className={capture.data?.active&&capture.data.lan_active&&capture.data.lan_dns_mode!=="client"||state.proxy.enabled&&state.config.capture_lan&&state.config.lan_dns_intercept!==false?"accent":"muted"}>{capture.data?.active?capture.data.lan_active?({client:"沿用客户端",smart:"智能接管",force:"公网强制 WARP"}[String(capture.data.lan_dns_mode) as "client"]||"未确认"):"未接管 LAN":state.proxy.enabled&&state.config.capture_lan?state.config.lan_dns_intercept===false?"未开启智能接管":state.config.dns_force_proxy?"智能接管 + 强制代理":"按分流规则选择上游":"沿用客户端"}</strong></div>
       </div>
-      <p className="small muted">{r.data?.managed_forwarder ? "本机 DNS：dnsmasq 缓存 → 当前代理分流策略 → 所选上游" : "现有 dnsmasq 按原转发规则运行；下方可编辑实际读取的上游。"}</p>
       {r.data?.managed_forwarder === true && !(r.data?.system_policy as Dict)?.ready && <ErrorLine error="本地 DNS 策略监听未就绪，请检查 FoXray 服务" />}
       {state.components.warp && <details className="xray-advanced"><summary>WARP 隔离解析器</summary><p className="small muted">{addresses(warp.data?.servers)} · 仅供 WARP 网络空间使用</p></details>}
     </Panel>
@@ -42,31 +40,10 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
       <div className="dns-server-grid">
         {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
       </div>
-      <PrivateDNSField value={value.dns_private_upstreams} disabled={state.read_only} onChange={next => onChange("dns_private_upstreams",next)} />
+      <div className="dns-private-upstream"><PrivateDNSField value={value.dns_private_upstreams} disabled={state.read_only} onChange={next => onChange("dns_private_upstreams",next)} /></div>
       <SaveCard title="DNS 上游" dirty={hasChanges(selected, state.config)} disabled={state.read_only} defaults={() => reset(false)} discard={() => reset(true)} save={() => new Promise<boolean>(resolve => {saveDNS.current=resolve;setConfirmDNS(true)})} />
     </Panel>
-    <Panel className="dns-panel">
-      <PageHeader title="dnsmasq 转发规则" description="按配置文件及上游汇总现有 dnsmasq 转发项。修改上游保留全部域名条件；未识别的配置保持只读。" />
-      {Array.isArray(r.data?.issues) && r.data.issues.map((v: unknown, i: number) => <ErrorLine key={"issue"+i} error={String(v)} />)}
-      <Table showAutoWidth={false} rows={list(r.data?.groups)} rowKey={row => String(row.id)} columns={[
-        {key:"source", label:"配置来源", render:row => <span title={String(row.source)}>{String(row.source).split("/").pop()}</span>},
-        {key:"upstream", label:"上游", render:row => String(row.upstream || "本地域名")},
-        {key:"domain_count", label:"匹配范围", render:row => <>{Number(row.default_count)>0 ? "默认转发" : ""}{Number(row.domain_count)>0 ? ` · ${row.domain_count} 个域名条件` : ""}<small title={(row.samples as string[] || []).join(", ")}>{(row.samples as string[] || []).join(", ")}</small></>},
-        {key:"action", label:"操作", width:"90px", render:row => <Button disabled={state.read_only || !row.editable} onClick={() => {setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}}>编辑上游</Button>},
-      ]} />
-      {r.data && list(r.data.groups).length===0 && <p className="small muted">未读取到受支持的 dnsmasq server 转发项。</p>}
-    </Panel>
-    <Panel className="dns-panel">
-      <PageHeader title="DNS 查询测试" description="执行真实 A 记录查询，显示响应、耗时和连接端点。路径选择代表测试使用的绑定方式；结果不等于 LAN 客户端端到端测试。" />
-      <div className="form-grid">
-        <Field label="查询域名"><input aria-label="DNS 查询域名" value={domain} onChange={e => setDomain(e.target.value)} /></Field>
-        <Field label={mode.startsWith("policy") ? "客户端原 DNS 服务器" : "DNS 服务器"}><input aria-label="DNS 测试服务器" value={server} placeholder="1.1.1.1" onChange={e => setServer(e.target.value)} /></Field>
-        <Field label="测试路径"><select aria-label="DNS 测试路径" value={mode} onChange={e => setMode(e.target.value)}><option value="system">系统当前路径（含接管）</option><option value="policy">本机 DNS 接管规则</option><option value="policy-lan">LAN DNS 接管规则</option><option value="direct">物理出口直连</option><option value="vpn">系统路由（绕过代理接管）</option>{state.components.warp && <option value="warp">WARP</option>}</select></Field>
-      </div>
-      <div className="actions"><Button disabled={state.read_only || testing || !domain || !server} onClick={async () => {setTesting(true);setResult(undefined);setError("");try {setResult(await api<Dict>("/api/network/dns/test",{domain,server,mode}));}catch(e){setError(errorMessage(e));}finally{setTesting(false);}}}>{testing ? "查询中…" : "测试 DNS"}</Button></div>
-      <ErrorLine error={error} />
-      {result && <div role="status" className={result.ok ? "small accent" : "error-line"}>{result.ok ? "查询成功" : "查询失败"} · {String(result.path)} · {Number(result.dns_query_ms || 0).toFixed(1)} ms<br />{addresses(result.dns_answers)}{result.dns_actual_upstream ? ` · 实际上游 ${result.dns_actual_upstream} · ${result.fallback_used ? "使用备用" : "首选响应"}` : ""}{result.error ? ` · ${result.error}` : ""}<br />{list(result.probe_connections).map((flow,i) => <div key={i}>{String(flow.network)} · {String(flow.source)} → {String(flow.target)}</div>)}</div>}
-    </Panel>
+    <DNSMasqRules rows={list(r.data?.groups)} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} />
     <details className="xray-advanced"><summary>系统与 WARP 解析器设置</summary><DNSPage act={act} readOnly={state.read_only} warpEnabled={state.components.warp} /></details>
     {confirmDNS && <Confirm title="应用 DNS 上游配置" message={<><p>更新 Xray 与 WARP 共用的 DNS 上游及域名指定上游。已有接管的 DNS 查询将使用新配置；系统解析器和 dnsmasq 配置通过各自的预览单独修改。</p><pre className="command-preview">{JSON.stringify(selected,null,2)}</pre></>} onClose={()=>{setConfirmDNS(false);saveDNS.current?.(false);saveDNS.current=null}} onConfirm={()=>{setConfirmDNS(false);void act("/api/network/dns/policy",selected).then(ok=>{saveDNS.current?.(ok);saveDNS.current=null})}} />}
     {editing && <Modal title="编辑 DNS 转发上游" onClose={() => setEditing(null)}>

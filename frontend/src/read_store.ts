@@ -1,4 +1,4 @@
-export type LogReadScope = "operations" | "probes" | "switches" | "diagnostics-firewall" | "diagnostics-path";
+export type LogReadScope = "operations" | "probes" | "switches" | "diagnostics-firewall" | "diagnostics-path" | "diagnostics-dns";
 const cutoffKey = "foxray.logs.read-through.v1";
 let cutoffs: Partial<Record<LogReadScope, number>> = {};
 

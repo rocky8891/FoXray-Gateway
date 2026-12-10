@@ -53,6 +53,9 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 			diagnosticError = fmt.Errorf("诊断已执行，但结果保存失败：%w", err)
 		}
 	}()
+	if str(data["kind"]) == "dns" {
+		return a.diagnoseDNS(ctx, j, data, result)
+	}
 	var firewallResult M
 	if str(data["kind"]) == "firewall" {
 		params := M{"kind": "firewall", "probe": yes(data["probe"]) && str(data["protocol"]) == "tcp"}
@@ -351,6 +354,22 @@ func diagnosticLogMessage(result M) string {
 
 func diagnosticResultSummary(result M) string {
 	p := obj(result["parameters"])
+	if str(p["kind"]) == "dns" {
+		outcome := "未通过"
+		if yes(result["ok"]) {
+			outcome = "应答验证通过"
+		}
+		message := fmt.Sprintf("DNS诊断 · %s · %s · %s", str(p["query"]), str(p["server"]), outcome)
+		if !yes(result["ok"]) {
+			if cause := firstNonempty(str(result["test_error"]), str(result["error"])); cause != "" {
+				message += " · " + cause
+			}
+		}
+		if result["dns_query_ms"] != nil {
+			message += fmt.Sprintf(" · %.2f ms", num(result["dns_query_ms"]))
+		}
+		return message
+	}
 	if str(p["kind"]) == "firewall" {
 		port := "—"
 		if str(p["port"]) != "" {
