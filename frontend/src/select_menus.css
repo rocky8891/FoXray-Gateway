@@ -116,7 +116,7 @@
 }
 
 header .header-status > .header-tools {
-  --header-control-size: 36px;
+  --header-control-size: var(--button-height-regular);
   --header-control-icon: 18px;
   grid-template-columns: max-content repeat(3, var(--header-control-size));
   grid-auto-rows: var(--header-control-size);
@@ -148,7 +148,6 @@ header .management-user-menu .more-actions-trigger {
   box-shadow: none !important;
 }
 @media (max-width: 599px) {
-  header .header-status > .header-tools { --header-control-size: 32px; }
   header .header-tools > .task-center-shell > .task-center-trigger {
     min-width: var(--header-control-size) !important;
   }
