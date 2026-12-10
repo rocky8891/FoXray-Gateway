@@ -2,7 +2,7 @@ import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
-import { Button, ErrorLine, Field, Modal, PageHeader, Panel, SettingInfo, SettingsSection, useResource } from "./ui";
+import { Button, ErrorLine, Field, Modal, PageHeader, Panel, SettingInfo, useResource } from "./ui";
 import { DNSPage } from "./dns";
 import { XrayObservationPolicy, XrayDNSPolicyInfo } from "./xray_observation_policy";
 import type { Act } from "./nodes";
@@ -17,7 +17,7 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
   const addresses = (v: unknown) => Array.isArray(v) ? v.map(String).join(" → ") || "未配置" : "读取中";
   return <>
     <Panel className="dns-panel dns-path-panel">
-      <PageHeader title="DNS代理" description={<><p>显示当前配置链路。系统解析器地址不一定是最终上游；可达性在 DNS诊断中验证。</p><p>{r.data?.managed_forwarder?"本机 DNS：dnsmasq 缓存 → 当前代理分流策略 → 所选上游":"现有 dnsmasq 按原转发规则运行；下方可编辑实际读取的上游。"}</p></>} actions={<Button onClick={() => { void r.refresh(); void host.refresh(); void warp.refresh(); void capture.refresh(); }}><RefreshCw size={16} />刷新</Button>} />
+      <PageHeader title="DNS代理&分流" description={<><p>显示当前配置链路。系统解析器地址不一定是最终上游；可达性在 DNS诊断中验证。</p><p>{r.data?.managed_forwarder?"本机 DNS：dnsmasq 缓存 → 当前代理分流策略 → 所选上游":"现有 dnsmasq 按原转发规则运行；下方可编辑实际读取的上游。"}</p><p>Xray 与仅 WARP 接管共用这两组上游。本机 dnsmasq 与 LAN 接管共用同一策略；已有外部转发规则在下方保留。所有草稿在页面末尾统一保存，原有转发规则与解析器设置仍先预览再应用。</p><XrayDNSPolicyInfo /></>} actions={<Button onClick={() => { void r.refresh(); void host.refresh(); void warp.refresh(); void capture.refresh(); }}><RefreshCw size={16} />刷新</Button>} />
       <ErrorLine error={r.error || host.error || capture.error || warp.error} />
       <div className="xray-runtime-summary proxy-dns-status-grid" aria-label="DNS 解析路径状态">
         <div><span>宿主机解析器</span><strong className={host.data?.servers?"accent":"muted"} title={addresses(host.data?.servers)}>{addresses(host.data?.servers)}</strong></div>
@@ -27,13 +27,13 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
         {state.components.warp && <div><span className="proxy-status-label">WARP 隔离解析器<SettingInfo label="WARP 隔离解析器" text="仅供 WARP 网络空间使用" /></span><strong className={warp.data?.servers?"accent":"muted"} title={addresses(warp.data?.servers)}>{addresses(warp.data?.servers)}</strong></div>}
       </div>
       {r.data?.managed_forwarder === true && !(r.data?.system_policy as Dict)?.ready && <ErrorLine error="本地 DNS 策略监听未就绪，请检查 FoXray 服务" />}
-      <SettingsSection className="dns-policy-section" title="DNS分流" info={<><p>Xray 与仅 WARP 接管共用这两组上游。本机 dnsmasq 与 LAN 接管共用同一策略；已有外部转发规则在下方保留。所有草稿在页面末尾统一保存，原有转发规则与解析器设置仍先预览再应用。</p><XrayDNSPolicyInfo /></>}>
+      <div className="dns-policy-section">
       {state.components.xray && value.enabled === true && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading />}
       <div className="dns-server-grid">
         {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
       </div>
       <div className="dns-private-upstream"><PrivateDNSField value={value.dns_private_upstreams} disabled={state.read_only} onChange={next => onChange("dns_private_upstreams",next)} /></div>
-      </SettingsSection>
+      </div>
     </Panel>
     <DNSMasqRules rows={list(r.data?.groups)} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} />
     <DNSPage act={act} readOnly={state.read_only} warpEnabled={state.components.warp} onApplied={()=>{void host.refresh();void warp.refresh();}} />

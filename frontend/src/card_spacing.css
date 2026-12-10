@@ -58,5 +58,33 @@
 }
 #root :is(.panel-action-bar > .page-heading, .save-all-footer) h2 > .setting-info {
   position:static;
-  align-self:center !important;
+}
+
+/* Contextual help sits at the upper-right of its own title or field label. */
+:is(#root,body) .setting-info {
+  align-self:flex-start !important;
+  vertical-align:top;
+  margin-block-start:0 !important;
+}
+
+#root .version-panel > .version-check-policy {
+  justify-content:flex-end;
+  align-items:flex-end;
+  gap:12px;
+}
+#root .version-check-policy > .field {
+  flex:0 1 240px;
+  width:240px;
+  max-width:100%;
+  margin:0;
+}
+#root .version-check-policy > .field input {
+  width:100%;
+  height:var(--button-height-regular);
+  min-height:var(--button-height-regular);
+}
+#root .version-check-policy > .button { --control-height:var(--button-height-regular); }
+#root .version-check-policy > [role=status] { flex-basis:100%; text-align:end; }
+@media(max-width:420px) {
+  #root .version-check-policy > .field { flex:1 1 150px; width:auto; }
 }
