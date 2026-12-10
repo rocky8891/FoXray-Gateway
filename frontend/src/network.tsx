@@ -1,4 +1,5 @@
 import { WireGuardProtectionDialog } from "./wireguard_protection_dialog";
+import { observeConfigurationPlans } from "./config_sync";
 import { MultiSelect } from "./multi_select";
 import { remainingPlanSeconds } from "./network_display";
 import { AdaptiveSearch } from "./adaptive_search";
@@ -1635,6 +1636,7 @@ function PeerEditor({
 }
 export function NetworkPending({ act, inline = false, readOnly = false }: { act: Act; inline?: boolean; readOnly?: boolean }) {
   const { data, error: resourceError, refresh } = useResource<{ plans: Plan[]; server_time?: number }>("/api/network/plans", 2000);
+  useEffect(() => observeConfigurationPlans(data?.plans || []), [data]);
   const [, tick] = useState(0), [offset, setOffset] = useState(0), [busy,setBusy] = useState(""), [failure,setFailure]=useState("");
   useEffect(() => { const t=setInterval(()=>tick(n=>n+1),1000); return ()=>clearInterval(t); }, []);
   useEffect(() => { if (typeof data?.server_time === "number" && Number.isFinite(data.server_time)) setOffset(Date.now()/1000-data.server_time); },[data]);

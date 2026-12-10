@@ -809,7 +809,7 @@ export function RuleSetsEditor({
   const chosen = sets.find((r) => r.id === selected);
   const hasPrivateDomainRule = list(chosen?.rules).some(row => row.layer === "builtin" && (row.name === "绕过局域网域名" || row.name === "私有域名直连" || (row.type === "geosite" && (listText(row.targets) === "private" || row.targets_preview === "private"))));
   const showPrivateDomainRow = chosen && (chosen.private_domain_bypass !== false || Array.isArray(chosen.private_domain_targets) || (chosen.profile === "global" && !hasPrivateDomainRule));
-  const hasRuleChanges = stableJSON(sets) !== stableJSON(saved);
+  const hasRuleChanges = stableJSON(sets) !== stableJSON(saved) || activeID !== appliedID;
   const templates = ruleSetPresets();
   const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
   const [updatePending, setUpdatePending] = useState(false);

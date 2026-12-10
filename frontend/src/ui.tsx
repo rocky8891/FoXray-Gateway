@@ -29,6 +29,7 @@ import {
 } from "react";
 import { X, AlertCircle, CircleDot, Info as InfoIcon } from "lucide-react";
 import { api, errorMessage, type Dict } from "./api";
+import { registerConfigReader } from "./config_sync";
 export const ChartRefreshContext = createContext(10000);
 export const LiveRefreshContext = createContext(2000);
 export function useChartRefresh() {
@@ -194,6 +195,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
         const trafficHistory = path.startsWith("/api/traffic/history?") && new URLSearchParams(path.split("?")[1]).get("live") === "0";
         const prior = previousTraffic.current;
         const reuse = !force && prior?.path === path && Date.now() - prior.refreshed < 60000;
+        if (force) liveSnapshots.delete(path);
         const next = await (["/api/traffic", "/api/system"].includes(path)
           ? liveSnapshot<T>(path, interval)
           : trafficHistory
@@ -222,6 +224,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             interval,
             paused: recordPolicyPaused(value),
           });
+          return true;
         }
       } catch (e) {
         if (current === seq.current && !controller.signal.aborted) {
@@ -233,6 +236,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             interval,
             paused: false,
           });
+          return false;
         }
       } finally {
         if (pending.current === controller) pending.current = null;
@@ -241,6 +245,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     },
     [path, interval, enabled],
   );
+  useEffect(() => registerConfigReader(path, () => refresh(true)), [path, refresh]);
   useEffect(() => {
     if (!enabled) { setLoading(false); return; }
     const scope = path.replace(/([?&])(start|end)=[^&]*/g, "");
@@ -270,8 +275,8 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     dataPath,
     error,
     loading,
-    refresh: useCallback(() => refresh(), [refresh]),
-    refreshLatest: useCallback(() => refresh(true), [refresh]),
+    refresh: useCallback(async () => { await refresh(); }, [refresh]),
+    refreshLatest: useCallback(async () => { await refresh(true); }, [refresh]),
   };
 }
 export function SecondaryNav({

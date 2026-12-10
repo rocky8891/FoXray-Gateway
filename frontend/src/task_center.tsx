@@ -1,4 +1,5 @@
 import { CopyButton } from "./resource_controls";
+import { completeConfigurationTasks } from "./config_sync";
 import { ReadAllIcon, ReadBadge, taskReadKeys, useReadState } from "./read_state";
 import {
   useEffect,
@@ -72,6 +73,9 @@ export function Tasks({
 }) {
   const resource = useResource<{ tasks: Task[] }>("/api/tasks", 2000);
   const tasks = (resource.data?.tasks || []).filter(visibleTask);
+  useEffect(() => {
+    completeConfigurationTasks(resource.data?.tasks || []);
+  }, [resource.data]);
   const [open, setOpen] = useState(false),
     [tab, setTab] = useState<"current" | "history">("history"),
     [page, setPage] = useState(0);

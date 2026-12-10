@@ -1,4 +1,5 @@
 import { DNSDiagnostic } from "./dns_diagnostic";
+import { reconcileConfigDraft } from "./config_draft";
 import { ModuleHeading } from "./hubs";
 import { DNSManager } from "./dns_manager";
 import { openProxyRouting } from "./proxy_navigation";
@@ -1076,12 +1077,23 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   const current = state.nodes.find((node) => node.active);
   const xrayService = record(services.data?.services?.xray);
+  const previousSaved = useRef({ config: state.config, icmp: state.icmp_policy });
+  const submittedConfig = useRef<Dict>({});
   useEffect(() => {
-    if (!dirty) {
-      setDraft(structuredClone(state.config));
-      setIcmpDraft(structuredClone(state.icmp_policy));
-    }
-  }, [JSON.stringify(state.config), JSON.stringify(state.icmp_policy), dirty]);
+    const written = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail.path === "/api/config") Object.assign(submittedConfig.current, detail.body);
+    };
+    window.addEventListener("foxray:config-written", written);
+    return () => window.removeEventListener("foxray:config-written", written);
+  }, []);
+  useEffect(() => {
+    const previous = previousSaved.current, submitted = submittedConfig.current;
+    setDraft(old => reconcileConfigDraft(old, previous.config, state.config, submitted));
+    setIcmpDraft(old => reconcileConfigDraft(old, previous.icmp, state.icmp_policy, record(submitted.icmp_policy)));
+    previousSaved.current = { config: state.config, icmp: state.icmp_policy };
+    submittedConfig.current = {};
+  }, [state.config, state.icmp_policy]);
   const update = (key: keyof Config, value: unknown) => {
     setDraft((old) => ({ ...old, [key]: value }));
     setDirty(true);
@@ -1932,10 +1944,6 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               undefined,
               action === "rules" ? setRuleSaveFeedback : undefined,
             ).then((ok) => {
-              if (ok && action === "save-dns") {
-                setDirty(Object.keys(draft).some(key => !dnsKeys.includes(key) && JSON.stringify(draft[key]) !== JSON.stringify(state.config[key])) || hasChanges(icmpDraft, state.icmp_policy));
-              }
-              if (ok && (action === "save" || action === "proxy" || action === "rules")) setDirty(false);
               if (action === "proxy") {
                 proxySave.current?.(ok);
                 proxySave.current = null;

@@ -1,4 +1,5 @@
 import { HomeHeaderToggleIcon } from "./home_header";
+import { isConfigurationWrite, refreshConfiguration } from "./config_sync";
 import type { DDNSItem } from "./management_ddns";
 import { createPortal } from "react-dom";
 import { ActionMenu } from "./action_menu";
@@ -13,6 +14,7 @@ export async function managementRequest<T>(path: string, data: Record<string, st
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "请求失败");
+  if (result.ok !== false && !result.error && isConfigurationWrite(path)) await refreshConfiguration();
   return result as T;
 }
 

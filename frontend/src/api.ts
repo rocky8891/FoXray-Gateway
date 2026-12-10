@@ -1,4 +1,5 @@
 import { markResultsRead } from "./read_store";
+import { isConfigurationWrite, refreshConfiguration, watchConfigurationTask } from "./config_sync";
 
 export type Dict = Record<string, unknown>;
 export interface Metrics {
@@ -212,10 +213,17 @@ export async function api<T>(
     });
     if (response.status === 401) window.dispatchEvent(new Event("foxray:auth-expired"));
     const data = await response.json();
+    clearTimeout(timer);
     if (!response.ok)
       throw new Error(
         typeof data.error === "string" ? data.error : "请求未完成",
       );
+    if (body !== undefined && data?.ok !== false && !data?.error && isConfigurationWrite(path)) {
+      if (path.split("?")[0] === "/api/config")
+        window.dispatchEvent(new CustomEvent("foxray:config-written", { detail: { path: "/api/config", body } }));
+      watchConfigurationTask(data?.id);
+      await refreshConfiguration();
+    }
     return data as T;
   } catch (error) {
     if (controller.signal.aborted)

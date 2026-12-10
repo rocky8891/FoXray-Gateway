@@ -161,11 +161,16 @@ function App() {
     [notice, setNotice] = useState<OperationNotice | null>(null),
     [statusRefresh, setStatusRefresh] = useState(5000),
     [taskWarning, setTaskWarning] = useState("");
+  const [syncWarning, setSyncWarning] = useState("");
+  useEffect(() => {
+    const sync = (event: Event) => setSyncWarning(String((event as CustomEvent).detail || ""));
+    window.addEventListener("foxray:config-sync", sync);
+    return () => window.removeEventListener("foxray:config-sync", sync);
+  }, []);
   const {
     data: state,
     error,
     refresh,
-    refreshLatest: refreshStateLatest,
   } = useResource<State>("/api/state", statusRefresh);
   useEffect(() => {
     sessionStorage.setItem("foxray.home-monitor-page", page === "overview" ? "yes" : "no");
@@ -451,8 +456,7 @@ function App() {
         );
         if (noticeTimer.current) clearTimeout(noticeTimer.current);
         noticeTimer.current = setTimeout(() => setNotice(null), 10000);
-        if (route === "/api/monitoring/display") void refreshStateLatest();
-        else void refresh();
+        // Configuration writes already await the shared authoritative refresh.
         return true;
       } catch (e) {
         publishNotice({
@@ -466,7 +470,7 @@ function App() {
         return false;
       }
     },
-    [refresh, refreshStateLatest],
+    [],
   );
   const randomTheme = useOverviewRandomTheme(
     state?.manager_settings.presentation,
@@ -782,7 +786,7 @@ function App() {
                       <ErrorLine error={error} />
                     </Panel>
                   ) : (
-                    content
+                    <><ErrorLine error={syncWarning} />{content}</>
                   )}
                   {state && page === "overview" && (
                     <OverviewFooter
