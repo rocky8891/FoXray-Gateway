@@ -36,6 +36,8 @@ type App struct {
 	warpHostDNS                             *LANResolver
 	warpLANDNS                              map[string]*LANResolver
 	routes                                  *routeObserver
+	dnsProbeMu                              sync.Mutex
+	dnsProbes                               map[string]*dnsDiagnosticTrace
 	updateMu                                sync.Mutex
 	listener                                string
 	interfaceCache                          interfaceCounterCache

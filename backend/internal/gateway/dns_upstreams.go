@@ -388,7 +388,16 @@ func (a *App) testDNSUpstream(ctx context.Context, d M) (M, error) {
 		return nil, errors.New("DNS 测试路径无效")
 	}
 	result, err := measureDiagnosticDNSUsing(ctx, ip.String(), port, domain, false, func(ctx context.Context, network string) (net.Conn, error) {
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+		if err == nil {
+			if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
+				a.registerDNSProbe(network, conn.LocalAddr().String(), domain, trace)
+				if a.routes != nil {
+					a.routes.expectProbe(network, conn.LocalAddr().String(), net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+				}
+			}
+		}
+		return conn, err
 	})
 	result["path"] = label
 	result["tested_at"] = now()

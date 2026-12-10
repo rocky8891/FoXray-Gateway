@@ -147,6 +147,7 @@ func runLANDNSKernelChild(t *testing.T) {
 	a.cfg["enabled"] = true
 	a.cfg["capture_lan"] = true
 	a.cfg["lan_dns_intercept"] = true
+	a.cfg["_private_domain_bypass"] = false // .test is deliberately routed by this fixture.
 	a.cfg["dns_direct_servers"] = []any{"127.0.0.4", "127.0.0.2"}
 	a.cfg["dns_proxy_servers"] = []any{"127.0.0.4", "127.0.0.3"}
 	a.cfg["custom_rules"] = []any{M{"enabled": true, "type": "ip", "network": "tcp,udp", "port": "53", "targets": []any{"8.8.8.8/32"}, "action": "direct"}}
@@ -337,6 +338,17 @@ func runLANDNSKernelChild(t *testing.T) {
 	}
 	if !tags["out-direct"] || !tags["out-n1"] {
 		t.Fatal("actual core did not confirm both DNS paths", tags)
+	}
+	// Exercise the real system-mode diagnostic through the kernel redirect,
+	// not the separate policy-simulation branch. The request target must not
+	// leak into the reported forwarding upstream.
+	job := &Job{ID: "dns-kernel-path"}
+	if err := a.diagnose(a.ctx, job, M{"kind": "dns", "domain": "foreign.test", "server": "203.0.113.250", "mode": "system"}); err != nil {
+		t.Fatal(err)
+	}
+	result := obj(obj(a.diagnosticResult(job.ID)["result"])["details"])
+	if result["dns_actual_upstream"] != "127.0.0.3:53" || obj(result["actual_node"])["outbound_tag"] != "out-n1" || !strings.Contains(str(result["dns_observed_path"]), "智能 DNS") {
+		t.Fatal("transparent DNS forwarding not observed", result)
 	}
 }
 

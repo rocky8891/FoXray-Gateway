@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 )
 
 func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
@@ -44,6 +45,12 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	}
 	a.jobDetail(j, fmt.Sprintf("查询：%s · A；DNS 服务器：%s", domain, net.JoinHostPort(ip.String(), fmt.Sprint(port))))
 	a.stage(j, "按所选路径发送 DNS 查询并验证真实应答")
+	started := time.Now()
+	trace := &dnsDiagnosticTrace{routes: a.routes, success: -1}
+	ctx = context.WithValue(ctx, dnsDiagnosticTraceKey{}, trace)
+	defer a.removeDNSProbe(trace)
+	packets, stopPackets := observeDNSDiagnosticPackets(domain)
+	defer stopPackets()
 	measured, e := a.testDNSUpstream(ctx, params)
 	if measured != nil {
 		for key, value := range measured {
@@ -52,6 +59,19 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	}
 	if e != nil {
 		return e
+	}
+	if mode != "policy" && mode != "policy-lan" {
+		result["dns_request_connections"] = result["probe_connections"]
+		dnsTraceResult(result, trace)
+	}
+	result["dns_packet_observations"] = packets(arr(result["probe_connections"]))
+	a.stage(j, "关联本次 DNS 查询的解析器转发、核心事件与接口证据")
+	a.enrichDNSDiagnosticPath(ctx, params, result, started)
+	a.jobDetail(j, "配置预计路径："+str(result["expected"]))
+	a.jobDetail(j, "本次观测路径："+str(result["dns_observed_path"]))
+	a.jobDetail(j, "实际上游依据："+str(result["dns_upstream_basis"]))
+	if device := str(result["dns_actual_interface"]); device != "" {
+		a.jobDetail(j, "本次 DNS 出站接口："+device)
 	}
 	result["resolved_ip"] = ip.String()
 	if !yes(result["ok"]) {

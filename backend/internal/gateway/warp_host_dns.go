@@ -22,7 +22,7 @@ func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, que
 			return nil, err
 		}
 		if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
-			flow := M{"network": network, "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
+			flow := M{"action": ctx.Value(dnsDiagnosticActionKey{}), "network": network[:3], "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
 			if trace.routes != nil {
 				trace.routes.expectProbe(network[:3], str(flow["source"]), str(flow["target"]))
 			}
@@ -34,7 +34,7 @@ func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, que
 			_ = conn.SetDeadline(deadline)
 		}
 		var answer []byte
-		if network == "udp4" {
+		if strings.HasPrefix(network, "udp") {
 			answer = make([]byte, 65535)
 			if _, err = conn.Write(query); err == nil {
 				var n int
@@ -78,7 +78,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	direct, _ := directDNSServers(d.app.cfg)
 	d.app.mu.RUnlock()
 	if len(privateServers) > 0 {
-		if response := tryWarpDNSUpstreams(ctx, originalDNSDialer(), privateServers, raw); response != nil {
+		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), privateServers, raw); response != nil {
 			return response
 		}
 		return dnsErrorReply(raw, 2, false)
@@ -102,6 +102,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 		servers = []string{"1.1.1.1", "8.8.8.8"}
 	}
 	dialer := warpDialer()
+	action := "warp"
 	if private {
 		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
@@ -119,12 +120,13 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 		}
 		servers = []string{original}
 		dialer = originalDNSDialer()
+		action = "private"
 	}
-	if response := tryWarpDNSUpstreams(ctx, dialer, servers, raw); response != nil {
+	if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw); response != nil {
 		return response
 	}
 	if !private && d.warpLANMode == "smart" {
-		if response := tryWarpDNSUpstreams(ctx, directDialer(), direct, raw); response != nil {
+		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "direct"), directDialer(), direct, raw); response != nil {
 			return response
 		}
 	}
@@ -133,6 +135,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 
 func tryWarpDNSUpstreams(ctx context.Context, dialer *net.Dialer, servers []string, raw []byte) []byte {
 	for _, server := range servers {
+		dnsTraceAttempt(ctx, str(ctx.Value(dnsDiagnosticActionKey{})), server)
 		child, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		response, err := exchangeWarpDNS(child, dialer, server, raw)
 		cancel()

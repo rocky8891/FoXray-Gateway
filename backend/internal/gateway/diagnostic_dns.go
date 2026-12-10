@@ -69,10 +69,12 @@ func measureDiagnosticDNSUsing(ctx context.Context, target string, port int, que
 
 type dnsDiagnosticTraceKey struct{}
 type dnsDiagnosticTrace struct {
-	mu      sync.Mutex
-	routes  *routeObserver
-	flows   []any
-	success int
+	mu       sync.Mutex
+	routes   *routeObserver
+	flows    []any
+	success  int
+	stages   []string
+	attempts []any
 }
 
 func (a *App) measureDiagnosticLANDNS(ctx context.Context, target string, port int, query string, tcpOnly bool) (M, error) {
@@ -108,21 +110,13 @@ func (a *App) measureResolverDNS(ctx context.Context, target string, port int, q
 		}()
 		return client, nil
 	})
+	dnsTraceResult(result, trace)
 	trace.mu.Lock()
-	if trace.success >= 0 && trace.success < len(trace.flows) {
-		result["probe_connections"] = []any{trace.flows[trace.success]}
-		result["dns_actual_upstream"] = obj(trace.flows[trace.success])["target"]
-		attempts := map[string]bool{}
-		for _, flow := range trace.flows[:trace.success+1] {
-			item := obj(flow)
-			attempts[str(item["target"])+"|"+str(item["action"])] = true
-		}
-		result["upstream_attempts"] = len(attempts)
-		result["fallback_used"] = len(attempts) > 1
-	} else {
-		result["probe_connections"] = append([]any{}, trace.flows...)
-	}
+	empty := len(trace.flows) == 0
 	trace.mu.Unlock()
+	if empty {
+		result["probe_connections"] = []any{}
+	}
 	result["dns_routing_mode"] = "LAN智能DNS规则模拟；实际经过网关解析器与上游，不代表客户端实测"
 	return result, err
 }

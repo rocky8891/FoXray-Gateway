@@ -1,4 +1,12 @@
 .dns-diagnostic-report.diagnostic-failed > .log-detail-heading .metric-heading > svg { color:var(--feedback-error); }
+.dns-forwarding-path { border:1px solid var(--line); border-radius:var(--radius); padding:14px; margin:12px 0; min-width:0; }
+.dns-forwarding-title { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.dns-forwarding-title > span { font-size:12px; line-height:18px; }
+.dns-forwarding-path p { overflow-wrap:anywhere; margin:8px 0 0; }
+.dns-expected-path { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; }
+.dns-expected-path > span { color:var(--muted); font-size:12px; }
+.dns-forwarding-attempts { margin-top:12px; overflow-wrap:anywhere; }
+.dns-forwarding-attempts li { margin-top:6px; }
 @media(max-width:650px) {
  .dns-diagnostic-report .log-detail-heading > .page-heading { flex-wrap:wrap; gap:12px; }
  .dns-diagnostic-report .log-detail-heading > .page-heading > div:first-child { flex:1 0 100%; }

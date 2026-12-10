@@ -56,7 +56,7 @@ func eventTarget(e routeEvent) string {
 func eventKey(e routeEvent) string { return socketMetadataKey(e.Network, e.Source, eventTarget(e)) }
 func (o *routeObserver) record(e routeEvent) bool {
 	stamp := time.Now().Unix()
-	if (e.Inbound != "tun" && e.Inbound != "smartdns-direct" && e.Inbound != "smartdns-proxy") || (e.Network != "tcp" && e.Network != "udp") || e.Outbound == "" || len(e.Outbound) > 128 || len(e.Protocol) > 32 || webhookAddress(e.Source) == "" || eventTarget(e) == "" || e.Timestamp < stamp-10 || e.Timestamp > stamp+2 {
+	if (e.Inbound != "tun" && e.Inbound != "smartdns-direct" && e.Inbound != "smartdns-proxy" && !strings.HasPrefix(e.Inbound, "probe-")) || len(e.Inbound) > 128 || (e.Network != "tcp" && e.Network != "udp") || e.Outbound == "" || len(e.Outbound) > 128 || len(e.Protocol) > 32 || webhookAddress(e.Source) == "" || eventTarget(e) == "" || e.Timestamp < stamp-10 || e.Timestamp > stamp+2 {
 		return false
 	}
 	e.Source = webhookAddress(e.Source)

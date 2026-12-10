@@ -197,7 +197,7 @@ func (d *LANResolver) serveUDP(conn *net.UDPConn) {
 		}
 		go func(raw []byte, peer *net.UDPAddr, original, local string) {
 			defer func() { <-d.slots }()
-			ctx := d.app.ctx
+			ctx := d.app.dnsProbeContext(d.app.ctx, "udp", peer.String(), raw)
 			if !d.systemDNS {
 				ctx = context.WithValue(ctx, dnsOriginalPeerKey{}, peer.String())
 			}
@@ -253,7 +253,8 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 						return
 					}
 				}
-				response := d.resolve(d.app.ctx, raw, original, "tcp")
+				ctx := d.app.dnsProbeContext(d.app.ctx, "tcp", conn.RemoteAddr().String(), raw)
+				response := d.resolve(ctx, raw, original, "tcp")
 				if len(response) == 0 {
 					return
 				}
@@ -272,11 +273,14 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		return dnsErrorReply(raw, 1, false)
 	}
 	if d.systemDNS {
+		dnsTraceStage(ctx, "FoXray 系统 DNS 入口 :1057")
 		return d.resolveSystemDNS(ctx, raw, question.name, network)
 	}
 	if d.warpHost {
+		dnsTraceStage(ctx, "FoXray WARP DNS 解析器")
 		return d.resolveWarpHost(ctx, raw, question.name, original)
 	}
+	dnsTraceStage(ctx, "FoXray 智能 DNS 解析器 :1053")
 	d.app.mu.RLock()
 	applied := d.app.applied
 	enabled := (yes(d.app.cfg["capture_lan"]) || yes(d.app.cfg["capture_host"])) && yes(d.app.cfg["lan_dns_intercept"])
@@ -344,6 +348,7 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	for i, candidate := range candidates {
+		dnsTraceAttempt(ctx, str(candidate["action"]), str(candidate["server"]))
 		child, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
 		response, err := d.exchange(child, str(candidate["action"]), str(candidate["server"]), raw)
 		cancel()
@@ -486,10 +491,10 @@ func dnsDomainMatches(domain, rule string) bool {
 }
 func exchangeLANQuery(ctx context.Context, action, server string, query []byte) ([]byte, error) {
 	if action == "private" {
-		return exchangeWarpDNS(ctx, originalDNSDialer(), server, query)
+		return exchangeWarpDNS(dnsTraceAction(ctx, action), originalDNSDialer(), server, query)
 	}
 	if action == "warp" {
-		return exchangeWarpDNS(ctx, warpDialer(), server, query)
+		return exchangeWarpDNS(dnsTraceAction(ctx, action), warpDialer(), server, query)
 	}
 	port := lanDNSProxyPort
 	if action == "direct" {
@@ -515,7 +520,9 @@ func exchangeLANQuery(ctx context.Context, action, server string, query []byte) 
 	target := net.JoinHostPort(server, "53")
 	if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
 		flow := M{"action": action, "network": "tcp", "source": conn.LocalAddr().String(), "target": target}
-		trace.routes.expectProbe("tcp", str(flow["source"]), target)
+		if trace.routes != nil {
+			trace.routes.expectProbe("tcp", str(flow["source"]), target)
+		}
 		trace.mu.Lock()
 		trace.flows = append(trace.flows, flow)
 		trace.mu.Unlock()

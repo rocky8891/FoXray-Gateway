@@ -88,7 +88,7 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 	if len(servers) == 0 {
 		servers, _ = directDNSServers(c)
 	}
-	if reply := tryWarpDNSUpstreams(ctx, originalDNSDialer(), servers, raw); reply != nil {
+	if reply := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), servers, raw); reply != nil {
 		return reply
 	}
 	return dnsErrorReply(raw, 2, false)
