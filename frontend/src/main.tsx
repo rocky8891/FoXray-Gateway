@@ -107,9 +107,10 @@ function App() {
   const [diagnosticTab, setDiagnosticTab] = useState("path");
   useEffect(() => {
     const handler = (event: Event) => {
-      if ((event as CustomEvent).detail === "wireguard") {
-        setPage("wireguard");
-        localStorage.setItem("foxray.page", "wireguard");
+      if (["wireguard", "network"].includes((event as CustomEvent).detail)) {
+        const target = (event as CustomEvent).detail as Page;
+        setPage(target);
+        localStorage.setItem("foxray.page", target);
         pageScroll.current?.scrollTo({ top: 0 });
       }
     };
@@ -543,7 +544,7 @@ function App() {
       case "network":
       case "routes":
       case "rules":
-        content = <NetworkHub act={act} />;
+        content = <NetworkHub act={act} state={state} />;
         break;
       case "traffic":
         content = <TrafficPage state={state} act={act} />;

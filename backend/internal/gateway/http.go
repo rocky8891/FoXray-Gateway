@@ -306,6 +306,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.ruleTargets(q.Get("ref")))
 	case path == "/api/rulesets/builtin":
 		writeResponse(w, 200, a.builtinRuleView(q))
+	case path == "/api/network/dns/upstreams":
+		writeResponse(w, 200, a.network.DNSUpstreams())
 	case path == "/api/network/dns":
 		writeResponse(w, 200, a.network.DNSView(q.Get("scope"), q.Get("interface")))
 	case path == "/api/connections/business-history":
@@ -426,6 +428,16 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		}
 	}
 	switch r.URL.Path {
+	case "/api/network/dns/policy":
+		for key := range d {
+			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_private_upstreams" {
+				return nil, errors.New("DNS 上游配置包含未知字段")
+			}
+		}
+		err := a.saveXraySettings(d, uiAction)
+		return M{"ok": err == nil}, err
+	case "/api/network/dns/test":
+		return a.testDNSUpstream(r.Context(), d)
 	case "/api/modules":
 		name := str(d["module"])
 		if name != "xray" && name != "warp" && name != "wireguard" && name != "komari" {

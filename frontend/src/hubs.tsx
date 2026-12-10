@@ -274,7 +274,7 @@ export function XrayHub({
     <div className="module-page">
       <ModuleHeading
         title="Xray 管理"
-        description="代理模式、核心服务、节点与订阅集中管理"
+        description="节点、订阅、核心服务与检测管理"
         tabs={[
           ...(fullState.components.xray ? [["nodes", "节点管理"], ["subscriptions", "订阅管理"], ["backups", "备份"]] : []),
           ["proxy", "设置"],

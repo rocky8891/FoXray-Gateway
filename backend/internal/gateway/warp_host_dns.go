@@ -12,10 +12,23 @@ import (
 )
 
 func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, query []byte) ([]byte, error) {
-	for _, network := range []string{"udp4", "tcp4"} {
+	networks := []string{"udp4", "tcp4"}
+	if net.ParseIP(server).To4() == nil {
+		networks = []string{"udp6", "tcp6"}
+	}
+	for _, network := range networks {
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(server, "53"))
 		if err != nil {
 			return nil, err
+		}
+		if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
+			flow := M{"network": network, "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
+			if trace.routes != nil {
+				trace.routes.expectProbe(network[:3], str(flow["source"]), str(flow["target"]))
+			}
+			trace.mu.Lock()
+			trace.flows = append(trace.flows, flow)
+			trace.mu.Unlock()
 		}
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
@@ -59,10 +72,17 @@ func warpPrivateName(config M, name string) bool {
 
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
 	d.app.mu.RLock()
+	privateServers := dnsPrivateServers(d.app.cfg, name)
 	private := warpPrivateName(d.app.cfg, name)
 	servers, _ := resolverServers(d.app.cfg, "dns_proxy_servers", defaultProxyDNSServers())
 	direct, _ := directDNSServers(d.app.cfg)
 	d.app.mu.RUnlock()
+	if len(privateServers) > 0 {
+		if response := tryWarpDNSUpstreams(ctx, originalDNSDialer(), privateServers, raw); response != nil {
+			return response
+		}
+		return dnsErrorReply(raw, 2, false)
+	}
 	if !private {
 		rawConfig, _ := os.ReadFile("/etc/resolv.conf")
 		for _, line := range strings.Split(string(rawConfig), "\n") {
@@ -117,6 +137,11 @@ func tryWarpDNSUpstreams(ctx context.Context, dialer *net.Dialer, servers []stri
 		response, err := exchangeWarpDNS(child, dialer, server, raw)
 		cancel()
 		if err == nil && response[3]&15 != 2 && response[3]&15 != 5 {
+			if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
+				trace.mu.Lock()
+				trace.success = len(trace.flows) - 1
+				trace.mu.Unlock()
+			}
 			return response
 		}
 	}

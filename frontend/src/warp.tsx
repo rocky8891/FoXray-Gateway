@@ -10,7 +10,6 @@ import { ListFilter, SortHeading } from "./list_controls";
 import { Search, RefreshCw, RotateCcw, PlugZap, Unplug } from "lucide-react";
 import { ActionMenu } from "./action_menu";
 import { NumberInput } from "./ui";
-import { DNSPage } from "./dns";
 import { labelIcon } from "./ui_icons";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import { useEffect, useState } from "react";
@@ -64,7 +63,7 @@ export function WarpPage({ act }: { act: Act }) {
       localStorage.setItem("foxray.warp.tab", "tunnel");
       return "tunnel";
     }
-    return saved && ["tunnel", "settings", "dns"].includes(saved)
+    return saved && ["tunnel", "settings"].includes(saved)
       ? saved
       : "tunnel";
   });
@@ -365,7 +364,6 @@ export function WarpPage({ act }: { act: Act }) {
         <div className="module-tabs" role="tablist">
           {[
             ["tunnel", "隧道管理"],
-            ["dns", "DNS"],
             ["settings", "设置"],
           ].map(([id, label]) => (
             <button
@@ -950,7 +948,6 @@ export function WarpPage({ act }: { act: Act }) {
         />
       )}
       {tab === "settings" && <WarpSettings act={act} />}
-      {tab === "dns" && <DNSPage act={act} initialScope="warp" />}
     </>
   );
 }

@@ -76,6 +76,9 @@ type dnsDiagnosticTrace struct {
 }
 
 func (a *App) measureDiagnosticLANDNS(ctx context.Context, target string, port int, query string, tcpOnly bool) (M, error) {
+	return a.measureResolverDNS(ctx, target, port, query, tcpOnly, a.lanDNS)
+}
+func (a *App) measureResolverDNS(ctx context.Context, target string, port int, query string, tcpOnly bool, resolver *LANResolver) (M, error) {
 	trace := &dnsDiagnosticTrace{routes: a.routes, success: -1}
 	ctx = context.WithValue(ctx, dnsDiagnosticTraceKey{}, trace)
 	network := "udp"
@@ -99,7 +102,7 @@ func (a *App) measureDiagnosticLANDNS(ctx context.Context, target string, port i
 			if _, e := io.ReadFull(server, raw); e != nil {
 				return
 			}
-			reply := a.lanDNS.resolve(child, raw, target, network)
+			reply := resolver.resolve(child, raw, target, network)
 			binary.BigEndian.PutUint16(size, uint16(len(reply)))
 			server.Write(append(size, reply...))
 		}()
@@ -109,6 +112,13 @@ func (a *App) measureDiagnosticLANDNS(ctx context.Context, target string, port i
 	if trace.success >= 0 && trace.success < len(trace.flows) {
 		result["probe_connections"] = []any{trace.flows[trace.success]}
 		result["dns_actual_upstream"] = obj(trace.flows[trace.success])["target"]
+		attempts := map[string]bool{}
+		for _, flow := range trace.flows[:trace.success+1] {
+			item := obj(flow)
+			attempts[str(item["target"])+"|"+str(item["action"])] = true
+		}
+		result["upstream_attempts"] = len(attempts)
+		result["fallback_used"] = len(attempts) > 1
 	} else {
 		result["probe_connections"] = append([]any{}, trace.flows...)
 	}

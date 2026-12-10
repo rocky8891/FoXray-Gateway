@@ -59,7 +59,7 @@ func (d *LANResolver) policySnapshot() M {
 		return cached
 	}
 	d.app.mu.RLock()
-	c := M{"dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
+	c := M{"dns_private_upstreams": clone(d.app.cfg["dns_private_upstreams"]), "dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	c["route_profile"] = d.app.cfg["route_profile"]
 	c["_private_domain_bypass"] = privateDomainBypass(d.app.cfg)
 	c["_private_domain_targets"] = effectivePrivateDomains(d.app.cfg)
@@ -283,7 +283,12 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	d.queries++
 	d.mu.Unlock()
 	action, fallbackProxy := d.app.lanDNSDecision(c, question.name, original, network)
-	if yes(c["geo_error"]) {
+	privateServers := dnsPrivateServers(c, question.name)
+	if len(privateServers) > 0 {
+		action = "private"
+		fallbackProxy = false
+	}
+	if yes(c["geo_error"]) && len(privateServers) == 0 {
 		return dnsErrorReply(raw, 2, false)
 	}
 	if action == "block" {
@@ -291,6 +296,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	}
 	proxyServers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())
 	servers := proxyServers
+	if action == "private" {
+		servers = privateServers
+	}
 	if action == "direct" {
 		servers, _ = directDNSServers(c)
 	}
@@ -464,6 +472,9 @@ func dnsDomainMatches(domain, rule string) bool {
 	return domain == rule || strings.HasSuffix(domain, "."+rule)
 }
 func exchangeLANQuery(ctx context.Context, action, server string, query []byte) ([]byte, error) {
+	if action == "private" {
+		return exchangeWarpDNS(ctx, originalDNSDialer(), server, query)
+	}
 	if action == "warp" {
 		return exchangeWarpDNS(ctx, warpDialer(), server, query)
 	}
@@ -490,7 +501,7 @@ func exchangeLANQuery(ctx context.Context, action, server string, query []byte) 
 	defer stop()
 	target := net.JoinHostPort(server, "53")
 	if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
-		flow := M{"network": "tcp", "source": conn.LocalAddr().String(), "target": target}
+		flow := M{"action": action, "network": "tcp", "source": conn.LocalAddr().String(), "target": target}
 		trace.routes.expectProbe("tcp", str(flow["source"]), target)
 		trace.mu.Lock()
 		trace.flows = append(trace.flows, flow)

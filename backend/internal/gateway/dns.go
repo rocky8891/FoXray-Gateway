@@ -130,11 +130,22 @@ func (n *Network) planDNS(p *NetworkPlan, data M) error {
 		return errors.New("DNS只支持预览替换配置")
 	}
 	item := obj(data["item"])
-	servers, e := dnsServers(item["servers"])
-	if e != nil {
-		return e
+	if str(item["scope"]) == "dnsmasq" {
+		if !yes(data["allow_protected"]) {
+			return errors.New("请确认本次 DNS 变更与独立回退")
+		}
+		return n.planDNSMasq(p, item)
 	}
 	scope := str(item["scope"])
+	var servers []string
+	var e error
+	automatic := scope == "host" && yes(item["auto"])
+	if !automatic {
+		servers, e = dnsServers(item["servers"])
+		if e != nil {
+			return e
+		}
+	}
 	if !yes(data["allow_protected"]) {
 		return errors.New("请确认本次DNS变更与独立回退")
 	}
@@ -147,10 +158,7 @@ func (n *Network) planDNS(p *NetworkPlan, data M) error {
 		if e != nil {
 			return errors.New("无法备份WARP DNS")
 		}
-		payload := []byte("# Managed by FoXray DNS\n")
-		for _, server := range servers {
-			payload = append(payload, []byte("nameserver "+server+"\n")...)
-		}
+		payload := replaceResolverServers(old, servers)
 		backup := filepath.Join(n.app.base, "private", "dns-backups", p.ID+".conf")
 		if e = os.MkdirAll(filepath.Dir(backup), 0700); e != nil {
 			return e
@@ -193,6 +201,9 @@ func (n *Network) planDNS(p *NetworkPlan, data M) error {
 		}
 	}
 	fresh := []string{"ipv4.dns", strings.Join(v4, ","), "ipv4.ignore-auto-dns", "yes", "ipv6.dns", strings.Join(v6, ","), "ipv6.ignore-auto-dns", "yes"}
+	if automatic {
+		fresh = []string{"ipv4.dns", "", "ipv4.ignore-auto-dns", "no", "ipv6.dns", "", "ipv6.ignore-auto-dns", "no"}
+	}
 	original := []string{"ipv4.dns", str(profile["dns4"]), "ipv4.ignore-auto-dns", str(profile["ignore4"]), "ipv6.dns", str(profile["dns6"]), "ipv6.ignore-auto-dns", str(profile["ignore6"])}
 	runtime4, runtime6 := []string{}, []string{}
 	for _, v := range profile["runtime_servers"].([]string) {
@@ -217,6 +228,24 @@ func (n *Network) planDNS(p *NetworkPlan, data M) error {
 		return nil
 	}
 	p.Summary = fmt.Sprintf("更新 %s DNS → %s", iface, strings.Join(servers, "、"))
+	if automatic {
+		p.Summary = "恢复 " + iface + " 自动获取 DNS"
+	}
 	p.Warnings = append(p.Warnings, "只修改所选配置与活动设备DNS字段，不执行连接up/down或设备reapply。", "未在120秒内确认将恢复配置字段与原生效DNS地址；DHCP DNS的后续变动仍由NetworkManager管理。")
 	return nil
+}
+
+func replaceResolverServers(old []byte, servers []string) []byte {
+	lines := []string{}
+	for _, line := range strings.Split(strings.TrimSuffix(string(old), "\n"), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && fields[0] == "nameserver" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	for _, server := range servers {
+		lines = append(lines, "nameserver "+server)
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
 }

@@ -41,6 +41,9 @@ func resolverServers(c M, key string, defaults []any) ([]string, error) {
 	return result, nil
 }
 func validateObservationPolicy(c M) error {
+	if err := validateDNSPrivateUpstreams(c); err != nil {
+		return err
+	}
 	if _, err := directDNSServers(c); err != nil {
 		return err
 	}

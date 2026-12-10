@@ -11,6 +11,7 @@ import (
 )
 
 type FileRestore struct {
+	Mode         uint32 `json:"mode,omitempty"`
 	InPlace      bool   `json:"in_place,omitempty"`
 	ExpectedHash string `json:"expected_hash"`
 	OldHash      string `json:"old_hash"`
@@ -113,7 +114,7 @@ func rollbackFile(path string, runner Runner) error {
 	}
 	fail := func(err error) error { spec.Status = "rollback_error"; _ = writeJSON(path, spec); return err }
 	for _, f := range files {
-		if f == nil || (filepath.Dir(f.Target) != "/etc/wireguard" && !((f.Target == "/etc/netns/foxray-warp/resolv.conf" || f.Target == "/etc/foxray/warp-netns-resolv.conf") && f.InPlace)) {
+		if f == nil || (filepath.Dir(f.Target) != "/etc/wireguard" && !(spec.Kind == "dns" && dnsmasqManagedPath(f.Target)) && !((f.Target == "/etc/netns/foxray-warp/resolv.conf" || f.Target == "/etc/foxray/warp-netns-resolv.conf") && f.InPlace)) {
 			return fail(errors.New("回退文件不在受管接口目录"))
 		}
 		if _, err := managedFileNeedsRestore(f); err != nil {
@@ -237,7 +238,11 @@ func restoreManagedFile(f *FileRestore) error {
 		if f.InPlace {
 			return os.WriteFile(f.Target, old, 0644)
 		}
-		return atomicFile(f.Target, old, 0600)
+		mode := os.FileMode(f.Mode & 0777)
+		if mode == 0 {
+			mode = 0600
+		}
+		return atomicFile(f.Target, old, mode)
 	}
 	return os.Remove(f.Target)
 }

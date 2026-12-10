@@ -15,10 +15,15 @@ import type { Act } from "./nodes";
 export function DNSPage({
   act,
   initialScope = "host",
+  readOnly = false,
+  warpEnabled = true,
 }: {
   act: Act;
   initialScope?: string;
+  readOnly?: boolean;
+  warpEnabled?: boolean;
 }) {
+  const [automatic, setAutomatic] = useState(false);
   const [scope, setScope] = useState(initialScope),
     [iface, setIface] = useState(""),
     [servers, setServers] = useState(""),
@@ -40,7 +45,7 @@ export function DNSPage({
   return (
     <Panel className="dns-panel">
       <PageHeader
-        title="DNS"
+        title="系统与 WARP 解析器"
         icon={<DnsIcon size={20} />}
         description={
           <>
@@ -70,8 +75,8 @@ export function DNSPage({
               setError("");
             }}
           >
-            <option value="host">系统 / Xray使用的系统DNS</option>
-            <option value="warp">WARP独立DNS</option>
+            <option value="host">宿主机系统解析器</option>
+            {warpEnabled && <option value="warp">WARP 隔离解析器</option>}
           </select>
         </Field>
         {scope === "host" && (
@@ -91,12 +96,14 @@ export function DNSPage({
           </Field>
         )}
       </div>
+      {scope === "host" && <Field label="DNS 分配方式"><select aria-label="DNS 分配方式" value={automatic?"auto":"manual"} onChange={e=>setAutomatic(e.target.value==="auto")}><option value="manual">手动指定</option><option value="auto">自动获取（DHCP / RA）</option></select></Field>}
       <div className="dns-server-grid">
         <Field label="当前生效DNS">
           <textarea readOnly value={effective.join("\n")} />
         </Field>
         <Field label="新DNS服务器" hint="每行一个IP，1～6个">
           <textarea
+            disabled={scope === "host" && automatic}
             value={servers}
             onChange={(e) => setServers(e.target.value)}
             placeholder="1.1.1.1&#10;223.5.5.5"
@@ -114,7 +121,7 @@ export function DNSPage({
       </label>
       <div className="actions">
         <Button
-          disabled={!ack || !r.data?.editable}
+          disabled={readOnly || !ack || !r.data?.editable}
           onClick={async () => {
             try {
               setPlan(
@@ -124,6 +131,7 @@ export function DNSPage({
                   allow_protected: ack,
                   item: {
                     scope,
+                    auto: scope === "host" && automatic,
                     interface: iface,
                     servers: servers.split(/[\s,]+/).filter(Boolean),
                   },
