@@ -1665,3 +1665,12 @@ JPG、8 位 PNG、WebP · 最大 20 MB
 - DNS 查询测试：指定域名、DNS IP 和测试路径，发送真实 A 记录查询。选择接管规则模拟时显示本次上游及备用使用结果；模拟不是 LAN 客户端端到端观测。
 
 升级只调整入口并读取原配置，不复制另一环境的上游、不清空 dnsmasq 域名清单、不改变接管范围。两套环境使用同一管理方式，具体 DNS 地址按所在网络单独配置。
+
+
+## v0.9.222 代理入口与 dnsmasq
+
+代理提升到一级菜单，位于网络左侧。配置按接管与分流、接管排除、DNS、出口选择分组，Xray 设置的服务管理固定放在第一位。
+
+部署完成会启动 dnsmasq 并开启开机自启。新安装使用 dnsmasq 本地缓存入口，连接 FoXray 的统一 DNS 策略适配器；业务流量代理仍由 Xray/WARP 执行。现有运行中的 dnsmasq 配置及域名清单保留，不自动覆盖。
+
+安装器在启动管理服务后运行 `foxray --setup-dns`；该操作在系统 DNS 切换前验证真实应答，失败恢复原文件与服务设置。`/etc/NetworkManager/conf.d/90-foxray-local-dns.conf` 使 NetworkManager 保留受管本地解析器；上游在代理 → DNS 编辑，用户无需手动修改文件。设置备份位于运行目录 private/dns-bootstrap。升级后记录 dnsmasq_ready 状态，未完成时在升级结果中明确提示。

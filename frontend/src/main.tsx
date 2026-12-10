@@ -1,3 +1,4 @@
+import { ProxyPage } from "./proxy_page";
 import { ManagementGate, ManagementUserMenu } from "./management_security";
 import { preventCheckboxLabelActivation } from "./checkbox_activation";
 import { applyPageBackground } from "./page_background";
@@ -70,6 +71,7 @@ const navigation: [Page, string][] = [
   ["xray", "Xray"],
   ["wireguard", "WireGuard"],
   ["warp", "WARP"],
+  ["proxy", "代理"],
   ["network", "网络"],
   ["firewall", "防火墙"],
   ["diagnostics", "诊断"],
@@ -82,6 +84,7 @@ const pageHeadings: Partial<Record<Page, [string, string]>> = {
   xray: ["Xray", "代理模式、核心服务、节点与订阅集中管理"],
   warp: ["WARP", "隧道、候选端点与设置统一管理"],
   wireguard: ["WireGuard", "管理多个 VPN 接口、服务与 Peer"],
+  proxy: ["代理", "流量接管、分流、排除、DNS 与出口统一管理"],
   network: ["网络", "接口、静态路由与策略路由管理"],
   firewall: ["防火墙", "主机防火墙、访问规则与端口转发管理"],
   logs: ["日志", "操作、检测与出口切换日志统一查看"],
@@ -107,7 +110,7 @@ function App() {
   const [diagnosticTab, setDiagnosticTab] = useState("path");
   useEffect(() => {
     const handler = (event: Event) => {
-      if (["wireguard", "network"].includes((event as CustomEvent).detail)) {
+      if (["wireguard", "network", "proxy"].includes((event as CustomEvent).detail)) {
         const target = (event as CustomEvent).detail as Page;
         setPage(target);
         localStorage.setItem("foxray.page", target);
@@ -139,6 +142,10 @@ function App() {
         localStorage.setItem("foxray.network.tab", saved!);
         saved = "network";
       }
+      if (saved === "network" && ["proxy", "dns"].includes(localStorage.getItem("foxray.network.tab") || "")) {
+ if (localStorage.getItem("foxray.network.tab") === "dns") localStorage.setItem("foxray.proxy.tab", "dns");
+ localStorage.setItem("foxray.network.tab", "interfaces");saved="proxy";
+ }
       if (saved) localStorage.setItem("foxray.page", saved);
       return saved === "settings" || navigation.some(([id]) => id === saved)
         ? (saved as Page)
@@ -541,10 +548,13 @@ function App() {
       case "wireguard":
         content = <WireGuardHub act={act} />;
         break;
+      case "proxy":
+        content = <ProxyPage state={state} act={act} />;
+        break;
       case "network":
       case "routes":
       case "rules":
-        content = <NetworkHub act={act} state={state} />;
+        content = <NetworkHub act={act} />;
         break;
       case "traffic":
         content = <TrafficPage state={state} act={act} />;
@@ -760,7 +770,7 @@ function App() {
                       可预览配置和临时密钥，不会修改接口、路由或服务
                     </div>
                   )}
-                  {state && ["network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
+                  {state && ["proxy","network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
                   {!state ? (
                     <Panel>
                       <div className="loading">
@@ -791,7 +801,7 @@ function App() {
           </LiveRefreshContext.Provider>
         </RangeDefaultsContext.Provider>
       </TrafficWindowContext.Provider>
-      {state && !state.read_only && !["network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} />}
+      {state && !state.read_only && !["proxy","network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} />}
       <ThemedSelects />
     </UpdatesContext.Provider>
     </HomeHeaderContext.Provider>

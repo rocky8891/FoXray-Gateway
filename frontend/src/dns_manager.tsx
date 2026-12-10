@@ -4,7 +4,7 @@ import { api, errorMessage, list, type Dict, type Plan, type State } from "./api
 import { Button, Confirm, ErrorLine, Field, Modal, PageHeader, Panel, Table, useResource } from "./ui";
 import { SaveCard, hasChanges } from "./settings_save";
 import { DNSPage } from "./dns";
-import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS } from "./xray_observation_policy";
+import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS, XrayObservationPolicy } from "./xray_observation_policy";
 import type { Act } from "./nodes";
 
 export function DNSManager({ state, value, onChange, act }: { state: State; value: Dict; onChange: (key: string, value: unknown) => void; act: Act }) {
@@ -26,16 +26,19 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
     <Panel className="dns-panel">
       <PageHeader title="DNS 解析路径" description="显示当前配置链路。实际可达性请用下方查询测试验证；系统解析器地址不一定是最终上游。" actions={<Button onClick={() => { void r.refresh(); void host.refresh(); void warp.refresh(); void capture.refresh(); }}><RefreshCw size={16} />刷新</Button>} />
       <ErrorLine error={r.error || host.error || capture.error} />
-      <div className="form-grid">
+      <div className="proxy-dns-status-grid">
         <Field label="宿主机解析器"><div>{addresses(host.data?.servers)}</div></Field>
         <Field label="本地转发服务"><div>{r.data ? r.data.dnsmasq_active ? "dnsmasq 运行中" : "dnsmasq 未运行" : "读取中"} · {r.data?.dnsmasq_enabled ? "开机自启" : "未确认开机自启"}</div></Field>
         <Field label="当前接管模块"><div>{state.components.warp && !capture.data ? "未确认" : capture.data?.active ? "WARP" : state.proxy.enabled ? "Xray" : "系统路径"}</div></Field>
         <Field label="LAN DNS 策略"><div>{capture.data?.active ? capture.data.lan_active ? ({client:"沿用客户端",smart:"智能接管，故障可回退直连",force:"公网强制 WARP"}[String(capture.data.lan_dns_mode) as "client"] || "未确认") : "未接管 LAN" : state.proxy.enabled && state.config.capture_lan ? state.config.lan_dns_intercept === false ? "未开启智能接管" : state.config.dns_force_proxy ? "智能接管 + 强制代理" : "按分流规则选择上游" : "沿用客户端"}</div></Field>
-        {state.components.warp && <Field label="WARP 隔离解析器" info="仅在 WARP 网络空间中使用。127.0.2.2 / 127.0.2.3 属于本地代理监听地址，不代表公网 DNS 上游。"><div>{addresses(warp.data?.servers)}</div></Field>}
       </div>
+      <p className="small muted">{r.data?.managed_forwarder ? "本机 DNS：dnsmasq 缓存 → 当前代理分流策略 → 所选上游" : "现有 dnsmasq 按原转发规则运行；下方可编辑实际读取的上游。"}</p>
+      {r.data?.managed_forwarder === true && !(r.data?.system_policy as Dict)?.ready && <ErrorLine error="本地 DNS 策略监听未就绪，请检查 FoXray 服务" />}
+      {state.components.warp && <details className="xray-advanced"><summary>WARP 隔离解析器</summary><p className="small muted">{addresses(warp.data?.servers)} · 仅供 WARP 网络空间使用</p></details>}
     </Panel>
     <Panel className="dns-panel">
-      <PageHeader title="DNS 上游" description="Xray 与仅 WARP 接管共用这两组上游。系统解析器、dnsmasq 和 WARP 隔离解析器在下方单独管理。" />
+      <PageHeader title="DNS 上游" description="Xray 与仅 WARP 接管共用这两组上游。本机 dnsmasq 与 LAN 接管共用同一策略；已有外部转发规则在下方保留。" />
+      {state.components.xray && value.enabled === true && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams />}
       <div className="dns-server-grid">
         {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
       </div>
@@ -43,9 +46,9 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
       <SaveCard title="DNS 上游" dirty={hasChanges(selected, state.config)} disabled={state.read_only} defaults={() => reset(false)} discard={() => reset(true)} save={() => new Promise<boolean>(resolve => {saveDNS.current=resolve;setConfirmDNS(true)})} />
     </Panel>
     <Panel className="dns-panel">
-      <PageHeader title="本地 DNS 转发与域名上游" description="按配置文件及上游汇总现有 dnsmasq 转发项。修改上游保留全部域名条件；未识别的配置保持只读。" />
+      <PageHeader title="dnsmasq 转发规则" description="按配置文件及上游汇总现有 dnsmasq 转发项。修改上游保留全部域名条件；未识别的配置保持只读。" />
       {Array.isArray(r.data?.issues) && r.data.issues.map((v: unknown, i: number) => <ErrorLine key={"issue"+i} error={String(v)} />)}
-      <Table rows={list(r.data?.groups)} rowKey={row => String(row.id)} columns={[
+      <Table showAutoWidth={false} rows={list(r.data?.groups)} rowKey={row => String(row.id)} columns={[
         {key:"source", label:"配置来源", render:row => <span title={String(row.source)}>{String(row.source).split("/").pop()}</span>},
         {key:"upstream", label:"上游", render:row => String(row.upstream || "本地域名")},
         {key:"domain_count", label:"匹配范围", render:row => <>{Number(row.default_count)>0 ? "默认转发" : ""}{Number(row.domain_count)>0 ? ` · ${row.domain_count} 个域名条件` : ""}<small title={(row.samples as string[] || []).join(", ")}>{(row.samples as string[] || []).join(", ")}</small></>},

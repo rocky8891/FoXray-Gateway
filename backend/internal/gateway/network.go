@@ -77,6 +77,11 @@ func (n *Network) rollback(p *NetworkPlan, uiAction ...string) {
 }
 func (n *Network) Apply(identity string) error { return n.ApplyProgress(n.app.ctx, identity, nil) }
 func (n *Network) ApplyProgress(ctx context.Context, identity string, progress func(string)) error {
+	defer func() {
+		if n.app.systemDNS != nil {
+			n.app.systemDNS.invalidate()
+		}
+	}()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p := n.plans[identity]
@@ -165,6 +170,9 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 	if e := n.writeSpec(p, done); e != nil {
 		n.rollback(p, uiActionFromContext(ctx))
 		return e
+	}
+	if p.Kind == "warp-host" {
+		n.app.flushDNSMasqCache()
 	}
 	n.app.audit("network.apply", p.Summary+"：等待确认", true, M{"plan_id": p.ID, "expires": p.Expires}, uiActionFromContext(ctx))
 	return nil

@@ -28,6 +28,7 @@ const warpHostRules = `table ip foxray_warp_host {
   meta mark != 0 return
   socket mark != 0 return
   oifname "CloudflareWARP" return
+  ip daddr 127.0.0.1 return
   meta l4proto { tcp, udp } th dport 53 redirect to :1054
  }
  chain postrouting {
@@ -180,6 +181,9 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 			return errors.New("无法读取 IPv4 转发状态")
 		}
 		enableForward = strings.TrimSpace(forward) == "0"
+	}
+	if uid := dnsmasqUID(); uid != "" {
+		rules = strings.Replace(rules, "  ip daddr 127.0.0.1 return", "  ip daddr 127.0.0.1 return\n  meta skuid "+uid+" return", 1)
 	}
 	priority := []string{"pref", "16077", "fwmark", "0x40000000/0xffffffff", "lookup", "65743"}
 	command := func(op string) Step { return Step{Args: append([]string{"ip", "-4", "rule", op}, priority...)} }

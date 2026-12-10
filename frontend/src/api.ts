@@ -181,6 +181,7 @@ export type Page =
   | "warp"
   | "wireguard"
   | "traffic"
+  | "proxy"
   | "network"
   | "routes"
   | "rules"

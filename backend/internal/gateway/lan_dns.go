@@ -22,20 +22,23 @@ const lanDNSDirectPort = 16953
 const lanDNSProxyPort = 16954
 
 type LANResolver struct {
-	app                         *App
-	warpHost                    bool
-	warpLANMode                 string
-	mu                          sync.Mutex
-	udp                         *net.UDPConn
-	tcp                         net.Listener
-	issue                       string
-	queries, answers, failovers uint64
-	slots                       chan struct{}
-	policy                      M
-	policyGeneration            uint64
-	cooldown                    map[string]time.Time
-	connectionDNS               dnsConnectionCache
-	exchange                    func(context.Context, string, string, []byte) ([]byte, error)
+	app                          *App
+	systemDNS                    bool
+	systemRouteAt                time.Time
+	systemWarp, systemRouteError bool
+	warpHost                     bool
+	warpLANMode                  string
+	mu                           sync.Mutex
+	udp                          *net.UDPConn
+	tcp                          net.Listener
+	issue                        string
+	queries, answers, failovers  uint64
+	slots                        chan struct{}
+	policy                       M
+	policyGeneration             uint64
+	cooldown                     map[string]time.Time
+	connectionDNS                dnsConnectionCache
+	exchange                     func(context.Context, string, string, []byte) ([]byte, error)
 }
 
 func newLANResolver(a *App) *LANResolver {
@@ -46,6 +49,7 @@ func newLANResolver(a *App) *LANResolver {
 func (d *LANResolver) invalidate() {
 	d.mu.Lock()
 	d.policy = nil
+	d.systemRouteAt = time.Time{}
 	d.policyGeneration++
 	d.cooldown = map[string]time.Time{}
 	d.mu.Unlock()
@@ -137,6 +141,9 @@ func (d *LANResolver) start() error {
 			host, port = "0.0.0.0", warpLANDNSPort(d.warpLANMode)
 		}
 	}
+	if d.systemDNS {
+		host, port = "127.0.0.1", systemDNSPort
+	}
 	tcp, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		d.issue = "智能DNS监听端口不可用，原转发设置保持"
@@ -190,7 +197,10 @@ func (d *LANResolver) serveUDP(conn *net.UDPConn) {
 		}
 		go func(raw []byte, peer *net.UDPAddr, original, local string) {
 			defer func() { <-d.slots }()
-			ctx := context.WithValue(d.app.ctx, dnsOriginalPeerKey{}, peer.String())
+			ctx := d.app.ctx
+			if !d.systemDNS {
+				ctx = context.WithValue(ctx, dnsOriginalPeerKey{}, peer.String())
+			}
 			response := d.resolve(ctx, raw, original, "udp")
 			if len(response) > dnsUDPSize(raw) {
 				response = dnsErrorReply(raw, 0, true)
@@ -260,6 +270,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	question, err := parseDNSQuestion(raw)
 	if err != nil || raw[2]&0x80 != 0 {
 		return dnsErrorReply(raw, 1, false)
+	}
+	if d.systemDNS {
+		return d.resolveSystemDNS(ctx, raw, question.name, network)
 	}
 	if d.warpHost {
 		return d.resolveWarpHost(ctx, raw, question.name, original)
@@ -577,7 +590,7 @@ func lanDNSCaptureRules(c M, engineUID ...string) string {
 			if len(devices) > 0 {
 				skip = "oifname { " + strings.Join(devices, ", ") + " } return; "
 			}
-			text += fmt.Sprintf(" chain dns_output { type nat hook output priority -100; policy accept; meta skuid %s return; socket mark 0x100cf return; meta l4proto { tcp, udp } th sport %d return; %s%smeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", engineUID[0], lanDNSPort, skip, captureExclusionReturns(c, "host"), lanDNSPort)
+			text += fmt.Sprintf(" chain dns_output { type nat hook output priority -100; policy accept; %smeta skuid %s return; socket mark 0x100cf return; meta l4proto { tcp, udp } th sport %d return; %s%smeta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 redirect to :%d; }\n", localDNSBypassRules(), engineUID[0], lanDNSPort, skip, captureExclusionReturns(c, "host"), lanDNSPort)
 		}
 	}
 	allowLAN := ""

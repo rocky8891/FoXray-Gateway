@@ -8,8 +8,6 @@ import { ResetFilters } from "./list_controls";
 import { ExportButton, useRowSelection } from "./resource_controls";
 import { SelectionActions } from "./selection_actions";
 import { CompactFilters, ListFilter, SortHeading } from "./list_controls";
-import { XrayPage } from "./views";
-import type { State } from "./api";
 import { ModuleHeading } from "./hubs";
 import { useState } from "react";
 import { AlertTriangle, RefreshCw, Search, Network, Power, Layers } from "lucide-react";
@@ -30,10 +28,10 @@ import {
 } from "./ui";
 import { RoutingPage } from "./routing";
 import type { Act } from "./nodes";
-export function NetworkHub({ act, state }: { act: Act; state: State }) {
-  const [view, setView] = useState<"interfaces" | "routes" | "rules" | "proxy">(
+export function NetworkHub({ act }: { act: Act }) {
+  const [view, setView] = useState<"interfaces" | "routes" | "rules">(
       () =>
-        (localStorage.getItem("foxray.network.tab") === "dns" ? "proxy" : ["interfaces", "routes", "rules", "proxy"].includes(
+        (["interfaces", "routes", "rules"].includes(
           localStorage.getItem("foxray.network.tab") || "",
         )
           ? localStorage.getItem("foxray.network.tab")
@@ -46,12 +44,11 @@ export function NetworkHub({ act, state }: { act: Act; state: State }) {
     <>
       <ModuleHeading
         title="网络管理"
-        description="接口、路由、代理与 DNS 统一管理"
+        description="接口、静态路由与策略路由管理"
         tabs={[
           ["interfaces", "接口"],
           ["routes", "路由"],
           ["rules", "策略路由"],
-          ["proxy", "代理&分流"],
         ]}
         value={view}
         onChange={(v) => {
@@ -60,9 +57,7 @@ export function NetworkHub({ act, state }: { act: Act; state: State }) {
           setFilter(undefined);
         }}
       />
-      {view === "proxy" ? (
-        <XrayPage state={state} act={act} variant="network" />
-      ) : view === "interfaces" ? (
+      {view === "interfaces" ? (
         <Interfaces act={act} />
       ) : (
         <RoutingPage

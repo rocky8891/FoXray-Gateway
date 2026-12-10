@@ -155,7 +155,7 @@ func dnsmasqGroups(path string, raw []byte) []M {
 		key := row.Upstream
 		group := groups[key]
 		if group == nil {
-			group = M{"id": fingerprint([]string{path, key}), "source": path, "upstream": key, "domain_count": 0, "default_count": 0, "samples": []string{}, "editable": dnsmasqUpstreamValid(key)}
+			group = M{"id": fingerprint([]string{path, key}), "source": path, "upstream": key, "domain_count": 0, "default_count": 0, "samples": []string{}, "editable": dnsmasqUpstreamValid(key) && !(path == managedDNSMasqFile && key == "127.0.0.1#1057")}
 			groups[key] = group
 		}
 		group["domain_count"] = group["domain_count"].(int) + len(row.Domains)
@@ -223,7 +223,11 @@ func (n *Network) DNSUpstreams() M {
 	n.app.mu.RUnlock()
 	direct, _ := directDNSServers(config)
 	proxy, _ := resolverServers(config, "dns_proxy_servers", defaultProxyDNSServers())
-	return M{"groups": groups, "issues": uniq(issues), "complete": len(issues) == 0, "dnsmasq_active": strings.TrimSpace(active) == "active", "dnsmasq_enabled": strings.TrimSpace(enabled) == "enabled", "direct": direct, "proxy": proxy, "updated": now()}
+	systemPolicy := M{"ready": false}
+	if n.app.systemDNS != nil {
+		systemPolicy = n.app.systemDNS.status()
+	}
+	return M{"managed_forwarder": managedDNSMasq(), "system_policy": systemPolicy, "groups": groups, "issues": uniq(issues), "complete": len(issues) == 0, "dnsmasq_active": strings.TrimSpace(active) == "active", "dnsmasq_enabled": strings.TrimSpace(enabled) == "enabled", "direct": direct, "proxy": proxy, "updated": now()}
 }
 
 func (n *Network) planDNSMasq(p *NetworkPlan, item M) error {

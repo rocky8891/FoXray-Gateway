@@ -32,6 +32,7 @@ type App struct {
 	monitoringItems                         M
 	connections                             *ConnectionMonitor
 	lanDNS                                  *LANResolver
+	systemDNS                               *LANResolver
 	warpHostDNS                             *LANResolver
 	warpLANDNS                              map[string]*LANResolver
 	routes                                  *routeObserver
@@ -86,6 +87,8 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a.connections = newConnectionMonitor(a)
 	a.routes = newRouteObserver()
 	a.lanDNS = newLANResolver(a)
+	a.systemDNS = newLANResolver(a)
+	a.systemDNS.systemDNS = true
 	a.warpHostDNS = newLANResolver(a)
 	a.warpHostDNS.warpHost = true
 	a.warpLANDNS = map[string]*LANResolver{}
@@ -510,6 +513,11 @@ func first(a, b any) any {
 func (a *App) Start() {
 	a.started.Do(func() {
 		a.startRoutingWebhook()
+		if !a.readonly {
+			if err := a.systemDNS.start(); err != nil {
+				a.audit("dns.listener", "本地 DNS 策略监听启动失败", false, nil)
+			}
+		}
 		if !a.readonly {
 			if active, _ := a.warpHostTableExists(); active {
 				_ = a.warpHostDNS.start()

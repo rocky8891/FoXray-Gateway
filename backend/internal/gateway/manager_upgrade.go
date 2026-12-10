@@ -358,6 +358,14 @@ func ApplyManagerUpdate(base string) error {
 		return false
 	}
 	err := applyManagerPlan(base, plan, SystemRunner{}, healthy)
+	dnsReady := false
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+		_, dnsErr := (SystemRunner{}).Run(ctx, []string{filepath.Join(base, "foxray"), "--base", base, "--setup-dns"}, "")
+		cancel()
+		dnsReady = dnsErr == nil
+	}
+
 	result := M{}
 	_ = readJSON(filepath.Join(base, "manager-update.json"), &result)
 	previousCurrent := result["current"]
@@ -366,6 +374,10 @@ func ApplyManagerUpdate(base string) error {
 	result["checked_at"] = now()
 	result["update_available"] = false
 	result["message"] = "已更新至 v" + str(plan["version"])
+	result["dnsmasq_ready"] = dnsReady
+	if err == nil && !dnsReady {
+		result["message"] = str(result["message"]) + "；dnsmasq 启动设置未完成，请查看代理 → DNS"
+	}
 	if err != nil {
 		result["current"] = previousCurrent
 		result["status"] = "error"

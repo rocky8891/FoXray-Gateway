@@ -1,3 +1,4 @@
+import { ModuleHeading } from "./hubs";
 import { DNSManager } from "./dns_manager";
 import { openProxyRouting } from "./proxy_navigation";
 import { ProxyModeIcon } from "./requirement_icons";
@@ -7,7 +8,7 @@ import { HomeHeaderToggleIcon } from "./home_header";
 import { AdaptiveSearch } from "./adaptive_search";
 import { Search } from "lucide-react";
 import { ProductIcon } from "./product_icons";
-import { XrayObservationPolicy, DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS } from "./xray_observation_policy";
+import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS } from "./xray_observation_policy";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { MarkAllReadButton, ReadBadge, logReadKeys, switchReadKeys, useReadState } from "./read_state";
 import { hasChanges } from "./settings_save";
@@ -1038,6 +1039,7 @@ export function ServicePanel({
 }
 export function XrayPage({ state, act, variant = "service" }: { state: State; act: Act; variant?: "service" | "network" }) {
   const network = variant === "network";
+  const [proxyTab,setProxyTab]=useState(()=>{const saved=localStorage.getItem("foxray.proxy.tab")||"routing";return ["routing","exclusions","dns","exits"].includes(saved)?saved:"routing"});
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
@@ -1222,36 +1224,9 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     </div>
   );
   return (
-    <div className="xray-settings-page module-service-settings">
-      {warpPlan && <Confirm title={warpPlan.summary} message={<>
-        <ul role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
-          {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
-        {!!warpPlan.preview?.length && <details><summary>查看变更明细</summary><pre className="command-preview">{warpPlan.preview.join("\n")}</pre></details>}
-      </>}
-        onClose={() => setWarpPlan(undefined)} onConfirm={() => {
-          setWarpPlan(undefined);
-          setWarpModeBusy(true);
-          void act("/api/network/apply", {id: warpPlan.id}).then(async ok => {
-            if (ok) setWarpDraft(undefined);
-            await warpMode.refresh();
-          }).finally(() => setWarpModeBusy(false));
-        }} />}
-      {!network && <Panel><PageHeader title="代理设置" description="代理、接管排除、DNS 和分流统一在网络中配置。" actions={<Button onClick={openProxyRouting}>前往代理&分流</Button>} /></Panel>}
-      {!network && state.components.xray && <ServicePanel
-        service="xray"
-        data={services.data?.services.xray}
-        error={services.error}
-        act={act}
-      />}
-      <div className="xray-config-form">
-        {network && <Panel className="xray-proxy-panel">
-          <PageHeader
-            title="代理配置"
-            icon={<ProxyModeIcon size={20} />}
-            description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
-          />
-          <SettingsSection title="接管模式" className="xray-routing-section">
-            <div className="xray-runtime-summary" aria-label="当前代理状态">
+    <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
+      {network && <ModuleHeading title="代理" description="流量接管与 DNS" tabs={[["routing","接管与分流"],["exclusions","接管排除"],["dns","DNS"],["exits","出口选择"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v)}} />}
+      {network && <Panel className="proxy-overview"><PageHeader title="运行状态" description="显示已应用状态；下方表单中的修改保存后生效。" />            <div className="xray-runtime-summary" aria-label="当前代理状态">
               <div>
                 <span>当前出口</span>
                 <strong className={current?.name ? "accent" : undefined} title={current?.name}>
@@ -1278,6 +1253,36 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 </div>
               </div>
             </div>
+</Panel>}
+
+      {warpPlan && <Confirm title={warpPlan.summary} message={<>
+        <ul role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
+          {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
+        {!!warpPlan.preview?.length && <details><summary>查看变更明细</summary><pre className="command-preview">{warpPlan.preview.join("\n")}</pre></details>}
+      </>}
+        onClose={() => setWarpPlan(undefined)} onConfirm={() => {
+          setWarpPlan(undefined);
+          setWarpModeBusy(true);
+          void act("/api/network/apply", {id: warpPlan.id}).then(async ok => {
+            if (ok) setWarpDraft(undefined);
+            await warpMode.refresh();
+          }).finally(() => setWarpModeBusy(false));
+        }} />}
+      {!network && state.components.xray && <ServicePanel
+        service="xray"
+        data={services.data?.services.xray}
+        error={services.error}
+        act={act}
+      />}
+      {!network && <Panel><PageHeader title="代理设置" description="代理、接管排除、DNS 和分流统一在一级菜单「代理」中配置。" actions={<Button onClick={openProxyRouting}>前往代理</Button>} /></Panel>}
+      <div className="xray-config-form">
+        {network && ["routing","exclusions"].includes(proxyTab) && <Panel className="xray-proxy-panel">
+          <PageHeader
+            title={proxyTab === "exclusions" ? "接管排除" : "接管与分流"}
+            icon={<ProxyModeIcon size={20} />}
+            description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
+          />
+          {proxyTab === "routing" && <><SettingsSection title="接管模式" className="xray-routing-section">
             <div className="form-grid" aria-label="分流与接管">
               <Field label="接管模式" info={warpConfig.mode === "warp-host"
                 ? "接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。选中本机 + LAN 时，也接管经本机转发的同类流量。确认保存后，开机等待 WARP 连通再恢复。"
@@ -1382,8 +1387,9 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             discard={() => { setWarpDraft(undefined); setWarpModeError(""); }}
             save={saveWarpConfig}
           />}
+          </>}
           {showXrayPolicy && <>
-          <XrayObservationPolicy runtime={state.dns_proxy} value={draft} onChange={update} disabled={state.read_only} hideUpstreams />
+          {proxyTab === "exclusions" && <>
           <SettingsSection
             className="xray-capture-exclusions"
             title="Xray Bypass"
@@ -1451,6 +1457,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             </div>
           </SettingsSection>
 
+          </>}
           {dirty && !state.proxy.enabled && (
             <p className="small muted">有待保存配置，请先保存，再启用代理。</p>
           )}
@@ -1474,7 +1481,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           />
           </>}
         </Panel>}
-        {network && <DNSManager state={state} value={draft} onChange={update} act={act} />}
+        {network && proxyTab === "dns" && <DNSManager state={state} value={draft} onChange={update} act={act} />}
         {!network && state.components.xray && <Panel className="xray-detection-panel">
           <PageHeader
             title="节点检测"
@@ -1583,7 +1590,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             }
           />
         </Panel>}
-        {showXrayPolicy && <Panel className="xray-selection-panel">
+        {showXrayPolicy && proxyTab === "exits" && <Panel className="xray-selection-panel">
           <PageHeader
             title="出口与主备顺序"
             description="配置主出口和备选出口。按优先级切换时，以连续的真实连接检测为准。"
@@ -1773,6 +1780,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             }
           />
         </Panel>}
+        {network && !showXrayPolicy && ["exclusions","exits"].includes(proxyTab) && <Panel><PageHeader title={proxyTab === "exclusions" ? "接管排除" : "出口选择"} description="当前未启用 Xray 接管；请先在接管与分流中选择 Xray。" /></Panel>}
         {state.components.xray && !(takeover === "warp-host" && draft.enabled) && <div
           className="save-all-footer xray-savebar"
           role="region"

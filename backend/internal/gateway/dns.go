@@ -122,6 +122,12 @@ func (n *Network) DNSView(scope, iface string) M {
 			result["error"] = e.Error()
 		}
 	}
+	if managedDNSMasq() {
+		result["editable"] = false
+		result["managed_by"] = "dnsmasq"
+		result["note"] = "系统解析器由 dnsmasq 统一管理；请在代理 → DNS 修改上游。"
+		return result
+	}
 	result["note"] = "仅更改所选接口的DNS，不启停连接、不修改VPN接口；需预览、应用并在120秒内确认。"
 	return result
 }
@@ -179,6 +185,9 @@ func (n *Network) planDNS(p *NetworkPlan, data M) error {
 		p.Summary = "更新WARP独立DNS → " + strings.Join(servers, "、")
 		p.Warnings = append(p.Warnings, "仅更新WARP隔离解析文件，保留原文件inode供运行中的绑定挂载读取；未确认将恢复原内容。")
 		return nil
+	}
+	if scope == "host" && managedDNSMasq() {
+		return errors.New("系统解析器由 dnsmasq 管理，请修改统一 DNS 上游")
 	}
 	if scope != "host" {
 		return errors.New("DNS管理范围无效")

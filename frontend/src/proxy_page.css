@@ -1,0 +1,21 @@
+.proxy-page,
+.proxy-page > .xray-config-form { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.proxy-page > .panel,
+.proxy-page > .xray-config-form > .panel { margin:0; min-width:0; }
+.proxy-page .proxy-overview .xray-runtime-summary { margin:0; padding:0; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.proxy-page .proxy-overview .xray-runtime-summary > div { padding:14px; border:1px solid var(--line); border-radius:var(--radius); min-width:0; gap:8px; }
+.proxy-page .proxy-dns-status-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.proxy-page .proxy-dns-status-grid > .field { margin:0; padding:14px; min-width:0; background:var(--input-bg,var(--card)); border:1px solid var(--line); border-radius:var(--radius); }
+.proxy-page .proxy-dns-status-grid .field-title { color:var(--muted); font-size:12px; }
+.proxy-page .proxy-dns-status-grid .field > div:last-child { overflow-wrap:anywhere; line-height:22px; }
+.proxy-page .dns-panel > .xray-observation-policy { margin-bottom:12px; }
+.proxy-page .dns-panel > .field { margin-top:12px; }
+.proxy-page .dns-panel .dns-server-grid { margin-top:12px; }
+.proxy-page .dns-panel .save-card-footer { margin-top:12px; }
+.proxy-page .xray-advanced > .dns-panel { margin-top:12px; }
+@media(max-width:1100px) {
+ .proxy-page .proxy-overview .xray-runtime-summary,.proxy-page .proxy-dns-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:600px) {
+ .proxy-page .proxy-dns-status-grid { grid-template-columns:minmax(0,1fr); }
+}
