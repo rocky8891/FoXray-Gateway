@@ -1108,17 +1108,22 @@ export function Table<T>({
           }
         >
           <colgroup>
-            {columns.map((c) => (
+            {columns.map((c, columnIndex) => (
+              <Fragment key={c.key}>
+              {sizing.enabled && sizing.gap > 0 && columnIndex === columns.length - 1 && <col style={{width:sizing.gap}} />}
               <col
                 key={c.key}
                 data-column={c.key}
                 style={sizing.enabled ? {width:sizing.width(c)} : c.width ? { width: c.width } : edgeWidth(c) ? { width: edgeWidth(c) } : undefined}
               />
+              </Fragment>
             ))}
           </colgroup>
           <thead>
             <tr>
               {columns.map((c, columnIndex) => (
+                <Fragment key={c.key}>
+                {sizing.enabled && sizing.gap > 0 && columnIndex === columns.length - 1 && <th className="table-column-gap" aria-hidden="true" />}
                 <th
                   key={c.key}
                   className={c.className}
@@ -1138,13 +1143,14 @@ export function Table<T>({
                   )}
                   </>}
                 </th>
+                </Fragment>
               ))}
             </tr>
           </thead>
           <tbody>
             {!shown.length && (
               <tr className="table-empty-row">
-                <td colSpan={columns.length}>
+                <td colSpan={columns.length + (sizing.enabled && sizing.gap > 0 ? 1 : 0)}>
                   <Empty>当前筛选无结果</Empty>
                 </td>
               </tr>
@@ -1154,6 +1160,8 @@ export function Table<T>({
               return (
                 <tr key={rowKey(row)}>
                   {columns.map((c, columnIndex) => (
+                    <Fragment key={c.key}>
+                    {sizing.enabled && sizing.gap > 0 && columnIndex === columns.length - 1 && <td className="table-column-gap" aria-hidden="true" />}
                     <td
                       key={c.key}
                       className={c.className}
@@ -1162,7 +1170,7 @@ export function Table<T>({
                       data-fixed-column={sizing.fixed(c) || undefined}
                       style={sizing.fixed(c) ? { "--fixed-column-width": sizing.width(c) + "px" } as React.CSSProperties : undefined}
                     >
-                      {sizing.enabled ? <div className="adaptive-cell-content" ref={element => { if (element && sizing.fixed(c)) element.title = element.textContent?.trim() || ""; }} title={typeof row === "object" && row !== null ? undefined : String(row)}>
+                      {sizing.enabled ? <div className="adaptive-cell-content" ref={element => { if (element) element.title = element.textContent?.trim() || ""; }} title={typeof row === "object" && row !== null ? undefined : String(row)}>
                         {!c.inlineAction && (c.label === "操作" || c.key === "actions") ? rowActions(c.render(row,index),"第"+(index+1)+"行") : c.render(row,index)}
                       </div> : <>
                       {columnIndex === 0 ? (
@@ -1184,6 +1192,7 @@ export function Table<T>({
                       )}
                       </>}
                     </td>
+                    </Fragment>
                   ))}
                 </tr>
               );

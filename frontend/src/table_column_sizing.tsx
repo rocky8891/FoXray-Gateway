@@ -75,8 +75,8 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
         const heading = th.querySelector<HTMLElement>(".adaptive-column-heading");
         if (!column || !heading) return [];
         const bodies = fixedEdge(column) ? [] : bodyRows.flatMap(row => {
-          const cell = row.cells[index];
-          const body = cell?.dataset.column === column.key && cell.querySelector<HTMLElement>(".adaptive-cell-content");
+          const cell = [...row.cells].find(cell => cell.dataset.column === column.key);
+          const body = cell?.querySelector<HTMLElement>(".adaptive-cell-content");
           return body ? [body] : [];
         });
         return [{ column, heading, bodies }];
@@ -106,17 +106,19 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
       try {
         for (const { column, items } of samples) {
           const widths = items.map(item => item.clone.getBoundingClientRect().width + item.padding);
-          const min = Math.ceil(widths[0] + (!adjustable || fixedEdge(column) ? 0 : 14));
+          const headingMin = Math.ceil(widths[0] + (!adjustable || fixedEdge(column) ? 0 : 14));
           const fixed = fixedWidth(column);
           if (fixed != null) {
-            const width = Math.max(min, fixed);
+            const width = Math.max(headingMin, fixed);
             next[column.key] = { min: width, max: width, auto: width };
             continue;
           }
-          const content = Math.ceil(Math.max(min, ...widths.slice(1)));
-          const max = Math.max(min, column.maxWidth || 480, fixedEdge(column) || column.fitContent ? content : 0);
+          const content = Math.ceil(Math.max(headingMin, ...widths.slice(1)));
+          const heading = items[0].parent.querySelector('.adaptive-column-heading');
+          const min = heading?.querySelector('.column-filter') ? 96 : heading?.querySelector('.sort-caret') ? 80 : 64;
+          const max = Math.max(min, column.maxWidth || 8192);
           const size = { min, max, auto: 0 };
-          size.auto = clamp(content, size);
+          size.auto = Math.min(max, Math.max(headingMin, Math.min(content, column.fitContent ? max : 480)));
           next[column.key] = size;
         }
       } finally {
@@ -133,13 +135,21 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
       const width = Math.max(fixed, sizes[column.key]?.min || 0);
       return { min: width, max: width, auto: width };
     }
-    return sizes[column.key] || { min: 64, max: column.maxWidth || 480, auto: 140 };
+    return sizes[column.key] || { min: 64, max: column.maxWidth || 8192, auto: 140 };
   };
-  const fitted = fitColumnWidths(columns.map(c => ({key:c.key,...size(c),manual:fixedEdge(c) ? undefined : manual[c.key],fitContent:fixedEdge(c) || c.fitContent})), available);
+  const fitted = fitColumnWidths(columns.map(c => {
+    const bounds = size(c), value = fixedEdge(c) ? undefined : manual[c.key];
+    return { key:c.key, ...bounds,
+      max:value == null ? Math.min(bounds.max, Math.max(bounds.auto, 480)) : bounds.max,
+      manual:value, fitContent:fixedEdge(c) || c.fitContent };
+  }), available);
   const width = (column: Column<T>) => fitted[column.key];
   const setWidth = (column: Column<T>, value?: number) => setSaved(old => {
     if (fixedEdge(column)) return old;
-    const widths = { ...(old.key === key ? old.widths : {}) };
+    const previous = old.key === key ? old.widths : {};
+    const widths = value != null
+      ? Object.fromEntries(columns.filter(c => !fixedEdge(c)).map(c => [c.key, width(c)]))
+      : { ...previous };
     if (value == null) delete widths[column.key]; else widths[column.key] = clamp(value, size(column));
     return { key, widths };
   });
@@ -148,7 +158,7 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
     const bounds = size(column);
     return <span className="column-resize-handle" role="separator" aria-orientation="vertical" tabIndex={0}
       aria-label={column.label + "列宽"} aria-valuemin={bounds.min} aria-valuemax={bounds.max} aria-valuenow={width(column)}
-      title="拖动调整列宽；双击恢复此列自动宽度；方向键微调"
+      title="拖动只调整此列，其余列宽保持；双击恢复此列自动宽度；方向键微调"
       onClick={e => e.stopPropagation()}
       onDoubleClick={e => { e.stopPropagation(); setWidth(column); }}
       onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); drag.current = { key: column.key, x: e.clientX, width: width(column), pointer: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); }}
@@ -162,5 +172,9 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
         else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); setWidth(column); }
       }} />;
   };
-  return { enabled, width, fixed: fixedEdge, handle, reset: () => setSaved({ key, widths: {} }), manual: Object.keys(manual).some(k => columns.some(c => c.key === k && !fixedEdge(c))), total: columns.reduce((sum, c) => sum + width(c), 0) };
+  const total = columns.reduce((sum, c) => sum + width(c), 0);
+  // Keep the final fixed column against the right edge without stretching a
+  // manually narrowed data column. Extra room is explicit, noninteractive space.
+  const gap = columns.length > 1 ? Math.max(0, available - total) : 0;
+  return { enabled, width, fixed: fixedEdge, handle, reset: () => setSaved({ key, widths: {} }), manual: Object.keys(manual).some(k => columns.some(c => c.key === k && !fixedEdge(c))), gap, total: total + gap };
 }

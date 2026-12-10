@@ -32,8 +32,6 @@
 .proxy-page .proxy-status-value small { font-size:12px; line-height:18px; }
 .proxy-page .dns-private-upstream { margin-top:12px; }
 .proxy-page .dns-private-upstream > .field { margin:0; padding:0; border:0; background:none; }
-.dnsmasq-rules-panel > .table-wrap > table.balanced-columns.adaptive-columns { width:max(100%,var(--adaptive-table-width))!important; }
-.dnsmasq-rules-panel col[data-column="domain_count"] { width:auto!important; }
 :is(#root,body) .dnsmasq-rules-panel .table-wrap > table :is(th,td)[data-column="selected"] { text-align:center!important; padding-inline:8px!important; }
 .dnsmasq-rules-panel .table-wrap .dnsmasq-match-column small { color:var(--muted); }
 .dns-diagnostic-panel > .form-grid { margin-block:12px; }

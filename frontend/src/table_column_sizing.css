@@ -7,21 +7,23 @@
 .adaptive-table-tools .small { color:var(--muted); }
 .node-backups-panel > .page-heading { margin-block-end: var(--group-gap, 12px); }
 .node-backups-panel > .table-wrap { margin-block-start: 0; }
-.node-backups-panel > .table-wrap > table.balanced-columns.adaptive-columns {
-  width: max(100%, var(--adaptive-table-width)) !important;
-}
-.node-backups-panel col[data-column="version"] { width: auto !important; }
 :is(#root,body) .node-backups-panel .table-wrap > table.content-width-table[data-fixed-layout] :is(th,td)[data-column="name"] {
   text-align: center !important;
   padding-inline: 8px !important;
 }
 .table-wrap table.balanced-columns.adaptive-columns { table-layout:fixed!important; width:var(--adaptive-table-width)!important; min-width:var(--adaptive-table-width)!important; max-width:none!important; }
 .table-wrap table.adaptive-columns th { position:relative; padding-right:22px!important; }
-.adaptive-column-heading { display:inline-flex; align-items:center; width:max-content; max-width:none; white-space:nowrap; }
+.adaptive-column-heading { display:inline-flex; align-items:center; width:max-content; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.adaptive-column-heading > .sort-heading { min-width:0; flex:0 1 auto; }
+.adaptive-column-heading > .table-heading-tools { min-width:0; max-width:100%; }
+.adaptive-column-heading .table-heading-tools > .sort-heading { min-width:0; }
+.adaptive-column-heading .sort-heading > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.adaptive-column-heading :is(.sort-caret,.column-filter) { flex:none; }
 .adaptive-column-heading .first-cell-content { width:auto; }
 .table-wrap table.adaptive-columns .adaptive-cell-content { display:block; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .adaptive-cell-content :is(.node-name-full,.connection-address) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .adaptive-cell-content small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+:is(#root,body) .table-wrap table.adaptive-columns .table-column-gap { padding:0!important; border-inline:0; pointer-events:none; }
 .column-resize-handle { position:absolute; z-index:2; top:0; right:0; width:12px; height:100%; cursor:col-resize; touch-action:none; user-select:none; }
 .column-resize-handle::after { content:""; position:absolute; right:5px; top:25%; height:50%; width:1px; background:var(--line); }
 .column-resize-handle:hover::after,.column-resize-handle:focus-visible::after { background:var(--accent); width:2px; }
@@ -45,13 +47,6 @@
 .table-wrap table.adaptive-columns :is(th,td):last-child:not(:first-child):not([colspan]) { text-align:center; }
 .table-wrap table.adaptive-columns td:last-child:not(:first-child) .row-action-menu { justify-content:center; }
 
-/* Let the message column take any space left over after fitting the other columns. */
-.table-wrap table.balanced-columns.adaptive-columns:has(th.diagnostic-log-actions) {
-  width: 100% !important;
-}
-.table-wrap table.adaptive-columns:has(th.diagnostic-log-actions) col[data-column="message"] {
-  width: auto !important;
-}
 .table-wrap table.adaptive-columns :is(th, td).diagnostic-log-actions[data-column] {
   position: sticky;
   right: 0;

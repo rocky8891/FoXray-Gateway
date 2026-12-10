@@ -67,24 +67,56 @@
   margin-block-start:0 !important;
 }
 
-#root .version-panel > .version-check-policy {
-  justify-content:flex-end;
-  align-items:flex-end;
-  gap:12px;
+#root .version-toolbar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:12px 24px;
 }
-#root .version-check-policy > .field {
-  flex:0 1 240px;
-  width:240px;
-  max-width:100%;
+#root .version-toolbar > .version-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
   margin:0;
 }
+#root .version-toolbar .version-release-notes { margin-inline-start:0; }
+#root .version-toolbar > .version-check-policy {
+  justify-content:flex-end;
+  align-items:center;
+  gap:12px;
+  margin:0 0 0 auto;
+  padding:0;
+  border:0;
+  min-width:0;
+}
+#root .version-check-policy > .field {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  flex:0 1 auto;
+  width:auto;
+  max-width:100%;
+  margin:0;
+  gap:12px;
+}
+#root .version-check-policy > .field > .field-title {
+  flex:none;
+  margin:0;
+  padding:0;
+}
 #root .version-check-policy > .field input {
-  width:100%;
+  flex:0 1 120px;
+  width:120px;
+  min-width:64px;
   height:var(--button-height-regular);
   min-height:var(--button-height-regular);
 }
 #root .version-check-policy > .button { --control-height:var(--button-height-regular); }
-#root .version-check-policy > [role=status] { flex-basis:100%; text-align:end; }
+#root .version-toolbar > [role=status] { flex-basis:100%; text-align:end; }
 @media(max-width:420px) {
-  #root .version-check-policy > .field { flex:1 1 150px; width:auto; }
+  #root .version-toolbar > .version-check-policy { width:100%; gap:8px; }
+  #root .version-check-policy > .field { flex:1 1 180px; gap:8px; }
+  #root .version-check-policy > .field input { flex:1; width:64px; }
 }

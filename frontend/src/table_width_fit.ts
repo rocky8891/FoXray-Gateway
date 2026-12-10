@@ -5,6 +5,9 @@ export interface WidthFitColumn { key: string; min: number; max: number; auto: n
 export function fitColumnWidths(columns: WidthFitColumn[], available: number): Record<string, number> {
   const widths: Record<string, number> = {};
   for (const c of columns) widths[c.key] = Math.round(Math.max(c.min, Math.min(c.max, c.manual ?? c.auto)));
+  // Once the user adjusts a column, resizing the window or another column must
+  // not redistribute the untouched widths behind the pointer.
+  if (columns.some(c => c.manual != null)) return widths;
   let spare = Math.max(0, Math.floor(available) - Object.values(widths).reduce((a, b) => a + b, 0));
   let active = columns.filter(c => !c.fitContent && c.manual == null && widths[c.key] < c.max);
   while (spare > 0 && active.length) {

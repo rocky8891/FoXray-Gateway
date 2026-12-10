@@ -1598,7 +1598,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         </Panel>}
         {showXrayPolicy && proxyTab === "exits" && <Panel className="xray-selection-panel">
           <PageHeader
-            title="出口与主备顺序"
+            title="自动切换"
             description="配置主出口和备选出口。按优先级切换时，以连续的真实连接检测为准。"
           />
           <SettingsSection title="节点选择">

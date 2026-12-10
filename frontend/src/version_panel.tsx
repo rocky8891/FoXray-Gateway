@@ -155,6 +155,7 @@ export function VersionPanel({
           </b>
         </span>
       </div>
+      <div className="version-toolbar">
       <div className="actions version-actions">
         <span className="version-check-control">
           <Button
@@ -260,6 +261,7 @@ export function VersionPanel({
         >
           保存
         </Button>
+      </div>
         {!!policyMessage && (
           <span className="small muted" role="status">
             {policyMessage}
