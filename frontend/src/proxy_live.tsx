@@ -76,7 +76,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  ]:[{key:"outbound",label:"实际出站",render:(r:LaneRow)=>r.outbound}]),
  {key:isDNS?"expected_exit":"exit",label:"传输出口",render:r=>(isDNS?r.expected_exit:r.exit)||"未确认"},
  {key:"result",label:"结果",render:r=>resultName(r.result)},
- {key:"actions",label:"操作",fixedWidth:80,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setSelected(r);setDetail(r)}}>详情</Button>},
+ {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setSelected(r);setDetail(r)}}>详情</Button>},
  ];
  const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{if(paused)return;setSort(s);change()}, {
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
