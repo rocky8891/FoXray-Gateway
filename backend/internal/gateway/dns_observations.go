@@ -333,6 +333,9 @@ func (s *dnsObservationStore) view(q url.Values) M {
 		if result := q.Get("result"); result != "" && row.Result != result {
 			continue
 		}
+		if !observationMatch(q, dnsObservationValues(row)) {
+			continue
+		}
 		path := dnsObservationPath(row)
 		found := selected == ""
 		for _, n := range path {
@@ -376,6 +379,9 @@ func (s *dnsObservationStore) view(q url.Values) M {
 			return edgeList[i].To < edgeList[j].To
 		}
 		return edgeList[i].From < edgeList[j].From
+	})
+	sort.SliceStable(matched, func(i, j int) bool {
+		return observationLess(q, dnsObservationValues(matched[i]), dnsObservationValues(matched[j]))
 	})
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {

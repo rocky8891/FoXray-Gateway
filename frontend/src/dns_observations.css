@@ -8,7 +8,7 @@
 .dns-live-topology { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:38px; position:relative; min-width:0; padding-block:8px; }
 .dns-live-stage { min-width:0; display:flex; flex-direction:column; gap:10px; z-index:1; }
 .dns-live-stage>.small { text-align:center; }
-.dns-live-nodes { display:grid; gap:12px; }
+.dns-live-nodes { display:grid; grid-auto-rows:64px; gap:12px; padding-top:calc(var(--topology-offset,0)*76px); height:calc(var(--topology-slots,1)*76px - 12px); box-sizing:border-box; align-content:start; }
 #root .dns-live-node { box-sizing:border-box; width:100%; min-width:0; min-height:64px; padding:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:1px solid var(--line); border-radius:var(--radius); color:var(--text); font:inherit; font-size:12px; line-height:18px; background:var(--status-card-bg,var(--card)); cursor:pointer; }
 .dns-live-node:hover { border-color:var(--accent); }
 .dns-live-node:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -34,7 +34,7 @@
 .dns-live-detail dd { margin:4px 0 0; overflow-wrap:anywhere; }
 .dns-live-answers { white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(max-width:1050px) { .dns-live-topology { gap:24px; } }
-@media(max-width:700px) { .dns-live-topology { grid-template-columns:minmax(0,1fr); gap:32px; } .dns-live-stage { gap:8px; } .dns-live-nodes { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; } #root .dns-live-node { width:min(100%,230px); flex:1 1 130px; } .dns-live-detail { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:700px) { .dns-live-topology { grid-template-columns:minmax(0,1fr); gap:32px; } .dns-live-stage { gap:8px; } .dns-live-nodes { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; height:auto; padding-top:0; } #root .dns-live-node { width:min(100%,230px); flex:1 1 130px; } .dns-live-detail { grid-template-columns:minmax(0,1fr); } }
 
 .proxy-live-lane-heading { display:flex; align-items:flex-start; margin:4px 0 0; font-size:14px; line-height:20px; }
 .proxy-page .dns-live-section > p { margin:0; }

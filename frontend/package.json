@@ -1,11 +1,11 @@
 {
   "name": "foxray-gateway-web",
-  "version": "0.9.236",
+  "version": "0.9.237",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "node scripts/check_radius_v0.9.236.mjs && node node_modules/typescript/lib/tsc.js -b && vite build",
+    "build": "node scripts/check_radius_v0.9.237.mjs && node node_modules/typescript/lib/tsc.js -b && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {

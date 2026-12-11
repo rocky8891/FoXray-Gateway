@@ -311,8 +311,16 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/network/dns/upstreams":
 		writeResponse(w, 200, a.network.DNSUpstreams())
 	case path == "/api/network/dns/observations":
+		if err := validateObservationQuery(q, dnsObservationFields); err != nil {
+			writeResponse(w, 400, M{"error": err.Error()})
+			return
+		}
 		writeResponse(w, 200, a.dnsObservations.view(q))
 	case path == "/api/proxy/observations":
+		if err := validateObservationQuery(q, proxyObservationFields); err != nil {
+			writeResponse(w, 400, M{"error": err.Error()})
+			return
+		}
 		writeResponse(w, 200, a.proxyObservationView(q))
 	case strings.HasPrefix(path, "/api/proxy/observations/"):
 		row := a.proxyObservations.detail(strings.TrimPrefix(path, "/api/proxy/observations/"))

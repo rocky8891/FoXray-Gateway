@@ -21,7 +21,15 @@ export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stag
   const root = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<{ width:number; height:number; paths:{edge:DNSEdge; d:string; x:number; y:number}[] }>({width:0,height:0,paths:[]});
   const path = new Set(selectedPath ?? (selected ? pathIDs(selected) : []));
-  const groups = stageLabels.map(([kind,label]) => { const nodes=data.nodes.filter(n=>n.kind===kind); const shown=nodes.filter(n=>path.has(n.id)||n.id===filter); for(const n of nodes)if(shown.length<6&&!shown.includes(n))shown.push(n); return {kind,label,shown,other:nodes.filter(n=>!shown.includes(n))}; });
+  const groups = stageLabels.map(([kind,label]) => {
+    const nodes=data.nodes.filter(n=>n.kind===kind).sort((a,b)=>b.count-a.count||a.id.localeCompare(b.id));
+    const priority=nodes.filter(n=>path.has(n.id)||n.id===filter);
+    const shown=[...priority,...nodes.filter(n=>!priority.includes(n))].slice(0,5);
+    return {kind,label,shown,other:nodes.filter(n=>!shown.includes(n))};
+  });
+  const anchor=(count:number)=>Math.floor((Math.max(1,count)-1)/2);
+  const maxAnchor=Math.max(0,...groups.map(g=>anchor(g.shown.length)));
+  const slots=maxAnchor+Math.max(1,...groups.map(g=>g.shown.length-anchor(g.shown.length)));
   useLayoutEffect(() => {
     const host=root.current;if(!host)return;
     const measure=()=>{
@@ -38,11 +46,11 @@ export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stag
     };measure();const observer=new ResizeObserver(measure);observer.observe(host);return ()=>observer.disconnect();
   },[data,selected,filter,selectedPath]);
   if (!data.total) return <Empty>当前窗口暂无符合条件的观测记录</Empty>;
-  return <div className="dns-live-topology" ref={root} aria-label={label}>
+  return <div className="dns-live-topology" style={{"--topology-slots":slots} as React.CSSProperties} ref={root} aria-label={label}>
     {geometry.width>0&&<svg className="dns-live-links" width={geometry.width} height={geometry.height} aria-hidden="true">
       {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to+String(edge.expected)} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)?"selected":"")}><path d={d}/></g>)}
     </svg>}
-    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes">{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")} aria-pressed={filter===node.id} title={node.label} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
+    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes" style={{"--topology-offset":maxAnchor-anchor(group.shown.length)} as React.CSSProperties}>{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")} aria-pressed={filter===node.id} title={node.label} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
   </div>;
 }
 

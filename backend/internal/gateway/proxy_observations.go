@@ -206,6 +206,9 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		if result := q.Get("result"); result != "" && result != row.Result {
 			continue
 		}
+		if !observationMatch(q, proxyObservationValues(row)) {
+			continue
+		}
 		path := proxyObservationPath(row)
 		found := q.Get("node") == ""
 		for _, n := range path {
@@ -247,6 +250,9 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	})
 	sort.Slice(edgeList, func(i, j int) bool {
 		return edgeList[i].From+edgeList[i].To+strconv.FormatBool(edgeList[i].Expected) < edgeList[j].From+edgeList[j].To+strconv.FormatBool(edgeList[j].Expected)
+	})
+	sort.SliceStable(matched, func(i, j int) bool {
+		return observationLess(q, proxyObservationValues(matched[i]), proxyObservationValues(matched[j]))
 	})
 	size, _ := strconv.Atoi(q.Get("page_size"))
 	if size < 1 {

@@ -14,10 +14,10 @@ export function DNSManager({ state, value, onChange, act, advanced=false }: { st
   const capture = useResource<Dict>("/api/warp/host-mode", 5000, state.components.warp);
   const [editing, setEditing] = useState<Dict | null>(null), [fresh, setFresh] = useState(""), [ack, setAck] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null), [error, setError] = useState("");
-  const addresses = (v: unknown) => Array.isArray(v) ? v.map(String).join(" → ") || "未配置" : "读取中";
+  const addresses = (v: unknown) => Array.isArray(v) ? v.map(String).join("\n") || "未配置" : "读取中";
   return <>
     {!advanced && <Panel className="dns-panel dns-path-panel">
-      <PageHeader title="DNS 分流" description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随两个配置标签共同保存。</p><XrayDNSPolicyInfo /></>} />
+      <PageHeader title="DNS 分流" description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随分流配置与高级设置共同保存。</p><XrayDNSPolicyInfo /></>} />
       <div className="dns-policy-section">
       {state.components.xray && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="dns" />}
       <div className="dns-server-grid">
