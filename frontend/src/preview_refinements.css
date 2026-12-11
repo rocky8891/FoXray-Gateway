@@ -1,3 +1,14 @@
+/* Use the same title origin as service cards, including headers with controls. */
+#root .overview-page .dashboard-exit-grid > .exit-chart-section > .page-heading {
+  height:auto!important; min-height:var(--home-card-heading-height)!important;
+  margin-block:0 8px; align-items:flex-start;
+}
+#root .overview-page .dashboard-exit-grid > .exit-chart-section > .page-heading > div:first-child {
+  padding-block:0; align-self:flex-start;
+}
+#root .overview-page .dashboard-exit-grid > .exit-chart-section > .page-heading h3 {
+  margin:0; line-height:var(--home-card-title-line-height);
+}
 .page-width-settings>.settings-section { padding:14px 16px; }
 .overview-page [data-monitor-link] { cursor:pointer; }
 .overview-page [data-monitor-link]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -1680,6 +1691,8 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
   grid-area:1 / 2; align-self:center; flex-direction:row; align-items:center; flex-wrap:nowrap; min-height:0;
 }
 .dashboard-node-info .node-card.overview-node-card .node-title-line { grid-template-rows:minmax(var(--home-card-heading-height), auto); align-content:start; }
+.overview-page .dashboard-node-info .node-card.overview-node-card .node-title-copy > h3 { align-self:start; }
+.overview-page .dashboard-current .dashboard-exit-grid > .dashboard-node-info:not(:has(>.node-card)) { padding:var(--home-card-inset)!important; }
 .overview-page .dashboard-exit-grid :is(.service-overview-title-row > h2, .current-exit-node-title, h3.metric-heading:has(>.exit-card-title-text)) {
   display:flex; align-items:center; gap:var(--home-card-title-gap);
   margin:0; padding:0; height:auto; min-height:var(--home-card-heading-height);

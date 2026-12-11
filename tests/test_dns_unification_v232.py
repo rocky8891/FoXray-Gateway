@@ -62,7 +62,7 @@ class DNSMigrationTest(unittest.TestCase):
                 (base / "web").symlink_to(old / "web", target_is_directory=True)
             except OSError:
                 self.skipTest("symlink privilege unavailable")
-            raw, sha = archive()
+            raw, sha = archive(version=m.VERSION)
             package = base / "package.zip"
             package.write_bytes(raw)
             args = ["upgrade", "--base", str(base), "--archive", str(package), "--sha256", sha, "--apply", "--retire-legacy-dns"]

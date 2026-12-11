@@ -1,6 +1,6 @@
 import { DnsIcon } from "./note_icons";
-import { useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import { api, record, errorMessage, type Dict, type Plan } from "./api";
 import {
   Button,
@@ -18,13 +18,17 @@ export function DNSPage({
   readOnly = false,
   warpEnabled = true,
   onApplied,
+  collapsible = false,
 }: {
   act: Act;
   initialScope?: string;
   readOnly?: boolean;
   warpEnabled?: boolean;
   onApplied?: () => void;
+  collapsible?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(!collapsible);
+  const contentId = useId();
   const [automatic, setAutomatic] = useState(false);
   const [scope, setScope] = useState(initialScope),
     [iface, setIface] = useState(""),
@@ -45,7 +49,7 @@ export function DNSPage({
       ? profile.runtime_servers || r.data?.servers
       : r.data?.servers) as string[]) || [];
   return (
-    <Panel className="dns-panel dns-resolver-panel">
+    <Panel className={"dns-panel dns-resolver-panel" + (!expanded ? " panel-action-bar" : "")}>
       <PageHeader
         title="系统与 WARP 解析器"
         icon={<DnsIcon size={20} />}
@@ -60,12 +64,13 @@ export function DNSPage({
           </>
         }
         actions={
-          <Button onClick={() => void r.refresh()}>
+          <>{expanded && <Button onClick={() => void r.refresh()}>
             <RefreshCw size={14} />
             刷新
-          </Button>
+          </Button>}{collapsible && <Button ariaExpanded={expanded} ariaControls={contentId} onClick={() => setExpanded(v => !v)}>{expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}{expanded ? "收起" : "展开"}</Button>}</>
         }
       />
+      <div id={contentId} className="dns-resolver-content" hidden={!expanded}>
       <ErrorLine error={error || r.error || String(r.data?.error || "")} />
       <div className="form-grid">
         <Field label="DNS 范围">
@@ -150,6 +155,7 @@ export function DNSPage({
           生成变更预览
         </Button>
       </div></div>
+      </div>
       {plan && (
         <Modal title="DNS变更预览" onClose={() => setPlan(null)} wide>
           <h3>{plan.summary}</h3>

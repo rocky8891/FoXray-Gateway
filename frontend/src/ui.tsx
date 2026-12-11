@@ -311,6 +311,8 @@ export function Button({
   iconOnly,
   ariaLabel,
   highlighted = false,
+  ariaExpanded,
+  ariaControls,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -322,6 +324,8 @@ export function Button({
   iconOnly?: boolean;
   ariaLabel?: string;
   highlighted?: boolean;
+  ariaExpanded?: boolean;
+  ariaControls?: string;
 }) {
   const hasIcon = (value: ReactNode): boolean =>
     Children.toArray(value).some(
@@ -370,6 +374,8 @@ export function Button({
       onClick={onClick}
       title={title}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
     >
       {normalizeActionIcon && labelIcon(normalizedAction, 14)}
       {!normalizeActionIcon &&
