@@ -79,7 +79,12 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 		return d.app.lanDNS.resolve(ctx, raw, upstream, network)
 	}
 	servers := dnsPrivateServers(c, name)
+	action, reason := "private", "域名指定上游"
+	if len(servers) == 0 {
+		action, reason = "direct", "系统直连上游"
+	}
 	if len(servers) == 0 && warpPrivateName(c, name) {
+		action, reason = "private", "系统本地域名上游"
 		ip := net.ParseIP(upstream)
 		if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() {
 			return dnsErrorReply(raw, 2, false)
@@ -89,7 +94,8 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 	if len(servers) == 0 {
 		servers, _ = directDNSServers(c)
 	}
-	if reply := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), servers, raw); reply != nil {
+	dnsObserveDecision(ctx, c, nil, action, false, reason)
+	if reply := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), originalDNSDialer(), servers, raw); reply != nil {
 		return reply
 	}
 	return dnsErrorReply(raw, 2, false)

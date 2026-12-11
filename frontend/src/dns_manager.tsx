@@ -1,4 +1,5 @@
 import { DNSMasqRules } from "./dnsmasq_rules";
+import { DNSObservations } from "./dns_observations";
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
@@ -22,12 +23,13 @@ export function DNSManager({ state, value, onChange, act }: { state: State; valu
       <div className="xray-runtime-summary proxy-dns-status-grid" aria-label="DNS 解析路径状态">
         <div><span>宿主机解析器</span><strong className={host.data?.servers?"accent":"muted"} title={addresses(host.data?.servers)}>{addresses(host.data?.servers)}</strong></div>
         <div><span>本地转发服务</span><div className="proxy-status-value"><strong className={r.data?.dnsmasq_active?"accent":"muted"}>{r.data?r.data.dnsmasq_active?"dnsmasq 运行中":"dnsmasq 未运行":"读取中"}</strong><small className="muted">{r.data?r.data.dnsmasq_enabled?"开机自启":"未开启自启":"未确认"}</small></div></div>
-        <div><span className="proxy-status-label">本地 DNS 策略<SettingInfo label="本地 DNS 策略" text={r.data?.managed_forwarder?`查询 ${Number((r.data.system_policy as Dict)?.queries||0)} · 应答 ${Number((r.data.system_policy as Dict)?.answers||0)}`:"尚未统一纳管"} /></span><strong className={(r.data?.system_policy as Dict)?.ready?"accent":"muted"}>{!r.data?"读取中":r.data.managed_forwarder?({direct:"直连上游",xray:"FoXray 分流策略",warp:"WARP 接管策略",unknown:"状态未确认"}[String((r.data.system_policy as Dict)?.mode)]||"读取中"):"外部转发配置"}</strong></div>
+        <div><span className="proxy-status-label">本地 DNS 策略<SettingInfo label="本地 DNS 策略" text={!r.data?"读取中":r.data.managed_forwarder?({direct:"直连上游",xray:"FoXray 分流策略",warp:"WARP 接管策略",unknown:"状态未确认"}[String((r.data.system_policy as Dict)?.mode)]||"状态未确认")+"；统计为本地策略入口自启动后的累计查询与成功应答，不含 dnsmasq 缓存命中。":"尚未统一纳管"} /></span><div className="proxy-status-value dns-policy-counts"><span>查询 <strong>{(r.data?.system_policy as Dict)?.queries == null ? "—" : Number((r.data?.system_policy as Dict)?.queries).toLocaleString()}</strong></span><span>应答 <strong>{(r.data?.system_policy as Dict)?.answers == null ? "—" : Number((r.data?.system_policy as Dict)?.answers).toLocaleString()}</strong></span></div></div>
         <div><span>当前接管模块</span><strong className={capture.data?.active||state.proxy.enabled?"accent":"muted"}>{state.components.warp&&!capture.data?"未确认":capture.data?.active?"WARP":state.proxy.enabled?"Xray":"系统路径"}</strong></div>
         <div><span>LAN DNS 策略</span><strong className={capture.data?.active&&capture.data.lan_active&&capture.data.lan_dns_mode!=="client"||state.proxy.enabled&&state.config.capture_lan&&state.config.lan_dns_intercept!==false?"accent":"muted"}>{capture.data?.active?capture.data.lan_active?({client:"沿用客户端",smart:"智能接管",force:"公网强制 WARP"}[String(capture.data.lan_dns_mode) as "client"]||"未确认"):"未接管 LAN":state.proxy.enabled&&state.config.capture_lan?state.config.lan_dns_intercept===false?"未开启智能接管":state.config.dns_force_proxy?"智能接管 + 强制代理":"按分流规则选择上游":"沿用客户端"}</strong></div>
         {state.components.warp && <div><span className="proxy-status-label">WARP 隔离解析器<SettingInfo label="WARP 隔离解析器" text="仅供 WARP 网络空间使用" /></span><strong className={warp.data?.servers?"accent":"muted"} title={addresses(warp.data?.servers)}>{addresses(warp.data?.servers)}</strong></div>}
       </div>
       {r.data?.managed_forwarder === true && !(r.data?.system_policy as Dict)?.ready && <ErrorLine error="本地 DNS 策略监听未就绪，请检查 FoXray 服务" />}
+      <DNSObservations />
       <div className="dns-policy-section">
       {state.components.xray && value.enabled === true && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading />}
       <div className="dns-server-grid">

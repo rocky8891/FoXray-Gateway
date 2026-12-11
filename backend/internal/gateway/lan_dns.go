@@ -65,6 +65,7 @@ func (d *LANResolver) policySnapshot() M {
 	d.app.mu.RLock()
 	c := M{"dns_private_upstreams": clone(d.app.cfg["dns_private_upstreams"]), "dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	c["route_profile"] = d.app.cfg["route_profile"]
+	c["_dns_active_set"] = d.app.cfg["active_rule_set"]
 	c["_private_domain_bypass"] = privateDomainBypass(d.app.cfg)
 	c["_private_domain_targets"] = effectivePrivateDomains(d.app.cfg)
 	library := clone(d.app.cfg["geo_library"])
@@ -106,6 +107,7 @@ func (d *LANResolver) policySnapshot() M {
 		d.mu.Unlock()
 		return d.policySnapshot()
 	}
+	c["_dns_policy_version"] = dnsPolicyFingerprint(c)
 	d.policy = c
 	d.mu.Unlock()
 	return c
@@ -198,6 +200,7 @@ func (d *LANResolver) serveUDP(conn *net.UDPConn) {
 		go func(raw []byte, peer *net.UDPAddr, original, local string) {
 			defer func() { <-d.slots }()
 			ctx := d.app.dnsProbeContext(d.app.ctx, "udp", peer.String(), raw)
+			ctx = context.WithValue(ctx, dnsObservationPeerKey{}, peer.String())
 			if !d.systemDNS {
 				ctx = context.WithValue(ctx, dnsOriginalPeerKey{}, peer.String())
 			}
@@ -254,6 +257,7 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 					}
 				}
 				ctx := d.app.dnsProbeContext(d.app.ctx, "tcp", conn.RemoteAddr().String(), raw)
+				ctx = context.WithValue(ctx, dnsObservationPeerKey{}, conn.RemoteAddr().String())
 				response := d.resolve(ctx, raw, original, "tcp")
 				if len(response) == 0 {
 					return
@@ -267,7 +271,11 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 		}(conn)
 	}
 }
-func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network string) []byte {
+func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network string) (response []byte) {
+	ctx, observation := d.observeDNS(ctx, raw, original, network)
+	if observation != nil {
+		defer func() { d.finishDNSObservation(observation, response) }()
+	}
 	question, err := parseDNSQuestion(raw)
 	if err != nil || raw[2]&0x80 != 0 {
 		return dnsErrorReply(raw, 1, false)
@@ -295,15 +303,19 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 			return dnsErrorReply(raw, 2, false)
 		}
 		original = resolved
+		if row := dnsQueryObservationFrom(ctx); row != nil {
+			row.OriginalDNS = original
+		}
 	}
 	d.mu.Lock()
 	d.queries++
 	d.mu.Unlock()
-	action, fallbackProxy := d.app.lanDNSDecision(c, question.name, original, network)
+	action, fallbackProxy := d.app.lanDNSDecisionContext(ctx, c, question.name, original, network)
 	privateServers := dnsPrivateServers(c, question.name)
 	if len(privateServers) > 0 {
 		action = "private"
 		fallbackProxy = false
+		dnsObserveDecision(ctx, c, nil, action, false, "域名指定上游")
 	}
 	if yes(c["geo_error"]) && len(privateServers) == 0 {
 		return dnsErrorReply(raw, 2, false)
@@ -349,8 +361,16 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	defer cancel()
 	for i, candidate := range candidates {
 		dnsTraceAttempt(ctx, str(candidate["action"]), str(candidate["server"]))
+		started := time.Now()
 		child, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+		before := 0
+		if row := dnsQueryObservationFrom(ctx); row != nil {
+			before = len(row.Attempts)
+		}
 		response, err := d.exchange(child, str(candidate["action"]), str(candidate["server"]), raw)
+		if row := dnsQueryObservationFrom(ctx); row != nil && len(row.Attempts) == before {
+			dnsObserveAttempt(child, str(candidate["action"]), str(candidate["server"]), "tcp", started, response, err, validDNSReply(raw, response))
+		}
 		cancel()
 		key := str(candidate["action"]) + "|" + str(candidate["server"])
 		if err != nil || !validDNSReply(raw, response) {
@@ -387,10 +407,13 @@ func (a *App) lanDNSAction(c M, domain, original, network string) string {
 	return action
 }
 func (a *App) lanDNSDecision(c M, domain, original, network string) (string, bool) {
+	return a.lanDNSDecisionContext(context.Background(), c, domain, original, network)
+}
+func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, network string) (string, bool) {
 	if privateDomainBypass(c) && matchConfiguredPrivateDomain(domain, effectivePrivateDomains(c)) {
-		return "direct", false
+		return dnsObserveDecision(ctx, c, nil, "direct", false, "本地域名直连")
 	}
-	for _, v := range activeRules(c) {
+	for index, v := range activeRules(c) {
 		r := obj(v)
 		// Generic IP bypass rules describe the original resolver's transport, not
 		// the queried name. Only explicitly scoped DNS IP rules override smart DNS.
@@ -417,41 +440,42 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 			}
 		}
 		if matched {
+			reason := fmt.Sprintf("分流规则 %d", index+1)
 			if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
 				if port := int(num(obj(c["_dns_node_ports"])[node])); port >= 16100 && port <= 65535 {
-					return "proxy-node:" + strconv.Itoa(port), false
+					return dnsObserveDecision(ctx, c, r, "proxy-node:"+strconv.Itoa(port), false, reason)
 				}
-				return "block", false
+				return dnsObserveDecision(ctx, c, r, "block", false, reason+" · 指定节点不可用")
 			}
 			if r["action"] == "warp" {
-				return "warp", false
+				return dnsObserveDecision(ctx, c, r, "warp", false, reason)
 			}
-			return str(r["action"]), false
+			return dnsObserveDecision(ctx, c, r, str(r["action"]), false, reason)
 		}
 	}
 	if yes(c["dns_force_proxy"]) {
-		return "proxy", false
+		return dnsObserveDecision(ctx, c, nil, "proxy", false, "强制代理 DNS")
 	}
 	if yes(c["_explicit_rules"]) {
 		if c["_default_action"] == "proxy" {
-			return "proxy", false
+			return dnsObserveDecision(ctx, c, nil, "proxy", false, "规则集默认代理")
 		}
-		return "direct", true
+		return dnsObserveDecision(ctx, c, nil, "direct", true, "规则集默认直连")
 	}
 	if strings.HasSuffix(domain, ".cn") || domain == "cn" {
-		return "direct", true
+		return dnsObserveDecision(ctx, c, nil, "direct", true, ".cn 域名直连")
 	}
 	for _, v := range arr(c["_direct_domains"]) {
 		if dnsDomainMatches(domain, str(v)) {
-			return "direct", true
+			return dnsObserveDecision(ctx, c, nil, "direct", true, "直连域名清单")
 		}
 	}
 	for _, v := range arr(c["_proxy_domains"]) {
 		if dnsDomainMatches(domain, str(v)) {
-			return "proxy", false
+			return dnsObserveDecision(ctx, c, nil, "proxy", false, "代理域名清单")
 		}
 	}
-	return "direct", true
+	return dnsObserveDecision(ctx, c, nil, "direct", true, "默认直连")
 }
 func dnsRulePort(value string) bool {
 	if value == "" {

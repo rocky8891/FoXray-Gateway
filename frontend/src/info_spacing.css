@@ -1,1 +1,3 @@
-:root{--info-standard-gap:8px}.setting-info{margin-inline-start:var(--info-leading-gap,var(--info-standard-gap))!important;margin-inline-end:0!important}
+:root{--info-standard-gap:8px}
+:is(#root,body) .setting-info{position:static!important;align-self:flex-start!important;vertical-align:top!important;margin-block:0!important;margin-inline-start:var(--info-leading-gap,var(--info-standard-gap))!important;margin-inline-end:0!important;transform:translateY(var(--info-top-offset,0px));flex:none}
+#root .page-heading h2:has(>.setting-info){padding-inline-end:0}

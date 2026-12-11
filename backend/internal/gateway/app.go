@@ -38,6 +38,7 @@ type App struct {
 	routes                                  *routeObserver
 	dnsProbeMu                              sync.Mutex
 	dnsProbes                               map[string]*dnsDiagnosticTrace
+	dnsObservations                         dnsObservationStore
 	updateMu                                sync.Mutex
 	listener                                string
 	interfaceCache                          interfaceCounterCache

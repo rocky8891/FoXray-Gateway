@@ -310,6 +310,15 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.builtinRuleView(q))
 	case path == "/api/network/dns/upstreams":
 		writeResponse(w, 200, a.network.DNSUpstreams())
+	case path == "/api/network/dns/observations":
+		writeResponse(w, 200, a.dnsObservations.view(q))
+	case strings.HasPrefix(path, "/api/network/dns/observations/"):
+		row := a.dnsObservations.detail(strings.TrimPrefix(path, "/api/network/dns/observations/"))
+		if row == nil {
+			writeResponse(w, 404, M{"error": "查询记录已过期或被淘汰"})
+		} else {
+			writeResponse(w, 200, row)
+		}
 	case path == "/api/network/dns":
 		writeResponse(w, 200, a.network.DNSView(q.Get("scope"), q.Get("interface")))
 	case path == "/api/connections/business-history":

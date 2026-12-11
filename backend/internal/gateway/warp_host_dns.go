@@ -11,12 +11,20 @@ import (
 	"time"
 )
 
-func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, query []byte) ([]byte, error) {
+func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, query []byte) (result []byte, issue error) {
+	started := time.Now()
+	transport := "udp"
+	defer func() {
+		dnsObserveAttempt(ctx, str(ctx.Value(dnsDiagnosticActionKey{})), server, transport, started, result, issue, validDNSReply(query, result))
+	}()
 	networks := []string{"udp4", "tcp4"}
 	if net.ParseIP(server).To4() == nil {
 		networks = []string{"udp6", "tcp6"}
 	}
 	for _, network := range networks {
+		if strings.HasPrefix(network, "tcp") {
+			transport = "udp→tcp"
+		}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(server, "53"))
 		if err != nil {
 			return nil, err
@@ -78,6 +86,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	direct, _ := directDNSServers(d.app.cfg)
 	d.app.mu.RUnlock()
 	if len(privateServers) > 0 {
+		dnsObserveDecision(ctx, d.policySnapshot(), nil, "private", false, "域名指定上游")
 		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), privateServers, raw); response != nil {
 			return response
 		}
@@ -104,6 +113,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	dialer := warpDialer()
 	action := "warp"
 	if private {
+		dnsObserveDecision(ctx, d.policySnapshot(), nil, "private", false, "WARP 本地域名 · 系统路由")
 		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
 		}
@@ -121,6 +131,9 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 		servers = []string{original}
 		dialer = originalDNSDialer()
 		action = "private"
+	}
+	if !private {
+		dnsObserveDecision(ctx, d.policySnapshot(), nil, "warp", d.warpLANMode == "smart", "WARP 接管策略")
 	}
 	if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw); response != nil {
 		return response

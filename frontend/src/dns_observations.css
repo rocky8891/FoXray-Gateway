@@ -1,0 +1,37 @@
+.dns-live-section { margin-top:12px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+.dns-live-section>* { min-width:0; }
+.dns-live-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.dns-live-heading h3 { display:inline-flex; align-items:flex-start; margin:0; font-size:14px; }
+.dns-live-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px; }
+.dns-live-controls .field { flex:1 1 180px; margin:0; }
+.dns-live-controls .actions { margin:0 0 0 auto; }
+.dns-live-topology { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:38px; position:relative; min-width:0; padding-block:8px; }
+.dns-live-stage { min-width:0; display:flex; flex-direction:column; gap:10px; z-index:1; }
+.dns-live-stage>.small { text-align:center; }
+.dns-live-nodes { display:grid; gap:12px; }
+#root .dns-live-node { box-sizing:border-box; width:100%; min-width:0; min-height:64px; padding:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:1px solid var(--line); border-radius:var(--radius); color:var(--text); font:inherit; font-size:12px; line-height:18px; background:var(--status-card-bg,var(--card)); cursor:pointer; }
+.dns-live-node:hover { border-color:var(--accent); }
+.dns-live-node:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.dns-live-node>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%; }
+.dns-live-node>strong { color:var(--metric-blue); font-variant-numeric:tabular-nums; }
+#root .dns-live-node:is([aria-pressed=true],.path-selected) { border-color:var(--accent); background:var(--accent-bg); }
+.dns-live-links { position:absolute; inset:0; overflow:visible; pointer-events:none; }
+.dns-live-links path { stroke:var(--line); stroke-width:1.4; fill:none; }
+.dns-live-links .expected path { stroke-dasharray:5 4; }
+.dns-live-links .selected path { stroke:var(--accent); stroke-width:2; }
+.dns-live-section .link-button { border:0; padding:0; background:none; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; text-decoration-skip-ink:none; }
+.dns-live-section .link-button[aria-pressed=true] { font-weight:700; }
+#root .dns-live-section .table-wrap :is(th,td).dns-live-sequence { text-align:center!important; padding-inline:4px!important; }
+#root .dns-live-section .table-wrap .dns-live-sequence :is(.adaptive-cell-content,.adaptive-column-heading) { text-align:center!important; justify-content:center!important; }
+.dns-live-section>.table-wrap { min-width:0; max-width:100%; }
+#root .proxy-dns-status-grid .dns-policy-counts { display:flex; gap:12px; align-items:baseline; }
+#root .proxy-dns-status-grid .dns-policy-counts>span { display:inline-flex; flex-direction:row; gap:6px; align-items:baseline; color:var(--muted); font-size:12px; line-height:24px; white-space:nowrap; }
+#root .proxy-dns-status-grid .dns-policy-counts>span>strong { display:inline; color:var(--metric-blue); font-size:16px; font-variant-numeric:tabular-nums; }
+#root .proxy-dns-status-grid .dns-policy-counts>span+span>strong { color:var(--accent); }
+.dns-live-detail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 12px; }
+.dns-live-detail>div { min-width:0; }
+.dns-live-detail dt { font-size:12px; color:var(--muted); }
+.dns-live-detail dd { margin:4px 0 0; overflow-wrap:anywhere; }
+.dns-live-answers { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media(max-width:1050px) { .dns-live-topology { gap:24px; } }
+@media(max-width:700px) { .dns-live-topology { grid-template-columns:minmax(0,1fr); gap:32px; } .dns-live-stage { gap:8px; } .dns-live-nodes { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; } #root .dns-live-node { width:min(100%,230px); flex:1 1 130px; } .dns-live-detail { grid-template-columns:minmax(0,1fr); } }

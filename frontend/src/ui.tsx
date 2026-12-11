@@ -629,6 +629,7 @@ export function SettingInfo({
     let frame=0,disposed=false;
     const align=()=>{
       element.style.setProperty("--info-leading-gap","0px");
+      element.style.setProperty("--info-top-offset","0px");
       let previous:ChildNode|null=element.previousSibling;
       while(previous&&previous.nodeType===Node.TEXT_NODE&&!previous.textContent?.trim())previous=previous.previousSibling;
       if(!previous){element.style.setProperty("--info-leading-gap","0px");return;}
@@ -641,6 +642,7 @@ export function SettingInfo({
       const sameLine=bounds&&rect.top<bounds.bottom+2&&rect.bottom>bounds.top-2;
       const existing=sameLine?(rect.left-bounds!.right)/Math.max(scale,.01):0;
       element.style.setProperty("--info-leading-gap",(sameLine?8-existing:8)+"px");
+      if(sameLine)element.style.setProperty("--info-top-offset",(bounds!.top-rect.top)/Math.max(scale,.01)+"px");
     };
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(align);};
     align();const observer=new ResizeObserver(schedule);observer.observe(parent);window.addEventListener("resize",schedule);
