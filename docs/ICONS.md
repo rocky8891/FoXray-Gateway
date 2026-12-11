@@ -24,6 +24,8 @@
 | ![DiagnosticLogIcon](icons/DiagnosticLogIcon.svg) | `DiagnosticLogIcon` | 诊断日志 | [frontend/src/log_icons.tsx:33](../frontend/src/log_icons.tsx#L33) |
 | ![DnatIcon](icons/DnatIcon.svg) | `DnatIcon` | DNAT 目标地址转换、端口转发 | [frontend/src/dnat_icon.tsx:1](../frontend/src/dnat_icon.tsx#L1) |
 | ![DnsIcon](icons/DnsIcon.svg) | `DnsIcon` | DNS | [frontend/src/note_icons.tsx:32](../frontend/src/note_icons.tsx#L32) |
+| ![ProxyAdvancedIcon](icons/ProxyAdvancedIcon.svg) | `ProxyAdvancedIcon` | 高级设置，用户提供双齿轮 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
+| ![SystemDNSIcon](icons/SystemDNSIcon.svg) | `SystemDNSIcon` | 系统 DNS，用户提供显示器与齿轮 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![DoneIcon](icons/DoneIcon.svg) | `DoneIcon` | 完成 | [frontend/src/action_icons.tsx:111](../frontend/src/action_icons.tsx#L111) |
 | ![FirewallDiagnosisIcon](icons/FirewallDiagnosisIcon.svg) | `FirewallDiagnosisIcon` | 防火墙诊断 | [frontend/src/firewall_feature_icons.tsx:5](../frontend/src/firewall_feature_icons.tsx#L5) |
 | ![FirewallIcon](icons/FirewallIcon.svg) | `FirewallIcon` | 防火墙 | [frontend/src/firewall_icons.tsx:3](../frontend/src/firewall_icons.tsx#L3) |

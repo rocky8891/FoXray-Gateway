@@ -78,3 +78,23 @@
 #root .proxy-records-table > .table-wrap { margin:0!important; }
 #root .proxy-records-table .table-wrap :is(th,td)[data-column="sequence"] { padding-inline:4px!important; text-align:center!important; }
 #root .proxy-records-table [data-column="sequence"] :is(.adaptive-cell-content,.adaptive-column-heading) { justify-content:center!important; text-align:center!important; }
+
+#root .proxy-page .proxy-summary-value[data-tone=success] { color:var(--feedback-success); }
+#root .proxy-page .proxy-summary-value[data-tone=warning] { color:var(--feedback-warning); }
+#root .proxy-page .proxy-summary-value[data-tone=error] { color:var(--feedback-error); }
+#root .proxy-page .proxy-summary-value[data-tone=info] { color:var(--feedback-info); }
+#root .proxy-page .proxy-summary-value[data-tone=muted] { color:var(--muted); }
+.proxy-search-count { flex:none; margin-inline-start:auto; color:var(--muted); font-size:12px; line-height:18px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.adaptive-search-field:has(> .proxy-search-count) input { min-width:0; width:0; flex:1; }
+.adaptive-search-field:has(> .proxy-search-count) > svg { flex:none; }
+#root .proxy-page .proxy-resolver-detail { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0 0; }
+#root .proxy-page .proxy-resolver-detail > div { min-width:0; padding:12px; border:1px solid transparent; border-radius:var(--radius); background:var(--status-card-bg); }
+#root .proxy-page .proxy-resolver-detail > div:hover { border-color:var(--line); }
+.proxy-dns-health { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:12px; }
+.proxy-dns-health > div { display:grid; gap:8px; padding:12px; border:1px solid transparent; border-radius:var(--radius); background:var(--status-card-bg); min-width:0; }
+.proxy-dns-health > div:hover { border-color:var(--line); }
+.proxy-dns-health span { color:var(--muted); font-size:12px; line-height:18px; font-weight:650; }
+.proxy-dns-health strong { font-size:13px; line-height:22px; font-weight:600; }
+#root .proxy-page .proxy-dns-empty { margin:12px 0 0; font-size:13px; line-height:22px; font-weight:400; }
+@media(max-width:1100px) { #root .proxy-page .proxy-resolver-detail { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:600px) { #root .proxy-page .proxy-resolver-detail,.proxy-dns-health { grid-template-columns:minmax(0,1fr); } }

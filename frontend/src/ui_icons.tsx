@@ -57,6 +57,7 @@ import { NetworkInterfaceIcon } from "./network_interface_icon";
 import { HomeIcon } from "./home_icon";
 import { ConnectionIcon, GatewayIcon } from "./monitor_icons";
 import { SnatIcon } from "./snat_icon";
+import { ProxyAdvancedIcon, SystemDNSIcon } from "./proxy_settings_icons";
 import { ProductIcon, type Product } from "./product_icons";
 import {
   ArrowUp,
@@ -122,6 +123,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 const definitions: [RegExp, LucideIcon][] = [
+  [/^高级设置$/, ProxyAdvancedIcon as LucideIcon],
+  [/^系统\s?DNS$/, SystemDNSIcon as LucideIcon],
+  [/^分流配置$/, SettingsIcon as LucideIcon],
+  [/^代理分流$|^代理实时/, ProxyModeIcon as LucideIcon],
+  [/^连接记录$/, ConnectionIcon as LucideIcon],
   [/管理归属|管理来源|管理\s*Peer/, ManagementToolsIcon as LucideIcon],
   [/纳管/, AdoptIcon as LucideIcon],
   [/^完成$/, DoneIcon as LucideIcon],

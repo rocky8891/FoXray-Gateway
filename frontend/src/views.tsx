@@ -1382,7 +1382,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 title="节点直连"
                 info="VPS／隧道入口必须直连，避免代理循环。手动项与自动项分开维护。"
               >
-                <details className="xray-advanced" open>
+                <details className="xray-advanced">
                   <summary className="capture-node-trigger">查看与编辑直连地址</summary>
                   <div className="form-grid">
                     <Field

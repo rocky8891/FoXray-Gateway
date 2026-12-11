@@ -1,6 +1,6 @@
 import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
-import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
+import { api, errorMessage, list, record, type Dict, type Plan, type State } from "./api";
 import { Button, ErrorLine, Field, Modal, PageHeader, Panel, useResource } from "./ui";
 import { DNSPage } from "./dns";
 import { XrayObservationPolicy, XrayDNSPolicyInfo } from "./xray_observation_policy";
@@ -14,7 +14,7 @@ export function DNSManager({ state, value, onChange, act, advanced=false }: { st
   const capture = useResource<Dict>("/api/warp/host-mode", 5000, state.components.warp);
   const [editing, setEditing] = useState<Dict | null>(null), [fresh, setFresh] = useState(""), [ack, setAck] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null), [error, setError] = useState("");
-  const addresses = (v: unknown) => Array.isArray(v) ? v.map(String).join("\n") || "未配置" : "读取中";
+  const extraRules=list(r.data?.groups).filter(row=>row.source!=="/etc/dnsmasq.d/80-foxray-managed.conf");
   return <>
     {!advanced && <Panel className="dns-panel dns-path-panel">
       <PageHeader title="DNS 分流" description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随分流配置与高级设置共同保存。</p><XrayDNSPolicyInfo /></>} />
@@ -28,8 +28,18 @@ export function DNSManager({ state, value, onChange, act, advanced=false }: { st
     </Panel>}
     {advanced && <>
       <Panel><PageHeader title="域名识别与协议"/><XrayObservationPolicy value={value} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="protocol" /></Panel>
-      {[["host","系统 DNS",host],["warp","WARP 专用 DNS",warp]].map(([scope,title,res])=>{const resource=res as typeof host;return <Panel key={String(scope)}><PageHeader title={String(title)} description={String(scope)==="warp"?"仅供 WARP 隔离网络使用；模块关闭时配置保留。":"主机解析配置与实际生效地址；修改通过独立变更预览确认。"} actions={<Button disabled={state.read_only||(scope==="warp"&&!state.components.warp)} onClick={()=>setResolverScope(String(scope))}>编辑</Button>}/><ErrorLine error={resource.error||String(resource.data?.error||"")}/><dl className="dns-live-detail"><div><dt>当前生效地址</dt><dd>{scope==="warp"&&!state.components.warp?"模块停用，配置保留":addresses(resource.data?.servers)}</dd></div><div><dt>配置来源与状态</dt><dd>{String(resource.data?.backend||resource.data?.source||resource.data?.path||resource.data?.note||"未确认")}</dd></div></dl></Panel>})}
-      {list(r.data?.groups).some(row=>row.source!=="/etc/dnsmasq.d/80-foxray-managed.conf") ? <DNSMasqRules title="额外 DNS 转发规则" rows={list(r.data?.groups).filter(row=>row.source!=="/etc/dnsmasq.d/80-foxray-managed.conf")} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} /> : <Panel><PageHeader title="额外 DNS 转发规则"/><ErrorLine error={r.error}/><p className="muted">{r.data?"无额外规则":"正在读取…"}</p></Panel>}
+      {[["host","系统 DNS",host],["warp","WARP 专用 DNS",warp]].map(([scope,title,res])=>{
+        const resource=res as typeof host,disabled=scope==="warp"&&!state.components.warp;
+        const failed=!!resource.error||!!resource.data?.error;
+        const managed=scope==="host"&&(resource.data?.managed_by==="dnsmasq"||r.data?.managed_forwarder===true);
+        return <Panel key={String(scope)} className="proxy-resolver-panel"><PageHeader title={String(title)} description={scope==="warp"?"仅供 WARP 隔离网络使用；配置已读取不代表隧道连通。":"主机解析配置与实际生效地址；修改通过独立变更预览确认。"} actions={<Button disabled={state.read_only||disabled} onClick={()=>setResolverScope(String(scope))}>编辑</Button>}/>{!disabled&&<ErrorLine error={resource.error||String(resource.data?.error||"")}/>}<dl className="dns-live-detail proxy-resolver-detail">
+          <div><dt>当前生效地址</dt><dd className="proxy-summary-value" data-tone={disabled||failed?"muted":"info"}>{disabled?"模块停用，配置保留":failed?"未确认":Array.isArray(resource.data?.servers)?resource.data.servers.map(String).join("\n")||"未配置":"读取中"}</dd></div>
+          <div><dt>配置来源</dt><dd>{String(resource.data?.backend||resource.data?.source||(scope==="warp"?"WARP 独立网络空间":"系统解析器 / NetworkManager"))}</dd></div>
+          <div><dt>配置读取状态</dt><dd className="proxy-summary-value" data-tone={disabled?"muted":failed?"error":resource.data?"success":"muted"}>{disabled?"模块停用，配置保留":failed?"读取失败":resource.data?"配置已读取":"读取中"}</dd></div>
+          <div><dt>上游配置入口</dt><dd>{disabled?"启用模块后可编辑":managed?"分流配置 → DNS 分流":scope==="warp"?"本卡片编辑 → WARP 专用 DNS":"本卡片编辑 → 选择网络接口"}</dd></div>
+        </dl></Panel>})}
+      <DNSForwarderStatus data={r.data} error={r.error}/>
+      {extraRules.length ? <DNSMasqRules title="额外 DNS 转发规则" rows={extraRules} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} /> : <Panel><PageHeader title="额外 DNS 转发规则" description="仅列出 FoXray 统一配置之外的 dnsmasq 转发项；常规上游在分流配置中管理。"/><p className="proxy-dns-empty muted">{r.error?"额外规则读取失败":!r.data?"正在读取…":r.data.complete===false?"未完整读取，暂未发现额外规则":"无额外规则"}</p></Panel>}
       {Array.isArray(r.data?.issues) && r.data.issues.map((issue,i)=><ErrorLine key={i} error={String(issue)} />)}
     </>}
     {resolverScope && <Modal title={resolverScope==="warp"?"编辑 WARP 专用 DNS":"编辑系统 DNS"} onClose={()=>setResolverScope(null)} wide><DNSPage initialScope={resolverScope} fixedScope act={act} readOnly={state.read_only} warpEnabled={state.components.warp} onApplied={()=>{void host.refresh();void warp.refresh();}} /></Modal>}
@@ -42,6 +52,17 @@ export function DNSManager({ state, value, onChange, act, advanced=false }: { st
     </Modal>}
     {plan && <Modal title="DNS 上游变更预览" onClose={() => setPlan(null)}><p>{plan.summary}</p>{plan.warnings.map((v,i)=><p className="hint" key={i}>{v}</p>)}<pre className="command-preview">{plan.preview.join("\n")}</pre><div className="actions"><Button onClick={async()=>{if(await act("/api/network/apply",{id:plan.id})){setPlan(null);void r.refresh();}}}>应用并等待网络确认</Button></div></Modal>}
   </>;
+}
+
+function DNSForwarderStatus({data,error}:{data:Dict|null;error:string}) {
+ const policy=record(data?.system_policy);
+ const status=(value:unknown,yes:string,no:string)=>error||!data?["未确认","muted"]:value===true?[yes,"success"]:value===false?[no,"warning"]:["未确认","muted"];
+ const cards=[
+  ["dnsmasq 服务",...(error?["读取失败","error"]:!data?["读取中","muted"]:status(data.dnsmasq_active,"运行中","未运行"))],
+  ["dnsmasq 开机自启",...status(data?.dnsmasq_enabled,"已开启","未开启")],
+  ["FoXray DNS 策略",...status(policy.ready,"已就绪","未就绪")],
+ ];
+ return <Panel className="proxy-dns-forwarder"><PageHeader title="DNS 转发状态" description="服务与策略就绪状态来自运行信息，不代表已验证外部解析成功。"/><ErrorLine error={error}/><div className="proxy-dns-health">{cards.map(([label,text,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone}>{text}</strong></div>)}</div></Panel>;
 }
 
 function UpstreamField({label,value,disabled,onChange}:{label:string;value:unknown;disabled:boolean;onChange:(value:string[])=>void}) {

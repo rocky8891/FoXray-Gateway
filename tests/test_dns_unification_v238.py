@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).parents[1]
-spec = importlib.util.spec_from_file_location("upgrade237", ROOT / "upgrade_v0.9.237.py")
+spec = importlib.util.spec_from_file_location("upgrade238", ROOT / "upgrade_v0.9.238.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 d = m.dns
@@ -75,7 +75,7 @@ class DNSMigrationTest(unittest.TestCase):
                     restore.assert_called_once()
                 else:
                     m.main()
-                    self.assertEqual((base / "foxray").resolve().name, "foxray_v0.9.237")
+                    self.assertEqual((base / "foxray").resolve().name, "foxray_v0.9.238")
                     restore.assert_not_called()
                 apply.assert_called_once()
 
