@@ -74,7 +74,8 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 		// No conntrack peer context: dnsmasq is the client of this listener.
 		return d.app.warpHostDNS.resolve(ctx, raw, upstream, network)
 	}
-	if applied && yes(c["capture_host"]) && yes(c["lan_dns_intercept"]) {
+	// dnsmasq serves host and LAN clients through the same policy adapter.
+	if applied && (yes(c["capture_host"]) || yes(c["capture_lan"])) && yes(c["lan_dns_intercept"]) {
 		return d.app.lanDNS.resolve(ctx, raw, upstream, network)
 	}
 	servers := dnsPrivateServers(c, name)

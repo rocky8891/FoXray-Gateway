@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.80.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.232.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -72,7 +72,7 @@ class UpgradeSwitchTest(unittest.TestCase):
             args = ["upgrade", "--base", str(base), "--archive", str(package), "--sha256", sha, "--apply"]
             baseline = {"configuration": "same", "core_pid": 123}
             with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), \
-                 patch.object(m, "snapshot", return_value=baseline), patch.object(m, "command", return_value=""), \
+                 patch.object(m.dns, "protected_snapshot", return_value=baseline), patch.object(m.dns, "validate_dns", return_value=[]), patch.object(m, "command", return_value=""), \
                  patch.object(m, "healthy", side_effect=[False,True] if fail else [True]), \
                  patch.object(m.os, "geteuid", return_value=0), contextlib.redirect_stdout(io.StringIO()):
                 if fail:

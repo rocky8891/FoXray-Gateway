@@ -227,6 +227,21 @@ func (n *Network) DNSUpstreams() M {
 	if n.app.systemDNS != nil {
 		systemPolicy = n.app.systemDNS.status()
 	}
+	policyMode := "direct"
+	warp, routeErr := n.app.warpHostTableExists()
+	if routeErr != nil {
+		policyMode = "unknown"
+	} else if warp {
+		policyMode = "warp"
+	} else {
+		n.app.mu.RLock()
+		if n.app.applied && (yes(config["capture_host"]) || yes(config["capture_lan"])) && yes(config["lan_dns_intercept"]) {
+			policyMode = "xray"
+		}
+		n.app.mu.RUnlock()
+	}
+	systemPolicy["mode"] = policyMode
+	systemPolicy["listener"] = "127.0.0.1:1057"
 	return M{"managed_forwarder": managedDNSMasq(), "system_policy": systemPolicy, "groups": groups, "issues": uniq(issues), "complete": len(issues) == 0, "dnsmasq_active": strings.TrimSpace(active) == "active", "dnsmasq_enabled": strings.TrimSpace(enabled) == "enabled", "direct": direct, "proxy": proxy, "updated": now()}
 }
 

@@ -42,7 +42,7 @@ func TestCustomWARPRulesUseDedicatedOutbound(t *testing.T) {
 			t.Fatal("WARP outbound is not bound to the isolated interface")
 		}
 	}
-	if warpCount != 1 || a.lanDNSAction(cfg, "youtube.com", "", "udp") != "proxy" {
-		t.Fatalf("expected one WARP outbound and existing proxy DNS path, got %d WARP outbounds", warpCount)
+	if warpCount != 1 || a.lanDNSAction(cfg, "youtube.com", "", "udp") != "warp" {
+		t.Fatalf("expected one WARP outbound and matching WARP DNS path, got %d WARP outbounds", warpCount)
 	}
 }

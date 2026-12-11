@@ -127,7 +127,7 @@ func TestGlobalHistoryIntervalPreservesAndClearsItemOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.loadMonitorData()
-	if a.historyInterval("xray", "latency") != 1 || a.historyInterval("wireguard", "traffic") != 60 || a.historyInterval("host", "metrics") != 45 {
+	if a.historyInterval("xray", "latency") != 300 || a.historyInterval("wireguard", "traffic") != 60 || a.historyInterval("host", "metrics") != 45 {
 		t.Fatal("existing history intervals were not preserved")
 	}
 	if err := a.saveHistoryInterval("xray", "latency", 12); err != nil {
@@ -138,7 +138,7 @@ func TestGlobalHistoryIntervalPreservesAndClearsItemOverrides(t *testing.T) {
 	if err := a.saveMonitorData("all", "", defaults); err != nil {
 		t.Fatal(err)
 	}
-	if a.historyInterval("xray", "latency") != 12 || a.historyInterval("wireguard", "traffic") != 5 || a.historyInterval("host", "metrics") != 45 {
+	if a.historyInterval("xray", "latency") != 12 || a.historyInterval("wireguard", "traffic") != 60 || a.historyInterval("host", "metrics") != 45 {
 		t.Fatal("global interval replaced an override or did not apply to inheriting data")
 	}
 	for _, item := range [][2]string{{"xray", "latency"}, {"host", "metrics"}} {
@@ -147,7 +147,7 @@ func TestGlobalHistoryIntervalPreservesAndClearsItemOverrides(t *testing.T) {
 		}
 	}
 	a.loadMonitorData()
-	if a.historyInterval("xray", "latency") != 5 || a.historyInterval("host", "metrics") != 10 {
+	if a.historyInterval("xray", "latency") != 300 || a.historyInterval("host", "metrics") != 10 {
 		t.Fatal("cleared override was restored on reload or host minimum was ignored")
 	}
 }

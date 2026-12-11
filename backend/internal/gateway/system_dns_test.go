@@ -44,6 +44,35 @@ func TestSystemDNSDoesNotFallBackWhenCaptureStateIsUnknown(t *testing.T) {
 	}
 }
 
+func TestSystemDNSUsesLANOnlyPolicyAndConfiguredActions(t *testing.T) {
+	a, _ := fixture(t)
+	a.applied = true
+	a.cfg["capture_host"] = false
+	a.cfg["capture_lan"] = true
+	a.cfg["lan_dns_intercept"] = true
+	a.cfg["rule_sets"] = []any{}
+	a.systemDNS.systemRouteAt = time.Now()
+	a.systemDNS.systemWarp = false
+	for _, action := range []string{"direct", "warp", "block"} {
+		a.cfg["custom_rules"] = []any{M{"enabled": true, "type": "domain", "targets": []any{"policy-check.example.org"}, "network": "tcp,udp", "action": action}}
+		a.lanDNS.invalidate()
+		calls := []string{}
+		a.lanDNS.exchange = func(_ context.Context, got, server string, raw []byte) ([]byte, error) {
+			calls = append(calls, got)
+			return dnsFixtureReply(raw, false), nil
+		}
+		raw := testDNSQuery("policy-check.example.org", 1)
+		reply := a.systemDNS.resolve(a.ctx, raw, "127.0.0.1", "udp")
+		if action == "block" {
+			if len(calls) != 0 || reply[3]&15 != 5 {
+				t.Fatal(action, calls, reply)
+			}
+		} else if len(calls) != 1 || calls[0] != action || reply[3]&15 != 0 {
+			t.Fatal(action, calls, reply)
+		}
+	}
+}
+
 func TestDNSSetupRestoresExistingAndNewFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dns.conf")
 	original := []byte("search corp.example\nnameserver 192.0.2.53\n")

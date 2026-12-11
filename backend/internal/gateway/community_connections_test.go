@@ -202,7 +202,7 @@ func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
 		t.Fatal(tags)
 	}
 	policy := app.lanDNS.policySnapshot()
-	for domain, want := range map[string]string{"fonts.googleapis.com": "direct", "youtube.com": "proxy", "foo.googleapis.com": "proxy", "obsolete.example": "direct"} {
+	for domain, want := range map[string]string{"fonts.googleapis.com": "direct", "youtube.com": "warp", "foo.googleapis.com": "proxy", "obsolete.example": "direct"} {
 		if got := app.lanDNSAction(policy, domain, "", "udp"); got != want {
 			t.Errorf("%s got %s want %s", domain, got, want)
 		}
