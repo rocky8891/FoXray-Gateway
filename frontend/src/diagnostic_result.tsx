@@ -207,8 +207,10 @@ function FirewallDiagnosticFacts({ data, onRefresh }: { data: Dict; onRefresh?: 
 
 function DNSDiagnosticFacts({data:d}:{data:Dict}) {
  const p=record(d.parameters),flows=list(d.probe_connections);
+ const capture=record(d.lan_capture),lan=p.scope==="lan";
  const node=record(d.actual_node),attempts=list(d.dns_upstream_attempts||d.upstream_connections),requests=list(d.dns_request_connections);
  return <>
+ {lan&&<section className="dns-forwarding-path" aria-label="LAN DNS 规则推演"><div className="dns-forwarding-title"><strong>LAN PC 规则推演</strong><span className={capture.unknown?"fair":capture.captured?"good":"fair"}>{capture.unknown?"接管待确认":capture.captured?"预计接管":Object.keys(capture).length?"预计不接管":"推演未完成"}</span></div><p>{String(capture.reason||"请查看参数校验与执行日志")}</p><p className="hint">{String(d.lan_simulation_note||"仅做规则推演与网关代测，不代表 LAN 电脑端到端测试。")}</p></section>}
  {d.dns_observed_path!=null&&<section className="dns-forwarding-path" aria-label="DNS 转发路径">
   <div className="dns-forwarding-title"><strong>本次观测路径</strong><span className={d.dns_path_status==="observed"?"good":"fair"}>{d.dns_path_status==="observed"?"已取得转发证据":"路径待确认"}</span></div>
   <p>{String(d.dns_observed_path)}</p>
@@ -217,8 +219,9 @@ function DNSDiagnosticFacts({data:d}:{data:Dict}) {
  </section>}
  <dl className="diagnostic-facts">
   <div><dt>查询域名与记录类型</dt><dd>{String(p.query||p.domain||"—")} · A</dd></div>
-  <div><dt>请求填写的 DNS 服务器</dt><dd>{String(p.server||p.target||"—")}:{String(p.port||53)}</dd></div>
-  <div><dt>诊断范围</dt><dd>{p.scope === "lan" ? "LAN 规则模拟；实际请求由网关发起" : "网关本机"}</dd></div>
+  <div><dt>{lan?"客户端原 DNS":"请求填写的 DNS 服务器"}</dt><dd>{String(p.server||p.target||"—")}:{String(p.port||53)}</dd></div>
+  <div><dt>诊断来源</dt><dd>{lan ? "LAN PC 模拟；真实查询由网关发起" : "网关本机"}</dd></div>
+  {lan&&<><div><dt>模拟客户端</dt><dd>{String(p.source||"未填写")} · 入口 {String(p.ingress||"未选择")}</dd></div><div><dt>模拟请求协议与源端口</dt><dd>{String(p.transport||"udp").toUpperCase()} · {String(p.source_port||53000)} → 53</dd></div><div><dt>入口匹配规则（推演）</dt><dd>{String(capture.rule||"未取得")}</dd></div><div><dt>接管模块（推演）</dt><dd>{String(capture.module||"未确认")}</dd></div><div><dt>真实查询方式</dt><dd>{d.lan_test_mode==="resolver"?"调用接管解析器，实际查询策略上游":d.lan_test_mode==="client-dns"?"绕过本机接管，经系统路由代测客户端 DNS":"未执行"}</dd></div></>}
   <div><dt>诊断路径选择</dt><dd>{String(d.path||"未完成")}</dd></div>
   <div><dt>DNS 应答耗时</dt><dd>{d.dns_query_ms!=null?Number(d.dns_query_ms).toFixed(2)+" ms":"未取得"}</dd></div>
   <div><dt>应答验证</dt><dd>{d.dns_response_verified===true?"有效 A 记录应答已验证":"未获得有效 A 记录应答"}</dd></div>

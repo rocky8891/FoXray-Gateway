@@ -17,12 +17,27 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	if port == 0 {
 		port = 53
 	}
-	scope := "host"
+	scope := firstNonempty(str(data["scope"]), "host")
 	if mode == "policy-lan" {
 		scope = "lan"
 	}
-	params := M{"kind": "dns", "domain": domain, "query": domain, "server": server, "target": server, "mode": mode, "protocol": "dns", "port": port, "scope": scope}
+	params := M{"kind": "dns", "domain": domain, "query": domain, "server": server, "target": server, "mode": mode, "protocol": "dns", "port": port, "scope": scope, "transport": firstNonempty(str(data["transport"]), "udp")}
+	if scope != "host" && scope != "lan" {
+		return errors.New("DNS 诊断来源无效")
+	}
+	if scope == "lan" {
+		params["source"], params["ingress"] = strings.TrimSpace(str(data["source"])), strings.TrimSpace(str(data["ingress"]))
+		params["source_port"] = data["source_port"]
+		if params["source_port"] == nil {
+			params["source_port"] = 53000
+		}
+		params["mode"] = "policy-lan"
+		mode = "policy-lan"
+	}
 	result["parameters"] = params
+	if params["transport"] != "udp" && params["transport"] != "tcp" {
+		return errors.New("DNS 查询协议无效")
+	}
 	a.stage(j, "检查 DNS 查询参数")
 	a.jobDetail(j, "检查 DNS 查询域名、服务器和诊断路径")
 	if !safeHostname(domain) {
@@ -51,7 +66,13 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	defer a.removeDNSProbe(trace)
 	packets, stopPackets := observeDNSDiagnosticPackets(domain)
 	defer stopPackets()
-	measured, e := a.testDNSUpstream(ctx, params)
+	var measured M
+	var e error
+	if scope == "lan" {
+		measured, e = a.testLANDNSDiagnostic(ctx, params, result)
+	} else {
+		measured, e = a.testDNSUpstream(ctx, params)
+	}
 	if measured != nil {
 		for key, value := range measured {
 			result[key] = value
@@ -60,7 +81,11 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	if e != nil {
 		return e
 	}
-	if mode != "policy" && mode != "policy-lan" {
+	if decision := obj(result["lan_capture"]); len(decision) > 0 {
+		a.jobDetail(j, "LAN 入口规则推演："+str(decision["rule"])+"；"+str(decision["reason"]))
+		a.jobDetail(j, "实际查询方式："+str(result["path"]))
+	}
+	if (mode != "policy" && mode != "policy-lan") || result["lan_test_mode"] == "client-dns" {
 		result["dns_request_connections"] = result["probe_connections"]
 		dnsTraceResult(result, trace)
 	}

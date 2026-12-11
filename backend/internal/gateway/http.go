@@ -270,6 +270,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.diagnosticResult(q.Get("job")))
 	case path == "/api/diagnostics/history":
 		writeResponse(w, 200, a.diagnosticHistory(q.Get("before"), q.Get("kind")))
+	case path == "/api/diagnostics/dns/context":
+		writeResponse(w, 200, M{"topology": currentTopology(), "interfaces": a.network.Interfaces()})
 	case path == "/api/network/plans":
 		writeResponse(w, 200, M{"plans": a.network.Plans(), "server_time": now()})
 	case path == "/api/time":

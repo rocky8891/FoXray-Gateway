@@ -377,7 +377,7 @@ func (a *App) testDNSUpstream(ctx context.Context, d M) (M, error) {
 				return nil, errors.New("所选范围未开启智能 DNS 接管")
 			}
 		}
-		result, err := a.measureResolverDNS(ctx, ip.String(), port, domain, false, resolver)
+		result, err := a.measureResolverDNS(ctx, ip.String(), port, domain, d["transport"] == "tcp", resolver)
 		result["path"] = "当前 DNS 接管规则模拟（实际查询上游）"
 		result["tested_at"] = now()
 		result["ok"] = err == nil
@@ -402,7 +402,7 @@ func (a *App) testDNSUpstream(ctx context.Context, d M) (M, error) {
 	default:
 		return nil, errors.New("DNS 测试路径无效")
 	}
-	result, err := measureDiagnosticDNSUsing(ctx, ip.String(), port, domain, false, func(ctx context.Context, network string) (net.Conn, error) {
+	result, err := measureDiagnosticDNSUsing(ctx, ip.String(), port, domain, d["transport"] == "tcp", func(ctx context.Context, network string) (net.Conn, error) {
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 		if err == nil {
 			if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {

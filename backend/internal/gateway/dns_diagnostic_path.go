@@ -115,7 +115,16 @@ func (a *App) enrichDNSDiagnosticPath(ctx context.Context, p, result M, started 
 	result["dns_interface_basis"] = "未捕获到与本次查询元组匹配的出站包"
 	stages, _ := result["dns_forwarding_stages"].([]string)
 	parts := append([]string{"网关诊断进程"}, stages...)
-	if strings.HasPrefix(mode, "policy") {
+	if p["scope"] == "lan" && result["lan_capture"] != nil {
+		decision := obj(result["lan_capture"])
+		prefix := "LAN PC " + str(p["source"]) + " → 入口 " + str(p["ingress"]) + " → 原 DNS " + server
+		if yes(decision["captured"]) {
+			result["expected"] = prefix + " → " + str(decision["rule"]) + "（规则推演）→ 网关解析器与所选上游"
+		} else {
+			result["expected"] = prefix + " → 不接管（规则推演）；网关经系统路由代测原 DNS"
+		}
+		result["dns_routing_mode"] = str(result["lan_simulation_note"])
+	} else if strings.HasPrefix(mode, "policy") {
 		result["expected"] = "网关诊断进程 → 所选范围的 DNS 解析规则 → 规则选定的上游与出口"
 		result["dns_routing_mode"] = "接管规则模拟：从网关解析器开始真实查询，未经过客户端、dnsmasq 或内核 DNS 重定向"
 	} else {

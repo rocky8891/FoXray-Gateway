@@ -12,6 +12,8 @@ import zipfile
 
 spec = importlib.util.spec_from_file_location("upgrade093", Path(__file__).parents[1] / "upgrade_v0.9.77.py")
 m = importlib.util.module_from_spec(spec)
+if not Path(spec.origin).is_file():
+    raise unittest.SkipTest("historical upgrade script archived; current upgrade tested in test_upgrade.py")
 spec.loader.exec_module(m)
 
 def archive(extra=None):
