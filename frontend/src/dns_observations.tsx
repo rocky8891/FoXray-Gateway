@@ -4,11 +4,11 @@ import { ChevronDown, ChevronUp, Pause, Play, RefreshCw } from "lucide-react";
 import { Button, Empty, ErrorLine, Field, LiveRefreshContext, Modal, SettingInfo, Table, useResource } from "./ui";
 import { Pagination } from "./resource_controls";
 
-type DNSNode = { id: string; kind: string; label: string; count: number };
-type DNSEdge = { from: string; to: string; count: number; expected: boolean };
-type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; entry: string; rule: string; rule_id: string; policy_version: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
-type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
-type DNSView = { items: DNSRow[]; total: number; retained: number; nodes: DNSNode[]; edges: DNSEdge[]; page: number; page_size: number; updated: number; coverage: string };
+export type DNSNode = { id: string; kind: string; label: string; count: number };
+export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
+export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; entry: string; rule: string; rule_id: string; policy_version: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
+export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
+export type DNSView = { items: DNSRow[]; total: number; retained: number; nodes: DNSNode[]; edges: DNSEdge[]; page: number; page_size: number; updated: number; coverage: string };
 const stages = [["source", "查询来源"], ["entry", "解析入口"], ["rule", "命中规则"], ["upstream", "应答上游"], ["exit", "查询出口"]];
 const actionName = (action: string) => action.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",block:"阻断"}[action] || "未确认");
 const resultName = (value: string) => ({NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败",REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答"}[value] || value);
@@ -17,11 +17,11 @@ function pathIDs(row: DNSRow) {
   return ["source:"+row.source,"entry:"+row.entry,"rule:"+row.policy_version+"|"+row.rule_id+"|"+row.rule,"upstream:"+(row.initial_action==="block"?"不查询上游":row.upstream||"未获有效上游应答"),"exit:"+row.expected_exit];
 }
 
-function DNSTopology({ data, filter, selected, onFilter }: { data: DNSView; filter: string; selected: DNSRow | null; onFilter: (id: string) => void }) {
+export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stages, selectedPath, label="实时 DNS 分流拓扑" }: { data: Pick<DNSView,"nodes"|"edges"|"total">; filter: string; selected: DNSRow | null; onFilter: (id: string) => void; stageLabels?:string[][]; selectedPath?:string[]; label?:string }) {
   const root = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<{ width:number; height:number; paths:{edge:DNSEdge; d:string; x:number; y:number}[] }>({width:0,height:0,paths:[]});
-  const path = new Set(selected ? pathIDs(selected) : []);
-  const groups = stages.map(([kind,label]) => { const nodes=data.nodes.filter(n=>n.kind===kind); const shown=nodes.filter(n=>path.has(n.id)||n.id===filter); for(const n of nodes)if(shown.length<6&&!shown.includes(n))shown.push(n); return {kind,label,shown,other:nodes.filter(n=>!shown.includes(n))}; });
+  const path = new Set(selectedPath ?? (selected ? pathIDs(selected) : []));
+  const groups = stageLabels.map(([kind,label]) => { const nodes=data.nodes.filter(n=>n.kind===kind); const shown=nodes.filter(n=>path.has(n.id)||n.id===filter); for(const n of nodes)if(shown.length<6&&!shown.includes(n))shown.push(n); return {kind,label,shown,other:nodes.filter(n=>!shown.includes(n))}; });
   useLayoutEffect(() => {
     const host=root.current;if(!host)return;
     const measure=()=>{
@@ -36,17 +36,17 @@ function DNSTopology({ data, filter, selected, onFilter }: { data: DNSView; filt
         return [{edge,d:vertical?('M'+x1+','+y1+' C'+x1+','+y+' '+x2+','+y+' '+x2+','+y2):('M'+x1+','+y1+' C'+x+','+y1+' '+x+','+y2+' '+x2+','+y2),x,y}];
       });setGeometry({width:host.offsetWidth,height:host.offsetHeight,paths});
     };measure();const observer=new ResizeObserver(measure);observer.observe(host);return ()=>observer.disconnect();
-  },[data,selected,filter]);
-  if (!data.total) return <Empty>暂无进入 FoXray 解析器的业务查询</Empty>;
-  return <div className="dns-live-topology" ref={root} aria-label="实时 DNS 分流拓扑">
+  },[data,selected,filter,selectedPath]);
+  if (!data.total) return <Empty>当前窗口暂无符合条件的观测记录</Empty>;
+  return <div className="dns-live-topology" ref={root} aria-label={label}>
     {geometry.width>0&&<svg className="dns-live-links" width={geometry.width} height={geometry.height} aria-hidden="true">
-      {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)?"selected":"")}><path d={d}/></g>)}
+      {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to+String(edge.expected)} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)?"selected":"")}><path d={d}/></g>)}
     </svg>}
     {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes">{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")} aria-pressed={filter===node.id} title={node.label} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
   </div>;
 }
 
-function DNSObservationDetail({ row, onClose }: { row:DNSRow; onClose:()=>void }) {
+export function DNSObservationDetail({ row, onClose }: { row:DNSRow; onClose:()=>void }) {
   const r=useResource<DNSDetail>("/api/network/dns/observations/"+encodeURIComponent(row.id),0);
   const d=r.data;
   return <Modal title="DNS 查询详情" onClose={onClose} wide>

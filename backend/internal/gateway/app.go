@@ -39,6 +39,7 @@ type App struct {
 	dnsProbeMu                              sync.Mutex
 	dnsProbes                               map[string]*dnsDiagnosticTrace
 	dnsObservations                         dnsObservationStore
+	proxyObservations                       proxyObservationStore
 	updateMu                                sync.Mutex
 	listener                                string
 	interfaceCache                          interfaceCounterCache
@@ -109,6 +110,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 		return nil, errors.New("代理配置无法读取")
 	}
 	a.routes.setDomainCollection(yes(a.cfg["domain_identification"]))
+	a.routes.onRecord = a.observeProxyRoute
 	migratePresetSources(a.cfg)
 	migrateLegacyCaptureExclusions(a.cfg)
 	a.native = M{"nodes": []any{}, "subscriptions": []any{}, "excluded": M{}}

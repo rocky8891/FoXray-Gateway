@@ -28,6 +28,7 @@ type routeEvent struct {
 	Protocol    string `json:"protocol"`
 }
 type routeObserver struct {
+	onRecord func(routeEvent)
 	mu       sync.RWMutex
 	events   map[string][]routeEvent
 	ready    bool
@@ -62,7 +63,13 @@ func (o *routeObserver) record(e routeEvent) bool {
 	e.Source = webhookAddress(e.Source)
 	e.receivedAt = time.Now().UnixNano()
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	accepted := false
+	defer func() {
+		o.mu.Unlock()
+		if accepted && o.onRecord != nil {
+			o.onRecord(e)
+		}
+	}()
 	if e.Inbound != "tun" {
 		if expiry, ok := o.probes[eventKey(e)]; !ok || time.Now().After(expiry) {
 			return true
@@ -94,6 +101,7 @@ func (o *routeObserver) record(e routeEvent) bool {
 		events = events[len(events)-8:]
 	}
 	o.events[key] = events
+	accepted = true
 	return true
 }
 

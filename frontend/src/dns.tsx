@@ -19,6 +19,7 @@ export function DNSPage({
   warpEnabled = true,
   onApplied,
   collapsible = false,
+  fixedScope = false,
 }: {
   act: Act;
   initialScope?: string;
@@ -26,6 +27,7 @@ export function DNSPage({
   warpEnabled?: boolean;
   onApplied?: () => void;
   collapsible?: boolean;
+  fixedScope?: boolean;
 }) {
   const [expanded, setExpanded] = useState(!collapsible);
   const contentId = useId();
@@ -51,7 +53,7 @@ export function DNSPage({
   return (
     <Panel className={"dns-panel dns-resolver-panel" + (!expanded ? " panel-action-bar" : "")}>
       <PageHeader
-        title="系统与 WARP 解析器"
+        title={scope === "warp" ? "WARP 专用 DNS" : "系统 DNS"}
         icon={<DnsIcon size={20} />}
         description={
           <>
@@ -73,7 +75,7 @@ export function DNSPage({
       <div id={contentId} className="dns-resolver-content" hidden={!expanded}>
       <ErrorLine error={error || r.error || String(r.data?.error || "")} />
       <div className="form-grid">
-        <Field label="DNS 范围">
+        {!fixedScope && <Field label="DNS 范围">
           <select
             value={scope}
             onChange={(e) => {
@@ -85,7 +87,7 @@ export function DNSPage({
             <option value="host">宿主机系统解析器</option>
             {warpEnabled && <option value="warp">WARP 隔离解析器</option>}
           </select>
-        </Field>
+        </Field>}
         {scope === "host" && (
           <Field label="接口">
             <select

@@ -758,6 +758,7 @@ export function RuleSetsEditor({
   appliedID,
   nodes = [],
   saveFeedback,
+  draftOnly = false,
   onClearSaveFeedback,
   onSave,
   readOnly,
@@ -771,6 +772,7 @@ export function RuleSetsEditor({
   appliedID: string;
   nodes?: Node[];
   onSave: () => void;
+  draftOnly?: boolean;
   saveFeedback?: OperationNotice | null;
   onClearSaveFeedback?: () => void;
   readOnly: boolean;
@@ -1060,7 +1062,7 @@ export function RuleSetsEditor({
         >
           <div className="management-toolbar modal-top-actions">
             <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
-            <Button variant="primary" highlighted={hasRuleChanges} disabled={readOnly || updatePending || saveFeedback?.kind === "info" || !hasRuleChanges} onClick={onSave}>保存并应用</Button>
+            <Button variant="primary" highlighted={hasRuleChanges} disabled={updatePending || (!draftOnly && (readOnly || saveFeedback?.kind === "info" || !hasRuleChanges))} onClick={draftOnly ? () => setSelected("") : onSave}>{draftOnly ? "完成编辑" : "保存并应用"}</Button>
             <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
           </div>
           <ErrorLine error={updateError} />

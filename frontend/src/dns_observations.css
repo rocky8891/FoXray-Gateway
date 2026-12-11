@@ -35,3 +35,6 @@
 .dns-live-answers { white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(max-width:1050px) { .dns-live-topology { gap:24px; } }
 @media(max-width:700px) { .dns-live-topology { grid-template-columns:minmax(0,1fr); gap:32px; } .dns-live-stage { gap:8px; } .dns-live-nodes { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; } #root .dns-live-node { width:min(100%,230px); flex:1 1 130px; } .dns-live-detail { grid-template-columns:minmax(0,1fr); } }
+
+.proxy-live-lane-heading { display:flex; align-items:flex-start; margin:4px 0 0; font-size:14px; line-height:20px; }
+.proxy-page .dns-live-section > p { margin:0; }

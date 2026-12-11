@@ -312,6 +312,15 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.network.DNSUpstreams())
 	case path == "/api/network/dns/observations":
 		writeResponse(w, 200, a.dnsObservations.view(q))
+	case path == "/api/proxy/observations":
+		writeResponse(w, 200, a.proxyObservationView(q))
+	case strings.HasPrefix(path, "/api/proxy/observations/"):
+		row := a.proxyObservations.detail(strings.TrimPrefix(path, "/api/proxy/observations/"))
+		if row == nil {
+			writeResponse(w, 404, M{"error": "连接记录已过期或被淘汰"})
+		} else {
+			writeResponse(w, 200, row)
+		}
 	case strings.HasPrefix(path, "/api/network/dns/observations/"):
 		row := a.dnsObservations.detail(strings.TrimPrefix(path, "/api/network/dns/observations/"))
 		if row == nil {

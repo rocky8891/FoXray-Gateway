@@ -125,7 +125,7 @@ func (n *Network) DNSView(scope, iface string) M {
 	if managedDNSMasq() {
 		result["editable"] = false
 		result["managed_by"] = "dnsmasq"
-		result["note"] = "系统解析器由 dnsmasq 统一管理；请在代理 → DNS 修改上游。"
+		result["note"] = "系统解析器由 dnsmasq 统一管理；请在代理 → 分流配置 修改上游。"
 		return result
 	}
 	result["note"] = "仅更改所选接口的DNS，不启停连接、不修改VPN接口；需预览、应用并在120秒内确认。"

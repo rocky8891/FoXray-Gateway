@@ -665,6 +665,9 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 			a.lanDNS.stop()
 		}
 		a.routes.setDomainCollection(yes(c["domain_identification"]))
+		if !yes(c["domain_identification"]) {
+			a.proxyObservations.clearDomains()
+		}
 		a.switchRecord(oldActive, target, str(first(data["method"], "manual")), true, "", uiAction...)
 		a.audit("proxy.updated", "代理状态已更新", true, M{"active": target, "enabled": c["enabled"], "route_profile": c["route_profile"]}, uiAction...)
 	}

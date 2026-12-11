@@ -327,7 +327,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 		if row.Diagnostic && q.Get("diagnostic") != "1" {
 			continue
 		}
-		if search != "" && !strings.Contains(strings.ToLower(row.Domain+" "+row.Source), search) {
+		if search != "" && !strings.Contains(strings.ToLower(row.Domain+" "+row.Source+" "+row.Upstream+" "+strings.Join(row.Answers, " ")), search) {
 			continue
 		}
 		if result := q.Get("result"); result != "" && row.Result != result {

@@ -386,6 +386,7 @@ func (m *ConnectionMonitor) collect() {
 	for key, tag := range webhookHints {
 		actualRoutes[key] = tag
 	}
+	a.observeProxyConnections(rows, summaries)
 	rows, routingSummary = filterXrayBusiness(rows, engine, actualRoutes)
 	for _, row := range rows {
 		key := socketMetadataKey(str(row["protocol"]), str(row["source"]), str(row["destination"]))

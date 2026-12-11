@@ -70,10 +70,10 @@ import "./card_spacing.css";
 const navigation: [Page, string][] = [
   ["overview", "主页"],
   ["monitoring", "监控"],
+  ["proxy", "代理"],
   ["xray", "Xray"],
   ["wireguard", "WireGuard"],
   ["warp", "WARP"],
-  ["proxy", "代理"],
   ["network", "网络"],
   ["firewall", "防火墙"],
   ["diagnostics", "诊断"],
@@ -776,7 +776,7 @@ function App() {
                       可预览配置和临时密钥，不会修改接口、路由或服务
                     </div>
                   )}
-                  {state && ["proxy","network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
+                  {state && ["network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
                   {!state ? (
                     <Panel>
                       <div className="loading">

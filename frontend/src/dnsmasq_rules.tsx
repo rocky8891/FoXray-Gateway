@@ -8,7 +8,7 @@ import { ErrorLine, Field, JsonDetails, Modal, PageHeader, Panel, Table, type Co
 import type { Dict } from "./api";
 
 const widthKey = "dnsmasq-forwarding-rules-v1";
-export function DNSMasqRules({rows:sourceRows,issues,readOnly,refresh,onEdit}:{rows:Dict[];issues:string[];readOnly:boolean;refresh:()=>Promise<unknown>;onEdit:(row:Dict)=>void}) {
+export function DNSMasqRules({rows:sourceRows,issues,readOnly,refresh,onEdit,title="dnsmasq 转发规则"}:{title?:string;rows:Dict[];issues:string[];readOnly:boolean;refresh:()=>Promise<unknown>;onEdit:(row:Dict)=>void}) {
  const [query,setQuery]=useState(""),[filters,setFilters]=useState<Record<string,string>>({}),[sort,setSort]=useState({key:"source",direction:1}),[details,setDetails]=useState<Dict>();
  const editable=(row:Dict)=>row.editable&&!readOnly?"可编辑":"只读";
  const columnValue=(row:Dict,key:string):string|number=>key==="domain_count"?Number(row.domain_count||0):key==="editable"?editable(row):String(row[key]||"");
@@ -28,7 +28,7 @@ export function DNSMasqRules({rows:sourceRows,issues,readOnly,refresh,onEdit}:{r
   {key:"actions",label:"操作",render:row=><ActionMenu label={"dnsmasq "+String(row.upstream)} items={[{label:"详情",onClick:()=>setDetails(row)},{label:"编辑上游",disabled:readOnly||!row.editable,title:row.editable?undefined:"此条目由统一 DNS 策略管理或包含未支持的选择器",onClick:()=>onEdit(row)}]}/>},
  ];
  return <Panel className="dns-panel dnsmasq-rules-panel management-panel">
-  <PageHeader title="dnsmasq 转发规则" description="按配置来源和上游汇总已读取的转发项。支持搜索、列排序、筛选和导出；编辑上游仍保留全部域名条件，先预览再应用。"/>
+  <PageHeader title={title} description="按配置来源和上游汇总已读取的转发项。支持搜索、列排序、筛选和导出；编辑上游仍保留全部域名条件，先预览再应用。"/>
   <CompactFilters label="dnsmasq 转发规则筛选" active={Object.values(filters).some(Boolean)} before={<button type="button" className="button secondary" onClick={()=>void refresh()}><RefreshCw size={16}/>刷新</button>} actions={<ExportButton name="dnsmasq转发规则" rows={selection.chosen.length?selection.chosen:rows} columns={[["配置来源",row=>row.source],["上游",row=>row.upstream],["域名条件数",row=>row.domain_count],["默认转发数",row=>row.default_count],["管理状态",editable]]}/>} reset={<ResetFilters active={!!query||Object.values(filters).some(Boolean)} selectedCount={selection.chosen.length} summary={`${rows.length} 项`} onClick={()=>{setQuery("");setFilters({});selection.setSelected(new Set())}}/>}>
    <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label="搜索 dnsmasq 转发规则" placeholder="查询配置来源、上游或域名" value={query} onChange={e=>{setQuery(e.target.value);selection.setSelected(new Set())}}/></AdaptiveSearch>
    <Field label="配置来源"><select aria-label="dnsmasq 配置来源筛选" value={filters.source||""} onChange={e=>setFilter("source",e.target.value)}><option value="">全部来源</option>{[...new Set(sourceRows.map(row=>String(row.source)))].sort().map(v=><option key={v} value={v}>{v.split("/").pop()}</option>)}</select></Field>

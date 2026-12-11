@@ -42,3 +42,9 @@
 :is(#root,body) .dnsmasq-rules-panel .table-wrap > table :is(th,td)[data-column="selected"] { text-align:center!important; padding-inline:8px!important; }
 .dnsmasq-rules-panel .table-wrap .dnsmasq-match-column small { color:var(--muted); }
 .dns-diagnostic-panel > .form-grid { margin-block:12px; }
+
+#root .proxy-page .proxy-live-status .xray-runtime-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0 0; padding:0; }
+#root .proxy-page .proxy-live-status .xray-runtime-summary > div { padding:14px; min-height:86px; border:1px solid transparent; background:var(--status-card-bg); }
+#root .proxy-page .proxy-live-status .xray-runtime-summary > div:hover { border-color:var(--line); }
+@media(max-width:1100px) { #root .proxy-page .proxy-live-status .xray-runtime-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:600px) { #root .proxy-page .proxy-live-status .xray-runtime-summary { grid-template-columns:minmax(0,1fr); } }
