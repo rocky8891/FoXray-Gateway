@@ -1049,8 +1049,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     if(saved==="dns")return "config";
     if(saved==="exclusions"||saved==="exits")return "advanced";
     if(saved==="config"&&localStorage.getItem("foxray.proxy.config.tab")==="advanced")return "advanced";
-    return ["dns-live","proxy-live","config","advanced","dns-diagnostic"].includes(saved)?saved:"dns-live";
+    return ["dns-live","proxy-live","config","advanced","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
   });
+  const [dnsFocus,setDNSFocus]=useState(0);
+  const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("config");localStorage.setItem("foxray.proxy.tab","config");localStorage.removeItem("foxray.proxy.config.tab")};
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
@@ -1240,7 +1242,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["dns-diagnostic","DNS诊断"]]} value={proxyTab} onChange={v=>{setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
+      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
       {(basic||advanced) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
       {network && <ProxyLive state={state} warp={warpMode.data ?? undefined} active={proxyTab} />}
       {(basic||advanced) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
@@ -1445,6 +1447,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           </>}
         </Panel>}
         {network && proxyTab === "dns-diagnostic" && <DNSDiagnostic state={state} act={act} />}
+        {network && proxyTab === "path-diagnostic" && <Diagnostics act={act} />}
         {!network && state.components.xray && <Panel className="xray-detection-panel">
           <PageHeader
             title="节点检测"
@@ -1711,7 +1714,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             )}
           </div>
         </Panel>}
-        {basic && <DNSManager state={state} value={draft} onChange={update} act={act} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced />}
+        {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
         {(network ? (basic||advanced) : state.components.xray) && <div className="save-all-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
           <div><h2 className="metric-heading tone-green">{labelIcon("配置与同步",20)}配置与同步<SettingInfo label="配置与同步" text="分流配置与高级设置共用草稿。系统 DNS、WARP 专用 DNS 与额外转发规则通过独立变更预览应用。"/></h2>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}</div>
           <div className="actions">

@@ -572,7 +572,7 @@ function App() {
         content = <>
           <SecondaryNav label="诊断分类">
             <div className="module-tabs" role="tablist" aria-label="诊断分类">
-              {[["path", "转发路径诊断"], ["firewall", "防火墙规则诊断"], ["dns", "DNS诊断"]].map(([id, title]) => (
+              {[["dns", "DNS诊断"], ["path", "转发路径诊断"], ["firewall", "防火墙规则诊断"]].map(([id, title]) => (
                 <button key={id} role="tab" aria-selected={diagnosticTab === id} onClick={() => setDiagnosticTab(id)}>
                   {labelIcon(id === "path" ? "路径探测" : id === "dns" ? "DNS诊断" : "规则诊断", 14)}{title}
                 </button>

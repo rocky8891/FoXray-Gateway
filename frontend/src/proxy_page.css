@@ -90,11 +90,13 @@
 #root .proxy-page .proxy-resolver-detail { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0 0; }
 #root .proxy-page .proxy-resolver-detail > div { min-width:0; padding:12px; border:1px solid transparent; border-radius:var(--radius); background:var(--status-card-bg); }
 #root .proxy-page .proxy-resolver-detail > div:hover { border-color:var(--line); }
-.proxy-dns-health { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:12px; }
-.proxy-dns-health > div { display:grid; gap:8px; padding:12px; border:1px solid transparent; border-radius:var(--radius); background:var(--status-card-bg); min-width:0; }
-.proxy-dns-health > div:hover { border-color:var(--line); }
-.proxy-dns-health span { color:var(--muted); font-size:12px; line-height:18px; font-weight:650; }
-.proxy-dns-health strong { font-size:13px; line-height:22px; font-weight:600; }
+.proxy-dns-forwarder-inline { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 20px; margin-top:12px; }
+.proxy-dns-forwarder-inline > div { display:flex; align-items:baseline; gap:4px; }
+.proxy-dns-forwarder-inline span { color:var(--muted); font-size:12px; line-height:18px; }
+.proxy-dns-forwarder-inline strong { font-size:13px; line-height:22px; font-weight:600; }
+.proxy-config-link { display:inline; max-width:100%; padding:0; border:0; background:none; font:inherit; text-align:start; text-decoration:underline; text-decoration-skip-ink:none; cursor:pointer; overflow-wrap:anywhere; }
+.proxy-config-link:disabled { cursor:default; text-decoration:none; }
+.proxy-config-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 #root .proxy-page .proxy-dns-empty { margin:12px 0 0; font-size:13px; line-height:22px; font-weight:400; }
 @media(max-width:1100px) { #root .proxy-page .proxy-resolver-detail { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(max-width:600px) { #root .proxy-page .proxy-resolver-detail,.proxy-dns-health { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:600px) { #root .proxy-page .proxy-resolver-detail { grid-template-columns:minmax(0,1fr); } }
