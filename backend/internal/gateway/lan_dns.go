@@ -523,7 +523,10 @@ func dnsDomainMatches(domain, rule string) bool {
 	return domain == rule || strings.HasSuffix(domain, "."+rule)
 }
 func exchangeLANQuery(ctx context.Context, action, server string, query []byte) ([]byte, error) {
-	if action == "private" {
+	// A direct resolver must work on networks that filter TCP/53. Keep the
+	// bypass mark so UDP cannot re-enter our own DNS interception. Proxy
+	// queries still use the selected core outbound through HTTP CONNECT.
+	if action == "private" || action == "direct" {
 		return exchangeWarpDNS(dnsTraceAction(ctx, action), originalDNSDialer(), server, query)
 	}
 	if action == "warp" {

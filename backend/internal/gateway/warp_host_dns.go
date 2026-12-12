@@ -13,6 +13,10 @@ import (
 )
 
 func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, query []byte) (result []byte, issue error) {
+	return exchangeDNSAddress(ctx, dialer, server, net.JoinHostPort(server, "53"), query)
+}
+
+func exchangeDNSAddress(ctx context.Context, dialer *net.Dialer, server, address string, query []byte) (result []byte, issue error) {
 	started := time.Now()
 	transport := "udp"
 	defer func() {
@@ -26,7 +30,7 @@ func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, que
 		if strings.HasPrefix(network, "tcp") {
 			transport = "udp→tcp"
 		}
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(server, "53"))
+		conn, err := dialer.DialContext(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
