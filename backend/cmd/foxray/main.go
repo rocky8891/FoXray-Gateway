@@ -20,6 +20,7 @@ import (
 )
 
 func main() {
+	routingCandidate := flag.String("prepare-routing-telemetry", "", "write a private telemetry-only core candidate without activation")
 	setupDNS := flag.Bool("setup-dns", false, "install and configure the local dnsmasq resolver after manager startup")
 	managerUpdate := flag.Bool("apply-manager-update", false, "apply a verified manager release without changing component services")
 	warpProbe := flag.String("warp-probe", "", "internal isolated WARP measurement")
@@ -49,6 +50,14 @@ func main() {
 	backupIdentity := flag.String("backup-identity", "", "RSA private key file for offline restoration")
 	backupDest := flag.String("backup-dest", "", "new directory for staged restoration")
 	flag.Parse()
+	if *routingCandidate != "" {
+		result, err := gateway.PrepareRoutingTelemetry(*base, *routingCandidate)
+		if err != nil {
+			log.Fatal(err)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
+		return
+	}
 	if *setupDNS {
 		if *readonly || *checkMigration {
 			log.Fatal("只读模式不能配置 DNS")

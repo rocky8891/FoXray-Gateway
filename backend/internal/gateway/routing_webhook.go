@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -30,14 +31,16 @@ type routeEvent struct {
 	Protocol      string `json:"protocol"`
 }
 type routeObserver struct {
-	onRecord func(routeEvent)
-	mu       sync.RWMutex
-	events   map[string][]routeEvent
-	ready    bool
-	issue    string
-	received uint64
-	domains  bool
-	probes   map[string]time.Time
+	onRecord              func(routeEvent)
+	mu                    sync.RWMutex
+	events                map[string][]routeEvent
+	ready                 bool
+	issue                 string
+	received              uint64
+	identified            uint64
+	lastRule, lastVersion string
+	domains               bool
+	probes                map[string]time.Time
 }
 
 func newRouteObserver() *routeObserver { return &routeObserver{events: map[string][]routeEvent{}} }
@@ -87,6 +90,10 @@ func (o *routeObserver) record(e routeEvent) bool {
 		}
 	}
 	o.received++
+	if e.RuleID != "" && e.PolicyVersion != "" {
+		o.identified++
+		o.lastRule, o.lastVersion = e.RuleID, e.PolicyVersion
+	}
 	if o.received%256 == 0 || len(o.events) >= 16384 {
 		for key, events := range o.events {
 			if len(events) == 0 || events[len(events)-1].Timestamp < stamp-600 {
@@ -200,8 +207,16 @@ func enrichWebhookDomains(rows []M, hints map[string]domainEvidence, enabled boo
 }
 
 func (o *routeObserver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// This handler is mounted only on the restricted local Unix socket. Expose
+	// aggregate deployment evidence without client addresses or domain names.
+	if r.Method == "GET" && r.URL.Path == "/status" {
+		o.mu.RLock()
+		defer o.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(M{"received": o.received, "identified": o.identified, "last_rule_id": o.lastRule, "last_policy_version": o.lastVersion})
+		return
+	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/routing/"), "/")
-	versioned := len(parts) == 2 && len(parts[0]) == 16 && len(parts[1]) == 16 && geoDigest.MatchString(parts[0]+strings.Repeat("0", 48)) && geoDigest.MatchString(parts[1]+strings.Repeat("0", 48))
+	versioned := strings.HasPrefix(r.URL.Path, "/routing/") && len(parts) == 2 && len(parts[0]) == 16 && len(parts[1]) == 16 && geoDigest.MatchString(parts[0]+strings.Repeat("0", 48)) && geoDigest.MatchString(parts[1]+strings.Repeat("0", 48))
 	if r.Method != "POST" || (r.URL.Path != "/routing" && !versioned) {
 		http.Error(w, "not found", 404)
 		return
@@ -362,6 +377,12 @@ func (a *App) attachRoutingWebhooks(engine M) {
 		rules = append(rules, fallback)
 	}
 	obj(engine["routing"])["rules"] = rules
+	a.attachExistingRoutingWebhooks(engine)
+}
+
+// Upgrade telemetry only: preserve the exact rule order, selectors and outbounds.
+func (a *App) attachExistingRoutingWebhooks(engine M) {
+	rules := arr(obj(engine["routing"])["rules"])
 	clean := clone(engine)
 	for _, value := range arr(obj(clean["routing"])["rules"]) {
 		delete(obj(value), "webhook")
@@ -377,6 +398,32 @@ func (a *App) attachRoutingWebhooks(engine M) {
 		}
 	}
 	obj(engine["routing"])["rules"] = rules
+}
+
+// PrepareRoutingTelemetry writes a private candidate; it never activates a core or
+// starts the application. The deployer validates the candidate with the real core.
+func PrepareRoutingTelemetry(base, destination string) (M, error) {
+	engine := M{}
+	raw, err := os.ReadFile(filepath.Join(base, "engine.json"))
+	if err != nil || json.Unmarshal(raw, &engine) != nil {
+		return nil, errors.New("cannot read existing core configuration")
+	}
+	a := &App{base: base}
+	a.attachExistingRoutingWebhooks(engine)
+	raw, err = json.MarshalIndent(engine, "", "  ")
+	if err != nil {
+		return nil, errors.New("cannot encode core telemetry candidate")
+	}
+	f, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return nil, errors.New("cannot create private core candidate")
+	}
+	_, err = f.Write(raw)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return nil, errors.New("cannot write core candidate")
+	}
+	return M{"policy_version": routingEventVersion(engine), "rules": len(arr(obj(engine["routing"])["rules"]))}, nil
 }
 
 func routingEventVersion(engine M) string {

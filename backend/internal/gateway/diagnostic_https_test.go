@@ -110,7 +110,7 @@ func TestRoutingWebhookCarriesDecisionTimeRuleAndVersion(t *testing.T) {
 		t.Fatal(response.Code, response.Body.String())
 	}
 	rows := a.proxyObservations.snapshot()
-	if len(rows) != 1 || rows[0].PolicyVersion != parts[0] || rows[0].Rule != "核心规则 "+parts[1] {
+	if len(rows) != 1 || rows[0].RuleID != parts[1] || rows[0].PolicyVersion != parts[0] || rows[0].Rule != "核心规则 "+parts[1] {
 		t.Fatal(rows)
 	}
 	old := rows[0]
@@ -118,10 +118,17 @@ func TestRoutingWebhookCarriesDecisionTimeRuleAndVersion(t *testing.T) {
 	if got := a.proxyObservations.detail(old.ID); got.Rule != old.Rule || got.PolicyVersion != old.PolicyVersion {
 		t.Fatal("history reinterpreted", got)
 	}
-	response = httptest.NewRecorder()
-	a.routes.ServeHTTP(response, httptest.NewRequest("POST", "/routing/invalid/path", strings.NewReader(string(raw))))
-	if response.Code != 404 {
-		t.Fatal("malformed callback accepted")
+	for _, invalid := range []string{"/routing/invalid/path", "/" + parts[0] + "/" + parts[1], "/elsewhere/" + parts[0] + "/" + parts[1]} {
+		response = httptest.NewRecorder()
+		a.routes.ServeHTTP(response, httptest.NewRequest("POST", invalid, strings.NewReader(string(raw))))
+		if response.Code != 404 {
+			t.Fatal("malformed callback accepted", invalid)
+		}
+	}
+	status := httptest.NewRecorder()
+	a.routes.ServeHTTP(status, httptest.NewRequest("GET", "/status", nil))
+	if strings.Contains(status.Body.String(), e.Source) || !strings.Contains(status.Body.String(), parts[1]) {
+		t.Fatal("unsafe or missing aggregate evidence")
 	}
 }
 func TestDiagnosticRejectsUntrustedCertificate(t *testing.T) {

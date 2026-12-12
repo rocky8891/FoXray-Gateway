@@ -115,12 +115,23 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
           <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
         </select>
       </Field>
-      <div className="geo-strategy-actions"><Button disabled={readOnly || busy || !r.data || (r.data.geo_strategy_shared === true && (strategyDraft ?? strategy) === strategy)} onClick={() => void saveStrategy()}>保存匹配策略</Button></div>
+
       {r.data?.geo_strategy_shared === false && <p className="small muted geo-strategy-note">首次保存后，所有分流模式统一使用此策略。</p>}
       {strategySaved && <p className="small accent geo-strategy-note" role="status">匹配策略已保存并应用。</p>}
     </div>}
-    <p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p>
-    <div className="modal-top-actions">
+    {Boolean(job) && <p className="small muted" role="status">{progress || "正在后台下载，最长 300 秒；关闭弹窗后任务继续。"}</p>}
+    {preview && record(preview.entry).source === "local-upload" && <p className="small muted">上传文件：{String(record(preview.entry).filename)}</p>}
+    {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
+    {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
+    <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
+    <div className="geo-preview-heading"><span className="field-label">标签内容预览</span><p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p></div>
+    {Boolean(current.sha256) && <>
+      <Field label="选择标签"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value)} /></Field>
+      <datalist id="geo-library-tags">{tags.map(t => <option key={t} value={t} />)}</datalist>
+      {Boolean(tagContent?.count) && <><p className="small muted">共 {String(tagContent?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(tagContent?.items).join("\n")}</pre></>}
+    </>}
+    <div className="modal-actions geo-library-actions">
+      {kind === "geoip" && <div className="geo-strategy-actions"><Button disabled={readOnly || busy || !r.data || (r.data.geo_strategy_shared === true && (strategyDraft ?? strategy) === strategy)} onClick={() => void saveStrategy()}>保存匹配策略</Button></div>}
       <Button disabled={readOnly || busy || !defaultSource} onClick={() => { setSource(defaultSource); setPreview(undefined); }}>恢复默认来源</Button>
       <Button disabled={readOnly || busy} onClick={() => void run("preview")}>{job ? "下载中…" : "下载并预览"}</Button>
       <Button disabled={readOnly || busy} onClick={() => fileInput.current?.click()}>本地上传</Button>
@@ -128,15 +139,5 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       <Button variant="primary" disabled={readOnly || busy || !preview?.token || strings(preview?.missing).length > 0} onClick={() => void run("apply")}>保存并应用</Button>
       <Button disabled={readOnly || busy || !previous.sha256} onClick={() => void run("rollback")}>回滚至上一版</Button>
     </div>
-    {Boolean(job) && <p className="small muted" role="status">{progress || "正在后台下载，最长 300 秒；关闭弹窗后任务继续。"}</p>}
-    {preview && record(preview.entry).source === "local-upload" && <p className="small muted">上传文件：{String(record(preview.entry).filename)}</p>}
-    {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
-    {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
-    <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
-    {Boolean(current.sha256) && <>
-      <Field label="标签内容预览"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value)} /></Field>
-      <datalist id="geo-library-tags">{tags.map(t => <option key={t} value={t} />)}</datalist>
-      {Boolean(tagContent?.count) && <><p className="small muted">共 {String(tagContent?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(tagContent?.items).join("\n")}</pre></>}
-    </>}
   </Modal>;
 }

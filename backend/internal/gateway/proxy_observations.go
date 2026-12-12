@@ -22,6 +22,7 @@ type proxyObservation struct {
 	Protocol      string  `json:"protocol"`
 	Entry         string  `json:"entry"`
 	Rule          string  `json:"rule"`
+	RuleID        string  `json:"rule_id"`
 	PolicyVersion string  `json:"policy_version"`
 	Outbound      string  `json:"outbound"`
 	OutboundTag   string  `json:"outbound_tag"`
@@ -150,7 +151,7 @@ func (a *App) observeProxyRoute(e routeEvent) {
 		rule = "核心规则 " + e.RuleID
 		basis += "规则标识与配置版本来自核心事件的专属回调地址。"
 	}
-	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, PolicyVersion: version, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
+	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
 }
 
 // Feed from the existing kernel connection collector; no second polling loop.

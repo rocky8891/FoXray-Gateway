@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.240.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.241.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -66,7 +66,7 @@ class UpgradeArchiveTest(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "Linux symlink deployment test")
 class UpgradeSwitchTest(unittest.TestCase):
-    def scenario(self, fail, migrate=False):
+    def scenario(self, fail, migrate=False, telemetry=False):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -84,18 +84,36 @@ class UpgradeSwitchTest(unittest.TestCase):
             config_path = base / "config.json"
             config_path.write_text(json.dumps(original))
             if migrate: args.append("--warp-gfw-default")
+            engine_path = base / "engine.json"
+            engine_before = {"routing":{"rules":[{"type":"field","port":"443","outboundTag":"direct","webhook":{"url":str(base / "run/routing.sock")+":/routing"}}]},"outbounds":[{"tag":"direct","protocol":"freedom"}]}
+            if telemetry:
+                engine_path.write_text(json.dumps(engine_before))
+                (base / "xray").write_bytes(b"fixture")
             baseline = {"configuration": "same", "core_pid": 123}
+            def run(*args):
+                if "--prepare-routing-telemetry" in args:
+                    candidate=json.loads(engine_path.read_text())
+                    candidate["routing"]["rules"][0]["webhook"]={"url":str(base / "run/routing.sock")+":/routing/"+"1"*16+"/"+"2"*16,"deduplication":0}
+                    Path(args[-1]).write_text(json.dumps(candidate))
+                return "active" if "is-active" in args else ""
+            dns_calls = [0]
+            def validate(*args):
+                dns_calls[0] += 1
+                if telemetry and fail and dns_calls[0] == 2: raise RuntimeError("DNS validation failed after core activation")
+                return []
             def snapshot(*args, **kwargs):
+                if telemetry: return {"files":{str(engine_path):m.digest(engine_path.read_bytes())},"services":{"foxray-engine":"MainPID=123\nActiveState=active\nUnitFileState=enabled"}}
                 return {"files":{str(config_path):m.digest(config_path.read_bytes())},"core_pid":123} if migrate else baseline
             with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), \
-                 patch.object(m.dns, "protected_snapshot", side_effect=snapshot), patch.object(m.dns, "validate_dns", return_value=[]), patch.object(m, "command", return_value=""), \
-                 patch.object(m, "healthy", side_effect=[False,True] if fail else [True]), \
+                 patch.object(m.dns, "protected_snapshot", side_effect=snapshot), patch.object(m.dns, "validate_dns", side_effect=validate), patch.object(m, "command", side_effect=run), patch.object(m.subprocess,"run",return_value=type("Result",(),{"returncode":0})()), \
+                 patch.object(m, "healthy", side_effect=[True,True] if telemetry and fail else [False,True] if fail else [True]), \
                  patch.object(m.os, "geteuid", return_value=0), contextlib.redirect_stdout(io.StringIO()):
                 if fail:
                     with self.assertRaises(RuntimeError): m.main()
                     self.assertEqual((base / "foxray").resolve(), binary)
                     self.assertEqual((base / "web").resolve(), old / "web")
                     self.assertEqual(json.loads(config_path.read_text()), original)
+                    if telemetry: self.assertEqual(json.loads(engine_path.read_text()),engine_before)
                 else:
                     m.main()
                     self.assertEqual((base / "foxray").resolve().name, "foxray_v" + m.VERSION)
@@ -106,6 +124,8 @@ class UpgradeSwitchTest(unittest.TestCase):
                         self.assertEqual(current["active_rule_set"], "warp_gfw_v240")
                         self.assertEqual(current["rule_sets"][-1]["default_action"], "direct")
                         self.assertTrue(current["capture_lan"])
+    def test_telemetry_migration(self): self.scenario(False, telemetry=True)
+    def test_core_rollback_after_dns_failure(self): self.scenario(True, telemetry=True)
     def test_success_switch(self): self.scenario(False)
     def test_health_failure_rolls_back(self): self.scenario(True)
     def test_warp_migration_preserves_original(self): self.scenario(False, True)

@@ -90,7 +90,7 @@
 #root .proxy-page .proxy-resolver-detail { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0 0; }
 #root .proxy-page .proxy-resolver-detail > div { min-width:0; padding:12px; border:1px solid transparent; border-radius:var(--radius); background:var(--status-card-bg); }
 #root .proxy-page .proxy-resolver-detail > div:hover { border-color:var(--line); }
-.proxy-dns-forwarder-inline { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 20px; margin-top:12px; }
+.proxy-dns-forwarder-inline { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 20px; margin:0; justify-content:flex-end; }
 .proxy-dns-forwarder-inline > div { display:flex; align-items:baseline; gap:4px; }
 .proxy-dns-forwarder-inline span { color:var(--muted); font-size:12px; line-height:18px; }
 .proxy-dns-forwarder-inline strong { font-size:13px; line-height:22px; font-weight:600; }
