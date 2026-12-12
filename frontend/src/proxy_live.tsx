@@ -8,7 +8,8 @@ import "./dns_observations.css";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { observationColumns, observationQuery, type ObservationFilters, type ObservationSort } from "./observation_controls";
-type ProxyRow = {id:string;time:number;source:string;destination:string;domain:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
+type RuleSnapshot={name:string;position:number;action:string;outbound_tag:string;conditions:{field:string;label:string;values:string[];total:number}[];unshown_conditions:boolean};
+type ProxyRow = {id:string;time:number;source:string;destination:string;domain:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
 type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict};
 const stamp=(t:number)=>t?new Date(t*1000).toLocaleString():"未更新";
@@ -20,13 +21,17 @@ const targetLabel=(r:LaneRow)=>{
 const proxyStages=[["source","来源"],["entry","接管入口"],["rule","分流决策"],["upstream","实际出站"],["exit","传输出口"]];
 const dnsStages=[["source","来源"],["entry","解析入口"],["rule","DNS 决策"],["upstream","应答上游"],["exit","传输出口"]];
 const resultName=(r:string)=>({REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答",selected:"已选择出站",observed:"已观测流量",blocked:"已阻断",NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败"}[r]||r);
-function proxyPath(r:ProxyRow){return ["source:"+r.source,"entry:"+r.entry,"rule:"+r.policy_version+"|"+r.rule,"upstream:"+r.outbound,"exit:"+r.exit]}
-function ProxyDetail({row,onClose}:{row:ProxyRow;onClose:()=>void}) {
+function proxyPath(r:ProxyRow){return ["source:"+r.source,"entry:"+r.entry,"rule:"+r.policy_version+"|"+(r.rule_id||r.rule),"upstream:"+r.outbound,"exit:"+r.exit]}
+function ProxyDetail({row,onClose,ruleOnly=false}:{row:ProxyRow;onClose:()=>void;ruleOnly?:boolean}) {
+ const [showRule,setShowRule]=useState(ruleOnly);
  const r=useResource<ProxyRow>("/api/proxy/observations/"+encodeURIComponent(row.id),0);
  const data=r.error?null:r.data;
- const fields=data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未采集"],["协议",data.protocol],["接管入口",data.entry],["命中规则",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],["实际选择出站",data.outbound+" · "+data.outbound_tag],["传输出口",data.exit+(data.exit_expected?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
- const text=fields.length?"连接观测详情\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
- return <Modal title="连接观测详情" onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}<div className="modal-actions"><CopyButton text={text}/></div></Modal>;
+ const snapshot=data?.rule_snapshot;
+ const ruleFields=data?[["规则名称",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],...(snapshot?[["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"],["规则动作",snapshot.action],["规则指定出口",snapshot.outbound_tag],...snapshot.conditions.map(c=>[c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]),["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]]:[["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]])]:[];
+ const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未采集"],["协议",data.protocol],["接管入口",data.entry],["命中规则",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],["实际选择出站",data.outbound+" · "+data.outbound_tag],["传输出口",data.exit+(data.exit_expected?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
+ const title=showRule?"命中规则详情":"连接观测详情";
+ const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
+ return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}<CopyButton text={text}/></div></Modal>;
 }
 export function ProxyLive({state,warp,active}:{state:State;warp?:Dict;active:string}) {
  return <><LiveLane kind="dns" state={state} warp={warp} active={active==="dns-live"}/><LiveLane kind="proxy" state={state} warp={warp} active={active==="proxy-live"}/></>;
@@ -36,6 +41,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  const [paused,setPaused]=useState(false),[search,setSearch]=useState(""),[filter,setFilter]=useState("");
  const [page,setPage]=useState(1),[size,setSize]=useState(20),[filters,setFilters]=useState<ObservationFilters>({}),[sort,setSort]=useState<ObservationSort>({key:"time",direction:-1});
  const [selected,setSelected]=useState<LaneRow|null>(null),[detail,setDetail]=useState<LaneRow|null>(null);
+ const [ruleOnly,setRuleOnly]=useState(false);
  const query=observationQuery(search,filter,page,size,filters,sort);
  const r=useResource<ObservationView>((isDNS?"/api/network/dns/observations?":"/api/proxy/observations?")+query,interval,active&&!paused,true);
  const upstreams=useResource<Dict>("/api/network/dns/upstreams",interval,active&&isDNS&&!paused,true);
@@ -76,7 +82,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{isDNS?r.domain:targetLabel(r)}</button>},
  ...(isDNS?[{key:"type",label:"类型",render:(r:LaneRow)=>r.type}]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
  {key:"entry",label:"入口",render:r=>r.entry},
- {key:"rule",label:"命中规则",render:r=>r.rule},
+ {key:"rule",label:"命中规则",render:r=>!isDNS&&r.rule_id?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
  ...(isDNS?[
  {key:"upstream",label:"应答上游",render:(r:LaneRow)=>r.upstream||"未获有效应答"},
  {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},
@@ -86,7 +92,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  ]:[{key:"outbound",label:"实际出站",render:(r:LaneRow)=>r.outbound}]),
  {key:isDNS?"expected_exit":"exit",label:"传输出口",render:r=>(isDNS?r.expected_exit:r.exit)||"未确认"},
  {key:"result",label:"结果",render:r=>resultName(r.result)},
- {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setSelected(r);setDetail(r)}}>详情</Button>},
+ {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setRuleOnly(false);setSelected(r);setDetail(r)}}>详情</Button>},
  ];
  const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{if(paused)return;setSort(s);change()}, {
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
@@ -111,6 +117,6 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  {!total&&<p className="muted proxy-empty" role="status">{emptyText}</p>}
  <div className="proxy-records-pagination" inert={paused}><Pagination value={{automatic:false,autoPageSize:undefined,items:data?.items||[],page:currentPage,pageSize:size,pageCount:Math.max(1,Math.ceil(total/size)),start:total?(currentPage-1)*size:0,end:Math.min(currentPage*size,total),count:total,setPage:p=>{setPage(p);setSelected(null)},setPageSize:v=>{setSize(v||20);change()}}}/></div>
  </div></Panel>
- {active&&detail&&(isDNS?<DNSObservationDetail row={detail as DNSRow} onClose={()=>setDetail(null)}/>:<ProxyDetail row={detail as ProxyRow} onClose={()=>setDetail(null)}/>)}
+ {active&&detail&&(isDNS?<DNSObservationDetail row={detail as DNSRow} onClose={()=>setDetail(null)}/>:<ProxyDetail key={detail.id+String(ruleOnly)} row={detail as ProxyRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>)}
  </div>;
 }

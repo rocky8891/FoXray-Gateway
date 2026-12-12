@@ -14,22 +14,23 @@ import (
 
 // Only public metadata is retained. No outbound configuration or credentials enter the store.
 type proxyObservation struct {
-	ID            string  `json:"id"`
-	Time          float64 `json:"time"`
-	Source        string  `json:"source"`
-	Destination   string  `json:"destination"`
-	Domain        string  `json:"domain"`
-	Protocol      string  `json:"protocol"`
-	Entry         string  `json:"entry"`
-	Rule          string  `json:"rule"`
-	RuleID        string  `json:"rule_id"`
-	PolicyVersion string  `json:"policy_version"`
-	Outbound      string  `json:"outbound"`
-	OutboundTag   string  `json:"outbound_tag"`
-	Exit          string  `json:"exit"`
-	ExitExpected  bool    `json:"exit_expected"`
-	Result        string  `json:"result"`
-	Basis         string  `json:"basis"`
+	ID            string             `json:"id"`
+	Time          float64            `json:"time"`
+	Source        string             `json:"source"`
+	Destination   string             `json:"destination"`
+	Domain        string             `json:"domain"`
+	Protocol      string             `json:"protocol"`
+	Entry         string             `json:"entry"`
+	Rule          string             `json:"rule"`
+	RuleID        string             `json:"rule_id"`
+	PolicyVersion string             `json:"policy_version"`
+	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
+	Outbound      string             `json:"outbound"`
+	OutboundTag   string             `json:"outbound_tag"`
+	Exit          string             `json:"exit"`
+	ExitExpected  bool               `json:"exit_expected"`
+	Result        string             `json:"result"`
+	Basis         string             `json:"basis"`
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
 type proxyObservationStore struct {
@@ -40,6 +41,7 @@ type proxyObservationStore struct {
 	engineStamp   time.Time
 	engineVersion string
 	outbounds     map[string]proxyOutboundSnapshot
+	rules         map[string]*proxyRuleSnapshot
 }
 
 func (s *proxyObservationStore) addLocked(row proxyObservation, at time.Time) {
@@ -79,11 +81,13 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	stat, statErr := os.Stat(enginePath)
 	if statErr != nil {
 		s.outbounds = nil
+		s.rules = nil
 		s.engineVersion = ""
 		s.engineStamp = time.Time{}
 	}
 	if statErr == nil && !stat.ModTime().Equal(s.engineStamp) {
 		s.outbounds = nil
+		s.rules = nil
 		s.engineVersion = ""
 		s.engineStamp = time.Time{}
 		engine := M{}
@@ -107,6 +111,7 @@ func (a *App) observeProxyRoute(e routeEvent) {
 				snapshots[tag] = proxyOutboundSnapshot{label: label, class: class, iface: str(obj(obj(o["streamSettings"])["sockopt"])["interface"])}
 			}
 			s.outbounds, s.engineVersion, s.engineStamp = snapshots, routingEventVersion(engine), stat.ModTime()
+			s.rules = a.proxyRuleSnapshots(engine, snapshots)
 		}
 	}
 	meta, known := s.outbounds[e.Outbound]
@@ -147,11 +152,20 @@ func (a *App) observeProxyRoute(e routeEvent) {
 		domain = routeEventDomain(e).domain
 	}
 	rule := "未采集"
+	var ruleSnapshot *proxyRuleSnapshot
 	if e.RuleID != "" && version != "" {
 		rule = "核心规则 " + e.RuleID
 		basis += "规则标识与配置版本来自核心事件的专属回调地址。"
+		if s.engineStamp.Unix() <= e.Timestamp && version == s.engineVersion {
+			ruleSnapshot = s.rules[version+"/"+e.RuleID]
+		}
+		if ruleSnapshot != nil {
+			rule = ruleSnapshot.Name
+		} else {
+			basis += "未取得对应版本的规则快照，不使用当前规则补算。"
+		}
 	}
-	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
+	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
 }
 
 // Feed from the existing kernel connection collector; no second polling loop.
@@ -186,6 +200,9 @@ func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
 		key := labels[i]
 		if k == "rule" {
 			key = r.PolicyVersion + "|" + r.Rule
+			if r.RuleID != "" {
+				key = r.PolicyVersion + "|" + r.RuleID
+			}
 		}
 		path[i] = dnsTopologyNode{ID: k + ":" + key, Kind: k, Label: labels[i]}
 	}
@@ -222,7 +239,10 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		if !found {
 			continue
 		}
-		matched = append(matched, row)
+		// Rule details are fetched on demand, not repeated across every list row.
+		listed := row
+		listed.RuleSnapshot = nil
+		matched = append(matched, listed)
 		for i, n := range path {
 			if nodes[n.ID] == nil {
 				copy := n

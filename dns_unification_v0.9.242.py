@@ -1,4 +1,4 @@
-"""FoXray DNS unification v0.9.232; see dns_unification_v0.9.232_README.md."""
+"""FoXray DNS unification v0.9.242; see dns_unification_v0.9.242_README.md."""
 import hashlib
 import json
 import os
@@ -8,7 +8,7 @@ import socket
 import struct
 import subprocess
 
-VERSION = "0.9.232"
+VERSION = "0.9.242"
 LEGACY = ("/etc/dnsmasq.d/90-split-dns.conf", "/etc/dnsmasq.d/91-china-domains.conf")
 MANAGED = "/etc/dnsmasq.d/80-foxray-managed.conf"
 UNITS = ("dns-split-update.timer", "dns-split-update.service")
