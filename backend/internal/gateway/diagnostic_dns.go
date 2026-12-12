@@ -18,7 +18,8 @@ func measureDiagnosticDNS(ctx context.Context, target string, port int, query st
 	return measureDiagnosticDNSUsing(ctx, target, port, query, tcpOnly, nil)
 }
 func measureDiagnosticDNSUsing(ctx context.Context, target string, port int, query string, tcpOnly bool, override func(context.Context, string) (net.Conn, error)) (M, error) {
-	result := M{"dns_query_name": query, "dns_server": net.JoinHostPort(target, strconv.Itoa(port)), "dns_response_verified": false}
+	serverAddress := net.JoinHostPort(target, strconv.Itoa(port))
+	result := M{"dns_query_name": query, "dns_server": serverAddress, "dns_response_verified": false}
 	query = strings.TrimSuffix(strings.ToLower(query), ".")
 	if !safeHostname(query) {
 		return result, fmt.Errorf("DNS查询域名无效")
@@ -38,11 +39,11 @@ func measureDiagnosticDNSUsing(ctx context.Context, target string, port int, que
 		if override != nil {
 			conn, err = override(ctx, network)
 		} else {
-			conn, err = dial.DialContext(ctx, network, str(result["dns_server"]))
+			conn, err = dial.DialContext(ctx, network, serverAddress)
 		}
 		if err == nil {
 			mu.Lock()
-			flows = append(flows, M{"network": network, "source": conn.LocalAddr().String(), "target": str(result["dns_server"])})
+			flows = append(flows, M{"network": network, "source": conn.LocalAddr().String(), "target": serverAddress})
 			mu.Unlock()
 		}
 		return conn, err

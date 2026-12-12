@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.243.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.244.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -114,7 +114,7 @@ class UpgradeSwitchTest(unittest.TestCase):
                 return {"files":{str(config_path):m.digest(config_path.read_bytes())},"core_pid":123} if migrate else baseline
             with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), \
                  patch.object(m.dns, "protected_snapshot", side_effect=snapshot), patch.object(m.dns, "validate_dns", side_effect=validate), patch.object(m, "command", side_effect=run), patch.object(m.subprocess,"run",return_value=type("Result",(),{"returncode":0})()), \
-                 patch.object(m, "healthy", side_effect=[True,True] if telemetry and fail else [False,True] if fail else [True]), patch.object(m, "wait_for_settled_baseline", side_effect=RuntimeError("baseline unstable") if telemetry and fail else None), \
+                 patch.object(m, "healthy", side_effect=[True,True,True] if telemetry and fail else [True,False,True] if fail else [True,True]), patch.object(m, "wait_for_settled_baseline", side_effect=RuntimeError("baseline unstable") if telemetry and fail else None), \
                  patch.object(m.os, "geteuid", return_value=0), contextlib.redirect_stdout(io.StringIO()):
                 if fail:
                     with self.assertRaises(RuntimeError): m.main()

@@ -1,4 +1,4 @@
-// FoXray v0.9.234; see check_config_sync_v0.9.234_README.md.
+// FoXray v0.9.244; see check_config_sync_v0.9.244_README.md.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript-ast";
@@ -54,4 +54,4 @@ const older = sync.refreshConfiguration(); removeOld();
 await sync.refreshConfiguration(); const newerEvent = events.at(-1);
 resolveOld(false); await older; assert.equal(events.at(-1), newerEvent);
 unregister(); removeHistory();
-console.log("v0.9.234 configuration sync checks passed: writes, partial drafts, normalized values, task completion, rollback, stale warnings");
+console.log("v0.9.244 configuration sync checks passed: writes, partial drafts, normalized values, task completion, rollback, stale warnings");

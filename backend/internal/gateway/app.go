@@ -62,6 +62,7 @@ type App struct {
 	lastSwitch                              float64
 	activeSince                             float64
 	recoveryIssue                           string
+	verifiedCorePID                         string
 	moduleMu                                sync.Mutex
 	geoMu                                   sync.RWMutex
 	geo                                     M
@@ -195,7 +196,6 @@ func New(base, ui string, readonly bool) (*App, error) {
 		if yes(a.components["warp"]) {
 			a.active = "warp"
 		}
-		a.cfg["enabled"] = false
 	}
 	var e error
 	a.loadExitRuntime()
@@ -210,7 +210,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 	}
 	a.loadLogRetention()
 	if a.recoveryIssue != "" && !readonly {
-		a.audit("proxy.startup", a.recoveryIssue+"；当前出口已回退，请检查 Xray", false, nil)
+		a.audit("proxy.startup", "接管恢复失败："+a.recoveryIssue+"；已保存的接管配置保留", false, nil)
 	}
 	a.histdb, e = openDB(filepath.Join(base, "latency-history.sqlite3"))
 	if e != nil {
@@ -528,7 +528,7 @@ func (a *App) state() M {
 	}
 	components := clone(a.components)
 	components["komari_url"], components["komari_url_has_query"] = komariURLSummary(str(a.components["komari_url"]))
-	return M{"dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorItemsSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": clone(a.history)}, "components": components, "manager_settings": clone(a.settings), "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
+	return M{"capture": a.capturePublicStateLocked(), "dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorItemsSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": clone(a.history)}, "components": components, "manager_settings": clone(a.settings), "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
 }
 func first(a, b any) any {
 	if a != nil {
@@ -571,6 +571,7 @@ func (a *App) Start() {
 				case <-a.ctx.Done():
 					return
 				case <-t.C:
+					a.refreshCaptureAdoption()
 					a.refreshSnapshot()
 				}
 			}
@@ -588,6 +589,7 @@ func (a *App) Start() {
 			go a.geoAutomatic()
 			go a.maintenance()
 			go func() {
+				if captureMaintenanceActive(a.base) { return }
 				if e := a.network.reconcile(); e != nil {
 					a.audit("network.reconcile", "持久网络规则未全部恢复", false, nil)
 				}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -60,8 +61,13 @@ func (a *App) recoverControl(data M, uiAction ...string) error {
 	a.recoveryIssue = ""
 	a.loadExitRuntime()
 	a.lastSwitch = a.activeSince
+	lastSwitch := a.lastSwitch
 	a.mu.Unlock()
-	a.maintainControlState()
+	cfgRaw, _ := os.ReadFile(filepath.Join(a.base, "config.json"))
+	engineRaw, _ := os.ReadFile(filepath.Join(a.base, "engine.json"))
+	if err = writeJSON(filepath.Join(a.base, "private", "control-state.json"), M{"time": now(), "active": str(candidate["selected"]), "applied": true, "engine_pid": expected, "config_hash": fingerprint(string(cfgRaw)), "engine_hash": fingerprint(string(engineRaw)), "last_switch": lastSwitch}); err != nil {
+		return err
+	}
 	a.audit("manager.control.recover", "已核验并恢复管理认领；未重载核心或修改网络", true, nil, uiAction...)
 	return nil
 }

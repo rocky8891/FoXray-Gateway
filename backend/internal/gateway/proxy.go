@@ -394,7 +394,7 @@ func (a *App) startEngine(c, native M, target string) error {
 	b, _ := json.Marshal(desired)
 	ob, _ := json.Marshal(old)
 	if string(b) == string(ob) && str(a.service("foxray-engine")["state"]) == "active" {
-		return nil
+		return a.verifyStartedCaptureTUN(desired)
 	}
 	if e = a.nativeBypass(); e != nil {
 		return e
@@ -418,13 +418,22 @@ func (a *App) startEngine(c, native M, target string) error {
 		gid, _ := strconv.Atoi(group.Gid)
 		_ = os.Chown(path, 0, gid)
 	}
+	if !a.readonly {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if _, err = a.command(15, "", exe, "--base", a.base, "--install-capture-lifecycle"); err != nil {
+			return errors.New("TUN 生命周期助手安装失败")
+		}
+	}
 	if _, e = a.command(20, "", "systemctl", "restart", "foxray-engine"); e != nil {
 		_ = atomicFile(path, oldBytes, 0640)
 		return e
 	}
 	for i := 0; i < 30; i++ {
 		if _, e := os.Stat("/sys/class/net/vpm-tun"); e == nil {
-			return nil
+			return a.verifyStartedCaptureTUN(desired)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -547,6 +556,13 @@ func (a *App) attach(c M) error {
 	return a.attachConfig(c, native)
 }
 func (a *App) attachConfig(c, native M) error {
+	engine := M{}
+	if err := readJSON(filepath.Join(a.base, "engine.json"), &engine); err != nil {
+		return err
+	}
+	if err := a.ensureCaptureTUN(engine); err != nil {
+		return err
+	}
 	text, e := a.captureRulesWithNative(c, native)
 	if e != nil {
 		return e
@@ -588,6 +604,9 @@ func (a *App) proxyControlLocked(data M, uiAction ...string) error {
 	return a.proxyControlConfigLocked(data, nil, uiAction...)
 }
 func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) error {
+	if captureMaintenanceActive(a.base) {
+		return errors.New("接管维护进行中，暂缓出口切换")
+	}
 	a.mu.RLock()
 	c, native := clone(a.cfg), clone(a.native)
 	oldApplied, oldActive := a.applied, a.active

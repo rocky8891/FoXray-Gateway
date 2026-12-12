@@ -220,6 +220,8 @@ func (a *App) prepareManagerUpgrade(ctx context.Context, j *Job, expected string
 		}
 	}
 	plan := M{"file_sha256": checks, "version": version, "binary": bin, "web": web, "previous_binary": oldBin, "previous_web": oldWeb, "health": "http://" + net.JoinHostPort(host, port) + "/api/health", "created_at": now(), "binary_sha256": hex.EncodeToString(sha256sum(files["foxray_v"+version]))}
+	plan["capture_record"] = filepath.Join(a.base, "private", "capture-manager-upgrade.json")
+	plan["previous_version"] = Version
 	planPath := filepath.Join(a.base, "private", "manager-upgrade-plan.json")
 	if err = writeJSON(planPath, plan); err != nil {
 		return err
@@ -317,17 +319,75 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 		_, err := runner.Run(ctx, []string{"systemctl", "restart", "foxray.service"}, "")
 		return err
 	}
+	captureCall := func(action string) error {
+		if str(plan["capture_record"]) == "" {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, err := runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--capture-maintenance", action, "--capture-record", str(plan["capture_record"])}, "")
+		return err
+	}
 	rollback := func() error {
 		if err := switchTo(str(plan["previous_binary"]), str(plan["previous_web"])); err != nil {
 			return err
 		}
-		return restart()
+		if err := captureCall("rollback"); err != nil {
+			return err
+		}
+		if err := restart(); err != nil {
+			return err
+		}
+		if str(plan["capture_record"]) != "" {
+			if !healthy(str(plan["health"]), str(plan["previous_version"])) {
+				return errors.New("回退管理连接验证失败")
+			}
+			return verifyCaptureBusiness(base, runner)
+		}
+		return nil
 	}
 	fail := func(message string) error {
 		if err := rollback(); err != nil {
 			return fmt.Errorf("%s；旧版本恢复失败：%w", message, err)
 		}
 		return errors.New(message + "；已恢复旧入口")
+	}
+	if str(plan["capture_record"]) != "" {
+		ctxStop, cancelStop := context.WithTimeout(context.Background(), 20*time.Second)
+		_, stopErr := runner.Run(ctxStop, []string{"systemctl", "stop", "foxray.service"}, "")
+		cancelStop()
+		if stopErr != nil {
+			return errors.New("预修复无法暂停管理写入")
+		}
+		if err = captureCall("checkpoint"); err != nil {
+			_ = restart()
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, installErr := runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--install-capture-lifecycle"}, "")
+		cancel()
+		if installErr != nil {
+			return fail("TUN 生命周期助手安装失败")
+		}
+		if err = captureCall("reconcile"); err != nil {
+			return fail("升级前接管基线异常，停止升级")
+		}
+		if err = restart(); err != nil {
+			return fail("预修复管理进程恢复失败")
+		}
+		if err = captureCall("verify"); err != nil {
+			return fail("预修复接管核验失败")
+		}
+		if err = verifyCaptureBusiness(base, runner); err != nil {
+			return fail("预修复网络基线不可用，停止升级")
+		}
+		// Close pre-repair before taking the usable baseline for the upgrade.
+		if err = captureCall("commit"); err != nil {
+			return fail("预修复基线提交失败")
+		}
+		if err = captureCall("checkpoint"); err != nil {
+			return err
+		}
 	}
 	if err = switchTo(str(plan["binary"]), str(plan["web"])); err != nil {
 		return fail("版本入口切换失败")
@@ -338,9 +398,126 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 	if !healthy(str(plan["health"]), version) {
 		return fail("新版本健康检查未通过")
 	}
+	if err = captureCall("reconcile"); err != nil {
+		return fail("接管恢复失败")
+	}
+	if err = captureCall("verify"); err != nil {
+		return fail("接管规则核验失败")
+	}
+	if str(plan["capture_record"]) != "" {
+		if err = verifyCaptureBusiness(base, runner); err != nil {
+			return fail("升级后 DNS 或业务路径核验失败")
+		}
+		unlock, lockErr := lockPlan(filepath.Join(base, "private", "manager-upgrade-commit.lock"))
+		if lockErr != nil {
+			return fail("无法锁定升级结果")
+		}
+		defer unlock()
+		current := M{}
+		_ = readJSON(filepath.Join(base, "private", "manager-upgrade-plan.json"), &current)
+		if yes(current["rolled_back"]) {
+			return errors.New("升级已被独立看门狗回退")
+		}
+		if err = captureCall("commit"); err != nil {
+			return fail("接管提交失败")
+		}
+		current["verified"] = true
+		if err = writeJSON(filepath.Join(base, "private", "manager-upgrade-plan.json"), current); err != nil {
+			return fail("升级结果保存失败")
+		}
+	}
 	return nil
 }
+func verifyCaptureBusiness(base string, runner Runner) error {
+	cfg := M{}
+	if err := readJSON(filepath.Join(base, "config.json"), &cfg); err != nil {
+		return err
+	}
+	for _, port := range []int{53, 1057} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := measureDiagnosticDNS(ctx, "127.0.0.1", port, "www.google.com", false)
+		cancel()
+		if err != nil {
+			return errors.New("接管 DNS 查询失败")
+		}
+	}
+	addresses := []string{"https://www.baidu.com/"}
+	managed := M{}
+	_ = readJSON(filepath.Join(base, "private", "network-managed.json"), &managed)
+	if yes(cfg["enabled"]) && yes(cfg["capture_host"]) || len(arr(managed["warp-host"])) > 0 {
+		addresses = append(addresses, "https://www.google.com/generate_204")
+	}
+	for _, address := range addresses {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, err := runner.Run(ctx, []string{"curl", "--noproxy", "*", "-4", "--connect-timeout", "5", "--max-time", "15", "--fail", "--silent", "--output", "/dev/null", address}, "")
+		cancel()
+		if err != nil {
+			return errors.New("普通接管路径 HTTPS 验证失败")
+		}
+	}
+	return nil
+}
+func RollbackManagerUpdate(base string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("升级回退仅允许 root")
+	}
+	unlock, err := lockPlan(filepath.Join(base, "private", "manager-upgrade-commit.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path := filepath.Join(base, "private", "manager-upgrade-plan.json")
+	if info, e := os.Lstat(path); e == nil && (!info.Mode().IsRegular() || !securePlan(info)) {
+		return errors.New("升级回退计划权限无效")
+	}
+	plan := M{}
+	if err = readJSON(path, &plan); os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if yes(plan["verified"]) {
+		return nil
+	}
+	// The independent timer must fence the updater before restoring links.
+	// Both processes serialize their final decision on this same file lock.
+	ctxKill, cancelKill := context.WithTimeout(context.Background(), 8*time.Second)
+	_, _ = (SystemRunner{}).Run(ctxKill, []string{"systemctl", "kill", "--kill-who=all", "--signal=SIGKILL", "foxray-version-upgrade.service"}, "")
+	cancelKill()
+	for _, key := range []string{"previous_binary", "previous_web", "binary", "capture_record"} {
+		if !insideBase(base, str(plan[key])) {
+			return errors.New("回退计划路径无效")
+		}
+	}
+	if err = atomicLink(str(plan["previous_binary"]), filepath.Join(base, "foxray")); err != nil {
+		return err
+	}
+	if err = atomicLink(str(plan["previous_web"]), filepath.Join(base, "web")); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	runner := SystemRunner{}
+	if _, err = runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--capture-maintenance", "rollback", "--capture-record", str(plan["capture_record"])}, ""); err != nil {
+		return err
+	}
+	if _, err = runner.Run(ctx, []string{"systemctl", "restart", "foxray.service"}, ""); err != nil {
+		return err
+	}
+	if err = verifyCaptureBusiness(base, runner); err != nil {
+		return err
+	}
+	if !managerHealth(str(plan["health"]), str(plan["previous_version"])) {
+		return errors.New("旧版本管理连接恢复未确认")
+	}
+	plan["rolled_back"] = true
+	return writeJSON(path, plan)
+}
 func ApplyManagerUpdate(base string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("升级仅允许 root")
+	}
 	plan := M{}
 	if err := readJSON(filepath.Join(base, "private", "manager-upgrade-plan.json"), &plan); err != nil {
 		return err
@@ -357,14 +534,21 @@ func ApplyManagerUpdate(base string) error {
 		}
 		return false
 	}
-	err := applyManagerPlan(base, plan, SystemRunner{}, healthy)
-	dnsReady := false
-	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-		_, dnsErr := (SystemRunner{}).Run(ctx, []string{filepath.Join(base, "foxray"), "--base", base, "--setup-dns"}, "")
+	watchdog := "foxray-manager-upgrade-rollback"
+	if str(plan["capture_record"]) != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err = (SystemRunner{}).Run(ctx, []string{"systemd-run", "--quiet", "--unit=" + watchdog, "--on-active=300s", exe, "--base", base, "--rollback-manager-update"}, "")
 		cancel()
-		dnsReady = dnsErr == nil
+		if err != nil {
+			return errors.New("无法创建升级独立回退定时器")
+		}
 	}
+	err := applyManagerPlan(base, plan, SystemRunner{}, healthy)
+	dnsReady := err == nil
 
 	result := M{}
 	_ = readJSON(filepath.Join(base, "manager-update.json"), &result)
@@ -384,6 +568,13 @@ func ApplyManagerUpdate(base string) error {
 		result["message"] = err.Error()
 	}
 	_ = writeJSON(filepath.Join(base, "manager-update.json"), result)
-	_ = os.Remove(filepath.Join(base, "private", "manager-upgrade-plan.json"))
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		_, _ = (SystemRunner{}).Run(ctx, []string{"systemctl", "stop", watchdog + ".timer"}, "")
+		cancel()
+	}
+	if err == nil {
+		_ = os.Rename(filepath.Join(base, "private", "manager-upgrade-plan.json"), filepath.Join(base, "private", "manager-upgrade-last.json"))
+	}
 	return err
 }

@@ -108,6 +108,13 @@ func rollbackFile(path string, runner Runner) error {
 	if spec.Status == "confirmed" || spec.Status == "rolled_back" || spec.Status == "failed" {
 		return nil
 	}
+	if spec.Kind == "warp-host" {
+		unlockPolicy, err := lockWarpPolicyFile(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+		if err != nil {
+			return err
+		}
+		defer unlockPolicy()
+	}
 	files := append([]*FileRestore(nil), spec.Files...)
 	if spec.File != nil {
 		files = append(files, spec.File)

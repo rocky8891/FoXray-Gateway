@@ -257,8 +257,11 @@ func (a *App) syncActiveWarpRouting(c M) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a.warpPolicyMu.Lock()
-	defer a.warpPolicyMu.Unlock()
+	unlock, err := a.lockWarpPolicy()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	script := "delete table ip " + warpHostTable + "\n" + rules
 	p, err := a.compileWarpRoutingPolicy(c)
 	if err != nil {
@@ -283,8 +286,15 @@ func (a *App) rememberWarpDNS(c M, raw []byte) error {
 	if !ok {
 		return errors.New("WARP 分流策略未就绪")
 	}
-	a.warpPolicyMu.Lock()
-	defer a.warpPolicyMu.Unlock()
+	unlock, err := a.lockWarpPolicy()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// Confirm the active generation before touching its cache or sets.
+	if _, err := a.command(3, "", "nft", "list", "chain", "ip", warpHostTable, "policy_version_"+p.version); err != nil {
+		return errors.New("DNS 应答所属 WARP 策略已切换，未同步过期应答")
+	}
 	cache := a.readWarpDNSCache()
 	items := obj(cache[domain])
 	if items == nil {
@@ -410,6 +420,7 @@ func (a *App) invalidateDNSPolicies() {
 func (a *App) restoreWarpRoutingPolicy() {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) { return }
 	a.mu.RLock()
 	c := clone(a.cfg)
 	a.mu.RUnlock()

@@ -87,6 +87,7 @@ export interface Config extends Dict {
   endpoints: Dict[];
 }
 export interface State {
+  capture?: {desired:string;actual:string;stage:string;verified:boolean;reason?:string};
   dns_proxy?: Dict;
   monitoring_items?: Dict;
   connection_monitor?: Dict;

@@ -18,7 +18,7 @@ func (a *App) warpAutomatic() {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
-			if !a.moduleEnabled("warp") {
+			if captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") {
 				continue
 			}
 			policy := M{}
@@ -74,6 +74,9 @@ func (a *App) warpAutomatic() {
 	}
 }
 func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M) error {
+	if captureMaintenanceActive(a.base) {
+		return nil
+	}
 	fresh := a.scoutStatus()
 	if len(arr(policy["metrics"])) == 0 {
 		policy = clone(policy)

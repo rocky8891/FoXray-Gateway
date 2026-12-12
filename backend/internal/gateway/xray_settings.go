@@ -23,6 +23,9 @@ func (a *App) saveXraySettings(data M, uiAction ...string) error {
 	return a.saveXraySettingsLocked(data, uiAction...)
 }
 func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
+	if captureMaintenanceActive(a.base) {
+		return errors.New("接管维护进行中，暂缓配置写入")
+	}
 	a.mu.RLock()
 	oldConfig, oldICMP, wasApplied := clone(a.cfg), clone(a.icmp), a.applied
 	a.mu.RUnlock()
@@ -107,7 +110,10 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 	err = a.persist()
 	if err != nil {
 		if previousWarpRules != "" {
-			_, _ = a.command(10, "delete table ip "+warpHostTable+"\n"+previousWarpRules, "nft", "-f", "-")
+			if unlock, err := a.lockWarpPolicy(); err == nil {
+				_, _ = a.command(10, "delete table ip "+warpHostTable+"\n"+previousWarpRules, "nft", "-f", "-")
+				unlock()
+			}
 		}
 		a.cfg, a.icmp = oldConfig, oldICMP
 	}

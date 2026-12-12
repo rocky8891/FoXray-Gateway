@@ -20,6 +20,11 @@ import (
 )
 
 func main() {
+	rollbackManagerUpdate := flag.Bool("rollback-manager-update", false, "run independent upgrade rollback")
+	captureMaintenance := flag.String("capture-maintenance", "", "root-only capture transaction: checkpoint, reconcile, verify, rollback, commit")
+	captureRecord := flag.String("capture-record", "", "private capture transaction record")
+	setupCaptureTUN := flag.Bool("setup-capture-tun", false, "set and verify scoped TUN rp_filter")
+	installCaptureTUN := flag.Bool("install-capture-lifecycle", false, "install scoped TUN lifecycle hooks")
 	routingCandidate := flag.String("prepare-routing-telemetry", "", "write a private telemetry-only core candidate without activation")
 	setupDNS := flag.Bool("setup-dns", false, "install and configure the local dnsmasq resolver after manager startup")
 	managerUpdate := flag.Bool("apply-manager-update", false, "apply a verified manager release without changing component services")
@@ -50,6 +55,29 @@ func main() {
 	backupIdentity := flag.String("backup-identity", "", "RSA private key file for offline restoration")
 	backupDest := flag.String("backup-dest", "", "new directory for staged restoration")
 	flag.Parse()
+	if (*rollbackManagerUpdate || *setupCaptureTUN || *installCaptureTUN || *captureMaintenance != "") && (*readonly || *checkMigration) {
+		log.Fatal("只读模式不能执行接管维护")
+	}
+	if *rollbackManagerUpdate {
+		if err := gateway.RollbackManagerUpdate(*base); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *setupCaptureTUN || *installCaptureTUN {
+		if err := gateway.SetupCaptureTUN(*base, *installCaptureTUN); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *captureMaintenance != "" {
+		result, err := gateway.CaptureMaintenance(*base, *captureRecord, *captureMaintenance)
+		if err != nil {
+			log.Fatal(err)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
+		return
+	}
 	if *routingCandidate != "" {
 		result, err := gateway.PrepareRoutingTelemetry(*base, *routingCandidate)
 		if err != nil {

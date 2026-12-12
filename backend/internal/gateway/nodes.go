@@ -133,6 +133,9 @@ func (a *App) rebuildEndpoints(c, native M) {
 func (a *App) nodeAction(path string, d M, uiAction ...string) (M, error) {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return nil, errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	native, c, active, applied := clone(a.native), clone(a.cfg), a.active, a.applied
 	a.mu.RUnlock()
@@ -282,6 +285,9 @@ func (a *App) importPreview(d M) (M, error) {
 func (a *App) importCommit(d M, uiAction ...string) (M, error) {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return nil, errors.New("接管维护期间暂停配置写入")
+	}
 	policy := str(d["policy"])
 	if policy != "skip" && policy != "replace" {
 		return nil, errors.New("请选择跳过或替换重复项")
@@ -384,6 +390,9 @@ func validateSubscriptionURL(s string) error {
 func (a *App) subscriptionAction(d M, uiAction ...string) (M, error) {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return nil, errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	native := clone(a.native)
 	active := a.active
@@ -511,6 +520,9 @@ func (a *App) updateSubscription(ctx context.Context, j *Job, identity, policy s
 	}
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	native = clone(a.native)
 	c, active, applied := clone(a.cfg), a.active, a.applied
@@ -670,6 +682,9 @@ func (a *App) restoreBackup(identity string, uiAction ...string) error {
 	}
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	c, active, applied := clone(a.cfg), a.active, a.applied
 	a.mu.RUnlock()
@@ -784,6 +799,9 @@ func subscriptionIDs(d M, native M) (map[string]bool, error) {
 func (a *App) subscriptionBatch(d M, uiAction ...string) (M, error) {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return nil, errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	native, c, active, applied := clone(a.native), clone(a.cfg), a.active, a.applied
 	a.mu.RUnlock()

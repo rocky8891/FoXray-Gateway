@@ -315,6 +315,7 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 			p.undo = append([]Step{{Args: []string{"sysctl", "-qw", "net.ipv4.ip_forward=0"}}}, p.undo...)
 		}
 		p.postcondition = func() error {
+			p.Details = M{"validation_stage": "warp_route", "domain": "www.cloudflare.com"}
 			out, err := a.command(4, "", "ip", "-4", "route", "get", "1.1.1.1", "mark", "0x40000000")
 			if err != nil || !strings.Contains(out, "dev CloudflareWARP") {
 				return errors.New("WARP 接管路由核验失败，已触发回退")
@@ -336,9 +337,24 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 			}
 			ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 			defer cancel()
-			if _, err := measureDiagnosticDNS(ctx, "127.0.0.1", 1054, "www.cloudflare.com", false); err != nil {
-				return errors.New("WARP 公网 DNS 验证失败，已触发回退")
+			socketResult, socketErr := measureDiagnosticDNS(ctx, "127.0.0.1", 1054, "www.cloudflare.com", false)
+			// The diagnostic trace has its own bounded budget, including on socket failure.
+			traceCtx, traceCancel := context.WithTimeout(a.ctx, 10*time.Second)
+			defer traceCancel()
+			result, err := a.measureResolverDNS(traceCtx, "127.0.0.1", 1054, "www.cloudflare.com", false, a.warpHostDNS)
+			p.Details = M{"validation_stage": "local_policy_dns", "domain": "www.cloudflare.com", "dns": result, "listener_query": socketResult, "warp_route_ready": true}
+			if socketErr != nil {
+				return errors.New("本地策略 DNS 监听查询失败（www.cloudflare.com:1054）；上游尝试与集合同步结果见详情，触发回退")
 			}
+			if err != nil {
+				return fmt.Errorf("本地策略 DNS 验证失败（www.cloudflare.com，耗时 %v ms，上游尝试 %v，阶段 %v）；触发回退", result["dns_query_ms"], result["dns_upstream_attempts"], result["dns_forwarding_stages"])
+			}
+			// A policy DNS success can be direct. Verify WARP independently.
+			if _, err := a.command(12, "", "curl", "--noproxy", "*", "--interface", "CloudflareWARP", "--connect-timeout", "4", "--max-time", "10", "--fail", "--silent", "--output", "/dev/null", "https://www.cloudflare.com/cdn-cgi/trace"); err != nil {
+				p.Details["validation_stage"] = "warp_https"
+				return errors.New("WARP 路由已就绪、本地策略 DNS 已通过，但 WARP HTTPS 出口验证失败；触发回退")
+			}
+			p.Details["validation_stage"], p.Details["warp_https_verified"] = "ready", true
 			return nil
 		}
 	} else {

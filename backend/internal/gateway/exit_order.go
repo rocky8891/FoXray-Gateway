@@ -70,7 +70,14 @@ func (a *App) orderedExitLocked() string {
 	return orderedExit(a.cfg, a.active, allowed, a.results, a.lastSwitch, now())
 }
 func (a *App) autoSelectOrdered() {
+	if captureMaintenanceActive(a.base) {
+		return
+	}
 	a.mu.RLock()
+	if a.recoveryIssue != "" {
+		a.mu.RUnlock()
+		return
+	}
 	target := a.orderedExitLocked()
 	a.mu.RUnlock()
 	if target == "" {

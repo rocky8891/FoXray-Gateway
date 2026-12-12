@@ -37,6 +37,12 @@ func (f *fakeRunner) Run(ctx context.Context, args []string, input string) (stri
 	if args[0] == "ip" && strings.Contains(joined, "-j") {
 		return "[]", nil
 	}
+	if joined == "cat /sys/class/net/vpm-tun/ifindex" {
+		return "7\n", nil
+	}
+	if joined == "sysctl -n net.ipv4.conf.vpm-tun.rp_filter" {
+		return "2\n", nil
+	}
 	return "", nil
 }
 func fixture(t *testing.T) (*App, *fakeRunner) {

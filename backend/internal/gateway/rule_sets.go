@@ -216,6 +216,9 @@ func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
 
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
+	if captureMaintenanceActive(a.base) {
+		return errors.New("接管维护期间暂停配置写入")
+	}
 	a.mu.RLock()
 	sets := clone(arr(a.cfg["rule_sets"]))
 	a.mu.RUnlock()
@@ -328,7 +331,7 @@ func (a *App) ruleSetLoop() {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
-			if !a.moduleEnabled("xray") && !a.moduleEnabled("warp") {
+			if captureMaintenanceActive(a.base) || !a.moduleEnabled("xray") && !a.moduleEnabled("warp") {
 				continue
 			}
 			a.mu.RLock()

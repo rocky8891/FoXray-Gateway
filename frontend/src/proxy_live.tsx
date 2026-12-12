@@ -52,7 +52,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  const policy=record(current.upstreams?.system_policy),collection=data?.collection;
  const ruleSet=list(visibleState.config.rule_sets).find(r=>r.id===visibleState.config.active_rule_set);
  const node=visibleState.nodes.find(n=>n.active);
- const capture=visibleWarp?.active?"WARP":visibleState.proxy.enabled?"Xray":"关闭接管";
+ const capture=visibleState.state.recovery_issue?"接管恢复失败":visibleWarp?.active?"WARP":visibleState.proxy.enabled?"Xray":"关闭接管";
  const range=visibleWarp?.active?(visibleWarp.lan_active?"本机 + LAN":"本机"):[visibleState.config.capture_host?"本机":"",visibleState.config.capture_lan?"LAN":""].filter(Boolean).join(" + ");
  const total=data?.total||0,currentPage=data?.page||1;
  const change=()=>{setPage(1);setSelected(null)};
@@ -61,7 +61,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  const reset=()=>{setSearch("");setFilter("");setFilters({});setSort({key:"time",direction:-1});change()};
  const collectionName=isDNS?(current.error?"读取失败":!data?"读取中":current.upstreamError?"状态读取失败":!current.upstreams?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
  ({disabled:"采集已关闭",waiting:"等待首次采集",unavailable:"采集不可用",ready:"采集运行中"}[String(collection?.state)]||"状态未确认");
- const captureCard=["接管模式与范围",capture+(capture!=="关闭接管"?" · "+range:""),capture==="关闭接管"?"muted":"success"];
+ const captureCard=["接管模式与范围",capture+(capture!=="关闭接管"?" · "+range:""),visibleState.state.recovery_issue?"error":capture==="关闭接管"?"muted":"success"];
  const ruleCard=["活动规则集",String(ruleSet?.name||visibleState.config.active_rule_set||visibleState.config.route_profile||"未确认"),ruleSet?"success":"muted"];
  const collectionTone=current.error||(isDNS&&current.upstreamError)||collection?.state==="unavailable"?"error":isDNS?(data&&current.upstreams?(policy.ready?"success":"warning"):"muted") :collection?.state==="ready"?"success":collection?.state==="waiting"?"warning":"muted";
  const cards=isDNS?[
@@ -101,7 +101,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  const activeFilters=!!search||!!filter||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
  const emptyText=current.error?"观测读取失败，请刷新重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
- <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div></Panel>
+ <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={visibleState.state.recovery_issue?"接管恢复失败："+visibleState.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
  <Panel><PageHeader title={name+"实时分流拓扑"} actions={<p className="small muted proxy-live-freshness" role="status">{paused?"已暂停显示，后台采集继续":"自动刷新"} · 更新于 {stamp(data?.updated||0)} · 当前保留 {data?.retained||0} 条{isDNS?" DNS 查询":"连接观测"} · 最近 10 分钟，最多 2000 条，重启清空</p>} description="实线为已观测路径，虚线为推演路径；缺少依据的环节显示未确认。选择出站不等于访问成功。"/><ErrorLine error={current.error}/>
  <div className="proxy-topology-content">{data&&data.total>0?<DNSTopology data={data} filter={filter} selected={isDNS?selected as DNSRow:null} selectedPath={!isDNS&&selected?proxyPath(selected as ProxyRow):undefined} onFilter={changeFilter} stageLabels={isDNS?dnsStages:proxyStages} label={name+"实时分流拓扑"}/>:<p className="muted">{!data&&!current.error?"正在读取…":emptyText}</p>}</div>
  </Panel>

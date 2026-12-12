@@ -1,6 +1,6 @@
-# DNS 统一辅助模块 v0.9.234
+# DNS 统一辅助模块 v0.9.244
 
-适用完整脚本：dns_unification_v0.9.234.py，由 upgrade_v0.9.234.py 加载，不单独执行。
+适用完整脚本：dns_unification_v0.9.244.py，由 upgrade_v0.9.244.py 加载，不单独执行。
 
 升级使用 --retire-legacy-dns 时，将旧 dnsmasq 配置、国内域名条件、更新脚本和 systemd 任务按原始字节备份到 /opt/foxray/private 的版本目录；不导入域名条件。保留缓存、监听地址和独立 rebind 例外，只把上游改为 127.0.0.1:1057，复用 FoXray 已保存分流策略。更新任务永久禁用并屏蔽，原更新脚本从执行目录移入备份。
 

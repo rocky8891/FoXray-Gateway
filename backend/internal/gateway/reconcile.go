@@ -160,11 +160,11 @@ func (a *App) setWarpDisabled(disabled bool) {
 	_ = writeJSON(path, preferences)
 }
 func (a *App) maintainControlState() {
-	if a.readonly || a.ctx.Err() != nil {
+	if a.readonly || a.ctx.Err() != nil || captureMaintenanceActive(a.base) {
 		return
 	}
 	a.mu.RLock()
-	active, applied, last, issue := a.active, a.applied, a.lastSwitch, a.recoveryIssue
+	active, applied, last, issue, verifiedPID := a.active, a.applied, a.lastSwitch, a.recoveryIssue, a.verifiedCorePID
 	a.mu.RUnlock()
 	if issue != "" {
 		return
@@ -173,6 +173,24 @@ func (a *App) maintainControlState() {
 	n, parseErr := strconv.Atoi(strings.TrimSpace(pid))
 	if err != nil || parseErr != nil || n <= 0 {
 		return
+	}
+	if applied {
+		previous := M{}
+		_ = readJSON(filepath.Join(a.base, "private", "control-state.json"), &previous)
+		if str(previous["engine_pid"]) != "" && str(previous["engine_pid"]) != strings.TrimSpace(pid) && verifiedPID != strings.TrimSpace(pid) {
+			a.mu.Lock()
+			a.applied = false
+			a.recoveryIssue = "核心进程变化，等待受控恢复核验"
+			a.mu.Unlock()
+			return
+		}
+		if _, err := a.captureSnapshot(); err != nil {
+			a.mu.Lock()
+			a.applied = false
+			a.recoveryIssue = err.Error()
+			a.mu.Unlock()
+			return
+		}
 	}
 	cfg, cfgErr := os.ReadFile(filepath.Join(a.base, "config.json"))
 	engine, engineErr := os.ReadFile(filepath.Join(a.base, "engine.json"))
@@ -213,10 +231,32 @@ func (a *App) adoptControl(record M) (bool, error) {
 		return false, errors.New("已保存的出口与接管快照不一致")
 	}
 	pid, err := a.command(4, "", "systemctl", "show", "foxray-engine", "-p", "MainPID", "--value")
-	if err != nil || strings.TrimSpace(pid) == "0" || strings.TrimSpace(pid) != str(record["engine_pid"]) {
+	if err != nil || strings.TrimSpace(pid) == "0" {
 		return false, errors.New("Xray 核心进程与接管快照不一致")
 	}
-	if _, err = a.command(4, "", "nft", "list", "table", "inet", "vpm"); err != nil {
+	if !a.readonly {
+		if captureMaintenanceActive(a.base) && strings.TrimSpace(pid) != str(record["engine_pid"]) {
+			return false, errors.New("接管维护进行中，等待事务核验")
+		}
+		if err := a.verifyCaptureCore(strings.TrimSpace(pid)); err != nil {
+			return false, err
+		}
+		engine := M{}
+		if readJSON(filepath.Join(a.base, "engine.json"), &engine) != nil {
+			return false, errors.New("核心配置读取失败")
+		}
+		if err := a.ensureCaptureTUN(engine); err != nil {
+			return false, err
+		}
+	} else if strings.TrimSpace(pid) != str(record["engine_pid"]) {
+		return false, errors.New("Xray 核心进程与接管快照不一致")
+	}
+	_, err = a.command(4, "", "nft", "list", "table", "inet", "vpm")
+	if !a.readonly && err == nil {
+		_, err = a.captureSnapshot()
+	}
+	if err != nil {
+		if captureMaintenanceActive(a.base) { return false, errors.New("维护期间接管待事务恢复") }
 		if a.readonly {
 			return false, errors.New("Xray 接管规则缺失，只读模式未恢复")
 		}
@@ -225,5 +265,12 @@ func (a *App) adoptControl(record M) (bool, error) {
 		}
 	}
 	a.active, a.applied, a.lastSwitch = str(record["active"]), true, num(record["last_switch"])
+	a.verifiedCorePID = strings.TrimSpace(pid)
+	if !a.readonly {
+		if _, err := a.captureSnapshot(); err != nil {
+			a.applied = false
+			return false, err
+		}
+	}
 	return true, nil
 }

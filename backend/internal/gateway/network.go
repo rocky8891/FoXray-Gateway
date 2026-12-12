@@ -71,8 +71,12 @@ func (n *Network) rollbackPending() {
 	}
 }
 func (n *Network) rollback(p *NetworkPlan, uiAction ...string) {
-	_ = rollbackFile(n.specPath(p), n.app.runner)
+	err := rollbackFile(n.specPath(p), n.app.runner)
 	n.refreshPlan(p)
+	if p.Details == nil {
+		p.Details = M{}
+	}
+	p.Details["rollback"] = M{"status": p.Status, "verified": err == nil && p.Status == "rolled_back"}
 	n.app.audit("network.rollback", p.Summary+"："+p.Status, p.Status == "rolled_back", M{"plan_id": p.ID}, uiAction...)
 }
 func (n *Network) Apply(identity string) error { return n.ApplyProgress(n.app.ctx, identity, nil) }
@@ -102,9 +106,30 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 	}
 	n.app.mutate.Lock()
 	defer n.app.mutate.Unlock()
+	if captureMaintenanceActive(n.app.base) {
+		return errors.New("接管维护期间不能应用网络配置")
+	}
+	// Policy writes are serialized across processes, but DNS validation must
+	// run unlocked: its response synchronizes the same versioned nft sets.
+	unlockPolicy := func() {}
 	if p.Kind == "warp-host" {
-		n.app.warpPolicyMu.Lock()
-		defer n.app.warpPolicyMu.Unlock()
+		var err error
+		unlockPolicy, err = n.app.lockWarpPolicy()
+		if err != nil {
+			return err
+		}
+	}
+	policyHeld := true
+	releasePolicy := func() {
+		if policyHeld {
+			unlockPolicy()
+			policyHeld = false
+		}
+	}
+	defer releasePolicy()
+	rollback := func() {
+		releasePolicy()
+		n.rollback(p, uiActionFromContext(ctx))
 	}
 	if p.revision != "" && p.revision != fingerprint(n.managed) {
 		return errors.New("规则已变化，请重新预览")
@@ -123,14 +148,14 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 	defer func() { p.applyFiles = nil; p.undoFiles = nil; p.precondition = nil; p.postcondition = nil }()
 	if p.applyFiles != nil {
 		if e := p.applyFiles(); e != nil {
-			n.rollback(p, uiActionFromContext(ctx))
+			rollback()
 			return e
 		}
 	}
 	done := 0
 	for index, s := range p.steps {
 		if ctx.Err() != nil {
-			n.rollback(p, uiActionFromContext(ctx))
+			rollback()
 			return errors.New("已取消并回退本次变更")
 		}
 		description := s.Args[0]
@@ -148,7 +173,7 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 			if len(s.Args) > 0 && (s.Args[0] == "systemctl" || s.Args[0] == "firewall-cmd" || s.Args[0] == "nmcli") {
 				_ = n.writeSpec(p, done+1)
 			}
-			n.rollback(p, uiActionFromContext(ctx))
+			rollback()
 			if wgService {
 				return n.app.wireGuardServiceStepError(description, s.Args[2], e)
 			}
@@ -156,23 +181,28 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 		}
 		done++
 		if e := n.writeSpec(p, done); e != nil {
-			n.rollback(p, uiActionFromContext(ctx))
+			rollback()
 			return e
 		}
 	}
 	if ctx.Err() != nil {
-		n.rollback(p, uiActionFromContext(ctx))
+		rollback()
 		return errors.New("已取消并回退本次变更")
 	}
 	if p.postcondition != nil {
+		releasePolicy()
 		if e := p.postcondition(); e != nil {
-			n.rollback(p, uiActionFromContext(ctx))
+			rollback()
 			return e
 		}
 	}
+	if ctx.Err() != nil {
+		rollback()
+		return errors.New("验证期间已取消，已回退本次变更")
+	}
 	p.Status = "awaiting_confirmation"
 	if e := n.writeSpec(p, done); e != nil {
-		n.rollback(p, uiActionFromContext(ctx))
+		rollback()
 		return e
 	}
 	if p.Kind == "warp-host" {

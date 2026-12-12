@@ -53,6 +53,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 405, M{"error": "方法不支持"})
 			return
 		}
+		if captureMaintenanceActive(a.base) {
+			writeResponse(w, 409, M{"error": "接管维护进行中，请稍后再修改配置"})
+			return
+		}
 		previewOnly := r.URL.Path == "/api/network/plan" || r.URL.Path == "/api/network/wireguard/keys" || r.URL.Path == "/api/nodes/import/preview"
 		if a.readonly && !previewOnly {
 			writeResponse(w, 409, M{"error": "当前为只读验证实例，未执行变更"})
@@ -127,7 +131,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 400, M{"error": err.Error()})
 			return
 		}
-		if r.URL.Path != "/api/manager/service" {
+		if r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" {
 			a.maintainControlState()
 		}
 		writeResponse(w, 200, result)

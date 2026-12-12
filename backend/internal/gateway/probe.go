@@ -494,6 +494,9 @@ func (a *App) periodic() {
 		case <-a.ctx.Done():
 			return
 		case <-timer.C:
+			if captureMaintenanceActive(a.base) {
+				continue
+			}
 			a.mu.RLock()
 			c := M{"interval": a.cfg["interval"], "latency_enabled": a.cfg["latency_enabled"]}
 			native := M{"subscriptions": clone(a.native["subscriptions"])}
@@ -524,6 +527,9 @@ func (a *App) periodic() {
 	}
 }
 func (a *App) autoSelect() {
+	if captureMaintenanceActive(a.base) {
+		return
+	}
 	a.mu.RLock()
 	ordered := str(a.cfg["mode"]) == "ordered"
 	a.mu.RUnlock()
@@ -532,7 +538,7 @@ func (a *App) autoSelect() {
 		return
 	}
 	a.mu.Lock()
-	if !yes(a.components["xray"]) || (!a.applied && !yes(a.cfg["fallback_active"])) || !latencyDetectionEnabled(a.cfg) || num(a.cfg["interval"]) == 0 {
+	if a.recoveryIssue != "" || !yes(a.components["xray"]) || (!a.applied && !yes(a.cfg["fallback_active"])) || !latencyDetectionEnabled(a.cfg) || num(a.cfg["interval"]) == 0 {
 		a.mu.Unlock()
 		return
 	}
