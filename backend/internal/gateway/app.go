@@ -112,6 +112,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 	}
 	a.routes.setDomainCollection(yes(a.cfg["domain_identification"]))
 	a.routes.onRecord = a.observeProxyRoute
+	a.routes.onStatus = a.proxyObservationStatus
 	migratePresetSources(a.cfg)
 	migrateLegacyCaptureExclusions(a.cfg)
 	a.native = M{"nodes": []any{}, "subscriptions": []any{}, "excluded": M{}}

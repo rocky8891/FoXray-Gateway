@@ -338,7 +338,6 @@ func blockProxiedQUIC(rules, outbounds []any) ([]any, bool) {
 }
 
 func (a *App) engineTelemetry(engine M) M {
-	a.attachRoutingWebhooks(engine)
 	traffic := M{}
 	_ = readJSON(filepath.Join(a.base, "private", "traffic-policy.json"), &traffic)
 	if yes(traffic["enabled"]) {
@@ -346,6 +345,8 @@ func (a *App) engineTelemetry(engine M) M {
 		engine["policy"] = M{"system": M{"statsOutboundUplink": true, "statsOutboundDownlink": true}}
 		engine["metrics"] = M{"listen": trafficMetricsAddress}
 	}
+	// Identity must cover the final engine, including optional statistics.
+	a.attachRoutingWebhooks(engine)
 	return engine
 }
 

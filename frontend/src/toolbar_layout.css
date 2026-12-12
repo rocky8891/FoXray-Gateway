@@ -325,6 +325,6 @@
   line-height: var(--button-line-height);
 }
 
-.geo-preview-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 20px; margin-top:12px; }
-.geo-preview-heading > p { flex:1; margin:0; text-align:center; }
+.geo-preview-status { border:1px solid var(--line); border-radius:var(--radius); background:var(--card); padding:12px 14px; min-width:0; align-self:stretch; }
+.geo-preview-status > p { margin:6px 0 0; overflow-wrap:anywhere; }
 .geo-library-actions { margin-top:12px; flex-wrap:wrap; }

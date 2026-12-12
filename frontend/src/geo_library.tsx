@@ -105,7 +105,8 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       </select></Field>
       <Field label="更新来源" info={<p>在线下载总时限 300 秒，失败最多尝试 3 次，任务记录可查看下载结果。也可上传 GeoIP / GeoSite 的 .dat 文件（最大 64 MiB）；校验和预览成功后才允许保存并应用。</p>}><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
     </div>
-    {kind === "geoip" && <div className="form-grid">
+    <div className="form-grid geo-library-status-grid">
+    {kind === "geoip" && <>
       <Field label="GeoIP 匹配" info={<ul>
         <li><strong>使用已知目标 IP（AsIs，默认）：</strong>仅用已有 IP 匹配，不额外查询 DNS。</li>
         <li><strong>按需解析域名（IPOnDemand）：</strong>按规则顺序匹配，遇到需要 IP 的规则时才解析。</li>
@@ -114,17 +115,16 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
         <select disabled={readOnly || busy || !r.data} value={strategyDraft ?? strategy} onChange={e => { setStrategyDraft(e.target.value); setStrategySaved(false); }}>
           <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
         </select>
-      </Field>
-
-      {r.data?.geo_strategy_shared === false && <p className="small muted geo-strategy-note">首次保存后，所有分流模式统一使用此策略。</p>}
+      </Field></>}
+      <div className="geo-preview-status"><span className="field-label">标签内容预览</span><p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p></div>
+      {kind === "geoip" && r.data?.geo_strategy_shared === false && <p className="small muted geo-strategy-note">首次保存后，所有分流模式统一使用此策略。</p>}
       {strategySaved && <p className="small accent geo-strategy-note" role="status">匹配策略已保存并应用。</p>}
-    </div>}
+    </div>
     {Boolean(job) && <p className="small muted" role="status">{progress || "正在后台下载，最长 300 秒；关闭弹窗后任务继续。"}</p>}
     {preview && record(preview.entry).source === "local-upload" && <p className="small muted">上传文件：{String(record(preview.entry).filename)}</p>}
     {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
     {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
     <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
-    <div className="geo-preview-heading"><span className="field-label">标签内容预览</span><p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p></div>
     {Boolean(current.sha256) && <>
       <Field label="选择标签"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value)} /></Field>
       <datalist id="geo-library-tags">{tags.map(t => <option key={t} value={t} />)}</datalist>

@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.242.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.243.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -27,6 +27,14 @@ def archive(extra=None, version=None):
     return raw, hashlib.sha256(raw).hexdigest()
 
 class UpgradeArchiveTest(unittest.TestCase):
+    def test_settling_requires_consecutive_dns_and_baseline_success(self):
+        with patch.object(m.time, "monotonic", side_effect=range(20)), patch.object(m.time, "sleep"), patch.object(m.dns, "validate_dns", side_effect=[RuntimeError("starting"), [], [], [], [], []]) as checks, patch.object(m.dns, "protected_snapshot", side_effect=[{"routes":"changing"},{"routes":"stable"},{"routes":"changing"},{"routes":"stable"},{"routes":"stable"}]):
+            m.wait_for_settled_baseline(Path("."), {"baseline":{"routes":"stable"}}, timeout=15)
+            self.assertEqual(checks.call_count, 6)
+    def test_settling_fails_without_weakening_baseline(self):
+        with patch.object(m.time, "monotonic", side_effect=range(20)), patch.object(m.time, "sleep"), patch.object(m.dns, "validate_dns", return_value=[]), patch.object(m.dns, "protected_snapshot", return_value={"routes":"changed"}):
+            with self.assertRaisesRegex(RuntimeError, "did not settle"):
+                m.wait_for_settled_baseline(Path("."), {"baseline":{"routes":"original"}}, timeout=5)
     def test_public_rules_are_seeded_without_overwriting_existing_data(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -106,7 +114,7 @@ class UpgradeSwitchTest(unittest.TestCase):
                 return {"files":{str(config_path):m.digest(config_path.read_bytes())},"core_pid":123} if migrate else baseline
             with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), \
                  patch.object(m.dns, "protected_snapshot", side_effect=snapshot), patch.object(m.dns, "validate_dns", side_effect=validate), patch.object(m, "command", side_effect=run), patch.object(m.subprocess,"run",return_value=type("Result",(),{"returncode":0})()), \
-                 patch.object(m, "healthy", side_effect=[True,True] if telemetry and fail else [False,True] if fail else [True]), \
+                 patch.object(m, "healthy", side_effect=[True,True] if telemetry and fail else [False,True] if fail else [True]), patch.object(m, "wait_for_settled_baseline", side_effect=RuntimeError("baseline unstable") if telemetry and fail else None), \
                  patch.object(m.os, "geteuid", return_value=0), contextlib.redirect_stdout(io.StringIO()):
                 if fail:
                     with self.assertRaises(RuntimeError): m.main()

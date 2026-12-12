@@ -54,7 +54,8 @@
 .proxy-live-page[hidden] { display:none; }
 .proxy-live-page > .panel { margin:0; min-width:0; }
 .proxy-topology-content { margin-block:12px; }
-.proxy-live-freshness { margin:12px 0 0; }
+.proxy-live-page .page-heading .proxy-live-freshness { margin:0; text-align:right; max-width:100%; overflow-wrap:anywhere; }
+@media(max-width:700px){.proxy-live-page .page-heading .proxy-live-freshness{text-align:left;}}
 .proxy-records-layout { display:grid; gap:12px; min-width:0; }
 .proxy-records-layout > .management-toolbar { margin:0; }
 .proxy-records-table { min-width:0; }

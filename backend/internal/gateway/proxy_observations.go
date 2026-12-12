@@ -44,6 +44,26 @@ type proxyObservationStore struct {
 	rules         map[string]*proxyRuleSnapshot
 }
 
+// Restricted local deployment evidence; no client, target or rule conditions.
+func (a *App) proxyObservationStatus() M {
+	s := &a.proxyObservations
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(time.Now())
+	status := M{"retained": len(s.rows), "attached": 0, "missing": 0}
+	attached, missing := 0, 0
+	for _, row := range s.rows {
+		if row.RuleSnapshot != nil {
+			attached++
+			status["last_name"], status["last_position"] = row.RuleSnapshot.Name, row.RuleSnapshot.Position
+		} else if row.RuleID != "" {
+			missing++
+		}
+	}
+	status["attached"], status["missing"] = attached, missing
+	return status
+}
+
 func (s *proxyObservationStore) addLocked(row proxyObservation, at time.Time) {
 	s.sequence++
 	row.ID = strconv.FormatInt(at.UnixNano(), 36) + "-" + strconv.FormatUint(s.sequence, 36)

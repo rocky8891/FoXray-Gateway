@@ -32,6 +32,7 @@ type routeEvent struct {
 }
 type routeObserver struct {
 	onRecord              func(routeEvent)
+	onStatus              func() M
 	mu                    sync.RWMutex
 	events                map[string][]routeEvent
 	ready                 bool
@@ -211,8 +212,12 @@ func (o *routeObserver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// aggregate deployment evidence without client addresses or domain names.
 	if r.Method == "GET" && r.URL.Path == "/status" {
 		o.mu.RLock()
-		defer o.mu.RUnlock()
-		_ = json.NewEncoder(w).Encode(M{"received": o.received, "identified": o.identified, "last_rule_id": o.lastRule, "last_policy_version": o.lastVersion})
+		status := M{"received": o.received, "identified": o.identified, "last_rule_id": o.lastRule, "last_policy_version": o.lastVersion}
+		o.mu.RUnlock()
+		if o.onStatus != nil {
+			status["rule_snapshots"] = o.onStatus()
+		}
+		_ = json.NewEncoder(w).Encode(status)
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/routing/"), "/")
