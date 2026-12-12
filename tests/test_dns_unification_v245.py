@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).parents[1]
-spec = importlib.util.spec_from_file_location("upgrade235", ROOT / "upgrade_v0.9.235.py")
+spec = importlib.util.spec_from_file_location("upgrade_current_dns", ROOT / "upgrade_v0.9.245.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 d = m.dns
@@ -53,6 +53,7 @@ class DNSMigrationTest(unittest.TestCase):
         from test_upgrade import archive
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            (base / "config.json").write_text("{}")
             old = base / "releases/old"
             (old / "web").mkdir(parents=True)
             binary = old / "foxray_previous"
@@ -66,8 +67,8 @@ class DNSMigrationTest(unittest.TestCase):
             package = base / "package.zip"
             package.write_bytes(raw)
             args = ["upgrade", "--base", str(base), "--archive", str(package), "--sha256", sha, "--apply", "--retire-legacy-dns"]
-            checks = [[], [], RuntimeError("injected DNS failure")] if fail else [[], [], []]
-            with patch("sys.argv", args), patch.object(m.platform, "system", return_value="Linux"), patch.object(m.platform, "machine", return_value="x86_64"), patch.object(m.os, "geteuid", return_value=0, create=True), patch.object(m, "get_json", return_value={"version":"0.9.231"}), patch.object(m, "command", return_value=""), patch.object(m, "healthy", return_value=True), patch.object(d, "protected_snapshot", return_value={"files":"same"}), patch.object(d, "validate_dns", side_effect=checks), patch.object(d, "backup_legacy", return_value={"files":[],"units":{}}), patch.object(d, "apply_legacy") as apply, patch.object(d, "restore_legacy") as restore, contextlib.redirect_stdout(io.StringIO()):
+            checks = [[], [], [], RuntimeError("injected DNS failure"), []] if fail else [[], [], [], [], []]
+            with patch("sys.argv", args), patch.object(m.platform, "system", return_value="Linux"), patch.object(m.platform, "machine", return_value="x86_64"), patch.object(m.os, "geteuid", return_value=0, create=True), patch.object(m, "get_json", return_value={"version":"0.9.231"}), patch.object(m, "command", return_value=""), patch.object(m, "healthy", return_value=True), patch.object(m, "wait_for_settled_baseline"), patch.object(m.subprocess, "run", return_value=type("Result",(),{"returncode":0})()), patch.object(d, "protected_snapshot", return_value={"files":"same"}), patch.object(d, "validate_dns", side_effect=checks), patch.object(d, "backup_legacy", return_value={"files":[],"units":{}}), patch.object(d, "apply_legacy") as apply, patch.object(d, "restore_legacy") as restore, contextlib.redirect_stdout(io.StringIO()):
                 if fail:
                     with self.assertRaisesRegex(RuntimeError, "injected DNS failure"):
                         m.main()
@@ -75,7 +76,7 @@ class DNSMigrationTest(unittest.TestCase):
                     restore.assert_called_once()
                 else:
                     m.main()
-                    self.assertEqual((base / "foxray").resolve().name, "foxray_v0.9.235")
+                    self.assertEqual((base / "foxray").resolve().name, "foxray_v0.9.245")
                     restore.assert_not_called()
                 apply.assert_called_once()
 

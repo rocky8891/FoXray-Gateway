@@ -83,6 +83,8 @@ sudo bash "foxray-${version}/install_v${version}.sh" --offline-dir "$PWD" \
 
 ## 文档
 
+从 [v0.9.245 完整项目资料与架构索引](docs/PROJECT_GUIDE_v0.9.245.md) 开始，部署与测试结果见 [本版验收记录](docs/VERIFICATION_v0.9.245.md)。
+
 | 文档 | 内容 |
 | --- | --- |
 | [产品说明](docs/PRODUCT_v0.9.245.md) | 场景、架构、组件关系与功能边界 |
