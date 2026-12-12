@@ -94,6 +94,7 @@ func TestKernelLANDNSTransparentUDPAndTCPWithCoreFallback(t *testing.T) {
 	scanner := bufio.NewScanner(pipe)
 	ready := false
 	for scanner.Scan() {
+		t.Log(scanner.Text())
 		if strings.Contains(scanner.Text(), "DNS_FIXTURE_READY") {
 			ready = true
 			break
@@ -165,6 +166,23 @@ func runLANDNSKernelChild(t *testing.T) {
 		if strings.Contains(address, "0.3:") {
 			last = 9
 		}
+		packet, err := net.ListenPacket("udp4", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer packet.Close()
+		go func(packet net.PacketConn, last byte) {
+			buf := make([]byte, 4096)
+			for {
+				n, peer, err := packet.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				reply := dnsFixtureReply(buf[:n], false)
+				reply[len(reply)-1] = last
+				packet.WriteTo(reply, peer)
+			}
+		}(packet, last)
 		go func(listener net.Listener, last byte) {
 			for {
 				conn, err := listener.Accept()
@@ -262,6 +280,9 @@ func runLANDNSKernelChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := adminRun([]string{"nft", "-f", "-"}, text); err != nil {
+		if failure, ok := err.(*commandFailure); ok {
+			t.Log(failure.stderr)
+		}
 		t.Fatal(out, err)
 	}
 	defer adminRun([]string{"nft", "delete", "table", "inet", "vpm"}, "")

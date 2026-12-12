@@ -241,7 +241,9 @@ func (a *App) reconcileCaptureRecord(record M) error {
 	if err = a.ensureCaptureTUN(saved); err != nil {
 		return err
 	}
-	if err = a.attachConfig(a.cfg, a.native); err != nil {
+	// Keep event-time node exclusions and rule order. DNS may be unavailable
+	// while the core restarts; rebuilding exclusions is not a faithful restore.
+	if err = a.attachConfig(a.cfg, a.native, str(record["capture_nft"])); err != nil {
 		return err
 	}
 	after, err := a.captureSnapshot()
@@ -422,6 +424,13 @@ func captureMaintenanceWithRunner(base, path, action string, runner Runner) (M, 
 			record["preexisting_issue"] = issue.Error()
 		} else {
 			record["verified_baseline"] = snapshot
+		}
+		if issue == nil && snapshot["desired"] == "xray" {
+			rules, e := a.command(4, "", "nft", "-s", "list", "table", "inet", "vpm")
+			if e != nil {
+				return nil, errors.New("接管原规则快照读取失败")
+			}
+			record["capture_nft"] = rules
 		}
 		if err = writeJSON(path, record); err != nil {
 			return nil, err

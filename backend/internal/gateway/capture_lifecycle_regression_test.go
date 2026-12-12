@@ -177,3 +177,34 @@ func TestCaptureNFTHashRetainsExpressionsIgnoresCounters(t *testing.T) {
 		t.Fatal("rule change not detected")
 	}
 }
+
+func TestCaptureRestoreUsesCheckpointRulesWithoutResolvingNodes(t *testing.T) {
+	a, _ := fixture(t)
+	writeJSON(filepath.Join(a.base, "engine.json"), M{})
+	rules := "table inet vpm { chain output { ip daddr 203.0.113.8 return; } }\n"
+	writes := 0
+	a.runner = captureRunnerFunc(func(_ context.Context, args []string, input string) (string, error) {
+		if args[0] == "ip" {
+			if strings.Contains(strings.Join(args, " "), "-j") {
+				return "[]", nil
+			}
+			return "", nil
+		}
+		if args[0] == "nft" {
+			if input != "" {
+				writes++
+				if input != "delete table inet vpm\n"+rules {
+					t.Fatalf("original exclusions/order changed: %s", input)
+				}
+			}
+			return "", nil
+		}
+		t.Fatalf("restore unexpectedly rebuilt rules: %v", args)
+		return "", nil
+	})
+	// Rebuilding would resolve this unavailable node and require vpm-engine.
+	native := M{"nodes": []any{M{"outbound": M{"server": "unavailable.invalid"}}}}
+	if err := a.attachConfig(M{"enabled": true}, native, rules); err != nil || writes != 2 {
+		t.Fatal("checkpoint restore/check failed", err, writes)
+	}
+}

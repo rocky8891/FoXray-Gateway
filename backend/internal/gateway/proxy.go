@@ -555,7 +555,7 @@ func (a *App) attach(c M) error {
 	a.mu.RUnlock()
 	return a.attachConfig(c, native)
 }
-func (a *App) attachConfig(c, native M) error {
+func (a *App) attachConfig(c, native M, checkpointRules ...string) error {
 	engine := M{}
 	if err := readJSON(filepath.Join(a.base, "engine.json"), &engine); err != nil {
 		return err
@@ -563,9 +563,16 @@ func (a *App) attachConfig(c, native M) error {
 	if err := a.ensureCaptureTUN(engine); err != nil {
 		return err
 	}
-	text, e := a.captureRulesWithNative(c, native)
-	if e != nil {
-		return e
+	text := ""
+	var e error
+	if len(checkpointRules) > 0 {
+		text = checkpointRules[0]
+	}
+	if text == "" {
+		text, e = a.captureRulesWithNative(c, native)
+		if e != nil {
+			return e
+		}
 	}
 	if _, e := a.command(4, "", "nft", "list", "table", "inet", "vpm"); e == nil {
 		text = "delete table inet vpm\n" + text
