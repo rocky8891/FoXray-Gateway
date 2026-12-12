@@ -64,7 +64,7 @@ func (d *LANResolver) policySnapshot() M {
 	}
 	d.app.mu.RLock()
 	fullConfig := clone(d.app.cfg)
-	c := M{"dns_private_upstreams": clone(d.app.cfg["dns_private_upstreams"]), "dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
+	c := M{"dns_private_upstreams": clone(d.app.cfg["dns_private_upstreams"]), "dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_upstream_transport": dnsUpstreamTransport(d.app.cfg), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	c["route_profile"] = d.app.cfg["route_profile"]
 	c["_dns_active_set"] = d.app.cfg["active_rule_set"]
 	c["_private_domain_bypass"] = privateDomainBypass(d.app.cfg)
@@ -366,12 +366,18 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	}
 	candidates = append(healthy, failed...)
 	d.mu.Unlock()
+	transportMode := dnsUpstreamTransport(c)
+	ctx = withDNSTransportMode(ctx, transportMode)
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	for i, candidate := range candidates {
 		dnsTraceAttempt(ctx, str(candidate["action"]), str(candidate["server"]))
 		started := time.Now()
-		child, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+		attemptTimeout := 900 * time.Millisecond
+		if transportMode == "tcp_prefer" && (candidate["action"] == "direct" || candidate["action"] == "private" || candidate["action"] == "warp") {
+			attemptTimeout = 1500 * time.Millisecond
+		}
+		child, cancel := context.WithTimeout(ctx, attemptTimeout)
 		before := 0
 		if row := dnsQueryObservationFrom(ctx); row != nil {
 			before = len(row.Attempts)

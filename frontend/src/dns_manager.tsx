@@ -23,6 +23,16 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onOpen
       <div className="dns-policy-section" ref={policySection} tabIndex={-1} aria-label="DNS 分流配置">
       {state.components.xray && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="dns" />}
       <div className="dns-server-grid">
+        <Field label="上游传输协议" info="控制直连上游、域名指定上游及 WARP DNS 上游的查询传输顺序。默认 UDP 优先，收到截断响应（TC）自动转 TCP；选择 TCP 优先时，若 TCP 53 超时或不可达会自动回退 UDP。经 Xray 核心转发的代理上游固定使用 TCP。">
+          <select aria-label="上游传输协议" disabled={state.read_only} value={String(value.dns_upstream_transport || "udp_prefer")} onChange={e => onChange("dns_upstream_transport", e.target.value)}>
+            <option value="udp_prefer">UDP 优先（截断转 TCP）</option>
+            <option value="tcp_prefer">TCP 优先（失败转 UDP）</option>
+            <option value="udp_only">仅 UDP</option>
+            <option value="tcp_only">仅 TCP</option>
+          </select>
+        </Field>
+      </div>
+      <div className="dns-server-grid">
         {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
       </div>
       <div className="dns-private-upstream"><PrivateDNSField value={value.dns_private_upstreams} disabled={state.read_only} onChange={next => onChange("dns_private_upstreams",next)} /></div>

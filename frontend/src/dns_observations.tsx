@@ -2,13 +2,23 @@ import "./dns_observations.css";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Pause, Play, RefreshCw } from "lucide-react";
 import { Button, Empty, ErrorLine, Field, LiveRefreshContext, Modal, SettingInfo, Table, useResource } from "./ui";
-import { Pagination } from "./resource_controls";
+import { CopyButton, Pagination } from "./resource_controls";
 
 export type DNSNode = { id: string; kind: string; label: string; count: number };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
-export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; entry: string; rule: string; rule_id: string; policy_version: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
+export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
 export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
 export type DNSView = { items: DNSRow[]; total: number; retained: number; nodes: DNSNode[]; edges: DNSEdge[]; page: number; page_size: number; updated: number; coverage: string };
+export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { display: string; full: string } {
+  const list = Array.isArray(answers) ? answers.map(String).filter(Boolean) : [];
+  const ips = Array.isArray(answerIPs) && answerIPs.length
+    ? answerIPs.map(String).filter(Boolean)
+    : list.filter(v => /^(A|AAAA)\s+/.test(v)).map(v => v.replace(/^(A|AAAA)\s+/, "").trim()).filter(Boolean);
+  const full = (list.length ? list : ips).join("\n");
+  if (ips.length) return { display: ips.join(", "), full };
+  if (list.length) return { display: list.join(", "), full };
+  return { display: "—", full: "" };
+}
 const stages = [["source", "查询来源"], ["entry", "解析入口"], ["rule", "命中规则"], ["upstream", "应答上游"], ["exit", "查询出口"]];
 const actionName = (action: string) => action.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",block:"阻断"}[action] || "未确认");
 const resultName = (value: string) => ({NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败",REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答"}[value] || value);
@@ -56,17 +66,19 @@ export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stag
 
 export function DNSObservationDetail({ row, onClose }: { row:DNSRow; onClose:()=>void }) {
   const r=useResource<DNSDetail>("/api/network/dns/observations/"+encodeURIComponent(row.id),0);
-  const d=r.data;
-  return <Modal title="DNS 查询详情" onClose={onClose} wide>
+  const d=r.error?null:r.data;
+  const fields=d?[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+d.transport.toUpperCase()],["命中规则",d.rule],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+d.rcode+" · "+d.duration_ms.toFixed(1)+" ms"],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]]:[];
+  const copyText=d?["DNS 查询详情",...fields.map(([k,v])=>k+"："+v),"上游尝试："+(d.attempts.length?d.attempts.map((a,i)=>`${i+1}. ${a.server} (${actionName(a.action)} · ${a.transport.toUpperCase()}, ${a.duration_ms.toFixed(1)} ms, ${a.error||resultName(a.result)})`).join("；"):"无"),"DNS 应答："+(d.answers.length?d.answers.join("；"):"无可展示的应答记录")].join("\n"):"";
+  return <Modal title="DNS 查询详情" onClose={onClose} wide copyText={copyText} inlineCopy>
     <ErrorLine error={r.error}/>
     {!d&&!r.error&&<p className="muted">正在读取…</p>}
     {d&&<><dl className="dns-live-detail">
-      {[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+d.transport.toUpperCase()],["命中规则",d.rule],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+d.rcode+" · "+d.duration_ms.toFixed(1)+" ms"],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
     <h3>上游尝试</h3><Table rows={d.attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
       {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/>
     <h3>DNS 应答</h3><p className="dns-live-answers">{d.answers.length?d.answers.join("\n"):"无可展示的应答记录"}</p></>}
-    <div className="actions"><Button onClick={onClose}>完成</Button></div>
+    <div className="modal-actions"><CopyButton text={copyText}/></div>
   </Modal>;
 }
 
@@ -89,6 +101,7 @@ export function DNSObservations() {
         {key:"time",label:"时间",render:r=>stamp(r.time)},
         {key:"source",label:"来源",render:r=><span title={r.source_basis}>{r.source}</span>},
         {key:"domain",label:"域名 / 类型",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{r.domain} · {r.type}</button>},
+        {key:"answers",label:"解析 IP",render:r=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
         {key:"rule",label:"命中规则",render:r=>r.rule},
         {key:"upstream",label:"实际应答上游",render:r=>r.upstream||"—"},
         {key:"action",label:"转发动作",render:r=>actionName(r.final_action)+(r.fallback?" · 回退":r.failover?" · 备用":"")},

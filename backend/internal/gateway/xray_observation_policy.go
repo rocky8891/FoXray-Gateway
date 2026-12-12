@@ -5,6 +5,17 @@ import (
 	"net"
 )
 
+const defaultDNSUpstreamTransport = "udp_prefer"
+
+func dnsUpstreamTransport(c M) string {
+	switch str(c["dns_upstream_transport"]) {
+	case "tcp_prefer", "udp_only", "tcp_only":
+		return str(c["dns_upstream_transport"])
+	default:
+		return defaultDNSUpstreamTransport
+	}
+}
+
 // These are explicit resolver addresses, never a GeoIP inference.
 func defaultDirectDNSServers() []any {
 	return []any{"114.114.114.114", "114.114.115.115", "223.5.5.5", "223.6.6.6", "119.29.29.29"}
@@ -46,6 +57,12 @@ func validateObservationPolicy(c M) error {
 	}
 	if _, err := directDNSServers(c); err != nil {
 		return err
+	}
+	if raw, exists := c["dns_upstream_transport"]; exists {
+		mode, ok := raw.(string)
+		if !ok || (mode != "" && mode != "udp_prefer" && mode != "tcp_prefer" && mode != "udp_only" && mode != "tcp_only") {
+			return errors.New("DNS 上游传输协议无效")
+		}
 	}
 	for _, key := range []string{"block_proxy_quic", "domain_identification", "dns_force_proxy", "lan_dns_intercept"} {
 		if v, exists := c[key]; exists {

@@ -158,6 +158,41 @@ func dnsTypeName(kind uint16) string {
 	}
 	return strconv.Itoa(int(kind))
 }
+func dnsObservationIPs(answers []string) []string {
+	ips := []string{}
+	seen := map[string]bool{}
+	for _, entry := range answers {
+		var ip string
+		if rest, ok := strings.CutPrefix(entry, "A "); ok {
+			ip = strings.TrimSpace(rest)
+		} else if rest, ok := strings.CutPrefix(entry, "AAAA "); ok {
+			ip = strings.TrimSpace(rest)
+		}
+		if ip != "" && !seen[ip] {
+			seen[ip] = true
+			ips = append(ips, ip)
+		}
+	}
+	return ips
+}
+
+func dnsObservationAnswerText(answers []string) string {
+	ips := dnsObservationIPs(answers)
+	if len(ips) > 0 {
+		others := []string{}
+		for _, entry := range answers {
+			if !strings.HasPrefix(entry, "A ") && !strings.HasPrefix(entry, "AAAA ") {
+				others = append(others, entry)
+			}
+		}
+		if len(others) > 0 {
+			return strings.Join(ips, ", ") + " (" + strings.Join(others, ", ") + ")"
+		}
+		return strings.Join(ips, ", ")
+	}
+	return strings.Join(answers, ", ")
+}
+
 func dnsObservationAnswers(raw []byte) []string {
 	out := []string{}
 	q, e := parseDNSQuestion(raw)
@@ -400,7 +435,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	end := min(start+size, len(matched))
 	items := make([]M, 0, end-start)
 	for _, row := range matched[start:end] {
-		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
+		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 	}
 	return M{"items": items, "total": len(matched), "retained": len(rows), "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "retention_seconds": 600, "capacity": dnsObservationCapacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }

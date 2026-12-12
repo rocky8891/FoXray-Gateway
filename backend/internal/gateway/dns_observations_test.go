@@ -251,6 +251,30 @@ func TestDNSObservationAnswersAndTimeout(t *testing.T) {
 	}
 }
 
+func TestDNSObservationViewExposesAnswerIPsAndFilterSort(t *testing.T) {
+	a, _ := fixture(t)
+	s := &a.dnsObservations
+	at := time.Now()
+	s.add(&dnsQueryObservation{Domain: "baidu.com", Type: "A", Source: "172.20.18.96", Rule: "直连", RuleID: "r1", PolicyVersion: "v1", Result: "NOERROR", FinalAction: "direct", ExpectedExit: "预计直连", Answers: []string{"CNAME www.a.shifen.com", "A 110.242.74.102", "A 111.63.65.247"}}, at)
+	s.add(&dnsQueryObservation{Domain: "google.com", Type: "A", Source: "172.20.18.96", Rule: "代理", RuleID: "r2", PolicyVersion: "v1", Result: "NOERROR", FinalAction: "warp", ExpectedExit: "WARP", Answers: []string{"A 142.250.190.78"}}, at.Add(time.Second))
+	if err := validateObservationQuery(url.Values{"f_answers": {"111.63.65.247"}, "sort": {"answers"}, "direction": {"asc"}}, dnsObservationFields); err != nil {
+		t.Fatalf("answers filter/sort rejected: %v", err)
+	}
+	filtered := s.view(url.Values{"f_answers": {"111.63.65.247"}})
+	items := filtered["items"].([]M)
+	if num(filtered["total"]) != 1 || len(items) != 1 || items[0]["domain"] != "baidu.com" {
+		t.Fatalf("expected baidu.com filtered by answer IP, got %+v", filtered)
+	}
+	ips, ok := items[0]["answer_ips"].([]string)
+	if !ok || len(ips) != 2 || ips[0] != "110.242.74.102" || ips[1] != "111.63.65.247" {
+		t.Fatalf("expected answer_ips exposed in list view, got %#v", items[0]["answer_ips"])
+	}
+	sorted := s.view(url.Values{"sort": {"answers"}, "direction": {"asc"}})["items"].([]M)
+	if len(sorted) != 2 || sorted[0]["domain"] != "baidu.com" || sorted[1]["domain"] != "google.com" {
+		t.Fatalf("unexpected answers sort order: %+v", sorted)
+	}
+}
+
 func BenchmarkDNSObservation(b *testing.B) {
 	query := testDNSQuery("www.example.com", 1)
 	reply := dnsErrorReply(query, 0, false)

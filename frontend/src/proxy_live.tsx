@@ -3,7 +3,7 @@ import { Pause, Play, RefreshCw, Search } from "lucide-react";
 import { type Dict, type State, list, record } from "./api";
 import { Button, ErrorLine, LiveRefreshContext, Modal, PageHeader, Panel, Table, type Column, useResource } from "./ui";
 import { CopyButton, Pagination } from "./resource_controls";
-import { DNSTopology, DNSObservationDetail, type DNSRow, type DNSView } from "./dns_observations";
+import { DNSTopology, DNSObservationDetail, formatDNSAnswers, type DNSRow, type DNSView } from "./dns_observations";
 import "./dns_observations.css";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
@@ -80,7 +80,10 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  {key:"time",label:"时间",render:r=>stamp(r.time)},
  {key:"source",label:"来源",render:r=>r.source},
  {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{isDNS?r.domain:targetLabel(r)}</button>},
- ...(isDNS?[{key:"type",label:"类型",render:(r:LaneRow)=>r.type}]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
+ ...(isDNS?[
+ {key:"type",label:"类型",render:(r:LaneRow)=>r.type},
+ {key:"answers",label:"解析 IP",render:(r:LaneRow)=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
+ ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
  {key:"entry",label:"入口",render:r=>r.entry},
  {key:"rule",label:"命中规则",render:r=>!isDNS&&r.rule_id?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
  ...(isDNS?[

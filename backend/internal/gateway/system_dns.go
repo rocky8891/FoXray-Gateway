@@ -95,6 +95,7 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 		servers, _ = directDNSServers(c)
 	}
 	dnsObserveDecision(ctx, c, nil, action, false, reason)
+	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
 	if reply := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), originalDNSDialer(), servers, raw); reply != nil {
 		return reply
 	}

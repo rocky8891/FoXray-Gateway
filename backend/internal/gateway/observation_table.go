@@ -9,7 +9,7 @@ import (
 )
 
 var proxyObservationFields = strings.Fields("time source destination domain protocol entry rule outbound exit result")
-var dnsObservationFields = strings.Fields("time source domain type entry rule upstream final_action expected_exit result duration_ms failover fallback")
+var dnsObservationFields = strings.Fields("time source domain type answers entry rule upstream final_action expected_exit result duration_ms failover fallback")
 
 // Shared list semantics: validate before reading, filter the entire window, sort, then paginate.
 func validateObservationQuery(q url.Values, fields []string) error {
@@ -120,5 +120,5 @@ func proxyObservationValues(r proxyObservation) M {
 	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "protocol": r.Protocol, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
 }
 func dnsObservationValues(r *dnsQueryObservation) M {
-	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "type": r.Type, "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}
+	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "type": r.Type, "answers": dnsObservationAnswerText(r.Answers), "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}
 }

@@ -12,30 +12,51 @@ import (
 	"time"
 )
 
+type dnsTransportModeKey struct{}
+
+func withDNSTransportMode(ctx context.Context, mode string) context.Context {
+	return context.WithValue(ctx, dnsTransportModeKey{}, dnsUpstreamTransport(M{"dns_upstream_transport": mode}))
+}
+
+func dnsTransportModeFromContext(ctx context.Context) string {
+	if ctx != nil {
+		if mode, ok := ctx.Value(dnsTransportModeKey{}).(string); ok && mode != "" {
+			return dnsUpstreamTransport(M{"dns_upstream_transport": mode})
+		}
+	}
+	return defaultDNSUpstreamTransport
+}
+
 func exchangeWarpDNS(ctx context.Context, dialer *net.Dialer, server string, query []byte) (result []byte, issue error) {
-	return exchangeDNSAddress(ctx, dialer, server, net.JoinHostPort(server, "53"), query)
+	return exchangeDNSAddressWithMode(ctx, dialer, server, net.JoinHostPort(server, "53"), dnsTransportModeFromContext(ctx), query)
 }
 
 func exchangeDNSAddress(ctx context.Context, dialer *net.Dialer, server, address string, query []byte) (result []byte, issue error) {
+	return exchangeDNSAddressWithMode(ctx, dialer, server, address, dnsTransportModeFromContext(ctx), query)
+}
+
+func exchangeDNSAddressWithMode(ctx context.Context, dialer *net.Dialer, server, address, mode string, query []byte) (result []byte, issue error) {
 	started := time.Now()
+	mode = dnsUpstreamTransport(M{"dns_upstream_transport": mode})
 	transport := "udp"
+	if mode == "tcp_prefer" || mode == "tcp_only" {
+		transport = "tcp"
+	}
 	defer func() {
 		dnsObserveAttempt(ctx, str(ctx.Value(dnsDiagnosticActionKey{})), server, transport, started, result, issue, validDNSReply(query, result))
 	}()
-	networks := []string{"udp4", "tcp4"}
+	udpNet, tcpNet := "udp4", "tcp4"
 	if net.ParseIP(server).To4() == nil {
-		networks = []string{"udp6", "tcp6"}
+		udpNet, tcpNet = "udp6", "tcp6"
 	}
-	for _, network := range networks {
-		if strings.HasPrefix(network, "tcp") {
-			transport = "udp→tcp"
-		}
-		conn, err := dialer.DialContext(ctx, network, address)
+	queryOnce := func(callCtx context.Context, network string) ([]byte, error) {
+		conn, err := dialer.DialContext(callCtx, network, address)
 		if err != nil {
 			return nil, err
 		}
-		if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
-			flow := M{"action": ctx.Value(dnsDiagnosticActionKey{}), "network": network[:3], "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
+		defer conn.Close()
+		if trace, ok := callCtx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
+			flow := M{"action": callCtx.Value(dnsDiagnosticActionKey{}), "network": network[:3], "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
 			if trace.routes != nil {
 				trace.routes.expectProbe(network[:3], str(flow["source"]), str(flow["target"]))
 			}
@@ -43,7 +64,7 @@ func exchangeDNSAddress(ctx context.Context, dialer *net.Dialer, server, address
 			trace.flows = append(trace.flows, flow)
 			trace.mu.Unlock()
 		}
-		if deadline, ok := ctx.Deadline(); ok {
+		if deadline, ok := callCtx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
 		}
 		var answer []byte
@@ -64,18 +85,57 @@ func exchangeDNSAddress(ctx context.Context, dialer *net.Dialer, server, address
 				}
 			}
 		}
-		conn.Close()
 		if err != nil {
 			return nil, err
 		}
 		if !validDNSReply(query, answer) {
 			return nil, errors.New("DNS 应答无效")
 		}
+		return answer, nil
+	}
+	switch mode {
+	case "udp_only":
+		return queryOnce(ctx, udpNet)
+	case "tcp_only":
+		return queryOnce(ctx, tcpNet)
+	case "tcp_prefer":
+		tcpCtx := ctx
+		var cancelTCP context.CancelFunc
+		if deadline, ok := ctx.Deadline(); ok {
+			if rem := time.Until(deadline); rem > 120*time.Millisecond {
+				tcpCtx, cancelTCP = context.WithTimeout(ctx, min(rem*3/5, 1200*time.Millisecond))
+			}
+		}
+		answer, err := queryOnce(tcpCtx, tcpNet)
+		if cancelTCP != nil {
+			cancelTCP()
+		}
+		if err == nil {
+			return answer, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		transport = "tcp→udp"
+		return queryOnce(ctx, udpNet)
+	default:
+		answer, err := queryOnce(ctx, udpNet)
+		if err != nil {
+			return nil, err
+		}
 		if answer[2]&2 == 0 {
 			return answer, nil
 		}
+		transport = "udp→tcp"
+		answer, err = queryOnce(ctx, tcpNet)
+		if err != nil {
+			return nil, err
+		}
+		if answer[2]&2 == 0 {
+			return answer, nil
+		}
+		return nil, errors.New("DNS 应答截断")
 	}
-	return nil, errors.New("DNS 应答截断")
 }
 
 func warpPrivateName(config M, name string) bool {
@@ -85,6 +145,7 @@ func warpPrivateName(config M, name string) bool {
 
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
 	c := d.policySnapshot()
+	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
 	privateServers := dnsPrivateServers(c, name)
 	private := warpPrivateName(c, name)
 	servers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())

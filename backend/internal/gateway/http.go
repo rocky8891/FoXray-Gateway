@@ -487,7 +487,7 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	switch r.URL.Path {
 	case "/api/network/dns/policy":
 		for key := range d {
-			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_private_upstreams" {
+			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_private_upstreams" && key != "dns_upstream_transport" {
 				return nil, errors.New("DNS 上游配置包含未知字段")
 			}
 		}
