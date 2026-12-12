@@ -102,6 +102,10 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 	}
 	n.app.mutate.Lock()
 	defer n.app.mutate.Unlock()
+	if p.Kind == "warp-host" {
+		n.app.warpPolicyMu.Lock()
+		defer n.app.warpPolicyMu.Unlock()
+	}
 	if p.revision != "" && p.revision != fingerprint(n.managed) {
 		return errors.New("规则已变化，请重新预览")
 	}

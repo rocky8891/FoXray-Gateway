@@ -200,15 +200,16 @@ export async function api<T>(
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
   const firewallInventory = path.startsWith("/api/network/firewall/diagnosis?") || path.startsWith("/api/network/firewall?") || path === "/api/network/firewall/cross-zone" || path === "/api/network/firewall/origins";
-  const timeout = body !== undefined ? 45000 : firewallInventory ? 32000 : 12000;
+  const upload = body instanceof Blob;
+  const timeout = upload ? 310000 : body !== undefined ? 45000 : firewallInventory ? 32000 : 12000;
   const timer = setTimeout(abort, timeout);
   const uiAction = body === undefined ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
   if (uiAction) markResultsRead(["ui:" + uiAction]);
   try {
     const response = await fetch(path, {
       method: body === undefined ? "GET" : "POST",
-      headers: body === undefined ? {} : { "Content-Type": "application/json", "X-Foxray-UI-Action": uiAction },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { "Content-Type": upload ? "application/octet-stream" : "application/json", "X-Foxray-UI-Action": uiAction },
+      body: body === undefined ? undefined : upload ? body : JSON.stringify(body),
       signal: controller.signal,
     });
     if (response.status === 401) window.dispatchEvent(new Event("foxray:auth-expired"));

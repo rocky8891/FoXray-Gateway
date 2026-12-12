@@ -112,6 +112,7 @@ export function CustomRulesEditor({
   nodes = [],
   profile = "",
   onImport,
+  warpOnly = false,
 }: {
   value: Dict[];
   onChange: (v: Dict[], systemEnabled?: { ip?: boolean; domain?: boolean }) => void;
@@ -120,6 +121,7 @@ export function CustomRulesEditor({
   nodes?: Node[];
   profile?: string;
   onImport?: () => void;
+  warpOnly?: boolean;
   editSystemRow?: (row: Dict) => void;
   toggleSystemRow?: (row: Dict, enabled: boolean) => void;
 }) {
@@ -630,7 +632,7 @@ export function CustomRulesEditor({
             </Field>
             <Field label="动作" info="仅处理已接管且命中本规则的流量。">
               <select value={String(editing.row.action)} onChange={e => setEditing({ ...editing, row: { ...editing.row, action: e.target.value } })}>
-                <option value="direct">直连</option><option value="proxy">代理</option><option value="warp">WARP</option><option value="block">阻断（Block）</option>
+                <option value="direct">直连</option><option value="proxy" disabled={editing.row.network==="icmp"}>代理</option><option value="warp">WARP</option><option value="block">阻断（Block）</option>
               </select>
             </Field>
             {editing.row.action === "proxy" && <div className="routing-rule-target-field">
@@ -648,11 +650,11 @@ export function CustomRulesEditor({
                   <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
                 </select>
               </Field>
-              <Field label="传输协议"><select value={String(editing.row.network)} onChange={e => setEditing({ ...editing, row: { ...editing.row, network: e.target.value } })}>
-                <option value="tcp,udp">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option>
+              <Field label="传输协议" info="仅 WARP 模式下，不限端口的 TCP + UDP 域名/IP 规则也适用于 ICMP。ICMP 专用规则仅由 WARP 内核接管处理。"><select value={String(editing.row.network)} onChange={e => setEditing({ ...editing, row: { ...editing.row, network: e.target.value, ...(["icmp","all"].includes(e.target.value) ? { port:"", protocol:"", ...(e.target.value==="icmp" && editing.row.action==="proxy" ? { action:"warp", node_id:"" } : {}) } : {}) } })}>
+                <option value="tcp,udp">TCP + UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option>{(warpOnly || ["all","icmp"].includes(String(editing.row.network))) && <><option value="all" disabled={!warpOnly}>TCP + UDP + ICMP（仅 WARP 接管）</option><option value="icmp" disabled={!warpOnly}>ICMP（仅 WARP 接管）</option></>}
               </select></Field>
-              <Field label="目标端口" info="留空或输入 any 表示不限端口。"><input placeholder="any" value={String(editing.row.port || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, port: e.target.value } })} /></Field>
-              <Field label="应用协议" info="依据 Xray 嗅探结果匹配。"><select value={String(editing.row.protocol || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, protocol: e.target.value } })}>
+              <Field label="目标端口" info="留空或输入 any 表示不限端口。"><input disabled={["icmp","all"].includes(String(editing.row.network))} placeholder="any" value={String(editing.row.port || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, port: e.target.value } })} /></Field>
+              <Field label="应用协议" info="依据 Xray 嗅探结果匹配。"><select disabled={["icmp","all"].includes(String(editing.row.network))} value={String(editing.row.protocol || "")} onChange={e => setEditing({ ...editing, row: { ...editing.row, protocol: e.target.value } })}>
                 <option value="">any</option>{Object.entries(applicationProtocols).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
               </select></Field>
             </div>
@@ -670,7 +672,7 @@ export function CustomRulesEditor({
             <Button
               variant="primary"
               disabled={
-                !validPriority || (editing.row.type === "any" ? !(normalizeRulePort(editing.row.port) || editing.row.protocol) : !String(
+                !validPriority || (editing.row.type === "any" ? !(normalizeRulePort(editing.row.port) || editing.row.protocol || editing.row.network === "icmp") : !String(
                   editing.row.targets_text ?? listText(editing.row.targets),
                 ).trim())
               }
@@ -759,6 +761,7 @@ export function RuleSetsEditor({
   nodes = [],
   saveFeedback,
   draftOnly = false,
+  warpOnly = false,
   onClearSaveFeedback,
   onSave,
   readOnly,
@@ -773,6 +776,7 @@ export function RuleSetsEditor({
   nodes?: Node[];
   onSave: () => void;
   draftOnly?: boolean;
+  warpOnly?: boolean;
   saveFeedback?: OperationNotice | null;
   onClearSaveFeedback?: () => void;
   readOnly: boolean;
@@ -812,7 +816,7 @@ export function RuleSetsEditor({
   const hasPrivateDomainRule = list(chosen?.rules).some(row => row.layer === "builtin" && (row.name === "绕过局域网域名" || row.name === "私有域名直连" || (row.type === "geosite" && (listText(row.targets) === "private" || row.targets_preview === "private"))));
   const showPrivateDomainRow = chosen && (chosen.private_domain_bypass !== false || Array.isArray(chosen.private_domain_targets) || (chosen.profile === "global" && !hasPrivateDomainRule));
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved) || activeID !== appliedID;
-  const templates = ruleSetPresets();
+  const templates = ruleSetPresets().map(set=>warpOnly?{...set,rules:list(set.rules).map(row=>row.protocol?{...row,enabled:false}:row)}:set);
   const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
@@ -890,7 +894,7 @@ export function RuleSetsEditor({
       const rules = list(current.rules).filter(row => !ruleLayer(row));
       const publicRules = list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
       const next = withDefaultAction({ ...current, private_domain_bypass: false, private_domain_targets: undefined, private_ip_bypass: { mode: "default" },
-        rules: orderRoutingRules([...rules, ...upstreamRules(set.profile), ...list(exceptions?.rules), ...publicRules]),
+        rules: orderRoutingRules([...rules, ...upstreamRules(set.profile).map(row=>warpOnly&&row.protocol?{...row,enabled:false}:row), ...list(exceptions?.rules), ...publicRules]),
         ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
         ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
       }, set.profile === "gfwlist" ? "direct" : "proxy");
@@ -1068,6 +1072,7 @@ export function RuleSetsEditor({
           <ErrorLine error={updateError} />
           {updateMessage && <p className="small" role="status">{updateMessage}</p>}
           <CustomRulesEditor
+            warpOnly={warpOnly}
             key={String(chosen.id)}
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v, systemEnabled) => onChange(sets.map(set => set.id !== chosen.id ? set : {
@@ -1165,7 +1170,7 @@ export function RuleSetsEditor({
         <Modal
           description={
             <>
-              <p>选择模板后可查看、编辑规则及更新地址，保存并应用后生效。</p>
+              <p>选择模板后可查看、编辑规则及更新地址，保存并应用后生效。{warpOnly&&"仅 WARP 接管支持 IPv4 TCP、UDP、ICMP；模板中的应用协议规则默认停用。"}</p>
             </>
           }
           title="从内置模板添加"

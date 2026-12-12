@@ -63,6 +63,7 @@ func (d *LANResolver) policySnapshot() M {
 		return cached
 	}
 	d.app.mu.RLock()
+	fullConfig := clone(d.app.cfg)
 	c := M{"dns_private_upstreams": clone(d.app.cfg["dns_private_upstreams"]), "dns_direct_servers": clone(d.app.cfg["dns_direct_servers"]), "dns_proxy_servers": clone(d.app.cfg["dns_proxy_servers"]), "dns_force_proxy": d.app.cfg["dns_force_proxy"], "custom_rules": clone(activeRules(d.app.cfg)), "_explicit_rules": explicitRuleSet(d.app.cfg), "_default_action": routingDefaultAction(d.app.cfg)}
 	c["route_profile"] = d.app.cfg["route_profile"]
 	c["_dns_active_set"] = d.app.cfg["active_rule_set"]
@@ -71,6 +72,14 @@ func (d *LANResolver) policySnapshot() M {
 	library := clone(d.app.cfg["geo_library"])
 	nodes := enabledRuleNodes(d.app.cfg)
 	d.app.mu.RUnlock()
+	if d.warpHost {
+		if p, err := d.app.compileWarpRoutingPolicy(fullConfig); err == nil {
+			c["_warp_policy"] = p
+			c["_warp_policy_version"] = p.version
+		} else {
+			c["geo_error"] = true
+		}
+	}
 	ports := M{}
 	var inbounds []any
 	if readEngineField(filepath.Join(d.app.base, "engine.json"), "inbounds", &inbounds) == nil {
@@ -423,7 +432,7 @@ func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, 
 		if !yes(r["enabled"]) || str(r["protocol"]) != "" || !dnsRulePort(str(r["port"])) {
 			continue
 		}
-		if n := str(r["network"]); n != "tcp,udp" && n != network {
+		if n := str(r["network"]); n != "tcp,udp" && n != "all" && n != network {
 			continue
 		}
 		matched := (yes(c["_explicit_rules"]) && r["layer"] == "fallback") || (r["type"] == "any" && str(r["port"]) != "")

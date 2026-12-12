@@ -290,15 +290,16 @@ header .header-tools .task-count {
   margin: 0;
 }
 .service-control-frame :is(.service-values > div, .tunnel-state-tiles > div) {
-  background: color-mix(in srgb, var(--button), transparent 55%);
-  border: 0;
+  background: var(--status-card-bg);
+  border: 1px solid transparent;
   box-shadow: none;
   border-radius: var(--radius);
   padding: 12px 16px;
 }
 .service-control-frame
   :is(.service-values > div, .tunnel-state-tiles > div):hover {
-  background: color-mix(in srgb, var(--button), transparent 40%);
+  background: var(--status-card-bg);
+  border-color: var(--line);
 }
 .service-control-frame .tunnel-state-tiles {
   margin: 0 0 12px;

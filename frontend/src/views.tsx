@@ -1047,14 +1047,16 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     const saved=localStorage.getItem("foxray.proxy.tab");
     if(saved==="live"||!saved)return "dns-live";
     if(saved==="dns")return "config";
-    if(saved==="exclusions"||saved==="exits")return "advanced";
+    if(saved==="exclusions")return "advanced";
+    if(saved==="exits")return "auto-switch";
     if(saved==="config"&&localStorage.getItem("foxray.proxy.config.tab")==="advanced")return "advanced";
-    return ["dns-live","proxy-live","config","advanced","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
+    return ["dns-live","proxy-live","config","advanced","auto-switch","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
   });
   const [dnsFocus,setDNSFocus]=useState(0);
   const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("config");localStorage.setItem("foxray.proxy.tab","config");localStorage.removeItem("foxray.proxy.config.tab")};
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
+  const automatic=network && proxyTab==="auto-switch";
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
@@ -1143,7 +1145,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const canSaveWarp = warpDraft !== undefined ||
     (warpMode.data?.active === true && (!warpMode.data.restore_on_start || warpMode.data.dns_active === false)) ||
     (warpMode.data?.active === false && warpMode.data.restore_on_start === true);
-  const showXrayPolicy = network && state.components.xray;
+  const showXrayPolicy = network && (state.components.xray || warpConfig.mode==="warp-host");
   const saveWarpConfig = async (xrayAlreadyDisabled = false) => {
     const enable = warpConfig.mode === "warp-host";
     setPrepareXray(!enable && warpConfig.mode === "xray" && warpMode.data?.active === true);
@@ -1242,10 +1244,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
-      {(basic||advanced) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
+      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
+      {(basic||advanced||automatic) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
       {network && <ProxyLive state={state} warp={warpMode.data ?? undefined} active={proxyTab} />}
-      {(basic||advanced) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
+      {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
       {warpPlan && <Confirm title={warpPlan.summary} message={<>
         <ul role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
           {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
@@ -1276,7 +1278,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           {basic && <><SettingsSection title="接管模式" className="xray-routing-section">
             <div className="form-grid" aria-label="分流与接管">
               <Field label="接管模式" info={warpConfig.mode === "warp-host"
-                ? "接管本机公网 IPv4 的 TCP 80/443 和 UDP 443。选中本机 + LAN 时，也接管经本机转发的同类流量。确认保存后，开机等待 WARP 连通再恢复。"
+                ? "公网 IPv4 TCP、UDP 和 ICMP 按活动规则选择直连、WARP 或阻断；DNS 按同一规则选择上游。域名规则需要查询经过 FoXray，IPv6 保留系统路由。"
                 : takeover === "xray"
                   ? "按接管范围和规则集转发流量。启用后可使用 Xray 节点或内置 WARP 出口。"
                   : "主机使用系统路由；WARP 隧道仍可独立连接。"}>
@@ -1313,13 +1315,13 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 </Field>
               )}
               {warpConfig.mode === "warp-host" && warpConfig.captureLAN && (
-                <Field label="LAN DNS 模式" info="接管经过 FoXray 的 IPv4 TCP/UDP 53 查询。内网域名使用内网 DNS。智能接管允许公网查询在 WARP 失败时回退直连，强制模式仅走 WARP。">
+                <Field label="LAN DNS 模式" info="接管经过 FoXray 的 IPv4 TCP/UDP 53 查询，按活动分流规则选择直连或 WARP 上游。代理查询失败不回退直连；内网域名保留内网 DNS。">
                   <select aria-label="LAN DNS 模式" value={warpConfig.lanDNSMode}
                     disabled={state.read_only || warpModeBusy}
                     onChange={event => setWarpDraft({ ...warpConfig, lanDNSMode: event.target.value })}>
                     <option value="client">沿用客户端设置</option>
                     <option value="smart">智能接管</option>
-                    <option value="force">公网 DNS 强制走 WARP</option>
+                    <option value="force">强制接管（按规则选择上游）</option>
                   </select>
                 </Field>
               )}
@@ -1355,6 +1357,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             {showXrayPolicy && (
               <RuleSetsEditor
                 draftOnly
+                warpOnly={warpConfig.mode === "warp-host"}
                 value={routingSets}
                 active={routingSetID}
                 appliedID={String(state.config.active_rule_set || "current")}
@@ -1556,9 +1559,9 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             }
           />
         </Panel>}
-        {showXrayPolicy && advanced && <Panel className="xray-selection-panel">
+        {state.components.xray && automatic && <Panel className="xray-selection-panel">
           <PageHeader
-            title="出口与自动切换"
+            title="自动切换"
             description="配置主出口和备选出口。按优先级切换时，以连续的真实连接检测为准。"
           />
           <SettingsSection title="节点选择">
@@ -1715,7 +1718,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           </div>
         </Panel>}
         {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
-        {(network ? (basic||advanced) : state.components.xray) && <div className="save-all-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
+        {(network ? (basic||advanced||automatic) : state.components.xray) && <div className="save-all-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
           <div><h2 className="metric-heading tone-green">{labelIcon("配置与同步",20)}配置与同步<SettingInfo label="配置与同步" text="分流配置与高级设置共用草稿。系统 DNS、WARP 专用 DNS 与额外转发规则通过独立变更预览应用。"/></h2>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}</div>
           <div className="actions">
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>恢复默认</Button>

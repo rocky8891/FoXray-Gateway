@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"strconv"
+	"strings"
 )
 
 // Only a matching outbound IPv4 TCP SYN is accepted as interface evidence.
@@ -20,17 +21,38 @@ func matchesWarpDiagnosticSYN(packet []byte, target net.IP, sourcePort, targetPo
 }
 
 func (a *App) warpDiagnosticRoute(scope, protocol, target string, port int) (string, bool) {
-	if scope != "host" || (protocol != "tls" && protocol != "tcp") || (port != 80 && port != 443) || net.ParseIP(target).To4() == nil || captureBypassAddress([]string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3"}, target) {
+	if scope != "host" || (protocol != "tls" && protocol != "tcp" && protocol != "icmp") || net.ParseIP(target).To4() == nil || captureBypassAddress(strings.Split(warpCaptureBypassIPv4, ", "), target) {
 		return "", false
 	}
 	if active, err := a.warpHostTableExists(); err != nil || !active {
 		return "", false
 	}
+	a.mu.RLock()
+	c := clone(a.cfg)
+	a.mu.RUnlock()
+	p, err := a.compileWarpRoutingPolicy(c)
+	if err != nil {
+		return "WARP 分流策略不可用", false
+	}
+	a.warpPolicyMu.Lock()
+	cache := a.readWarpDNSCache()
+	a.warpPolicyMu.Unlock()
+	network := protocol
+	if network == "tls" {
+		network = "tcp"
+	}
+	action := p.packetAction(cache, target, network, port)
+	if action == "direct" {
+		return "活动分流规则 → 直连（规则推演，非逐包证据）", false
+	}
+	if action == "block" {
+		return "活动分流规则 → 阻断（规则推演）", false
+	}
 	rows, err := a.commandJSON("ip", "-j", "-4", "route", "get", target, "mark", "0x40000000")
 	if err == nil && len(rows) > 0 && str(obj(rows[0])["dev"]) == "CloudflareWARP" {
-		return "WARP → CloudflareWARP（按接管标记查询）", true
+		return "活动分流规则 → WARP → CloudflareWARP（规则及带标记路由推演）", protocol != "icmp"
 	}
-	return "WARP 接管已启用，未确认带标记路由", true
+	return "WARP 分流已命中，未确认带标记路由", protocol != "icmp"
 }
 
 func diagnosticSourcePort(source string) uint16 {

@@ -264,7 +264,11 @@ func InitializeModules(base string, xray, warp, wireguard, komari bool) error {
 			selected = "warp"
 			endpoints = append(endpoints, M{"id": "warp", "name": "Cloudflare WARP", "kind": "warp", "enabled": true, "priority": 30, "port": 0})
 		}
-		if e := writeJSON(filepath.Join(base, "config.json"), M{"enabled": false, "capture_lan": false, "mode": "manual", "selected": selected, "endpoints": endpoints}); e != nil {
+		config := M{"enabled": false, "capture_lan": false, "mode": "manual", "selected": selected, "endpoints": endpoints}
+		if warp && !xray {
+			config["route_profile"] = "gfwlist"
+		}
+		if e := writeJSON(filepath.Join(base, "config.json"), config); e != nil {
 			return e
 		}
 	}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -150,11 +151,16 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		}
 	}
 	var previousRules string
+	var previousSignature string
 	if upgrade || !enable {
 		var err error
 		previousRules, err = a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
 		if err != nil {
 			return errors.New("无法读取现有 WARP 接管规则")
+		}
+		previousSignature, err = a.warpRulesSignature()
+		if err != nil {
+			return err
 		}
 		if upgrade && !explicitLAN {
 			lan = strings.Contains(previousRules, "chain lan_prerouting")
@@ -185,6 +191,21 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	if uid := dnsmasqUID(); uid != "" {
 		rules = strings.Replace(rules, "  ip daddr 127.0.0.1 return", "  ip daddr 127.0.0.1 return\n  meta skuid "+uid+" return", 1)
 	}
+	if enable {
+		a.mu.RLock()
+		config := clone(a.cfg)
+		a.mu.RUnlock()
+		var err error
+		rules, err = a.warpRoutingRules(config, topology, dnsMode, lan)
+		if err != nil {
+			return err
+		}
+		policy, err := a.compileWarpRoutingPolicy(config)
+		if err != nil {
+			return err
+		}
+		rules += a.warpCachedDNSRules(policy)
+	}
 	priority := []string{"pref", "16077", "fwmark", "0x40000000/0xffffffff", "lookup", "65743"}
 	command := func(op string) Step { return Step{Args: append([]string{"ip", "-4", "rule", op}, priority...)} }
 	add := Step{Args: []string{"nft", "-f", "-"}, Input: rules}
@@ -206,8 +227,8 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 			return errors.New("WARP 接管策略优先级冲突或规则已变化")
 		}
 		if upgrade || !enable {
-			current, err := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
-			if err != nil || current != previousRules {
+			current, err := a.warpRulesSignature()
+			if err != nil || current != previousSignature {
 				return errors.New("WARP 接管规则已变化，请重新预览")
 			}
 		}
@@ -256,14 +277,14 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	if !enable {
 		p.persist["operation"] = "delete"
 	}
-	p.Warnings = []string{"仅接管本机公网 IPv4 网页流量；内网、SSH、LAN 转发、IPv6 保留原路由；公网 DNS 走 WARP，内网 DNS 保留原解析器。应用后请在 120 秒内验证并确认；确认后保存，开机时等待 WARP 连通再恢复。"}
+	p.Warnings = []string{"本机公网 IPv4 TCP、UDP 和 ICMP 按活动规则选择直连、WARP 或阻断；DNS 按同一规则选择上游。内网、SSH、IPv6 保留原路由。域名规则依赖经过 FoXray 的 DNS 应答；共享 IP 按规则优先级处理。120 秒未确认会自动回退；确认后保存并在开机时恢复。"}
 	if enable && lan {
 		p.Warnings = []string{
-			fmt.Sprintf("接管本机和 %s 上 %s 客户端的公网 IPv4 TCP 80/443 和 UDP 443。客户端需将 FoXray 设为 IPv4 网关。", topology.Interface, topology.LAN),
+			fmt.Sprintf("本机和 %s 上 %s 客户端的公网 IPv4 TCP、UDP、ICMP 按活动规则分流。客户端需将 FoXray 设为 IPv4 网关，域名分流需使用 FoXray DNS。", topology.Interface, topology.LAN),
 			map[string]string{
 				"client": "LAN DNS 使用客户端原有设置。",
-				"smart":  "接管经过本机的 LAN IPv4 DNS。公网优先经 WARP，失败可使用直连上游，内网保留内网解析。",
-				"force":  "接管经过本机的 LAN IPv4 DNS。公网查询仅经 WARP，内网保留内网解析。",
+				"smart":  "接管经过本机的 LAN IPv4 DNS，按分流规则选择直连或 WARP 上游，内网保留内网解析。",
+				"force":  "强制接管经过本机的 LAN IPv4 DNS，仍按活动分流规则选择上游，代理查询失败不会泄漏到直连。",
 			}[dnsMode] + "请从 LAN 客户端验证 DNS 和公网 HTTPS。120 秒未确认会自动回退。",
 			"现有防火墙的转发拒绝规则仍有效。确认后保存接管范围与 DNS 模式，开机时等待 WARP 连通再恢复。",
 		}
@@ -327,4 +348,42 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 		p.undo = []Step{{Args: add.Args, Input: previousRules + "\n"}, command("add")}
 	}
 	return nil
+}
+
+// Runtime counters and expiring DNS elements are not configuration changes.
+func (a *App) warpRulesSignature() (string, error) {
+	raw, err := a.command(4, "", "nft", "-j", "list", "table", "ip", warpHostTable)
+	if err != nil {
+		return "", err
+	}
+	var value M
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return "", err
+	}
+	rows := []any{}
+	for _, v := range arr(value["nftables"]) {
+		row := obj(v)
+		if row["metainfo"] != nil {
+			continue
+		}
+		for _, v := range row {
+			item := obj(v)
+			delete(item, "handle")
+			if flags := arr(item["flags"]); len(flags) > 0 {
+				for _, flag := range flags {
+					if str(flag) == "timeout" {
+						delete(item, "elem")
+					}
+				}
+			}
+			for _, expr := range arr(item["expr"]) {
+				if counter := obj(obj(expr)["counter"]); len(counter) > 0 {
+					delete(counter, "packets")
+					delete(counter, "bytes")
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	return fingerprint(M{"rules": rows}), nil
 }

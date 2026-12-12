@@ -73,7 +73,7 @@ func TestRoutingWebhookSchemaAndNoConfigurationGuess(t *testing.T) {
 	a.attachRoutingWebhooks(engine)
 	for _, v := range arr(obj(engine["routing"])["rules"]) {
 		hook := obj(obj(v)["webhook"])
-		if num(hook["deduplication"]) != 0 || !strings.HasSuffix(str(hook["url"]), ":/routing") {
+		if num(hook["deduplication"]) != 0 || !strings.Contains(str(hook["url"]), ":/routing/") {
 			t.Fatal(hook)
 		}
 	}
@@ -83,6 +83,45 @@ func TestRoutingWebhookSchemaAndNoConfigurationGuess(t *testing.T) {
 	}
 	if !strings.Contains(diagnosticObservedPath(M{}, "www.google.com", 443), "未观测") {
 		t.Fatal("missing event invented selected node")
+	}
+}
+
+func TestRoutingWebhookCarriesDecisionTimeRuleAndVersion(t *testing.T) {
+	a, _ := fixture(t)
+	engine := routeTestEngine(M{"type": "field", "outboundTag": "out-direct"})
+	a.attachRoutingWebhooks(engine)
+	hook := str(obj(obj(arr(obj(engine["routing"])["rules"])[0])["webhook"])["url"])
+	count := len(arr(obj(engine["routing"])["rules"]))
+	a.attachRoutingWebhooks(engine)
+	if hook != str(obj(obj(arr(obj(engine["routing"])["rules"])[0])["webhook"])["url"]) || count != len(arr(obj(engine["routing"])["rules"])) {
+		t.Fatal("webhook attachment must be idempotent")
+	}
+	path := hook[strings.Index(hook, ":/routing")+1:]
+	parts := strings.Split(strings.TrimPrefix(path, "/routing/"), "/")
+	if len(parts) != 2 || len(parts[0]) != 16 || len(parts[1]) != 16 {
+		t.Fatal(path)
+	}
+	e := routeEvent{Timestamp: time.Now().Unix(), Inbound: "tun", Outbound: "out-direct", Network: "tcp", Source: "192.0.2.1:1234", Original: "198.51.100.1:8443", RuleID: "forged", PolicyVersion: "forged"}
+	raw, _ := json.Marshal(e)
+	a.routes.onRecord = a.observeProxyRoute
+	response := httptest.NewRecorder()
+	a.routes.ServeHTTP(response, httptest.NewRequest("POST", path, strings.NewReader(string(raw))))
+	if response.Code != 204 {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	rows := a.proxyObservations.snapshot()
+	if len(rows) != 1 || rows[0].PolicyVersion != parts[0] || rows[0].Rule != "核心规则 "+parts[1] {
+		t.Fatal(rows)
+	}
+	old := rows[0]
+	a.cfg["route_profile"] = "global"
+	if got := a.proxyObservations.detail(old.ID); got.Rule != old.Rule || got.PolicyVersion != old.PolicyVersion {
+		t.Fatal("history reinterpreted", got)
+	}
+	response = httptest.NewRecorder()
+	a.routes.ServeHTTP(response, httptest.NewRequest("POST", "/routing/invalid/path", strings.NewReader(string(raw))))
+	if response.Code != 404 {
+		t.Fatal("malformed callback accepted")
 	}
 }
 func TestDiagnosticRejectsUntrustedCertificate(t *testing.T) {

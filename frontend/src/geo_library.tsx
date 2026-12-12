@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, record, timestamp, type Dict } from "./api";
 import { Button, ErrorLine, Field, Modal, useResource } from "./ui";
 
@@ -19,8 +19,39 @@ export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: str
 }
 
 export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; readOnly: boolean }) {
-  const [kind, setKind] = useState<Kind>("geoip"), [source, setSource] = useState<string>(), [tag, setTag] = useState(""),
-    [preview, setPreview] = useState<Dict>(), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [kind, setKind] = useState<Kind>(() => sessionStorage.getItem("foxray:geo-kind") === "geosite" ? "geosite" : "geoip"), [source, setSource] = useState<string>(), [tag, setTag] = useState(""),
+    [preview, setPreview] = useState<Dict>(), [working, setBusy] = useState(false), [error, setError] = useState("");
+  const [job, setJob] = useState(() => sessionStorage.getItem(`foxray:geo-download:${kind}`) || "");
+  const [progress, setProgress] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
+  const busy = working || Boolean(job);
+  useEffect(() => {
+    if (!job) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await api<Dict>(`/api/rulesets/geo-download-status?kind=${kind}&id=${encodeURIComponent(job)}`, undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setProgress(String(result.message || "正在下载…"));
+        if (["running", "queued"].includes(String(result.status))) {
+          timer = setTimeout(() => void poll(), 1500);
+          return;
+        }
+        sessionStorage.removeItem(`foxray:geo-download:${kind}`);
+        setJob("");
+        if (result.status === "success") setPreview(record(result.preview));
+        else setError(String(result.message || "规则库下载未完成，可改用本地上传"));
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setProgress(`下载在后台继续，状态读取失败，正在重试：${errorMessage(e)}`);
+          timer = setTimeout(() => void poll(), 3000);
+        }
+      }
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [job, kind]);
   const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
   const [strategyDraft, setStrategyDraft] = useState<string>();
   const [strategySaved, setStrategySaved] = useState(false);
@@ -32,7 +63,7 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   const tagPreview = useResource<Dict>(previewPath, 0, exactMatch);
   const tagContent = exactMatch && tagPreview.dataPath === previewPath ? tagPreview.data : null;
   const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
-    defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source || defaultSource);
+    defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source === "local-upload" ? defaultSource : current.source || defaultSource);
   async function saveStrategy() {
     setBusy(true); setError(""); setStrategySaved(false);
     try {
@@ -44,19 +75,35 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   async function run(action: "preview" | "apply" | "rollback") {
     setBusy(true); setError("");
     try {
-      if (action === "preview") setPreview(await api<Dict>("/api/rulesets/geo-preview", { kind, source: url }));
+      if (action === "preview") {
+        setPreview(undefined); setProgress("正在提交下载任务…");
+        const task = await api<Dict>("/api/rulesets/geo-download-preview", { kind, source: url });
+        const identity = String(task.id || "");
+        if (!identity) throw new Error("未获得下载任务，请重试");
+        sessionStorage.setItem(`foxray:geo-download:${kind}`, identity); setJob(identity);
+      }
       else {
         await api<Dict>("/api/rulesets/geo-apply", { kind, token: preview?.token, rollback: action === "rollback" });
         setPreview(undefined); setSource(undefined); setTag(""); await r.refreshLatest();
       }
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
+  async function upload(file: File) {
+    setPreview(undefined); setError(""); setProgress("");
+    if (!/\.dat$/i.test(file.name) || file.size === 0 || file.size > 64 * 1024 * 1024) {
+      setError("请选择非空的 GeoIP / GeoSite .dat 文件，最大 64 MiB"); return;
+    }
+    setBusy(true);
+    try {
+      setPreview(await api<Dict>(`/api/rulesets/geo-upload-preview?kind=${kind}&filename=${encodeURIComponent(file.name)}`, file));
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
   return <Modal title="共享规则库" description="所有代理模式共用。规则只保存标签，动作和优先级仍在各自规则集中设置。" onClose={onClose} wide>
     <div className="form-grid">
-      <Field label="规则库"><select value={kind} disabled={busy} onChange={e => { setKind(e.target.value as Kind); setSource(undefined); setPreview(undefined); setTag(""); setError(""); }}>
+      <Field label="规则库"><select value={kind} disabled={busy} onChange={e => { const next = e.target.value as Kind; sessionStorage.setItem("foxray:geo-kind", next); setKind(next); setJob(sessionStorage.getItem(`foxray:geo-download:${next}`) || ""); setSource(undefined); setPreview(undefined); setTag(""); setProgress(""); setError(""); }}>
         {Object.entries(captions).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
       </select></Field>
-      <Field label="更新来源"><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
+      <Field label="更新来源" info={<p>在线下载总时限 300 秒，失败最多尝试 3 次，任务记录可查看下载结果。也可上传 GeoIP / GeoSite 的 .dat 文件（最大 64 MiB）；校验和预览成功后才允许保存并应用。</p>}><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
     </div>
     {kind === "geoip" && <div className="form-grid">
       <Field label="GeoIP 匹配" info={<ul>
@@ -75,10 +122,14 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
     <p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p>
     <div className="modal-top-actions">
       <Button disabled={readOnly || busy || !defaultSource} onClick={() => { setSource(defaultSource); setPreview(undefined); }}>恢复默认来源</Button>
-      <Button disabled={readOnly || busy} onClick={() => void run("preview")}>{busy ? "处理中…" : "下载并预览"}</Button>
+      <Button disabled={readOnly || busy} onClick={() => void run("preview")}>{job ? "下载中…" : "下载并预览"}</Button>
+      <Button disabled={readOnly || busy} onClick={() => fileInput.current?.click()}>本地上传</Button>
+      <input ref={fileInput} type="file" accept=".dat" aria-label="上传共享规则库" style={{ display: "none" }} disabled={readOnly || busy} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
       <Button variant="primary" disabled={readOnly || busy || !preview?.token || strings(preview?.missing).length > 0} onClick={() => void run("apply")}>保存并应用</Button>
       <Button disabled={readOnly || busy || !previous.sha256} onClick={() => void run("rollback")}>回滚至上一版</Button>
     </div>
+    {Boolean(job) && <p className="small muted" role="status">{progress || "正在后台下载，最长 300 秒；关闭弹窗后任务继续。"}</p>}
+    {preview && record(preview.entry).source === "local-upload" && <p className="small muted">上传文件：{String(record(preview.entry).filename)}</p>}
     {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
     {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
     <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />

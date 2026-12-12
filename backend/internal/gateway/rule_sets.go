@@ -328,7 +328,7 @@ func (a *App) ruleSetLoop() {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
-			if !a.moduleEnabled("xray") {
+			if !a.moduleEnabled("xray") && !a.moduleEnabled("warp") {
 				continue
 			}
 			a.mu.RLock()

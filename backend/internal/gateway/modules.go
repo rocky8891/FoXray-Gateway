@@ -53,6 +53,9 @@ func (a *App) moduleRequestAllowed(path string, data M) error {
 	if strings.HasPrefix(path, "/api/network/") && str(data["kind"]) == "wireguard" {
 		name = "wireguard"
 	}
+	if name == "xray" && (path == "/api/config" || strings.HasPrefix(path, "/api/rulesets/")) && a.moduleEnabled("warp") {
+		name = "warp"
+	}
 	if name != "" && !a.moduleEnabled(name) {
 		return errors.New("相关功能模块已停用，请在全局设置的功能管理中启用")
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -79,15 +80,18 @@ func warpPrivateName(config M, name string) bool {
 }
 
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
-	d.app.mu.RLock()
-	privateServers := dnsPrivateServers(d.app.cfg, name)
-	private := warpPrivateName(d.app.cfg, name)
-	servers, _ := resolverServers(d.app.cfg, "dns_proxy_servers", defaultProxyDNSServers())
-	direct, _ := directDNSServers(d.app.cfg)
-	d.app.mu.RUnlock()
+	c := d.policySnapshot()
+	privateServers := dnsPrivateServers(c, name)
+	private := warpPrivateName(c, name)
+	servers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())
+	direct, _ := directDNSServers(c)
 	if len(privateServers) > 0 {
 		dnsObserveDecision(ctx, d.policySnapshot(), nil, "private", false, "域名指定上游")
 		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), privateServers, raw); response != nil {
+			response = capWarpDNSTTL(response)
+			if err := d.app.rememberWarpDNS(c, response); err != nil {
+				return dnsErrorReply(raw, 2, false)
+			}
 			return response
 		}
 		return dnsErrorReply(raw, 2, false)
@@ -133,17 +137,106 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 		action = "private"
 	}
 	if !private {
-		dnsObserveDecision(ctx, d.policySnapshot(), nil, "warp", d.warpLANMode == "smart", "WARP 接管策略")
-	}
-	if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw); response != nil {
-		return response
-	}
-	if !private && d.warpLANMode == "smart" {
-		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "direct"), directDialer(), direct, raw); response != nil {
-			return response
+		var rule M
+		var err error
+		action, rule, err = warpDNSDecision(c, name)
+		if err != nil {
+			return dnsErrorReply(raw, 2, false)
+		}
+		dnsObserveDecision(ctx, c, rule, action, false, "WARP 活动分流规则")
+		if action == "block" {
+			return dnsErrorReply(raw, 5, false)
+		}
+		if action == "direct" {
+			servers, dialer = direct, directDialer()
 		}
 	}
+	if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw); response != nil {
+		if !private {
+			response = capWarpDNSTTL(response)
+			if err := d.app.rememberWarpDNS(c, response); err != nil {
+				dnsTraceStage(ctx, err.Error())
+				return dnsErrorReply(raw, 2, false)
+			}
+		}
+		return response
+	}
 	return dnsErrorReply(raw, 2, false)
+}
+
+func warpDNSDecision(c M, domain string) (string, M, error) {
+	p, ok := c["_warp_policy"].(*warpRoutingPolicy)
+	if !ok || yes(c["geo_error"]) {
+		return "", nil, errors.New("WARP 分流策略不可用")
+	}
+	for _, v := range p.rules {
+		r := obj(v)
+		// Ports describe the eventual connection, not the DNS transport.
+		// A port-scoped rule cannot choose a universal upstream for a name.
+		if str(r["port"]) != "" {
+			continue
+		}
+		matched := r["type"] == "any"
+		if r["type"] == "domain" {
+			for _, target := range arr(r["targets"]) {
+				if dnsDomainMatches(domain, str(target)) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			action := str(r["action"])
+			if action == "proxy" {
+				action = "warp"
+			}
+			return action, r, nil
+		}
+	}
+	action := p.fallback
+	if action == "proxy" {
+		action = "warp"
+	}
+	return action, nil, nil
+}
+
+// Keep client/cache lifetimes no longer than dynamic routing entries. Lowering
+// TTLs is valid for signed DNS data; RRSIG original TTL remains untouched.
+func capWarpDNSTTL(raw []byte) []byte {
+	q, err := parseDNSQuestion(raw)
+	if err != nil {
+		return raw
+	}
+	result := append([]byte{}, raw...)
+	_, lifetimes := dnsConnectionAnswers(raw)
+	offset := q.end
+	count := int(binary.BigEndian.Uint16(raw[6:8])) + int(binary.BigEndian.Uint16(raw[8:10])) + int(binary.BigEndian.Uint16(raw[10:12]))
+	for i := 0; i < count; i++ {
+		_, end, err := dnsName(raw, offset)
+		if err != nil || end+10 > len(raw) {
+			return raw
+		}
+		size := int(binary.BigEndian.Uint16(raw[end+8 : end+10]))
+		offset = end + 10 + size
+		if offset > len(raw) {
+			return raw
+		}
+		if binary.BigEndian.Uint16(raw[end:end+2]) != 41 {
+			ttl := binary.BigEndian.Uint32(raw[end+4 : end+8])
+			if ttl > 600 {
+				binary.BigEndian.PutUint32(result[end+4:end+8], 600)
+			}
+			kind := binary.BigEndian.Uint16(raw[end : end+2])
+			if (kind == 1 && size == 4) || (kind == 28 && size == 16) {
+				if ip, ok := netip.AddrFromSlice(raw[end+10 : offset]); ok {
+					if lifetime, found := lifetimes[ip.Unmap()]; found {
+						binary.BigEndian.PutUint32(result[end+4:end+8], lifetime)
+					}
+				}
+			}
+		}
+	}
+	return result
 }
 
 func tryWarpDNSUpstreams(ctx context.Context, dialer *net.Dialer, servers []string, raw []byte) []byte {

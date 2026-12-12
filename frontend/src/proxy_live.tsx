@@ -12,6 +12,11 @@ type ProxyRow = {id:string;time:number;source:string;destination:string;domain:s
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
 type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict};
 const stamp=(t:number)=>t?new Date(t*1000).toLocaleString():"未更新";
+const targetLabel=(r:LaneRow)=>{
+ if(!r.domain)return r.destination||"未采集";
+ const port=String(r.destination||"").match(/:(\d+)$/)?.[1];
+ return r.domain+(port?":"+port:"");
+};
 const proxyStages=[["source","来源"],["entry","接管入口"],["rule","分流决策"],["upstream","实际出站"],["exit","传输出口"]];
 const dnsStages=[["source","来源"],["entry","解析入口"],["rule","DNS 决策"],["upstream","应答上游"],["exit","传输出口"]];
 const resultName=(r:string)=>({REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答",selected:"已选择出站",observed:"已观测流量",blocked:"已阻断",NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败"}[r]||r);
@@ -68,7 +73,7 @@ function LiveLane({kind,state,warp,active}:{kind:"dns"|"proxy";state:State;warp?
  {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>(currentPage-1)*size+i+1},
  {key:"time",label:"时间",render:r=>stamp(r.time)},
  {key:"source",label:"来源",render:r=>r.source},
- {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{r.domain||r.destination||"未采集"}</button>},
+ {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{isDNS?r.domain:targetLabel(r)}</button>},
  ...(isDNS?[{key:"type",label:"类型",render:(r:LaneRow)=>r.type}]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
  {key:"entry",label:"入口",render:r=>r.entry},
  {key:"rule",label:"命中规则",render:r=>r.rule},

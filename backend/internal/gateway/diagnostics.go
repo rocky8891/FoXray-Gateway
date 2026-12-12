@@ -150,6 +150,9 @@ func (a *App) diagnose(ctx context.Context, j *Job, data M) (diagnosticError err
 	a.jobDetail(j, "内核原始路由："+strings.TrimSpace(raw))
 	expected, smartLANDNS := a.expectedDiagnosticPath(scope, protocol, host, target)
 	warpExpected, warpProbe := a.warpDiagnosticRoute(scope, protocol, target, p)
+	if warpExpected != "" {
+		expected = warpExpected
+	}
 	observeWarp := func(string) bool { return false }
 	if warpProbe {
 		expected = warpExpected

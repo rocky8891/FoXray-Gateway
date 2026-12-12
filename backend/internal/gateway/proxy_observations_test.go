@@ -54,7 +54,7 @@ func TestProxyObservationEventSnapshotAndDiagnosticExclusion(t *testing.T) {
 	e := routeEvent{Timestamp: time.Now().Unix(), Inbound: "tun", Outbound: "out-warp", Network: "tcp", Source: "192.0.2.1:1234", Original: "198.51.100.1:443"}
 	a.observeProxyRoute(e)
 	rows := a.proxyObservations.snapshot()
-	if len(rows) != 1 || rows[0].Outbound != "WARP" || rows[0].Rule != "未采集" || !rows[0].ExitExpected || rows[0].PolicyVersion == "" {
+	if len(rows) != 1 || rows[0].Outbound != "WARP" || rows[0].Rule != "未采集" || !rows[0].ExitExpected || rows[0].PolicyVersion != "" {
 		t.Fatalf("incorrect event snapshot: %+v", rows)
 	}
 	old := rows[0]

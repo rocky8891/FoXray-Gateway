@@ -45,7 +45,7 @@ func validateCustomRules(c M) error {
 			return errors.New("规则目标类型无效")
 		}
 		targets := arr(r["targets"])
-		if kind == "any" && (len(targets) != 0 || (str(r["port"]) == "" && str(r["protocol"]) == "")) {
+		if kind == "any" && (len(targets) != 0 || (str(r["port"]) == "" && str(r["protocol"]) == "" && str(r["network"]) != "icmp")) {
 			return errors.New("不限目标规则必须指定端口或应用协议")
 		}
 		if (kind != "any" && len(targets) == 0) || len(targets) > 500 {
@@ -86,8 +86,14 @@ func validateCustomRules(c M) error {
 			}
 		}
 		network := str(r["network"])
-		if network != "tcp" && network != "udp" && network != "tcp,udp" {
+		if network != "tcp" && network != "udp" && network != "tcp,udp" && network != "all" && network != "icmp" {
 			return errors.New("传输协议无效")
+		}
+		if (network == "all" || network == "icmp") && (str(r["port"]) != "" || str(r["protocol"]) != "") {
+			return errors.New("包含 ICMP 的规则不能设置端口或应用协议")
+		}
+		if network == "icmp" && (action == "proxy" || str(r["node_id"]) != "") {
+			return errors.New("ICMP 仅支持直连、WARP 或阻断")
 		}
 		if s := str(r["port"]); s != "" {
 			for _, part := range strings.Split(s, ",") {
@@ -129,6 +135,9 @@ func renderEngineRules(rows []any, selected string, available map[string]bool) [
 		if !yes(r["enabled"]) {
 			continue
 		}
+		if r["network"] == "icmp" {
+			continue
+		}
 		tag := "out-" + selected
 		if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
 			tag = "out-block"
@@ -144,6 +153,9 @@ func renderEngineRules(rows []any, selected string, available map[string]bool) [
 			tag = "out-warp"
 		}
 		rule := M{"type": "field", "inboundTag": []string{"tun"}, "network": r["network"], "outboundTag": tag}
+		if r["network"] == "all" {
+			rule["network"] = "tcp,udp"
+		}
 		if str(r["port"]) != "" {
 			rule["port"] = r["port"]
 		}

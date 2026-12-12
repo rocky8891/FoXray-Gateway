@@ -16,16 +16,18 @@ import (
 )
 
 type routeEvent struct {
-	Timestamp   int64 `json:"ts"`
-	receivedAt  int64
-	Inbound     string `json:"inboundTag"`
-	Outbound    string `json:"outboundTag"`
-	Source      string `json:"source"`
-	Destination string `json:"destination"`
-	Original    string `json:"originalTarget"`
-	Target      string `json:"routeTarget"`
-	Network     string `json:"network"`
-	Protocol    string `json:"protocol"`
+	Timestamp     int64 `json:"ts"`
+	receivedAt    int64
+	RuleID        string
+	PolicyVersion string
+	Inbound       string `json:"inboundTag"`
+	Outbound      string `json:"outboundTag"`
+	Source        string `json:"source"`
+	Destination   string `json:"destination"`
+	Original      string `json:"originalTarget"`
+	Target        string `json:"routeTarget"`
+	Network       string `json:"network"`
+	Protocol      string `json:"protocol"`
 }
 type routeObserver struct {
 	onRecord func(routeEvent)
@@ -198,12 +200,22 @@ func enrichWebhookDomains(rows []M, hints map[string]domainEvidence, enabled boo
 }
 
 func (o *routeObserver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" || r.URL.Path != "/routing" {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/routing/"), "/")
+	versioned := len(parts) == 2 && len(parts[0]) == 16 && len(parts[1]) == 16 && geoDigest.MatchString(parts[0]+strings.Repeat("0", 48)) && geoDigest.MatchString(parts[1]+strings.Repeat("0", 48))
+	if r.Method != "POST" || (r.URL.Path != "/routing" && !versioned) {
 		http.Error(w, "not found", 404)
 		return
 	}
 	var e routeEvent
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&e) != nil || !o.record(e) {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&e) != nil {
+		http.Error(w, "invalid route event", 400)
+		return
+	}
+	e.RuleID, e.PolicyVersion = "", ""
+	if versioned {
+		e.PolicyVersion, e.RuleID = parts[0], parts[1]
+	}
+	if !o.record(e) {
 		http.Error(w, "invalid route event", 400)
 		return
 	}
@@ -340,16 +352,44 @@ func (a *App) attachRoutingWebhooks(engine M) {
 		return
 	}
 	// An unconditional rule would prevent the IPIfNonMatch DNS retry.
-	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"]})
+	fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"]}
+	last := M{}
+	if len(rules) > 0 {
+		last = clone(obj(rules[len(rules)-1]))
+		delete(last, "webhook")
 	}
-	for _, value := range rules {
+	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" && fingerprint(last) != fingerprint(fallback) {
+		rules = append(rules, fallback)
+	}
+	obj(engine["routing"])["rules"] = rules
+	clean := clone(engine)
+	for _, value := range arr(obj(clean["routing"])["rules"]) {
+		delete(obj(value), "webhook")
+	}
+	version := dnsPolicyFingerprint(clean)
+	for i, value := range rules {
 		rule := obj(value)
-		if rule["webhook"] == nil {
-			rule["webhook"] = M{"url": a.routingWebhookPath() + ":/routing", "deduplication": 0}
+		if rule["webhook"] == nil || strings.HasPrefix(str(obj(rule["webhook"])["url"]), a.routingWebhookPath()+":/routing") {
+			selector := clone(rule)
+			delete(selector, "webhook")
+			id := dnsPolicyFingerprint(M{"index": i + 1, "rule": selector})
+			rule["webhook"] = M{"url": a.routingWebhookPath() + ":/routing/" + version + "/" + id, "deduplication": 0}
 		}
 	}
 	obj(engine["routing"])["rules"] = rules
+}
+
+func routingEventVersion(engine M) string {
+	for _, value := range arr(obj(engine["routing"])["rules"]) {
+		url := str(obj(obj(value)["webhook"])["url"])
+		if i := strings.Index(url, ":/routing/"); i >= 0 {
+			parts := strings.Split(url[i+len(":/routing/"):], "/")
+			if len(parts) == 2 && len(parts[0]) == 16 {
+				return parts[0]
+			}
+		}
+	}
+	return ""
 }
 func (a *App) routingWebhookStatus() M {
 	a.routes.mu.RLock()
@@ -359,7 +399,7 @@ func (a *App) routingWebhookStatus() M {
 	configured := false
 	if readEngineField(filepath.Join(a.base, "engine.json"), "routing", &routing) == nil {
 		for _, value := range arr(routing["rules"]) {
-			if str(obj(obj(value)["webhook"])["url"]) == a.routingWebhookPath()+":/routing" {
+			if strings.HasPrefix(str(obj(obj(value)["webhook"])["url"]), a.routingWebhookPath()+":/routing") {
 				configured = true
 				break
 			}

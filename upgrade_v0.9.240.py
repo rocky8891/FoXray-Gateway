@@ -1,6 +1,9 @@
-"""FoXray Gateway 0.9.230 management-only deployment; see upgrade_v0.9.230_README.md."""
+"""FoXray Gateway 0.9.240 management-only deployment; see upgrade_v0.9.240_README.md."""
 import argparse
 import hashlib
+import importlib.util
+import shutil
+import sys
 import io
 import json
 import os
@@ -11,7 +14,10 @@ import time
 import urllib.request
 import zipfile
 
-VERSION = "0.9.230"
+VERSION = "0.9.240"
+_spec = importlib.util.spec_from_file_location("dns_unification", Path(__file__).with_name("dns_unification_v0.9.240.py"))
+dns = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dns)
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
@@ -58,50 +64,6 @@ def get_json(base, path):
     with urllib.request.urlopen(base + path, timeout=25) as response:
         return json.load(response)
 
-def snapshot(health):
-    base = health.removesuffix("/api/health")
-    state = get_json(base, "/api/state")
-    selected = {key: state.get(key) for key in
-                ["config", "native", "manager_settings", "icmp_policy", "components", "monitoring_items", "proxy"]}
-    # Canonicalize only newly introduced defaults, preserving explicit choices.
-    # Adding keys in 0.9.4 does not itself apply DNS interception or reload Xray.
-    if isinstance(selected.get("config"), dict):
-        configuration = dict(selected["config"])
-        defaults = {"dns_direct_servers": ["114.114.114.114", "114.114.115.115", "223.5.5.5", "223.6.6.6", "119.29.29.29"],
-                    "dns_proxy_servers": ["1.1.1.1", "8.8.8.8"], "lan_dns_intercept": True,
-                    "dns_force_proxy": False, "domain_identification": False}
-        for key, value in defaults.items():
-            configuration.setdefault(key, value)
-        selected["config"] = configuration
-    # Version 0.9.1 omits this display-only default from its public snapshot.
-    settings = selected.get("manager_settings")
-    if isinstance(settings, dict):
-        settings = dict(settings)
-        presentation = dict(settings.get("presentation") or {})
-        presentation.setdefault("home_header_auto_hide", False)
-        settings["presentation"] = presentation
-        selected["manager_settings"] = settings
-    selected["exit"] = {key: state.get("state", {}).get(key) for key in ["active", "applied", "active_since"]}
-    selected["host_policy"] = get_json(base, "/api/system").get("policy", {})
-    routes = get_json(base, "/api/network/routes")
-    rules = get_json(base, "/api/network/rules")
-    links = get_json(base, "/api/network/interfaces")
-    if not all(row.get("complete") for row in [routes, rules, links]):
-        raise ValueError("network baseline incomplete")
-    def ordered(items):
-        return sorted(items, key=fingerprint)
-    main = ordered([{key: row.get(key) for key in ["dst", "gateway", "dev", "table", "metric", "protocol", "prefsrc", "type"]}
-                    for row in routes.get("ipv4", []) if row.get("table", "main") in ["main", 254]])
-    interfaces = ordered([{key: row.get(key) for key in ["ifname", "flags", "mtu", "operstate"]}
-                          for row in links.get("items", []) if row.get("ifname") != "lo"])
-    dns = [{key: get_json(base, "/api/network/dns?scope=" + scope).get(key) for key in ["servers", "search"]}
-           for scope in ["host", "warp"]]
-    services = get_json(base, "/api/services").get("services", {})
-    return {"configuration": fingerprint(selected), "configuration_categories": {k: fingerprint(v) for k, v in selected.items()},
-            "core_pid": services.get("xray", {}).get("pid"), "warp_pid": services.get("warp", {}).get("pid"),
-            "interfaces": fingerprint(interfaces), "main_routes": fingerprint(main),
-            "policy_rules": fingerprint({k: rules.get(k) for k in ["ipv4", "ipv6"]}), "dns": fingerprint(dns)}
-
 def switch_link(target, path):
     temporary = path.with_name(path.name + ".migration-link")
     if temporary.exists() or temporary.is_symlink():
@@ -121,8 +83,9 @@ def healthy(address, expected):
     return False
 
 def write_record(path, record):
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf8")
-    path.chmod(0o600)
+    temporary = path.with_suffix(".tmp")
+    dns.save(temporary, record)
+    temporary.replace(path)
 
 def ensure_public_rules(base, files):
     """Install the bundled public domain dataset only when absent."""
@@ -154,6 +117,9 @@ def main():
     parser.add_argument("--health", default="http://127.0.0.1:18880/api/health")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--rollback", type=Path)
+    parser.add_argument("--retire-legacy-dns", action="store_true")
+    parser.add_argument("--warp-gfw-default", action="store_true", help="preserve existing sets and select a new GFW/direct-default set for WARP-only mode")
+    parser.add_argument("--watchdog", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() not in ["x86_64", "amd64"]:
         parser.error("migration requires Linux amd64")
@@ -172,11 +138,16 @@ def main():
         record = json.loads(args.rollback.read_text(encoding="utf8"))
         if record.get("version") != VERSION or record.get("base") != str(base):
             parser.error("rollback record does not match installation")
+        if args.watchdog and record.get("verified"):
+            return
         destinations = [Path(record[k]).resolve() for k in ["previous_binary", "previous_web"]]
         if not all(path.exists() and path.is_relative_to(base) for path in destinations):
             parser.error("rollback targets unavailable")
+        restore_routing(base, record)
         switch_link(destinations[0], binary); switch_link(destinations[1], web)
         command("systemctl", "restart", "foxray.service")
+        if record.get("dns_backup"):
+            dns.restore_legacy(record["dns_backup"])
         if not healthy(args.health, record["previous_version"]):
             raise RuntimeError("rollback health check failed")
         print(json.dumps({"rolled_back": True, "version": record["previous_version"]}))
@@ -195,7 +166,11 @@ def main():
     pending = base / "private/manager-upgrade-plan.json"
     if pending.exists():
         parser.error("a management update plan is pending")
-    before = snapshot(args.health)
+    for plan in (base / "private/network-plans").glob("*.json"):
+        if json.loads(plan.read_text()).get("status") in ("armed", "awaiting_confirmation"):
+            parser.error("network confirmation pending")
+    dns.validate_dns()
+    before = dns.protected_snapshot(base, include_dns=not args.retire_legacy_dns)
     private = base / "private"; private.mkdir(mode=0o700, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     stage = base / ("releases/v" + VERSION + "-migration-" + stamp)
@@ -210,27 +185,91 @@ def main():
               "new_binary": str(stage / ("foxray_v" + VERSION)), "new_web": str(stage / "web"),
               "package_sha256": args.sha256, "baseline": before}
     record_path = private / ("migration-v" + VERSION + "-" + stamp + ".json")
+    if args.retire_legacy_dns:
+        record["dns_backup"] = dns.backup_legacy(private / ("dns-v" + VERSION + "-" + stamp))
     write_record(record_path, record)
+    recovery = private / ("recovery-v" + VERSION + "-" + stamp)
+    recovery.mkdir(mode=0o700)
+    for name in [Path(__file__).name, "dns_unification_v0.9.240.py"]:
+        shutil.copyfile(Path(__file__).with_name(name), recovery / name)
+        (recovery / name).chmod(0o600)
+    watchdog = "foxray-rollback-" + stamp
+    command("systemd-run", "--unit=" + watchdog, "--on-active=240s", sys.executable,
+            str(recovery / Path(__file__).name), "--base", str(base), "--health", args.health,
+            "--rollback", str(record_path), "--apply", "--watchdog")
     try:
+        if dns.protected_snapshot(base, include_dns=not args.retire_legacy_dns) != before:
+            raise RuntimeError("protected baseline changed before activation")
         ensure_public_rules(base, files)
+        if args.warp_gfw_default:
+            config_path = base / "config.json"
+            config = json.loads(config_path.read_text())
+            if config.get("enabled"):
+                raise ValueError("GFW migration is only for WARP-only mode")
+            record["routing_before"] = {key: config[key] for key in ("rule_sets", "active_rule_set", "route_profile") if key in config}
+            write_record(record_path, record)
+            dataset = json.loads((base / "rules/gfwlist_domains.json").read_text())
+            rules = []
+            for action in ("direct", "proxy"):
+                targets = dataset[action]
+                for start in range(0, len(targets), 500):
+                    rules.append({"name": "公共域名列表", "layer": "public_list", "enabled": True,
+                                  "type": "domain", "network": "tcp,udp", "action": action,
+                                  "port": "", "targets": targets[start:start+500]})
+            if not rules:
+                raise ValueError("GFW dataset is empty")
+            identity = "warp_gfw_v240"
+            if any(row.get("id") == identity for row in config.get("rule_sets", [])):
+                raise ValueError("WARP GFW migration was already prepared")
+            config["rule_sets"] = config.get("rule_sets", []) + [{"id": identity, "name": "WARP GFW 分流",
+                "profile": "gfwlist", "explicit_rules": True, "default_action": "direct",
+                "source": "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt",
+                "source_format": "gfwlist-base64", "auto_update": False, "interval_hours": 24, "rules": rules}]
+            config["active_rule_set"], config["route_profile"] = identity, "gfwlist"
+            write_record(config_path, config)
+            record["routing_after_sha256"] = digest(config_path.read_bytes())
+            write_record(record_path, record)
         switch_link(record["new_binary"], binary); switch_link(record["new_web"], web)
         command("systemctl", "restart", "foxray.service")
         if not healthy(args.health, VERSION):
             raise RuntimeError("new management service failed health check")
-        after = snapshot(args.health)
-        changed = [key for key in before if key != "configuration_categories" and before[key] != after[key]]
+        record["dns_checks"] = dns.validate_dns((1057,))
+        if record.get("dns_backup"):
+            dns.apply_legacy(record["dns_backup"])
+        record["dns_checks"] += dns.validate_dns()
+        after = dns.protected_snapshot(base, include_dns=not args.retire_legacy_dns)
+        expected = json.loads(json.dumps(before))
+        if record.get("routing_after_sha256"):
+            expected["files"][str(base / "config.json")] = record["routing_after_sha256"]
+        changed = [key for key in expected if key != "configuration_categories" and expected[key] != after[key]]
         if changed:
             record["changed_categories"] = changed
             raise RuntimeError("post-update baseline changed: " + ", ".join(changed))
         record["verified"] = True; record["after"] = after
         write_record(record_path, record)
+        command("systemctl", "stop", watchdog + ".timer")
     except Exception:
+        record["verified"] = False
+        restore_routing(base, record)
         switch_link(previous_binary, binary); switch_link(previous_web, web)
         command("systemctl", "restart", "foxray.service")
+        if record.get("dns_backup"):
+            dns.restore_legacy(record["dns_backup"])
         record["rolled_back"] = healthy(args.health, current)
         write_record(record_path, record)
+        if record["rolled_back"]:
+            command("systemctl", "stop", watchdog + ".timer")
         raise
     print(json.dumps({"updated": True, "version": VERSION, "baseline_unchanged": True, "record": str(record_path)}))
+
+def restore_routing(base, record):
+    if "routing_before" in record:
+        path = base / "config.json"
+        config = json.loads(path.read_text())
+        for key in ("rule_sets", "active_rule_set", "route_profile"):
+            config.pop(key, None)
+        config.update(record["routing_before"])
+        write_record(path, config)
 
 if __name__ == "__main__":
     main()

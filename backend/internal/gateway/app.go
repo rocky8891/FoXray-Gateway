@@ -69,6 +69,7 @@ type App struct {
 	logdb, histdb, historyReadDB            *sql.DB
 	network                                 *Network
 	warpMu                                  sync.Mutex
+	warpPolicyMu                            sync.Mutex
 	warpOperate                             sync.Mutex
 	scoutOperate                            sync.Mutex
 	warpFeedMu                              sync.Mutex
@@ -127,6 +128,26 @@ func New(base, ui string, readonly bool) (*App, error) {
 	_, warpInstalled := exec.LookPath("warp-cli")
 	a.components = M{"xray": true, "wireguard": true, "warp": warpInstalled == nil, "komari": false, "komari_url": ""}
 	_ = readJSON(filepath.Join(base, "components.json"), &a.components)
+	if !readonly && yes(a.components["warp"]) && !yes(a.components["xray"]) && a.cfg["route_profile"] == "gfwlist" && len(arr(a.cfg["rule_sets"])) == 0 {
+		data := M{}
+		if readJSON(filepath.Join(base, "rules", "gfwlist_domains.json"), &data) == nil {
+			rules := []any{}
+			for _, action := range []string{"direct", "proxy"} {
+				targets := arr(data[action])
+				for start := 0; start < len(targets); start += 500 {
+					rules = append(rules, M{"name": "公共域名列表", "layer": "public_list", "enabled": true, "type": "domain", "network": "tcp,udp", "action": action, "port": "", "targets": targets[start:min(start+500, len(targets))]})
+				}
+			}
+			if len(rules) > 0 {
+				a.cfg["rule_sets"] = []any{M{"id": "warp_gfw_initial", "name": "WARP GFW 分流", "profile": "gfwlist", "explicit_rules": true, "default_action": "direct", "rules": rules, "source": "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt", "source_format": "gfwlist-base64", "auto_update": false, "interval_hours": 24}}
+				a.cfg["active_rule_set"] = "warp_gfw_initial"
+				if err := writeJSON(filepath.Join(base, "config.json"), a.cfg); err != nil {
+					cancel()
+					return nil, err
+				}
+			}
+		}
+	}
 	if yes(a.components["komari"]) && str(a.components["komari_url"]) == "" {
 		a.components["komari_url"] = "http://127.0.0.1:25774/"
 	}
@@ -290,9 +311,7 @@ func (a *App) Close() {
 	}
 }
 func (a *App) persist() error {
-	if a.lanDNS != nil {
-		a.lanDNS.invalidate()
-	}
+	a.invalidateDNSPolicies()
 	a.publicRulesMu.Lock()
 	a.publicRules = nil
 	a.publicRulesMu.Unlock()
@@ -526,6 +545,7 @@ func (a *App) Start() {
 			}
 		}
 		if !a.readonly {
+			a.restoreWarpRoutingPolicy()
 			if active, _ := a.warpHostTableExists(); active {
 				_ = a.warpHostDNS.start()
 				if mode, err := a.activeWarpLANDNSMode(); err == nil && mode != "client" {

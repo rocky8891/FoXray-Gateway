@@ -203,7 +203,8 @@ func (g *ManagementSecurity) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		if kind != "application/json" || e != nil || origin.Host != r.Host || origin.Scheme != scheme || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		geoUpload := route == "/api/rulesets/geo-upload-preview" && kind == "application/octet-stream"
+		if (kind != "application/json" && !geoUpload) || e != nil || origin.Host != r.Host || origin.Scheme != scheme || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			writeResponse(w, 403, M{"error": "请求来源无效"})
 			return
 		}

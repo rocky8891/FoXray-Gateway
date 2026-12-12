@@ -12,7 +12,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
+
+const geoMaxBytes = 64 << 20
+const geoDownloadTimeout = 300 * time.Second
 
 var geoTag = regexp.MustCompile(`^[a-z0-9][a-z0-9_!.-]{0,127}$`)
 var geoDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -263,11 +267,20 @@ func (a *App) geoPreview(ctx context.Context, d M) (M, error) {
 	if source == "" {
 		source = fallback
 	}
-	data, e := downloadPublicFeed(ctx, source, 64<<10)
+	data, e := downloadPublicFeedWithTimeout(ctx, source, geoMaxBytes>>10, geoDownloadTimeout, true)
 	if e != nil {
 		return nil, e
 	}
-	b := []byte(data)
+	return a.geoStage(kind, source, "", []byte(data), str(d["job_id"]))
+}
+
+func (a *App) geoStage(kind, source, filename string, b []byte, jobID string) (M, error) {
+	if _, ok := geoSources[kind]; !ok {
+		return nil, errors.New("共享规则库类型无效")
+	}
+	if len(b) == 0 || len(b) > geoMaxBytes {
+		return nil, errors.New("规则库文件为空或超过 64 MiB")
+	}
 	groups, e := parseGeo(kind, b)
 	if e != nil {
 		return nil, e
@@ -280,15 +293,16 @@ func (a *App) geoPreview(ctx context.Context, d M) (M, error) {
 		return nil, e
 	}
 	entry := M{"sha256": hash, "source": source, "updated": now(), "tags": len(groups), "bytes": len(b)}
-	if e = writeJSON(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"), M{"token": token, "entry": entry}); e != nil {
-		return nil, e
+	if filename != "" {
+		entry["filename"] = filename
 	}
-	a.pruneGeoLibrary()
 	a.mu.RLock()
 	cfg := clone(a.cfg)
 	a.mu.RUnlock()
 	var affected, missing []string
-	for _, v := range arr(cfg["rule_sets"]) {
+	sets := append([]any{}, arr(cfg["rule_sets"])...)
+	sets = append(sets, M{"name": "自定义规则", "rules": cfg["custom_rules"]})
+	for _, v := range sets {
 		set := obj(v)
 		referenced := false
 		for _, v := range arr(set["rules"]) {
@@ -319,7 +333,79 @@ func (a *App) geoPreview(ctx context.Context, d M) (M, error) {
 			removed++
 		}
 	}
-	return M{"token": token, "entry": entry, "added": added, "removed": removed, "affected": uniq(affected), "missing": uniq(missing)}, nil
+	preview := M{"token": token, "entry": entry, "added": added, "removed": removed, "affected": uniq(affected), "missing": uniq(missing)}
+	if e = writeJSON(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"), M{"token": token, "entry": entry, "preview": preview, "job_id": jobID}); e != nil {
+		return nil, e
+	}
+	a.pruneGeoLibrary()
+	return preview, nil
+}
+
+func (a *App) geoDownload(d M, uiAction string) (M, error) {
+	kind := str(d["kind"])
+	if _, ok := geoSources[kind]; !ok {
+		return nil, errors.New("共享规则库类型无效")
+	}
+	source := strings.TrimSpace(str(d["source"]))
+	if source == "" {
+		source = geoSources[kind]
+	}
+	if _, err := warpFeedURL(source); err != nil {
+		return nil, err
+	}
+	identity, err := a.submitUI(uiAction, "下载共享规则库 "+kind, "rules.geo.download", func(ctx context.Context, j *Job) error {
+		ctx, cancel := context.WithTimeout(ctx, geoDownloadTimeout)
+		defer cancel()
+		for attempt := 1; attempt <= 3; attempt++ {
+			a.stage(j, fmt.Sprintf("下载 %s · 第 %d/3 次尝试 · 总时限 300 秒", kind, attempt))
+			data, e := downloadPublicFeedWithTimeout(ctx, source, geoMaxBytes>>10, geoDownloadTimeout, true)
+			if e == nil {
+				a.stage(j, "下载完成，正在校验规则库和引用标签")
+				preview, e := a.geoStage(kind, source, "", []byte(data), j.ID)
+				if e != nil {
+					return e
+				}
+				a.jobDetail(j, fmt.Sprintf("下载并校验 %d 字节；%v 个标签；待保存并应用", len(data), obj(preview["entry"])["tags"]))
+				a.stage(j, "规则库预览已就绪，等待保存并应用")
+				return nil
+			}
+			a.jobDetail(j, fmt.Sprintf("第 %d 次下载失败：%s", attempt, e.Error()))
+			if ctx.Err() != nil {
+				return errors.New("规则库下载已取消或达到 300 秒总时限")
+			}
+			if attempt == 3 {
+				return fmt.Errorf("规则库下载三次失败：%w；可改用本地上传", e)
+			}
+			select {
+			case <-ctx.Done():
+				return errors.New("规则库下载已取消或达到 300 秒总时限")
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		return nil
+	})
+	return M{"id": identity, "ok": err == nil}, err
+}
+
+func (a *App) geoDownloadStatus(kind, jobID string) M {
+	a.jobs.mu.RLock()
+	status, message := "missing", "下载任务不存在，请重新下载"
+	for _, j := range a.jobs.items {
+		if j.ID == jobID && j.Group == "rules.geo.download" {
+			status, message = j.Status, j.Message
+			break
+		}
+	}
+	a.jobs.mu.RUnlock()
+	result := M{"status": status, "message": message}
+	if status == "success" {
+		var pending M
+		if _, ok := geoSources[kind]; !ok || readJSON(filepath.Join(a.base, "private", "geo-library", kind+"-pending.json"), &pending) != nil || pending["job_id"] != jobID {
+			return M{"status": "error", "message": "此预览已被替换或应用，请重新预览"}
+		}
+		result["preview"] = pending["preview"]
+	}
+	return result
 }
 func (a *App) geoApply(d M, uiAction string) error {
 	kind := str(d["kind"])

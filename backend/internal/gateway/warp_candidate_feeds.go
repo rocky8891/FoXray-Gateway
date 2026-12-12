@@ -103,13 +103,27 @@ func downloadWarpFeed(ctx context.Context, rawURL string) (string, error) {
 }
 
 func downloadPublicFeed(ctx context.Context, rawURL string, limitKiB int64) (string, error) {
+	return downloadPublicFeedWithTimeout(ctx, rawURL, limitKiB, 8*time.Second, false)
+}
+
+func downloadPublicFeedWithTimeout(ctx context.Context, rawURL string, limitKiB int64, timeout time.Duration, redirects bool) (string, error) {
 	address, err := warpFeedURL(rawURL)
 	if err != nil {
 		return "", err
 	}
+	client := publicFeedHTTPClient(timeout, redirects)
+	defer client.CloseIdleConnections()
+	return readPublicFeed(ctx, address, limitKiB, client)
+}
+
+func publicFeedHTTPClient(timeout time.Duration, redirects bool) *http.Client {
 	// A feed is an HTTPS download. Use the host's network path while still
 	// dialing only public addresses validated from the DNS lookup.
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	connectTimeout := 3 * time.Second
+	if timeout > 8*time.Second {
+		connectTimeout = 20 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: connectTimeout}
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -134,8 +148,25 @@ func downloadPublicFeed(ctx context.Context, rawURL string, limitKiB int64) (str
 		}
 		return nil, warpFeedDownloadError("无法建立清单服务器的 TCP 连接")
 	}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if timeout > 8*time.Second {
+		transport.TLSHandshakeTimeout = 20 * time.Second
+		transport.ResponseHeaderTimeout = 60 * time.Second
+	}
+	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if !redirects {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 5 {
+			return warpFeedDownloadError("清单重定向次数过多")
+		}
+		if _, err := warpFeedURL(req.URL.String()); err != nil {
+			return warpFeedDownloadError("清单重定向地址无效，需使用公开 HTTPS 地址")
+		}
+		return nil
+	}}
+}
+
+func readPublicFeed(ctx context.Context, address string, limitKiB int64, client *http.Client) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return "", err
@@ -158,6 +189,9 @@ func downloadPublicFeed(ctx context.Context, rawURL string, limitKiB int64) (str
 	limit := limitKiB << 10
 	b, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", errors.New("下载清单内容超时")
+		}
 		return "", errors.New("读取清单响应失败")
 	}
 	if int64(len(b)) > limit || len(b) == 0 {

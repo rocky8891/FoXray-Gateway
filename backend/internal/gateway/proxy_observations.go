@@ -105,15 +105,14 @@ func (a *App) observeProxyRoute(e routeEvent) {
 				}
 				snapshots[tag] = proxyOutboundSnapshot{label: label, class: class, iface: str(obj(obj(o["streamSettings"])["sockopt"])["interface"])}
 			}
-			s.outbounds, s.engineVersion, s.engineStamp = snapshots, dnsPolicyFingerprint(engine), stat.ModTime()
+			s.outbounds, s.engineVersion, s.engineStamp = snapshots, routingEventVersion(engine), stat.ModTime()
 		}
 	}
 	meta, known := s.outbounds[e.Outbound]
-	version := s.engineVersion
-	if s.engineStamp.Unix() > e.Timestamp {
+	version := e.PolicyVersion
+	if s.engineStamp.Unix() > e.Timestamp || (version != "" && version != s.engineVersion) {
 		meta = proxyOutboundSnapshot{}
 		known = false
-		version = ""
 	}
 	label := firstNonempty(meta.label, e.Outbound, "未确认")
 	domainsEnabled := yes(a.cfg["domain_identification"])
@@ -146,7 +145,12 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	if domainsEnabled {
 		domain = routeEventDomain(e).domain
 	}
-	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: "未采集", PolicyVersion: version, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
+	rule := "未采集"
+	if e.RuleID != "" && version != "" {
+		rule = "核心规则 " + e.RuleID
+		basis += "规则标识与配置版本来自核心事件的专属回调地址。"
+	}
+	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, PolicyVersion: version, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
 }
 
 // Feed from the existing kernel connection collector; no second polling loop.

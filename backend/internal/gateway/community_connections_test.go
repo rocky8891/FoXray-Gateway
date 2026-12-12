@@ -71,6 +71,12 @@ func TestConnectionCollectorKeepsTransportSeparateFromBusiness(t *testing.T) {
 
 func TestDNSPreviewIsScopedReversibleAndValidated(t *testing.T) {
 	a, f := fixture(t)
+	if managedDNSMasq() {
+		if _, err := a.network.Preview(M{"kind": "dns", "operation": "replace", "allow_protected": true, "item": M{"scope": "host", "interface": "eth0", "servers": []any{"1.1.1.1"}}}); err == nil || !strings.Contains(err.Error(), "dnsmasq") {
+			t.Fatal("managed DNS must reject interface edits", err)
+		}
+		return
+	}
 	uuid := "11111111-2222-3333-4444-555555555555"
 	f.responses = map[string]string{"nmcli --escape no -g GENERAL.CON-UUID device show eth0": uuid, "nmcli --escape no -g ipv4.dns,ipv4.ignore-auto-dns,ipv6.dns,ipv6.ignore-auto-dns connection show " + uuid: "9.9.9.9\nno\n\nno\n", "nmcli --escape no -g IP4.DNS,IP6.DNS device show eth0": "9.9.9.9\n"}
 	p, e := a.network.Preview(M{"kind": "dns", "operation": "replace", "allow_protected": true, "item": M{"scope": "host", "interface": "eth0", "servers": []any{"1.1.1.1", "2001:4860:4860::8888"}}})

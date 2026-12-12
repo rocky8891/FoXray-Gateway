@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -80,8 +81,30 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		authorized, _ := r.Context().Value(managementAuthorizedKey{}).(bool)
-		if (!allowed && !authorized) || media != "application/json" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		geoUpload := r.URL.Path == "/api/rulesets/geo-upload-preview" && media == "application/octet-stream"
+		if (!allowed && !authorized) || (media != "application/json" && !geoUpload) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			writeResponse(w, 403, M{"error": "来源或内容类型无效"})
+			return
+		}
+		if geoUpload {
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(geoDownloadTimeout))
+			r.Body = http.MaxBytesReader(w, r.Body, geoMaxBytes)
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				writeResponse(w, 400, M{"error": "读取上传文件失败，文件最大 64 MiB，请重新上传"})
+				return
+			}
+			filename := filepath.Base(strings.ReplaceAll(r.URL.Query().Get("filename"), "\\", "/"))
+			if len(filename) > 160 || !strings.EqualFold(filepath.Ext(filename), ".dat") || strings.ContainsAny(filename, "\r\n\x00") {
+				writeResponse(w, 400, M{"error": "请选择 GeoIP 或 GeoSite 的 .dat 文件"})
+				return
+			}
+			result, err := a.geoStage(r.URL.Query().Get("kind"), "local-upload", filename, raw, "")
+			if err != nil {
+				writeResponse(w, 400, M{"error": err.Error()})
+				return
+			}
+			writeResponse(w, 200, result)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16*1024*1024)
@@ -298,6 +321,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeHistoryResponse(w, r, a.host.history(q))
 	case path == "/api/rulesets/geo":
 		writeResponse(w, 200, a.geoView(q.Get("kind"), q.Get("tag")))
+	case path == "/api/rulesets/geo-download-status":
+		writeResponse(w, 200, a.geoDownloadStatus(q.Get("kind"), q.Get("id")))
 	case path == "/api/rulesets/system-targets":
 		if q.Get("kind") == "ip" {
 			writeResponse(w, 200, M{"items": captureExclusions(q.Get("profile"))})
@@ -620,6 +645,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		return M{"ok": err == nil}, err
 	case "/api/rulesets/geo-preview":
 		return a.geoPreview(r.Context(), d)
+	case "/api/rulesets/geo-download-preview":
+		return a.geoDownload(d, uiAction)
 	case "/api/rulesets/geo-apply":
 		err := a.geoApply(d, uiAction)
 		return M{"ok": err == nil}, err

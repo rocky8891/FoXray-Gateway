@@ -92,10 +92,23 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 			return err
 		}
 	}
+	previousWarpRules := ""
+	if routingChanged && !yes(next["enabled"]) && !wasApplied {
+		previousWarpRules, err = a.syncActiveWarpRouting(next)
+		if err != nil {
+			if icmpChanged {
+				_ = writeJSON(filepath.Join(a.base, "icmp-policy.json"), oldICMP)
+			}
+			return err
+		}
+	}
 	a.mu.Lock()
 	a.cfg, a.icmp = next, newICMP
 	err = a.persist()
 	if err != nil {
+		if previousWarpRules != "" {
+			_, _ = a.command(10, "delete table ip "+warpHostTable+"\n"+previousWarpRules, "nft", "-f", "-")
+		}
 		a.cfg, a.icmp = oldConfig, oldICMP
 	}
 	a.mu.Unlock()
@@ -109,10 +122,7 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		}
 		return err
 	}
-	a.lanDNS.invalidate()
-	if a.systemDNS != nil {
-		a.systemDNS.invalidate()
-	}
+	a.invalidateDNSPolicies()
 	a.flushDNSMasqCache()
 	a.routes.setDomainCollection(yes(next["domain_identification"]))
 	if !yes(next["domain_identification"]) {
