@@ -40,6 +40,20 @@ func TestProductionCaptureModes(t *testing.T) {
 	if err = a.systemDNS.start(); err != nil {
 		t.Fatal(err)
 	}
+	if active, e := a.warpHostTableExists(); e != nil {
+		t.Fatal(e)
+	} else if active {
+		p, e := a.network.Preview(M{"kind": "warp-host", "operation": "disable"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = a.network.Apply(p.ID); e != nil {
+			t.Fatal(e)
+		}
+		if e = a.network.Confirm(p.ID); e != nil {
+			t.Fatal(e)
+		}
+	}
 	if err = a.proxyControl(M{"enabled": false}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,5 +104,52 @@ func TestProductionCaptureModes(t *testing.T) {
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Explicit final-state restoration after the guarded WARP acceptance run.
+func TestProductionRestoreXray(t *testing.T) {
+	base := os.Getenv("FOXRAY_CAPTURE_ACCEPTANCE_BASE")
+	if base == "" {
+		t.Skip("explicit production acceptance only")
+	}
+	if os.Geteuid() != 0 || captureMaintenanceActive(base) {
+		t.Fatal("root and no active maintenance required")
+	}
+	a, err := New(base, filepath.Join(base, "web"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err = a.systemDNS.start(); err != nil {
+		t.Fatal(err)
+	}
+	if active, e := a.warpHostTableExists(); e != nil {
+		t.Fatal(e)
+	} else if active {
+		p, e := a.network.Preview(M{"kind": "warp-host", "operation": "disable"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = a.network.Apply(p.ID); e != nil {
+			t.Fatal(e)
+		}
+		if e = a.network.Confirm(p.ID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if err = a.proxyControl(M{"enabled": true, "capture_host": true, "capture_lan": true, "selected": "warp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.captureSnapshot(); err != nil {
+		t.Fatal(err)
+	}
+	a.maintainControlState()
+	control := M{}
+	if err = readJSON(filepath.Join(base, "private", "control-state.json"), &control); err != nil || !yes(control["applied"]) {
+		t.Fatal("final control snapshot was not persisted", err)
+	}
+	if err = verifyCaptureBusiness(base, a.runner); err != nil {
+		t.Fatal(err)
 	}
 }
