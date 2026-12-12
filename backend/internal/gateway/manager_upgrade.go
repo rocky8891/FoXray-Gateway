@@ -332,10 +332,9 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 		if err := switchTo(str(plan["previous_binary"]), str(plan["previous_web"])); err != nil {
 			return err
 		}
-		if err := captureCall("rollback"); err != nil {
-			return err
-		}
-		if err := restart(); err != nil {
+		captureErr := captureCall("rollback")
+		restartErr := restart()
+		if err := errors.Join(captureErr, restartErr); err != nil {
 			return err
 		}
 		if str(plan["capture_record"]) != "" {
@@ -499,10 +498,11 @@ func RollbackManagerUpdate(base string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	runner := SystemRunner{}
-	if _, err = runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--capture-maintenance", "rollback", "--capture-record", str(plan["capture_record"])}, ""); err != nil {
-		return err
-	}
-	if _, err = runner.Run(ctx, []string{"systemctl", "restart", "foxray.service"}, ""); err != nil {
+	_, captureErr := runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--capture-maintenance", "rollback", "--capture-record", str(plan["capture_record"])}, "")
+	restartCtx, restartCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer restartCancel()
+	_, restartErr := runner.Run(restartCtx, []string{"systemctl", "restart", "foxray.service"}, "")
+	if err = errors.Join(captureErr, restartErr); err != nil {
 		return err
 	}
 	if err = verifyCaptureBusiness(base, runner); err != nil {

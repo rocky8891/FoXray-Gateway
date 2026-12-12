@@ -27,6 +27,12 @@ def archive(extra=None, version=None):
     return raw, hashlib.sha256(raw).hexdigest()
 
 class UpgradeArchiveTest(unittest.TestCase):
+    def test_failed_checkpoint_rollback_always_restarts_old_manager(self):
+        with patch.object(m, "capture", side_effect=RuntimeError("checkpoint unavailable")), patch.object(m, "command") as commands, patch.object(m, "verify_business") as verify:
+            with self.assertRaisesRegex(RuntimeError, "checkpoint unavailable"):
+                m.recover_capture(Path("."), {})
+            commands.assert_called_once_with("systemctl", "restart", "foxray.service")
+            verify.assert_not_called()
     def test_settling_requires_consecutive_dns_and_baseline_success(self):
         with patch.object(m.time, "monotonic", side_effect=range(20)), patch.object(m.time, "sleep"), patch.object(m.dns, "validate_dns", side_effect=[RuntimeError("starting"), [], [], [], [], []]) as checks, patch.object(m.dns, "protected_snapshot", side_effect=[{"routes":"changing"},{"routes":"stable"},{"routes":"changing"},{"routes":"stable"},{"routes":"stable"}]):
             m.wait_for_settled_baseline(Path("."), {"baseline":{"routes":"stable"}}, timeout=15)

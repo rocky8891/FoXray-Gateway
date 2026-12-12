@@ -90,8 +90,12 @@ def verify_business(base):
 
 
 def recover_capture(base, record):
-    capture(base, record, "rollback")
-    command("systemctl", "restart", "foxray.service")
+    # Even a failed/unfinished checkpoint must not leave the old manager down.
+    # Failure still propagates: a running manager is not a verified baseline.
+    try:
+        capture(base, record, "rollback")
+    finally:
+        command("systemctl", "restart", "foxray.service")
     verify_business(base)
 
 

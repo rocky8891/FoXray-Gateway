@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -98,6 +99,24 @@ func TestManagerUpdateHealthFailureRollsBackOnlyManager(t *testing.T) {
 			t.Fatal("component service changed")
 		}
 	}
+	// A failed capture rollback must still restart the old manager, without
+	// claiming that the damaged capture baseline has been verified.
+	plan["capture_record"] = filepath.Join(base, "private", "capture.json")
+	restarts := 0
+	failingCapture := captureRunnerFunc(func(_ context.Context, args []string, _ string) (string, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "--capture-maintenance reconcile") || strings.Contains(joined, "--capture-maintenance rollback") {
+			return "", errors.New("checkpoint unavailable")
+		}
+		if joined == "systemctl restart foxray.service" {
+			restarts++
+		}
+		return "", nil
+	})
+	if err := applyManagerPlan(base, plan, failingCapture, func(string, string) bool { return true }); err == nil || restarts != 1 {
+		t.Fatal("failed capture recovery left manager stopped or reported success", err, restarts)
+	}
+	delete(plan, "capture_record")
 	runner.calls = nil
 	if err := applyManagerPlan(base, plan, runner, func(string, string) bool { return true }); err != nil {
 		t.Fatal(err)
