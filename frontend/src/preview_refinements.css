@@ -294,7 +294,7 @@ header .header-tools .task-count {
   border: 1px solid transparent;
   box-shadow: none;
   border-radius: var(--radius);
-  padding: 12px 16px;
+  padding: 14px;
 }
 .service-control-frame
   :is(.service-values > div, .tunnel-state-tiles > div):hover {
@@ -1147,15 +1147,16 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
   position: static;
 }
 .version-facts > span {
-  padding: 12px 16px;
-  background: color-mix(in srgb, var(--button), transparent 55%);
-  border: 0;
+  padding: 14px;
+  background: var(--status-card-bg);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   box-shadow: none;
   min-width: 0;
 }
 .version-facts > span:hover {
-  background: color-mix(in srgb, var(--button), transparent 40%);
+  background: var(--status-card-bg);
+  border-color: var(--line);
 }
 .custom-routing > summary > .setting-info {
   margin-left: 8px;
@@ -1275,14 +1276,14 @@ main:has(> .overview-page) {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  min-height: 74px;
-  padding: 12px 16px;
+  gap: 12px;
+  min-height: 86px;
+  padding: 14px;
 }
 .service-control-frame .service-values dt,
 .version-facts .version-fact-label {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 18px;
   color: var(--muted);
@@ -1290,9 +1291,9 @@ main:has(> .overview-page) {
 .service-control-frame .service-values dd,
 .version-facts b {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 20px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
 }
 .version-facts b.good {
   color: var(--accent);

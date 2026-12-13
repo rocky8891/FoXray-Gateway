@@ -103,7 +103,8 @@
 .firewall-workspace .firewall-layout-section,.firewall-workspace .firewall-scope-bar,.firewall-workspace .firewall-service-bar{border-radius:var(--surface-radius,var(--radius));padding:var(--panel-padding)}
 .firewall-workspace .setting-info,.firewall-dialog .setting-info{align-self:flex-start;margin-block-start:0;vertical-align:top}
 
-.firewall-workspace .firewall-stat-button.button:not(.is-selected):hover{background:var(--status-card-bg)}
+.firewall-workspace .firewall-stat-button.button:not(.is-selected):hover{background:var(--status-card-bg);border-color:var(--line)}
+.firewall-workspace .firewall-stat-button.button:disabled:hover{border-color:transparent}
 
 .firewall-stat-button>strong{color:var(--metric-green)}
 .firewall-stat-button[data-stat="managed"]>strong{color:var(--metric-blue)}
