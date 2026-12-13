@@ -16,6 +16,7 @@ import (
 type HostMonitor struct {
 	app                           *App
 	mu                            sync.Mutex
+	flushMu                       sync.Mutex
 	current, previous, policy     M
 	window                        []M
 	lastFlush                     time.Time
@@ -33,6 +34,9 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 		return nil, e
 	}
 	if err := installHostNetworkSeries(a.histdb); err != nil {
+		return nil, err
+	}
+	if err := installHostChartHistory(a.histdb); err != nil {
 		return nil, err
 	}
 	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256, "history_extra_interfaces": []any{}}
@@ -214,9 +218,9 @@ func (h *HostMonitor) collect() {
 	interfaces, interfaceErr := h.app.interfaceCounters()
 	raw, e := hostRaw(interfaces)
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if e != nil {
 		h.current = M{"supported": false, "status": "主机指标暂不可读取", "time": now()}
+		h.mu.Unlock()
 		return
 	}
 	elapsed := num(raw["time"]) - num(h.previous["time"])
@@ -240,42 +244,62 @@ func (h *HostMonitor) collect() {
 		h.droppedSamples.Add(int64(len(h.window) - 1800))
 		h.window = append([]M(nil), h.window[len(h.window)-1800:]...)
 	}
-	if time.Since(h.lastFlush) >= time.Duration(h.app.historyInterval("host", "metrics"))*time.Second {
-		if err := h.flushLocked(); err != nil {
-			h.writeFailures.Add(1)
-		}
+	due := time.Since(h.lastFlush) >= time.Duration(h.app.historyInterval("host", "metrics"))*time.Second
+	if due {
 		h.lastFlush = time.Now()
 	}
-}
-func (h *HostMonitor) flushLocked() error {
-	if len(h.window) == 0 {
-		return nil
-	}
-	sample := hostAggregate(h.window)
-	b, e := json.Marshal(sample)
-	if e != nil {
-		return e
-	}
-	queued := time.Now()
-	tx, e := h.app.histdb.Begin()
-	h.writeWait.observe(time.Since(queued))
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if _, e = tx.Exec("INSERT INTO host_samples(t,payload) VALUES(?,?)", sample["time"], string(b)); e != nil {
-		return e
-	}
-	for _, row := range h.pendingLinks {
-		if _, e = tx.Exec("INSERT OR IGNORE INTO host_link_events(name,t,state,physical) VALUES(?,?,?,?)", row["name"], row["time"], row["state"], row["physical"]); e != nil {
-			return e
+	h.mu.Unlock()
+	if due {
+		if err := h.flush(); err != nil {
+			h.writeFailures.Add(1)
 		}
 	}
-	if e = tx.Commit(); e != nil {
-		return e
+}
+func (h *HostMonitor) flush() (err error) {
+	h.flushMu.Lock()
+	defer h.flushMu.Unlock()
+	h.mu.Lock()
+	window, links := h.window, h.pendingLinks
+	h.window, h.pendingLinks = nil, nil
+	h.mu.Unlock()
+	if len(window) == 0 {
+		return nil
 	}
-	h.window = nil
-	h.pendingLinks = nil
+	defer func() {
+		if err != nil {
+			h.mu.Lock()
+			h.window = append(window, h.window...)
+			if len(h.window) > 1800 {
+				h.droppedSamples.Add(int64(len(h.window) - 1800))
+				h.window = h.window[len(h.window)-1800:]
+			}
+			h.pendingLinks = append(links, h.pendingLinks...)
+			h.mu.Unlock()
+		}
+	}()
+	sample := hostAggregate(window)
+	b, err := json.Marshal(sample)
+	if err != nil {
+		return err
+	}
+	queued := time.Now()
+	tx, err := h.app.histdb.Begin()
+	h.writeWait.observe(time.Since(queued))
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO host_samples(t,payload) VALUES(?,?)", sample["time"], string(b)); err != nil {
+		return err
+	}
+	for _, row := range links {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO host_link_events(name,t,state,physical) VALUES(?,?,?,?)", row["name"], row["time"], row["state"], row["physical"]); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	return nil
 }
 func (h *HostMonitor) start() {
@@ -310,9 +334,7 @@ func (h *HostMonitor) close() {
 	if started {
 		<-h.done
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	_ = h.flushLocked()
+	_ = h.flush()
 }
 func (h *HostMonitor) snapshot() M {
 	h.mu.Lock()
@@ -321,7 +343,8 @@ func (h *HostMonitor) snapshot() M {
 	policy["storage_interval"] = h.app.historyInterval("host", "metrics")
 	return M{"current": clone(h.current), "policy": policy, "effective_interval": num(h.app.monitorDataPolicy("host", "metrics")["interval"]), "performance": M{"write_wait": h.writeWait.snapshot(), "cleanup": h.app.historyCleanupTime.snapshot(), "write_failures": h.writeFailures.Load(), "dropped_samples": h.droppedSamples.Load()}}
 }
-func (h *HostMonitor) history(q url.Values) M {
+func (h *HostMonitor) history(q url.Values) M { return h.historyContext(context.Background(), q) }
+func (h *HostMonitor) historyContext(ctx context.Context, q url.Values) M {
 	end := now()
 	hours := 24.
 	if v, e := strconv.ParseFloat(q.Get("hours"), 64); e == nil && v >= 1./60 && v <= 8760 {
@@ -338,26 +361,17 @@ func (h *HostMonitor) history(q url.Values) M {
 		start = end - 365*86400
 	}
 	bucket := max(60., (end-start)/600)
-	if q.Get("view") == "network" {
-		return h.networkHistory(start, end, q)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
-	rows, e := h.app.historyReader().QueryContext(ctx, "SELECT MIN(t),payload FROM host_samples WHERE t>=? AND t<=? GROUP BY CAST((t-?)/? AS INTEGER) ORDER BY t", start, end, start, bucket)
-	items := []M{}
-	if e == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stamp float64
-			var raw string
-			if rows.Scan(&stamp, &raw) == nil {
-				r := M{}
-				if json.Unmarshal([]byte(raw), &r) == nil {
-					r["time"] = stamp
-					items = append(items, r)
-				}
-			}
-		}
+	if q.Get("view") == "network" {
+		return h.networkHistoryContext(ctx, start, end, q)
+	}
+	var items []M
+	var e error
+	if q.Get("view") == "charts" {
+		items, e = h.chartHistory(ctx, start, end, bucket)
+	} else {
+		items, e = h.fullHistory(ctx, start, end, bucket)
 	}
 	h.mu.Lock()
 	current := clone(h.current)
@@ -377,7 +391,11 @@ func (h *HostMonitor) history(q url.Values) M {
 			items[i] = hostChartSample(row)
 		}
 	}
-	return M{"items": items, "start": start, "end": end, "bucket_seconds": bucket, "complete": e == nil}
+	result := M{"items": items, "start": start, "end": end, "bucket_seconds": bucket, "complete": e == nil, "aggregation": "stored_sample_mean"}
+	if e != nil {
+		result["error"] = "主机历史查询中断或不可用，请缩小时间范围"
+	}
+	return result
 }
 func hostChartSample(row M) M {
 	fields := func(source M, keys ...string) M {
@@ -389,7 +407,7 @@ func hostChartSample(row M) M {
 		}
 		return out
 	}
-	out := fields(row, "time", "live_tail", "load1", "load5", "load15", "cpu_percent", "cpu_hi", "cpu_si", "cpu_st",
+	out := fields(row, "time", "live_tail", "sample_count", "cpu_percent_peak", "memory_available_min", "load1", "load5", "load15", "cpu_percent", "cpu_hi", "cpu_si", "cpu_st",
 		"memory_percent", "memory_used", "memory_free", "memory_shared", "memory_buff_cache", "memory_available")
 	for _, entry := range []struct {
 		kind string

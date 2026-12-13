@@ -27,12 +27,15 @@ END;`)
 // Return only the selected interfaces' rate data. Legacy rows have no stored
 // peaks or exact coverage, so they contribute to the mean only.
 func (h *HostMonitor) networkHistory(start, end float64, q url.Values) M {
+	return h.networkHistoryContext(context.Background(), start, end, q)
+}
+func (h *HostMonitor) networkHistoryContext(ctx context.Context, start, end float64, q url.Values) M {
 	interval := max(1, h.app.historyInterval("host", "metrics"))
 	width := max(interval, (end-start)/600)
 	if requested, err := strconv.Atoi(q.Get("window")); err == nil && requested > 0 && requested <= 86400 {
 		width = max(width, float64(requested))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), historyQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
 	const query = `WITH rates AS (
   SELECT CAST(t/? AS INTEGER) AS bucket,name,up,down,up_s,down_s,up_peak,down_peak
@@ -84,10 +87,17 @@ func (h *HostMonitor) networkHistory(start, end float64, q url.Values) M {
 			for changes.Next() {
 				var name, state string
 				var stamp float64
-				if changes.Scan(&name, &stamp, &state) == nil {
-					events = append(events, M{"name": name, "time": stamp, "state": state})
+				if e = changes.Scan(&name, &stamp, &state); e != nil {
+					break
 				}
+				events = append(events, M{"name": name, "time": stamp, "state": state})
 			}
+			if e == nil {
+				e = changes.Err()
+			}
+		}
+		if e != nil {
+			err = e
 		}
 	}
 	return M{"items": items, "link_events": events, "start": start, "end": end, "bucket_seconds": width, "complete": err == nil}

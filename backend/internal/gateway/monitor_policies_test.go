@@ -16,7 +16,7 @@ func TestTrafficRetentionAndSizeKeepNewestAndLifetimeTotals(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := now()
-	for i := 0; i < 30000; i++ {
+	for i := 0; i < 6000; i++ {
 		if _, err = statement.Exec("n-retention-test", stamp-float64(i), 100, 200, 60); err != nil {
 			t.Fatal(err)
 		}
@@ -32,11 +32,25 @@ func TestTrafficRetentionAndSizeKeepNewestAndLifetimeTotals(t *testing.T) {
 	var count int
 	var latest float64
 	_ = a.histdb.QueryRow("SELECT COUNT(*),MAX(t) FROM traffic_samples").Scan(&count, &latest)
-	if count >= 30000 || count == 0 || latest != stamp {
+	if count >= 6000 || count == 0 || latest != stamp {
 		t.Fatal("size retention did not preserve newest data", count, latest)
 	}
-	if a.traffic.storageBytes > 1024*1024 {
-		t.Fatal("retained size exceeds limit", a.traffic.storageBytes)
+	// Maintenance is intentionally bounded; a backlog converges over passes.
+	previous := count
+	for pass := 0; count > 1024*1024/256 && pass < 6; pass++ {
+		if err := a.traffic.pruneModulesLocked(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.histdb.QueryRow("SELECT COUNT(*),MAX(t) FROM traffic_samples").Scan(&count, &latest); err != nil {
+			t.Fatal(err)
+		}
+		if count >= previous || previous-count > 1000 || latest != stamp {
+			t.Fatalf("unbounded cleanup or newest lost: previous=%d count=%d latest=%v", previous, count, latest)
+		}
+		previous = count
+	}
+	if count > 1024*1024/256 {
+		t.Fatal("retained estimate did not converge to limit", count)
 	}
 	var up, down int64
 	_ = a.histdb.QueryRow("SELECT up,down FROM traffic_totals WHERE node='n-retention-test'").Scan(&up, &down)

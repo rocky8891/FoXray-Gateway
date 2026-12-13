@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type connectionHistoryCursor struct {
@@ -91,7 +93,11 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	where := "module=? AND last>=? AND first<=? AND json_valid(payload)"
 	rangeArgs := append(append([]any(nil), sourceArgs...), q.Get("module"), start, end)
 	args := append([]any(nil), rangeArgs...)
-	for key, field := range map[string]string{"protocol": "protocol", "interface": "interface", "node": "node_id"} {
+	for _, key := range []string{"protocol", "interface", "node"} {
+		field := key
+		if key == "node" {
+			field = "node_id"
+		}
 		if value := q.Get(key); value != "" && value != "all" {
 			where += " AND json_extract(payload,'$." + field + "')=?"
 			args = append(args, value)
@@ -212,46 +218,77 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		}
 		_ = rows.Close()
 	}
+	// Release the page snapshot before waiting for a shared summary. Its query
+	// owns a separate transaction and may finish after this request is canceled.
+	_ = tx.Rollback()
 	result := M{"items": items, "next_cursor": next, "start": start, "end": end, "summaries": m.historySummaries()}
 	if err != nil {
 		result["error"] = "连接历史查询超时或不可用，请缩小查询时间范围"
 	}
 	if err == nil {
-		var count int
-		var up, down sql.NullFloat64
-		err = tx.QueryRowContext(ctx, cte+`SELECT COUNT(*),SUM(CASE WHEN json_type(payload,'$.upload') IN ('integer','real') THEN json_extract(payload,'$.upload') END),SUM(CASE WHEN json_type(payload,'$.download') IN ('integer','real') THEN json_extract(payload,'$.download') END) FROM matched`, countArgs...).Scan(&count, &up, &down)
-		if err == nil {
-			result["total"] = count
-			result["total_pages"] = (count + limit - 1) / limit
-			result["totals"] = M{"upload": nil, "download": nil}
-			if up.Valid {
-				obj(result["totals"])["upload"] = up.Float64
+		encoded, _ := json.Marshal([]any{cte, countArgs, rangeArgs})
+		ttl := 2 * time.Second
+		if end < now()-120 {
+			ttl = 30 * time.Second
+		}
+		metadata := m.summaryCache.read(ctx, fingerprint(string(encoded)), ttl, func(ctx context.Context) M {
+			tx, err := m.app.historyReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				return M{"complete": false, "error": "无法读取历史连接汇总"}
 			}
-			if down.Valid {
-				obj(result["totals"])["download"] = down.Float64
-			}
-			var interfaces, nodes string
-			optionsPrefix := "WITH "
-			if business {
-				optionsPrefix = prefix
-			}
-			err = tx.QueryRowContext(ctx, optionsPrefix+`options AS (
+			defer tx.Rollback()
+			metadata := M{}
+			var count int
+			var up, down sql.NullFloat64
+			err = tx.QueryRowContext(ctx, cte+`SELECT COUNT(*),SUM(CASE WHEN json_type(payload,'$.upload') IN ('integer','real') THEN json_extract(payload,'$.upload') END),SUM(CASE WHEN json_type(payload,'$.download') IN ('integer','real') THEN json_extract(payload,'$.download') END) FROM matched`, countArgs...).Scan(&count, &up, &down)
+			if err == nil {
+				metadata["total"] = count
+				metadata["totals"] = M{"upload": nil, "download": nil}
+				if up.Valid {
+					obj(metadata["totals"])["upload"] = up.Float64
+				}
+				if down.Valid {
+					obj(metadata["totals"])["download"] = down.Float64
+				}
+				var interfaces, nodes string
+				optionsPrefix := "WITH "
+				if business {
+					optionsPrefix = prefix
+				}
+				err = tx.QueryRowContext(ctx, optionsPrefix+`options AS (
               SELECT json_extract(payload,'$.interface') AS iface, json_extract(payload,'$.node_id') AS node, json_extract(payload,'$.node_name') AS name
               FROM `+source+` WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
             ) SELECT (SELECT json_group_array(iface) FROM (SELECT DISTINCT iface FROM options WHERE iface<>'' ORDER BY iface)),
               (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, rangeArgs...).Scan(&interfaces, &nodes)
-			if err == nil {
-				var ifaceList []string
-				var nodeNames map[string]string
-				if json.Unmarshal([]byte(interfaces), &ifaceList) == nil && json.Unmarshal([]byte(nodes), &nodeNames) == nil {
-					result["filter_options"] = M{"interfaces": ifaceList, "nodes": nodeNames}
+				if err == nil {
+					var ifaceList []string
+					var nodeNames map[string]string
+					if json.Unmarshal([]byte(interfaces), &ifaceList) == nil && json.Unmarshal([]byte(nodes), &nodeNames) == nil {
+						metadata["filter_options"] = M{"interfaces": ifaceList, "nodes": nodeNames}
+					}
 				}
+				if err != nil {
+					metadata["error"] = "无法读取历史连接筛选项，请缩小查询时间范围"
+				}
+				if count == 0 {
+					metadata["totals"] = M{"upload": 0, "download": 0}
+				}
+			} else {
+				metadata["error"] = "无法汇总历史连接，请缩小查询时间范围"
 			}
-			if count == 0 {
-				result["totals"] = M{"upload": 0, "download": 0}
+			metadata["complete"] = err == nil
+			return metadata
+		})
+		if !yes(metadata["complete"]) {
+			result["error"] = "历史连接汇总中断或不可用，请缩小查询时间范围"
+		}
+		for _, key := range []string{"total", "totals", "filter_options", "error"} {
+			if value, exists := metadata[key]; exists {
+				result[key] = value
 			}
-		} else {
-			result["error"] = "无法汇总历史连接，请缩小查询时间范围"
+		}
+		if count, ok := metadata["total"].(int); ok {
+			result["total_pages"] = (count + limit - 1) / limit
 		}
 	}
 
@@ -285,7 +322,13 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 		predicates = append(predicates, "display_state=?")
 		args = append(args, normalizeHistoryState(status))
 	}
-	for key, expr := range expressions {
+	keys := make([]string, 0, len(expressions))
+	for key := range expressions {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		expr := expressions[key]
 		if text := strings.TrimSpace(q.Get("f_" + key)); text != "" {
 			if key == "state" || key == "routing" || key == "protocol" || key == "application_protocol" {
 				predicates = append(predicates, "lower("+expr+")=?")
@@ -302,7 +345,11 @@ func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 			if (key == "upload" || key == "download") && q.Get("rate_"+key) == "1" {
 				expr = expressions[key+"_bps"]
 			}
-			for prefix, op := range map[string]string{"min_": ">=", "max_": "<="} {
+			for _, prefix := range []string{"min_", "max_"} {
+				op := ">="
+				if prefix == "max_" {
+					op = "<="
+				}
 				if raw := q.Get(prefix + key); raw != "" {
 					n, err := strconv.ParseFloat(raw, 64)
 					if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {

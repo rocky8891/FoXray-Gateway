@@ -23,14 +23,20 @@ func installTrafficRollups(db *sql.DB) error {
 		}
 		for _, event := range []string{"INSERT", "UPDATE", "DELETE"} {
 			var body string
-			if event != "INSERT" {
-				body += trafficRollupRebuildBucket("OLD", width)
+			if event == "INSERT" {
+				body = fmt.Sprintf(`INSERT INTO traffic_rollups SELECT %d,CAST(NEW.t/%d AS INTEGER)*%d,NEW.node,NEW.t,NEW.up,NEW.down,NEW.seconds,NEW.up_peak,NEW.down_peak,1 WHERE NEW.t>=(SELECT since FROM traffic_rollup_cursor WHERE width=%d)
+ON CONFLICT(width,t,node) DO UPDATE SET first=MIN(first,excluded.first),up=up+excluded.up,down=down+excluded.down,seconds=seconds+excluded.seconds,
+up_peak=CASE WHEN excluded.up_peak IS NULL THEN up_peak WHEN up_peak IS NULL THEN excluded.up_peak ELSE MAX(up_peak,excluded.up_peak) END,
+down_peak=CASE WHEN excluded.down_peak IS NULL THEN down_peak WHEN down_peak IS NULL THEN excluded.down_peak ELSE MAX(down_peak,excluded.down_peak) END,n=n+1;`, width, width, width, width)
+			} else {
+				body = trafficRollupRebuildBucket("OLD", width, "")
+				if event == "UPDATE" {
+					body += trafficRollupRebuildBucket("NEW", width, fmt.Sprintf("OLD.node IS NOT NEW.node OR CAST(OLD.t/%d AS INTEGER)<>CAST(NEW.t/%d AS INTEGER)", width, width))
+				}
 			}
-			if event != "DELETE" {
-				body += trafficRollupRebuildBucket("NEW", width)
-			}
-			script := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS traffic_rollup_%d_%s AFTER %s ON traffic_samples BEGIN %s END`, width, event, event, body)
-			if _, err := tx.Exec(script); err != nil {
+			name := fmt.Sprintf("traffic_rollup_%d_%s", width, event)
+			// Replace the previous rebuild-on-insert implementation atomically.
+			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + name + "; CREATE TRIGGER " + name + " AFTER " + event + " ON traffic_samples BEGIN " + body + " END"); err != nil {
 				return err
 			}
 		}
@@ -38,12 +44,17 @@ func installTrafficRollups(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func trafficRollupRebuildBucket(record string, width int) string {
+func trafficRollupRebuildBucket(record string, width int, guard string) string {
 	bucket := fmt.Sprintf(`(CAST(%s.t/%d AS INTEGER)*%d)`, record, width, width)
 	key := fmt.Sprintf(`width=%d AND t=%s AND node=%s.node`, width, bucket, record)
+	extra := ""
+	if guard != "" {
+		extra = " AND (" + guard + ")"
+	}
+	key += extra
 	return fmt.Sprintf(`DELETE FROM traffic_rollups WHERE %s;
       INSERT INTO traffic_rollups SELECT %d,%s,node,MIN(t),SUM(up),SUM(down),SUM(seconds),MAX(up_peak),MAX(down_peak),COUNT(*) FROM traffic_samples
-      WHERE node=%s.node AND t>=%s AND t<%s+%d AND t>=(SELECT since FROM traffic_rollup_cursor WHERE width=%d) GROUP BY node;`, key, width, bucket, record, bucket, bucket, width, width)
+      WHERE node=%s.node AND t>=%s AND t<%s+%d AND t>=(SELECT since FROM traffic_rollup_cursor WHERE width=%d)%s GROUP BY node;`, key, width, bucket, record, bucket, bucket, width, width, extra)
 }
 
 // Backfill one aligned hour per transaction. Queries use original rows until

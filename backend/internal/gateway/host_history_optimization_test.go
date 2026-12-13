@@ -41,7 +41,7 @@ func TestHostHistoryFiltersInterfacesAndResetsAfterLinkDown(t *testing.T) {
 		t.Fatalf("unexpected recovery rate: %v", rate)
 	}
 	h.window = []M{after}
-	if err := h.flushLocked(); err != nil {
+	if err := h.flush(); err != nil {
 		t.Fatal(err)
 	}
 	history := h.networkHistory(100, 130, url.Values{"device": {"eth0"}})

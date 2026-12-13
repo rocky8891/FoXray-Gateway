@@ -33,7 +33,7 @@ func (a *App) latencyRetention(module ...string) M {
 	resolved := a.monitorDataPolicy(s, "latency")
 	days, size = resolved["retention_days"], resolved["max_storage_mb"]
 	var count int
-	_ = a.histdb.QueryRow("SELECT (SELECT COUNT(*) FROM samples WHERE " + monitorScope(s) + ")+(SELECT COUNT(*) FROM icmp_samples WHERE " + monitorScope(s) + ")").Scan(&count)
+	_ = a.histdb.QueryRow("SELECT COALESCE(SUM(rows),0) FROM history_usage WHERE kind IN ('samples','icmp_samples') AND scope=?", s).Scan(&count)
 	return M{"retention_days": days, "max_storage_mb": size, "estimated_bytes": count * 256}
 }
 func (a *App) saveLatencyRetention(d M, module ...string) error {

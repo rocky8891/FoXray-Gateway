@@ -439,6 +439,7 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 			filters = append(filters, node)
 		}
 	}
+	width = max(width, (end-start)*float64(max(1, len(selected)))/historyPointLimit)
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
 	resolution := 0
@@ -468,11 +469,15 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 			}
 		}
 	}
-	rows, e := t.app.historyReader().QueryContext(ctx, query, args...)
+	rows, e := t.app.historyReader().QueryContext(ctx, query+" LIMIT 12001", args...)
 	items := []M{}
 	if e == nil {
 		defer rows.Close()
 		for rows.Next() {
+			if len(items) >= historyPointLimit {
+				e = errors.New("历史序列过多，请减少目标或缩小范围")
+				break
+			}
 			var node string
 			var bucket int
 			var stamp, seconds float64
@@ -485,7 +490,7 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 			if seconds > 0 {
 				uploadRate, downloadRate = float64(up)/seconds, float64(down)/seconds
 			}
-			point := M{"id": node, "time": stamp, "bucket_time": float64(bucket) * width, "upload_bps": uploadRate, "download_bps": downloadRate, "upload": up, "download": down, "seconds": seconds}
+			point := M{"id": node, "time": stamp, "bucket_time": float64(bucket) * effectiveWidth, "upload_bps": uploadRate, "download_bps": downloadRate, "upload": up, "download": down, "seconds": seconds}
 			if upPeak.Valid {
 				point["upload_peak_bps"] = upPeak.Float64
 			}
@@ -507,10 +512,18 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 		if !trafficModuleMatches(q.Get("module"), r.ID) || !r.Available || r.At < start || r.At > end || len(selected) > 0 && !selected[r.ID] {
 			continue
 		}
+		if len(items) >= historyPointLimit {
+			e = errors.New("历史序列过多，请减少目标或缩小范围")
+			break
+		}
 		items = append(items, M{"id": r.ID, "time": r.At, "upload_bps": r.UploadRate, "download_bps": r.DownloadRate, "upload": 0, "download": 0, "seconds": 0, "live_tail": true})
 	}
 	t.mu.Unlock()
-	return M{"items": items, "start": start, "end": end, "bucket_seconds": effectiveWidth, "reuse_start": reuseStart, "reuse_end": reuseEnd, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}
+	result := M{"items": items, "start": start, "end": end, "bucket_seconds": effectiveWidth, "reuse_start": reuseStart, "reuse_end": reuseEnd, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}
+	if e != nil {
+		result["error"] = "流量历史查询中断、超出点数预算或不可用，请减少目标或缩小范围"
+	}
+	return result
 }
 func (a *App) enableTraffic(ctx context.Context, j *Job, enabled bool) error {
 	a.mutate.Lock()

@@ -46,32 +46,31 @@ func (t *Traffic) moduleSnapshot(module string) M {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := monitorModule(module)
-	var count int
-	_ = t.app.histdb.QueryRow("SELECT COUNT(*) FROM traffic_samples WHERE " + monitorScope(s)).Scan(&count)
+	_, count, err := historyUsage(t.app.histdb, "traffic_samples", s)
+	if err != nil {
+		return M{"error": "流量存储用量暂不可用"}
+	}
 	return M{"policy": t.modulePolicyLocked(s), "used_bytes": count * 256, "usage_method": "conservative_estimate", "checked_at": now(), "storage_interval": t.historyIntervalLocked(s), "effective_interval": num(t.modulePolicyLocked(s)["interval"])}
 }
+
+// Bound each maintenance pass. Retention backlog continues on the next pass.
 func (t *Traffic) pruneModulesLocked() error {
 	for _, s := range []string{"xray", "warp", "wireguard"} {
 		p := t.modulePolicyLocked(s)
 		scope := monitorScope(s)
 		cutoff := now() - num(p["retention_days"])*86400
-		for {
-			result, err := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", cutoff)
-			if err != nil {
+		if _, err := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", cutoff); err != nil {
+			return err
+		}
+		_, count, err := historyUsage(t.app.histdb, "traffic_samples", s)
+		if err != nil {
+			return err
+		}
+		excess := count - int64(num(p["max_storage_mb"])*1024*1024/256)
+		if excess > 0 {
+			if _, err = t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", min(excess, int64(1000))); err != nil {
 				return err
 			}
-			if deleted, _ := result.RowsAffected(); deleted < 1000 {
-				break
-			}
-		}
-		var count int
-		_ = t.app.histdb.QueryRow("SELECT COUNT(*) FROM traffic_samples WHERE " + scope).Scan(&count)
-		excess := count - int(num(p["max_storage_mb"])*1024*1024/256)
-		for excess > 0 {
-			if _, e := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", min(excess, 1000)); e != nil {
-				return e
-			}
-			excess -= 1000
 		}
 	}
 	return nil

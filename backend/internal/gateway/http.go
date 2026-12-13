@@ -246,7 +246,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		if q.Get("recent") == "1" {
 			writeHistoryResponse(w, r, a.recentLatency(r.Context(), q))
 		} else {
-			writeHistoryResponse(w, r, a.latencyHistory(q))
+			writeHistoryResponse(w, r, a.latencyHistoryContext(r.Context(), q))
 		}
 	case path == "/api/switches":
 		writeResponse(w, 200, a.switchLogs())
@@ -322,7 +322,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
-		writeHistoryResponse(w, r, a.host.history(q))
+		writeHistoryResponse(w, r, a.host.historyContext(r.Context(), q))
 	case path == "/api/rulesets/geo":
 		writeResponse(w, 200, a.geoView(q.Get("kind"), q.Get("tag")))
 	case path == "/api/rulesets/geo-download-status":
@@ -917,7 +917,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		return nil, errors.New("接口不存在")
 	}
 }
-func (a *App) latencyHistory(q url.Values) M {
+func (a *App) latencyHistory(q url.Values) M { return a.latencyHistoryContext(context.Background(), q) }
+func (a *App) latencyHistoryContext(ctx context.Context, q url.Values) M {
 	end := now()
 	if v, e := strconv.ParseFloat(q.Get("end"), 64); e == nil {
 		end = v
@@ -959,7 +960,7 @@ func (a *App) latencyHistory(q url.Values) M {
 	}
 	query += " GROUP BY node,CAST(t/? AS INTEGER) ORDER BY t"
 	args = append(args, bucket)
-	ctx, cancel := context.WithTimeout(context.Background(), historyQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
 	rows, e := a.historyReader().QueryContext(ctx, query, args...)
 	series := M{}
@@ -976,7 +977,7 @@ func (a *App) latencyHistory(q url.Values) M {
 				e = rows.Scan(&node, &t, &latency, &count, &failed)
 			}
 			if e != nil {
-				continue
+				break
 			}
 			value := -1.
 			if latency.Valid {
@@ -988,8 +989,15 @@ func (a *App) latencyHistory(q url.Values) M {
 			}
 			series[node] = append(arr(series[node]), row)
 		}
+		if e == nil {
+			e = rows.Err()
+		}
 	}
-	return M{"start": start, "end": end, "bucket_seconds": bucket, "series": series}
+	result := M{"start": start, "end": end, "bucket_seconds": bucket, "series": series, "complete": e == nil}
+	if e != nil {
+		result["error"] = "延迟历史查询中断或不可用，请缩小时间范围"
+	}
+	return result
 }
 func (a *App) updateStatus() M {
 	m := M{"status": "idle", "current": Version}

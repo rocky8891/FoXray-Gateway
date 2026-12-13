@@ -232,12 +232,11 @@ func New(base, ui string, readonly bool) (*App, error) {
 	if e = installBusinessHistory(a.histdb); e != nil {
 		return nil, e
 	}
-	if e = installHistoryUsage(a.histdb); e != nil {
-		return nil, e
-	}
-
 	a.traffic, e = NewTraffic(a)
 	if e != nil {
+		return nil, e
+	}
+	if e = installHistoryUsage(a.histdb); e != nil {
 		return nil, e
 	}
 
@@ -589,7 +588,9 @@ func (a *App) Start() {
 			go a.geoAutomatic()
 			go a.maintenance()
 			go func() {
-				if captureMaintenanceActive(a.base) { return }
+				if captureMaintenanceActive(a.base) {
+					return
+				}
 				if e := a.network.reconcile(); e != nil {
 					a.audit("network.reconcile", "持久网络规则未全部恢复", false, nil)
 				}

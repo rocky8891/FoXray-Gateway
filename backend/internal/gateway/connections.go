@@ -18,6 +18,7 @@ import (
 
 type ConnectionMonitor struct {
 	collectTime, writeWait monitorDuration
+	summaryCache           monitorHistoryCache
 	collectRows            atomic.Int64
 	metadataAt             float64
 	domainHintStatus       string

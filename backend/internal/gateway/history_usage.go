@@ -22,6 +22,9 @@ func installHistoryUsage(db *sql.DB) error {
 		{"host_samples", "'host'", "COALESCE(length(@payload),0)+64"},
 		{"business_flows", "@module", "COALESCE(length(@payload),0)+128"},
 		{"business_samples", "CASE @module WHEN 'xray-proxy-v2' THEN 'xray' ELSE @module END", "160"},
+		{"traffic_samples", "CASE WHEN @node='warp' THEN 'warp' WHEN @node LIKE 'wg:%' THEN 'wireguard' ELSE 'xray' END", "256"},
+		{"samples", "CASE WHEN @node='warp' THEN 'warp' WHEN @node LIKE 'wg:%' THEN 'wireguard' ELSE 'xray' END", "256"},
+		{"icmp_samples", "CASE WHEN @node='warp' THEN 'warp' WHEN @node LIKE 'wg:%' THEN 'wireguard' ELSE 'xray' END", "256"},
 		{"business_node_samples", "CASE WHEN @node='warp' THEN 'warp' WHEN @node LIKE 'wg:%' THEN 'wireguard' ELSE 'xray' END", "96"},
 	} {
 		scope, size := sqlRow(s.scope, ""), sqlRow(s.bytes, "")

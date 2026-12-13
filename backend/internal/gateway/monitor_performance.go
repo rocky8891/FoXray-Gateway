@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const historyPointLimit = 12000
+
 type monitorDuration struct {
 	mu      sync.Mutex
 	samples [128]float64
