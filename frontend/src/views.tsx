@@ -874,7 +874,7 @@ export function ServiceCard({
         <dl className="service-values">
           <div>
             <dt>服务名称</dt>
-            <dd title={versionLabel(data.version, "")}>
+            <dd className="accent" title={versionLabel(data.version, "")}>
               {service === "xray"
                 ? "foxray-engine.service"
                 : "warp-svc.service"}
@@ -917,7 +917,7 @@ export function ServiceCard({
           {service === "warp" && scope !== "service" && (
             <div>
               <dt>隧道状态</dt>
-              <dd>{tunnel.connected ? "已连接" : text(tunnel.state)}</dd>
+              <dd className={tunnel.connected ? "accent" : "muted"}>{tunnel.connected ? "已连接" : text(tunnel.state)}</dd>
             </div>
           )}
         </dl>
@@ -2292,7 +2292,7 @@ function ManagerServicePanel({ state, act }: { state: State; act: Act }) {
         <dl className="service-values">
           <div>
             <dt>服务名称</dt>
-            <dd>foxray.service</dd>
+            <dd className="accent">foxray.service</dd>
           </div>
           <div>
             <dt>服务状态</dt>

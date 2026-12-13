@@ -144,12 +144,26 @@ func (a *App) warp() M {
 				}
 			}
 		}
-		m["transport"] = "MASQUE"
-		if strings.Contains(stats, "HTTPS via TCP") {
-			m["transport"] = "MASQUE TCP"
-		} else if strings.Contains(stats, "WireGuard") {
-			m["transport"] = "WireGuard"
+		transport := warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), stats)
+		if transport == "MASQUE UDP" && !strings.Contains(stats, "HTTPS via UDP") && str(m["masque_options"]) == "h3-with-h2-fallback" && str(m["endpoint"]) != "" {
+			if socks, err := a.command(2, "", "ss", "-H", "-tun", "dst", str(m["endpoint"])); err == nil {
+				hasUDP, hasTCP := false, false
+				for _, line := range textLines(socks) {
+					fields := strings.Fields(line)
+					if len(fields) > 0 && strings.HasPrefix(fields[0], "udp") {
+						hasUDP = true
+					} else if len(fields) > 0 && strings.HasPrefix(fields[0], "tcp") {
+						hasTCP = true
+					}
+				}
+				if hasTCP && !hasUDP {
+					transport = "MASQUE TCP"
+				}
+			}
 		}
+		m["transport"] = transport
+	} else if str(m["protocol"]) != "" {
+		m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), "")
 	}
 	a.noteWarpConnection(m)
 	a.warpCache = m

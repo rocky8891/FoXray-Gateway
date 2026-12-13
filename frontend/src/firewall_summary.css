@@ -5,6 +5,8 @@
 .firewall-service-title>h2{margin:0;font-size:20px;line-height:28px;font-weight:650}.firewall-service-title>.setting-info{align-self:flex-start}
 .firewall-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:22px}.firewall-status>i{width:7px;height:7px;border-radius:var(--radius-pill);background:currentColor}
 .firewall-service-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin-top:4px;color:var(--muted);font-size:11px;line-height:18px}
+.firewall-service-meta strong{font-weight:600}
+.firewall-service-meta .metric-orange{color:var(--metric-orange)}
 .firewall-service-buttons{display:flex;align-items:center;gap:8px;flex:none}
 .firewall-scope-bar{display:flex;align-items:center;flex-wrap:wrap;gap:24px;padding:16px 20px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--button) 15%,transparent)}
 .firewall-scope-fields {
@@ -54,6 +56,7 @@
 .firewall-zone-name{display:flex;align-items:center;gap:10px;margin:4px 0 18px}
 .firewall-zone-name>strong{font-size:22px;line-height:30px;overflow-wrap:anywhere}
 .firewall-zone-name>span{font-size:11px;color:var(--muted)}
+.firewall-zone-name>span.accent{color:var(--accent)}
 .firewall-workspace .firewall-binding-list>div{grid-template-columns:90px minmax(0,1fr);gap:12px}
 .firewall-stats-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .firewall-workspace .firewall-stat-button.button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;text-align:left;min-height:100px;height:auto;padding:12px;min-width:0;white-space:normal;font-weight:400;background:var(--status-card-bg);border:1px solid transparent}
@@ -127,7 +130,7 @@
 .firewall-workspace .firewall-policy-grid>div>span{font-size:12px;line-height:18px;font-weight:650;color:var(--text)}
 .firewall-workspace .firewall-policy-grid strong,.firewall-workspace .firewall-policy-grid code,.firewall-workspace .firewall-policy-grid small,.firewall-workspace .firewall-rule-jump{font-family:inherit;font-size:13px;line-height:22px;font-weight:400;color:var(--muted);text-decoration:none}
 .firewall-workspace .firewall-rule-jump:disabled{color:var(--muted)}
-.firewall-workspace .firewall-address-chip{color:var(--muted)}
+.firewall-workspace .firewall-address-chip{color:var(--accent)}
 
 .firewall-workspace .firewall-rule-jump:not(:disabled){color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 .firewall-target-explanation{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:20px}
@@ -139,6 +142,7 @@
 .firewall-workspace .firewall-policy-grid>div>strong,
 .firewall-workspace .firewall-target-inline>span:not(.setting-info),
 .firewall-workspace .firewall-target-inline>strong{color:var(--accent)}
+.firewall-workspace .firewall-policy-grid>div>strong.muted{color:var(--muted)}
 
 .firewall-diagnostic-probe { min-width: 0; font-size: inherit; }
 .firewall-diagnostic-probe > input { flex: none; }

@@ -325,6 +325,6 @@
   line-height: var(--button-line-height);
 }
 
-.geo-preview-status { border:1px solid var(--line); border-radius:var(--radius); background:var(--card); padding:12px 14px; min-width:0; align-self:stretch; }
-.geo-preview-status > p { margin:6px 0 0; overflow-wrap:anywhere; }
+.geo-preview-status { display:flex; align-items:center; min-height:var(--button-height-regular,42px); box-sizing:border-box; border:1px solid var(--line); border-radius:var(--radius); background:var(--card); padding:8px 14px; min-width:0; align-self:stretch; font-size:var(--button-text-size,13px); line-height:20px; overflow-wrap:anywhere; }
+.geo-preview-status > p { margin:0; overflow-wrap:anywhere; }
 .geo-library-actions { margin-top:12px; flex-wrap:wrap; }

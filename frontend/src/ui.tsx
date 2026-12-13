@@ -791,7 +791,7 @@ export function Field({
     const title = root?.querySelector<HTMLElement>(":scope > .field-title");
     if (!root || !title) return;
     const control = root.querySelector<HTMLElement>(
-      ".icon-select-trigger,input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea",
+      ".icon-select-trigger,.geo-preview-status,input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select,textarea",
     );
     const align = () => {
       const scale = Number(

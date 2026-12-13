@@ -19,7 +19,8 @@
 .dns-live-links path { stroke:var(--line); stroke-width:1.4; fill:none; }
 .dns-live-links .expected path { stroke-dasharray:5 4; }
 .dns-live-links .selected path { stroke:var(--accent); stroke-width:2; }
-.dns-live-section .link-button { border:0; padding:0; background:none; color:var(--accent); font:inherit; cursor:pointer; text-decoration:underline; text-decoration-skip-ink:none; }
+:is(.dns-live-section, .dns-live-detail, .modal) .link-button { border:0; padding:0; background:none; color:var(--accent); font:inherit; text-align:start; cursor:pointer; text-decoration:underline; text-decoration-skip-ink:none; }
+:is(.dns-live-section, .dns-live-detail, .modal) .link-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .dns-live-section .link-button[aria-pressed=true] { font-weight:700; }
 #root .dns-live-section .table-wrap :is(th,td).dns-live-sequence { text-align:center!important; padding-inline:4px!important; }
 #root .dns-live-section .table-wrap .dns-live-sequence :is(.adaptive-cell-content,.adaptive-column-heading) { text-align:center!important; justify-content:center!important; }

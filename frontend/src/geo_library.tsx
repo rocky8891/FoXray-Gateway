@@ -116,7 +116,11 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
           <option value="AsIs">使用已知目标 IP</option><option value="IPOnDemand">按需解析域名</option><option value="IPIfNonMatch">未命中再解析</option>
         </select>
       </Field></>}
-      <div className="geo-preview-status"><span className="field-label">标签内容预览</span><p className="small muted">{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</p></div>
+      <Field label="标签内容预览" checkboxGroup>
+        <div className="geo-preview-status" role="status">
+          <span className={current.sha256 ? "accent" : "muted"}>{current.sha256 ? `当前版本 ${String(current.sha256).slice(0, 12)} · ${current.tags} 个标签 · ${timestamp(current.updated)}` : "尚未安装"}</span>
+        </div>
+      </Field>
       {kind === "geoip" && r.data?.geo_strategy_shared === false && <p className="small muted geo-strategy-note">首次保存后，所有分流模式统一使用此策略。</p>}
       {strategySaved && <p className="small accent geo-strategy-note" role="status">匹配策略已保存并应用。</p>}
     </div>

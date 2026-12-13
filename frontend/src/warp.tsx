@@ -41,7 +41,27 @@ import {
   useResource,
 } from "./ui";
 import { ServicePanel } from "./views";
+import { openProxyRouting } from "./proxy_navigation";
 import type { Act } from "./nodes";
+
+const warpProtocolOrder = ["masque-h2", "masque", "wg"] as const;
+const warpProtocolLabels: Record<string, string> = {
+  "masque-h2": "MASQUE TCP",
+  masque: "MASQUE UDP",
+  wg: "WireGuard UDP",
+};
+function warpProtocolLabel(value: unknown) {
+  const key = String(value || "");
+  return warpProtocolLabels[key] || key || "—";
+}
+function formatWarpTransport(current: Dict) {
+  const tr = String(current.transport || "");
+  if (tr === "MASQUE TCP" || tr === "MASQUE UDP" || tr === "WireGuard UDP") return tr;
+  if (tr.startsWith("WireGuard") || String(current.protocol || "").startsWith("WireGuard")) return "WireGuard UDP";
+  if (current.masque_options === "h2-only") return "MASQUE TCP";
+  if (tr === "MASQUE" || current.protocol === "MASQUE") return "MASQUE UDP";
+  return text(current.transport || current.protocol);
+}
 export function WarpPage({ act }: { act: Act }) {
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   const [metrics, setMetrics] = useWarpMetricSelection(
@@ -52,7 +72,8 @@ export function WarpPage({ act }: { act: Act }) {
   );
   const [sort, setSort] = useState({ key: "rank", direction: 1 });
   const [candidateQuery, setCandidateQuery] = useState(""),
-    [candidateStatus, setCandidateStatus] = useState("all");
+    [candidateStatus, setCandidateStatus] = useState("all"),
+    [candidateProtocol, setCandidateProtocol] = useState("all");
   const [tab, setTab] = useState(() => {
     const saved = localStorage.getItem("foxray.warp.tab");
     if (saved === "services" || saved === "mode") {
@@ -68,9 +89,9 @@ export function WarpPage({ act }: { act: Act }) {
       : "tunnel";
   });
   const current = record(scout.data?.current);
-  const activeProtocol = current.protocol === "WireGuard" || current.transport === "WireGuard" ? "wg"
+  const activeProtocol = String(current.protocol || "").startsWith("WireGuard") || String(current.transport || "").startsWith("WireGuard") ? "wg"
     : current.transport === "MASQUE TCP" || current.masque_options === "h2-only" ? "masque-h2"
-    : current.protocol === "MASQUE" ? "masque" : "masque-h2";
+    : String(current.protocol || "").startsWith("MASQUE") || String(current.transport || "").startsWith("MASQUE") ? "masque" : "masque-h2";
   const [chosenProtocol, setProtocol] = useState<string>();
   const protocol = chosenProtocol ?? activeProtocol;
   const [port, setPort] = useState(0),
@@ -189,19 +210,34 @@ export function WarpPage({ act }: { act: Act }) {
       clearTimeout(timer);
     };
   }, [pendingTask, runningOperation, scout.refreshLatest, candidateFeeds.refreshLatest]);
-  const sourceRows = list(record(scout.data?.collections)[protocol]).map(
-      (r, index) => ({ ...r, rank: index + 1 }),
-    ),
+  const effectiveProtocol = candidateProtocol !== "all" ? candidateProtocol : protocol;
+  const orderedProtocols = [activeProtocol, ...warpProtocolOrder.filter((p) => p !== activeProtocol)];
+  const collections = record(scout.data?.collections);
+  const sourceRows = orderedProtocols
+      .flatMap((proto) =>
+        list(collections[proto]).map((r) => {
+          const itemProto = String(r.protocol || proto);
+          return {
+            ...r,
+            protocol: itemProto,
+            transport: String(r.transport || warpProtocolLabel(itemProto)),
+            key: `${itemProto}:${String(r.endpoint)}`,
+          };
+        }),
+      )
+      .map((r, index) => ({ ...r, rank: index + 1 })),
     protocols = record(scout.data?.protocols),
     discoveryPorts = Array.isArray(protocols[discoveryProtocol])
       ? (protocols[discoveryProtocol] as number[])
       : [discoveryProtocol === "wg" ? 2408 : 443];
+  const queryTerm = candidateQuery.trim().toLowerCase();
   const rows: Dict[] = sourceRows
     .filter(
       (r: Dict) =>
-        String(r.endpoint)
+        `${String(r.endpoint)} ${String(r.transport)}`
           .toLowerCase()
-          .includes(candidateQuery.trim().toLowerCase()) &&
+          .includes(queryTerm) &&
+        (candidateProtocol === "all" || String(r.protocol) === candidateProtocol) &&
         (candidateStatus === "all" ||
           (candidateStatus === "current"
             ? !!r.current
@@ -213,17 +249,19 @@ export function WarpPage({ act }: { act: Act }) {
       const value = (r: Dict): string | number | null =>
         sort.key === "endpoint"
           ? String(r.endpoint)
-          : sort.key === "state"
-            ? r.current
-              ? 3
-              : r.durable
-                ? 2
-                : r.handshake
-                  ? 1
-                  : 0
-            : r[sort.key] == null
-              ? null
-              : Number(r[sort.key]);
+          : sort.key === "protocol"
+            ? String(r.transport)
+            : sort.key === "state"
+              ? r.current
+                ? 3
+                : r.durable
+                  ? 2
+                  : r.handshake
+                    ? 1
+                    : 0
+              : r[sort.key] == null
+                ? null
+                : Number(r[sort.key]);
       const x = value(a),
         y = value(b);
       if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
@@ -233,9 +271,26 @@ export function WarpPage({ act }: { act: Act }) {
           : Number(x) - Number(y)) * sort.direction
       );
     });
-  const visibleSelected = rows
-    .filter((r) => selected.has(String(r.endpoint)))
-    .map((r) => String(r.endpoint));
+  const visibleSelectedRows = rows.filter((r) => selected.has(String(r.key)));
+  const visibleSelected = visibleSelectedRows.map((r) => String(r.endpoint));
+  const visibleSelectedItems = visibleSelectedRows.map((r) => ({
+    protocol: String(r.protocol),
+    endpoint: String(r.endpoint),
+  }));
+  const candidateProtocolControl = (
+    <Field label="隧道类型">
+      <select
+        aria-label="候选隧道类型"
+        value={candidateProtocol}
+        onChange={(e) => setCandidateProtocol(e.target.value)}
+      >
+        <option value="all">全部类型</option>
+        <option value="masque-h2">MASQUE TCP</option>
+        <option value="masque">MASQUE UDP</option>
+        <option value="wg">WireGuard UDP</option>
+      </select>
+    </Field>
+  );
   const candidateStatusControl = (
     <Field label="隧道状态">
       <select
@@ -310,10 +365,10 @@ export function WarpPage({ act }: { act: Act }) {
       count: 10,
       ...extra,
     });
-  const setChecked = (endpoint: string, on: boolean) =>
+  const setChecked = (key: string, on: boolean) =>
     setSelected((old) => {
       const next = new Set(old);
-      on ? next.add(endpoint) : next.delete(endpoint);
+      on ? next.add(key) : next.delete(key);
       return next;
     });
   const stamp = (r: Dict, key: string) =>
@@ -397,17 +452,17 @@ export function WarpPage({ act }: { act: Act }) {
               </div>
               <div>
                 <span className="small muted">实际端点／配置端点</span>
-                <strong>
+                <strong className={current.connected && (current.endpoint_address || current.endpoint || current.override) ? "accent" : "muted"}>
                   {text(current.endpoint_address || current.endpoint || current.override)}
                 </strong>
               </div>
               <div>
                 <span className="small muted">隧道类型</span>
-                <strong>{text(current.transport || current.protocol)}</strong>
+                <strong className={current.connected && formatWarpTransport(current) !== "—" ? "accent" : "muted"}>{formatWarpTransport(current)}</strong>
               </div>
               <div>
                 <span className="small muted">最近确认</span>
-                <strong>{timestamp(current.checked_at)}</strong>
+                <strong className={current.connected && current.checked_at ? "accent" : "muted"}>{timestamp(current.checked_at)}</strong>
               </div>
             </div>
             <div className="warp-status current-warp-metrics tunnel-state-tiles">
@@ -416,34 +471,42 @@ export function WarpPage({ act }: { act: Act }) {
                 ["loss_pct", "丢包", "%", "loss_at"],
                 ["true_latency_ms", "真延迟", " ms", "true_latency_at"],
                 ["speed_kib_s", "速度", "", "speed_at"],
-              ].map(([key, label, unit, timeKey]) => (
+              ].map(([key, label, unit, timeKey]) => {
+                const metricsData = record(scout.data?.current_metrics);
+                const val = metricsData[key];
+                const attemptKey = (
+                  {
+                    rtt_ms: "latency",
+                    loss_pct: "loss",
+                    true_latency_ms: "true_latency",
+                    speed_kib_s: "speed",
+                  } as Record<string, string>
+                )[key] + "_attempt_ok";
+                const attemptFailed = metricsData[attemptKey] === false;
+                const tone = val == null
+                  ? (attemptFailed ? "poor" : "muted")
+                  : key === "loss_pct"
+                    ? (Number(val) === 0 ? "accent" : Number(val) >= 20 ? "poor" : "fair")
+                    : "accent";
+                return (
                 <div key={key}>
                   <span className="small muted">{label}</span>
-                  <strong>
-                    {record(scout.data?.current_metrics)[key] == null
+                  <strong className={tone}>
+                    {val == null
                       ? "未测"
                       : key === "speed_kib_s"
-                        ? bandwidth(record(scout.data?.current_metrics)[key])
-                        : text(record(scout.data?.current_metrics)[key]) + unit}
+                        ? bandwidth(val)
+                        : text(val) + unit}
                   </strong>
                   <small className="warp-metric-time">
                     检测时间：
-                    {timestamp(record(scout.data?.current_metrics)[timeKey])}
+                    {timestamp(metricsData[timeKey])}
                   </small>
-                  {record(scout.data?.current_metrics)[
-                    (
-                      {
-                        rtt_ms: "latency",
-                        loss_pct: "loss",
-                        true_latency_ms: "true_latency",
-                        speed_kib_s: "speed",
-                      } as Record<string, string>
-                    )[key] + "_attempt_ok"
-                  ] === false && (
+                  {attemptFailed && (
                     <SettingInfo
                       label={label + "本次检测未通过"}
                       text={String(
-                        record(scout.data?.current_metrics)[
+                        metricsData[
                           (
                             {
                               true_latency_ms: "true_latency_error",
@@ -455,7 +518,7 @@ export function WarpPage({ act }: { act: Act }) {
                     />
                   )}
                 </div>
-              ))}
+              );})}
             </div>
             <div className="toolbar warp-tunnel-actions">
               <Button
@@ -607,8 +670,8 @@ export function WarpPage({ act }: { act: Act }) {
                 variant="primary"
                 disabled={busy}
                 onClick={() => {
-                  setDiscoveryProtocol(protocol);
-                  setDiscoveryPort(defaultPortForSource(candidateSource, protocol));
+                  setDiscoveryProtocol(effectiveProtocol);
+                  setDiscoveryPort(defaultPortForSource(candidateSource, effectiveProtocol));
                   setCandidateRanges(null);
                   setDiscoveryOpen(true);
                 }}
@@ -616,11 +679,11 @@ export function WarpPage({ act }: { act: Act }) {
                 <RefreshCw size={15} />
                 {busy && runningOperation === "discover" ? "发现中…" : "重新发现"}
               </Button>
-              <Button disabled={busy} onClick={() => void action("restore")}>
+              <Button disabled={busy} onClick={() => void action("restore", { protocol: effectiveProtocol })}>
                 <RotateCcw size={15} />
                 恢复候选
               </Button>
-              <Button disabled={busy || !current.connected} onClick={() => setConfirm({operation:"verify-best",confirmed:true})}>
+              <Button disabled={busy || !current.connected} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,confirmed:true})}>
                 {busy && runningOperation === "verify-best" ? "验证中…" : "验证优选"}
               </Button>
               <DetectionControl
@@ -646,6 +709,8 @@ export function WarpPage({ act }: { act: Act }) {
                 }
                 onRun={() =>
                   void action("scan", {
+                    protocol: visibleSelectedItems[0]?.protocol || effectiveProtocol,
+                    items: visibleSelectedItems,
                     endpoints: visibleSelected,
                     metrics: metrics,
                   })
@@ -656,17 +721,18 @@ export function WarpPage({ act }: { act: Act }) {
                   <Search size={16} />
                   <input
                     aria-label="搜索候选端点"
-                    placeholder="查询端点地址"
+                    placeholder="查询端点地址或协议"
                     value={candidateQuery}
                     onChange={(e) => setCandidateQuery(e.target.value)}
                   />
                 </AdaptiveSearch>
               </div>
               <ResetFilters
-                active={candidateQuery !== "" || candidateStatus !== "all"}
+                active={candidateQuery !== "" || candidateStatus !== "all" || candidateProtocol !== "all"}
                 selectedCount={visibleSelected.length}
                 summary={[
                   candidateQuery && `搜索：${candidateQuery}`,
+                  candidateProtocol !== "all" && `类型：${warpProtocolLabel(candidateProtocol)}`,
                   candidateStatus !== "all" && `状态：${candidateStatus}`,
                   `${rows.length} 项`,
                 ]
@@ -675,6 +741,7 @@ export function WarpPage({ act }: { act: Act }) {
                 onClick={() => {
                   setSelected(new Set());
                   setCandidateQuery("");
+                  setCandidateProtocol("all");
                   setCandidateStatus("all");
                 }}
               />
@@ -690,7 +757,7 @@ export function WarpPage({ act }: { act: Act }) {
               rows={rows}
               total={sourceRows.length}
               selectedCount={visibleSelected.length}
-              rowKey={(r) => String(r.endpoint)}
+              rowKey={(r) => String(r.key)}
               columns={[
                 {
                   key: "select",
@@ -698,7 +765,7 @@ export function WarpPage({ act }: { act: Act }) {
                   heading: (
                     <input
                       type="checkbox"
-                      aria-label="全选当前协议端点"
+                      aria-label="全选当前筛选端点"
                       ref={(element) => {
                         if (element)
                           element.indeterminate =
@@ -707,12 +774,12 @@ export function WarpPage({ act }: { act: Act }) {
                       }}
                       checked={
                         rows.length > 0 &&
-                        rows.every((r) => selected.has(String(r.endpoint)))
+                        rows.every((r) => selected.has(String(r.key)))
                       }
                       onChange={(e) =>
                         setSelected(
                           e.target.checked
-                            ? new Set(rows.map((r) => String(r.endpoint)))
+                            ? new Set(rows.map((r) => String(r.key)))
                             : new Set(),
                         )
                       }
@@ -721,10 +788,10 @@ export function WarpPage({ act }: { act: Act }) {
                   render: (r) => (
                     <input
                       type="checkbox"
-                      aria-label={"选择 " + text(r.endpoint)}
-                      checked={selected.has(String(r.endpoint))}
+                      aria-label={"选择 " + text(r.transport) + " " + text(r.endpoint)}
+                      checked={selected.has(String(r.key))}
                       onChange={(e) =>
-                        setChecked(String(r.endpoint), e.target.checked)
+                        setChecked(String(r.key), e.target.checked)
                       }
                     />
                   ),
@@ -744,6 +811,26 @@ export function WarpPage({ act }: { act: Act }) {
                       {r.current && <small className="accent">当前隧道</small>}
                     </>
                   ),
+                },
+                {
+                  key: "protocol",
+                  label: "隧道类型",
+                  heading: (
+                    <span className="table-heading-tools">
+                      {heading("protocol", "隧道类型")}
+                      <ListFilter
+                        label="候选隧道类型筛选"
+                        column
+                        active={candidateProtocol !== "all"}
+                      >
+                        {candidateProtocolControl}
+                        <Button onClick={() => setCandidateProtocol("all")}>
+                          重置
+                        </Button>
+                      </ListFilter>
+                    </span>
+                  ),
+                  render: (r) => <span>{text(r.transport)}</span>,
                 },
                 {
                   key: "state",
@@ -871,13 +958,15 @@ export function WarpPage({ act }: { act: Act }) {
                   label: "操作",
                   render: (r) => (
                     <ActionMenu
-                      label={text(r.endpoint)}
+                      label={text(r.transport) + " " + text(r.endpoint)}
                       items={[
                         {
                           label: "只复测此端点",
                           disabled: busy,
                           onClick: () =>
                             void action("scan", {
+                              protocol: String(r.protocol),
+                              items: [{ protocol: String(r.protocol), endpoint: r.endpoint }],
                               endpoints: [r.endpoint],
                               metrics: ["latency", "loss"],
                             }),
@@ -888,6 +977,7 @@ export function WarpPage({ act }: { act: Act }) {
                           onClick: () =>
                             setConfirm({
                               operation: "activate",
+                              protocol: String(r.protocol),
                               endpoint: r.endpoint,
                             }),
                         },
@@ -916,12 +1006,14 @@ export function WarpPage({ act }: { act: Act }) {
             <>
               <p>
                 {confirm.operation === "verify-best"
-                  ? "将实际切换最多3个预检候选，测量RTT、丢包、真延迟与已启用的下载速度，期间WARP会短暂中断。只有最终复测稳定改善至少5分才保留新端点，否则恢复并确认原隧道。下载量与时长使用当前测速设置。"
+                  ? `将按「${warpProtocolLabel(confirm.protocol || effectiveProtocol)}」实际切换最多3个预检候选，测量RTT、丢包、真延迟与已启用的下载速度，期间WARP会短暂中断。只有最终复测稳定改善至少5分才保留新端点，否则恢复并确认原隧道。下载量与时长使用当前测速设置。`
                   : confirm.service_action
                   ? "将" +
                     (confirm.service_action === "connect" ? "连接" : "断开") +
                     "隔离 WARP 隧道。"
                   : "将应用所选隧道类型和端点：" +
+                    warpProtocolLabel(confirm.protocol || protocol) +
+                    " · " +
                     text(confirm.endpoint || "自动端点") +
                     "。"}
               </p>
@@ -943,7 +1035,7 @@ export function WarpPage({ act }: { act: Act }) {
               });
               return;
             }
-            void runAction("/api/warp/scout", { ...c, protocol, port: port || undefined });
+            void runAction("/api/warp/scout", { ...c, protocol: String(c.protocol || protocol), port: port || undefined });
           }}
         />
       )}
@@ -966,6 +1058,13 @@ export function WarpSettings({ act }: { act: Act }) {
         error={services.error}
         act={act}
       />
+      <Panel className="panel-action-bar">
+        <PageHeader
+          title="代理设置"
+          description="代理、接管排除、DNS 和分流统一在一级菜单「代理」中配置。"
+          actions={<Button onClick={openProxyRouting}>前往代理</Button>}
+        />
+      </Panel>
       <WarpMonitorSettings act={act} />
       <ErrorLine error={scout.error} />
       <WarpPolicy data={scout.data} act={act} refresh={scout.refresh} />

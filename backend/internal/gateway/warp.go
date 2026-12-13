@@ -14,8 +14,40 @@ import (
 
 var scoutProtocols = map[string][]int{"wg": {2408, 500, 1701, 4500}, "masque": {443, 500, 1701, 4500, 4443, 8443, 8095}, "masque-h2": {443}}
 
+func warpTunnelTransport(protocol, masqueOptions, stats string) string {
+	if strings.Contains(stats, "HTTPS via TCP") {
+		return "MASQUE TCP"
+	}
+	if strings.Contains(stats, "HTTPS via UDP") {
+		return "MASQUE UDP"
+	}
+	if strings.Contains(stats, "WireGuard") || strings.EqualFold(protocol, "WireGuard") {
+		return "WireGuard UDP"
+	}
+	if masqueOptions == "h2-only" {
+		return "MASQUE TCP"
+	}
+	if masqueOptions == "h3-only" || masqueOptions == "h3-with-h2-fallback" || strings.EqualFold(protocol, "MASQUE") {
+		return "MASQUE UDP"
+	}
+	return protocol
+}
+
+func warpProtocolTransport(protocol string) string {
+	switch protocol {
+	case "masque-h2":
+		return "MASQUE TCP"
+	case "masque":
+		return "MASQUE UDP"
+	case "wg":
+		return "WireGuard UDP"
+	default:
+		return protocol
+	}
+}
+
 func scoutProtocol(m M) string {
-	if str(m["transport"]) == "WireGuard" || str(m["protocol"]) == "WireGuard" {
+	if strings.HasPrefix(str(m["transport"]), "WireGuard") || str(m["protocol"]) == "WireGuard" {
 		return "wg"
 	}
 	if str(m["transport"]) == "MASQUE TCP" || str(m["masque_options"]) == "h2-only" {
@@ -29,15 +61,19 @@ func (a *App) scoutStatus() M {
 	current := a.warp()
 	protocol := scoutProtocol(current)
 	endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
+	collection := obj(m["collections"])
+	for _, values := range collection {
+		for _, v := range arr(values) {
+			obj(v)["current"] = false
+		}
+	}
 	if endpoint != "" {
-		collection := obj(m["collections"])
 		rows := arr(collection[protocol])
 		found := false
 		legacy := M{}
 		_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &legacy)
 		for _, v := range rows {
 			r := obj(v)
-			r["current"] = false
 			if str(r["endpoint"]) == endpoint {
 				r["current"] = yes(current["connected"])
 				found = true
@@ -47,7 +83,7 @@ func (a *App) scoutStatus() M {
 			}
 		}
 		if !found {
-			row := M{"endpoint": endpoint, "protocol": protocol, "current": yes(current["connected"]), "pinned": true}
+			row := M{"endpoint": endpoint, "protocol": protocol, "transport": warpProtocolTransport(protocol), "current": yes(current["connected"]), "pinned": true}
 			speed := obj(legacy[endpoint])
 			for _, k := range []string{"speed_kib_s", "speed_at", "speed_source"} {
 				row[k] = speed[k]
@@ -68,6 +104,8 @@ func (a *App) scoutStatus() M {
 	for kind, values := range obj(m["collections"]) {
 		for _, value := range arr(values) {
 			row := obj(value)
+			row["protocol"] = kind
+			row["transport"] = warpProtocolTransport(kind)
 			if result := obj(official[kind+":"+str(row["endpoint"])]); len(result) > 0 {
 				row["official_ok"], row["official_at"] = result["connected"], result["checked_at"]
 			}
@@ -224,13 +262,37 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 				return nil, errors.New("WARP 速度检测已关闭，请取消下载带宽指标")
 			}
 		}
-		targets := []string{}
-		for _, v := range arr(d["endpoints"]) {
-			target := str(v)
-			if !endpointValid(target) {
-				return nil, errors.New("候选端点无效")
+		targets := []warpScanTarget{}
+		seen := map[string]bool{}
+		if rawItems := arr(d["items"]); len(rawItems) > 0 {
+			for _, v := range rawItems {
+				item := obj(v)
+				itemProto := firstNonempty(str(item["protocol"]), protocol)
+				if _, ok := scoutProtocols[itemProto]; !ok {
+					return nil, errors.New("隧道类型无效")
+				}
+				target := str(item["endpoint"])
+				if !endpointValid(target) {
+					return nil, errors.New("候选端点无效")
+				}
+				key := itemProto + ":" + target
+				if !seen[key] {
+					seen[key] = true
+					targets = append(targets, warpScanTarget{protocol: itemProto, endpoint: target})
+				}
 			}
-			targets = append(targets, target)
+		} else {
+			for _, v := range arr(d["endpoints"]) {
+				target := str(v)
+				if !endpointValid(target) {
+					return nil, errors.New("候选端点无效")
+				}
+				key := protocol + ":" + target
+				if !seen[key] {
+					seen[key] = true
+					targets = append(targets, warpScanTarget{protocol: protocol, endpoint: target})
+				}
+			}
 		}
 		if len(targets) < 1 || len(targets) > 10 {
 			return nil, errors.New("每次选择1至10个端点")
@@ -239,7 +301,7 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		j, e := a.submitUI(uiActionID(uiAction...), "WARP 候选端点检测", "warp.scan", func(ctx context.Context, j *Job) error { return a.scanWarp(ctx, j, protocol, targets, metrics) })
+		j, e := a.submitUI(uiActionID(uiAction...), "WARP 候选端点检测", "warp.scan", func(ctx context.Context, j *Job) error { return a.scanWarpTargets(ctx, j, targets, metrics) })
 		return M{"ok": e == nil, "id": j}, e
 	}
 	return nil, errors.New("WARP 操作不支持")
@@ -363,7 +425,20 @@ func parseScoutReport(raw, protocol, target string) M {
 	}
 	return r
 }
+type warpScanTarget struct {
+	protocol string
+	endpoint string
+}
+
 func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, metrics []string) error {
+	items := make([]warpScanTarget, 0, len(targets))
+	for _, target := range targets {
+		items = append(items, warpScanTarget{protocol: protocol, endpoint: target})
+	}
+	return a.scanWarpTargets(ctx, j, items, metrics)
+}
+
+func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTarget, metrics []string) error {
 	if !a.scoutOperate.TryLock() {
 		return errors.New("已有独立端点检测进行中")
 	}
@@ -381,14 +456,19 @@ func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, me
 	}
 	state := a.scoutStatus()
 	collections := obj(state["collections"])
-	rows := arr(collections[protocol])
+	touched := map[string]bool{}
 	passed, speedFailed, successfulMetrics := 0, 0, 0
-	for index, target := range targets {
+	for index, item := range targets {
 		if ctx.Err() != nil {
 			return errors.New("检测已取消")
 		}
-		a.stage(j, fmt.Sprintf("检测端点 %d / %d · %s", index+1, len(targets), target))
+		protocol, target := item.protocol, item.endpoint
+		touched[protocol] = true
+		rows := arr(collections[protocol])
+		a.stage(j, fmt.Sprintf("检测端点 %d / %d · %s · %s", index+1, len(targets), warpProtocolTransport(protocol), target))
 		r := a.probeScoutCandidate(ctx, env, protocol, target, latency)
+		r["protocol"] = protocol
+		r["transport"] = warpProtocolTransport(protocol)
 		var old M
 		for _, v := range rows {
 			if obj(v)["endpoint"] == target {
@@ -399,6 +479,8 @@ func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, me
 			passed++
 		}
 		r = mergeScoutMetrics(old, r, metrics)
+		r["protocol"] = protocol
+		r["transport"] = warpProtocolTransport(protocol)
 		if trueLatency {
 			measured := M{"ok": false, "error": "候选隧道未通过，未发起真连接"}
 			if yes(r["durable"]) {
@@ -409,7 +491,7 @@ func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, me
 		if speed {
 			bandwidth := M{"ok": false, "error": "候选隧道未通过，未执行下载"}
 			if yes(r["durable"]) {
-				a.stage(j, fmt.Sprintf("下载测速 %d / %d · %s", index+1, len(targets), target))
+				a.stage(j, fmt.Sprintf("下载测速 %d / %d · %s · %s", index+1, len(targets), warpProtocolTransport(protocol), target))
 				bandwidth = a.scoutBandwidth(ctx, protocol, target, env.binary, env.account, env.uid, env.gid)
 			}
 			applyScoutBandwidth(r, bandwidth)
@@ -428,33 +510,35 @@ func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, me
 				next = append(next, v)
 			}
 		}
-		rows = next
-		collections[protocol] = rows
+		collections[protocol] = next
 		state["collections"] = collections
-		state["items"] = rows
+		state["items"] = next
 		state["job"] = M{"status": "running", "started": j.Started, "completed": index + 1, "total": len(targets), "metrics": metrics}
 		if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 			return errors.New("候选检测结果保存失败")
 		}
-		a.jobDetail(j, scoutResultSummary(target, r, metrics))
+		a.jobDetail(j, warpProtocolTransport(protocol)+" · "+scoutResultSummary(target, r, metrics))
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		l, r := obj(rows[i]), obj(rows[j])
-		if yes(l["durable"]) != yes(r["durable"]) {
-			return yes(l["durable"])
-		}
-		if l["loss_pct"] == nil {
-			return false
-		}
-		if r["loss_pct"] == nil {
-			return true
-		}
-		if num(l["loss_pct"]) != num(r["loss_pct"]) {
-			return num(l["loss_pct"]) < num(r["loss_pct"])
-		}
-		return num(l["rtt_ms"]) < num(r["rtt_ms"])
-	})
-	collections[protocol] = rows
+	for protocol := range touched {
+		rows := arr(collections[protocol])
+		sort.SliceStable(rows, func(i, j int) bool {
+			l, r := obj(rows[i]), obj(rows[j])
+			if yes(l["durable"]) != yes(r["durable"]) {
+				return yes(l["durable"])
+			}
+			if l["loss_pct"] == nil {
+				return false
+			}
+			if r["loss_pct"] == nil {
+				return true
+			}
+			if num(l["loss_pct"]) != num(r["loss_pct"]) {
+				return num(l["loss_pct"]) < num(r["loss_pct"])
+			}
+			return num(l["rtt_ms"]) < num(r["rtt_ms"])
+		})
+		collections[protocol] = rows
+	}
 	status := "success"
 	resultErr := taskCompletionError(successfulMetrics, len(targets)*len(metrics), fmt.Sprintf("完成%d个端点，检测成功%d项／共%d项；请查看逐项结果", len(targets), successfulMetrics, len(targets)*len(metrics)))
 	if resultErr != nil {

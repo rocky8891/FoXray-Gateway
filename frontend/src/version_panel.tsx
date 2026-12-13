@@ -130,9 +130,9 @@ export function VersionPanel({
           <span className="version-fact-label">当前版本</span>{" "}
           <b
             className={
-              info.status === "current" && !info.update_available
+              info.current || current
                 ? "good"
-                : undefined
+                : "muted"
             }
           >
             {versionLabel(info.current || current)}
@@ -140,15 +140,15 @@ export function VersionPanel({
         </span>
         <span>
           <span className="version-fact-label">最新版本</span>{" "}
-          <b>{versionLabel(info.latest)}</b>
+          <b className={info.latest ? "good" : "muted"}>{versionLabel(info.latest)}</b>
         </span>
         <span>
           <span className="version-fact-label">最近检查</span>{" "}
-          <b>{timestamp(info.checked_at)}</b>
+          <b className={info.checked_at ? "good" : "muted"}>{timestamp(info.checked_at)}</b>
         </span>
         <span>
           <span className="version-fact-label">自动检查</span>{" "}
-          <b>
+          <b className={savedPolicy.enabled === false ? "muted" : "good"}>
             {savedPolicy.enabled === false
               ? "已关闭"
               : `每 ${Number(savedPolicy.interval_hours || 24)} 小时`}

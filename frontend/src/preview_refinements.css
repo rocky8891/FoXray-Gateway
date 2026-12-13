@@ -1297,6 +1297,9 @@ main:has(> .overview-page) {
 .version-facts b.good {
   color: var(--accent);
 }
+.version-facts b.muted {
+  color: var(--muted);
+}
 .save-all-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) repeat(3, auto);

@@ -57,7 +57,13 @@ import { NetworkInterfaceIcon } from "./network_interface_icon";
 import { HomeIcon } from "./home_icon";
 import { ConnectionIcon, GatewayIcon } from "./monitor_icons";
 import { SnatIcon } from "./snat_icon";
-import { ProxyAdvancedIcon, SystemDNSIcon } from "./proxy_settings_icons";
+import {
+  ProxyAdvancedIcon,
+  SystemDNSIcon,
+  ExtraDNSRulesIcon,
+  DomainProtocolIcon,
+  BackupIcon,
+} from "./proxy_settings_icons";
 import { ProductIcon, type Product } from "./product_icons";
 import {
   ArrowUp,
@@ -125,6 +131,8 @@ import {
 const definitions: [RegExp, LucideIcon][] = [
   [/^高级设置$/, ProxyAdvancedIcon as LucideIcon],
   [/^系统\s?DNS$/, SystemDNSIcon as LucideIcon],
+  [/^额外\s?DNS\s?转发规则$/, ExtraDNSRulesIcon as LucideIcon],
+  [/^域名识别与协议$/, DomainProtocolIcon as LucideIcon],
   [/^分流配置$/, SettingsIcon as LucideIcon],
   [/^代理分流$|^代理实时/, ProxyModeIcon as LucideIcon],
   [/^连接记录$/, ConnectionIcon as LucideIcon],
@@ -243,7 +251,8 @@ const definitions: [RegExp, LucideIcon][] = [
   [/采集|刷新周期|刷新间隔/, Clock3],
   [/监控|运行概况/, MonitoringIcon as LucideIcon],
   [/日志/, FileText],
-  [/备份|归档/, Archive],
+  [/备份/, BackupIcon as LucideIcon],
+  [/归档/, Archive],
   [/磁盘|分区/, HardDrive],
   [/数据|存储/, Database],
   [/分组|订阅/, Layers],

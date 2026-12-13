@@ -15,7 +15,7 @@
 | ![AppearanceIcon](icons/AppearanceIcon.svg) | `AppearanceIcon` | 外观与主题设置 | [frontend/src/appearance_icon.tsx:3](../frontend/src/appearance_icon.tsx#L3) |
 | ![AutoSwitchIcon](icons/AutoSwitchIcon.svg) | `AutoSwitchIcon` | 自动切换 | [frontend/src/requirement_icons.tsx:164](../frontend/src/requirement_icons.tsx#L164) |
 | ![CandidateEndpointIcon](icons/CandidateEndpointIcon.svg) | `CandidateEndpointIcon` | 候选端点 | [frontend/src/note_icons.tsx:18](../frontend/src/note_icons.tsx#L18) |
-| ![ConfigBackupIcon](icons/ConfigBackupIcon.svg) | `ConfigBackupIcon` | 配置备份 | [frontend/src/config_backup.tsx:5](../frontend/src/config_backup.tsx#L5) |
+| ![BackupIcon](icons/BackupIcon.svg) | `BackupIcon` / `ConfigBackupIcon` | 备份、节点与订阅备份、配置备份，用户提供双层加号卡片 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![ConnectionIcon](icons/ConnectionIcon.svg) | `ConnectionIcon` | 连接详情／连接监控；活动连接／网络连接／连接数 | [frontend/src/monitor_icons.tsx:3](../frontend/src/monitor_icons.tsx#L3) |
 | ![CrossZoneIcon](icons/CrossZoneIcon.svg) | `CrossZoneIcon` | 跨区域转发 | [frontend/src/cross_zone_icon.tsx:2](../frontend/src/cross_zone_icon.tsx#L2) |
 | ![DetailsIcon](icons/DetailsIcon.svg) | `DetailsIcon` | 详情 | [frontend/src/action_icons.tsx:19](../frontend/src/action_icons.tsx#L19) |
@@ -25,7 +25,9 @@
 | ![DnatIcon](icons/DnatIcon.svg) | `DnatIcon` | DNAT 目标地址转换、端口转发 | [frontend/src/dnat_icon.tsx:1](../frontend/src/dnat_icon.tsx#L1) |
 | ![DnsIcon](icons/DnsIcon.svg) | `DnsIcon` | DNS | [frontend/src/note_icons.tsx:32](../frontend/src/note_icons.tsx#L32) |
 | ![ProxyAdvancedIcon](icons/ProxyAdvancedIcon.svg) | `ProxyAdvancedIcon` | 高级设置，用户提供双齿轮 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
-| ![SystemDNSIcon](icons/SystemDNSIcon.svg) | `SystemDNSIcon` | 系统 DNS，用户提供显示器与齿轮 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
+| ![SystemDNSIcon](icons/SystemDNSIcon.svg) | `SystemDNSIcon` | 系统 DNS，用户提供 OS 显示器 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
+| ![ExtraDNSRulesIcon](icons/ExtraDNSRulesIcon.svg) | `ExtraDNSRulesIcon` | 额外 DNS 转发规则，用户提供圆环三点 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
+| ![DomainProtocolIcon](icons/DomainProtocolIcon.svg) | `DomainProtocolIcon` | 域名识别与协议，用户提供 WWW 地球 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![DoneIcon](icons/DoneIcon.svg) | `DoneIcon` | 完成 | [frontend/src/action_icons.tsx:111](../frontend/src/action_icons.tsx#L111) |
 | ![FirewallDiagnosisIcon](icons/FirewallDiagnosisIcon.svg) | `FirewallDiagnosisIcon` | 防火墙诊断 | [frontend/src/firewall_feature_icons.tsx:5](../frontend/src/firewall_feature_icons.tsx#L5) |
 | ![FirewallIcon](icons/FirewallIcon.svg) | `FirewallIcon` | 防火墙 | [frontend/src/firewall_icons.tsx:3](../frontend/src/firewall_icons.tsx#L3) |
@@ -45,7 +47,7 @@
 | ![Lucide-Activity](icons/Lucide-Activity.svg) | `Lucide-Activity` | 平均负载；真连接／延迟／最近检测／检测地址 | [frontend/src/host.tsx:45](../frontend/src/host.tsx#L45) |
 | ![Lucide-AlertCircle](icons/Lucide-AlertCircle.svg) | `Lucide-AlertCircle` | 错误与失败反馈 | [frontend/src/custom_rules.tsx:5](../frontend/src/custom_rules.tsx#L5) |
 | ![Lucide-AlertTriangle](icons/Lucide-AlertTriangle.svg) | `Lucide-AlertTriangle` | 风险与警告反馈 | [frontend/src/network.tsx:16](../frontend/src/network.tsx#L16) |
-| ![Lucide-Archive](icons/Lucide-Archive.svg) | `Lucide-Archive` | 备份／归档 | [frontend/src/ui_icons.tsx:61](../frontend/src/ui_icons.tsx#L61) |
+| ![Lucide-Archive](icons/Lucide-Archive.svg) | `Lucide-Archive` | 归档 | [frontend/src/ui_icons.tsx:61](../frontend/src/ui_icons.tsx#L61) |
 | ![Lucide-ArrowDown](icons/Lucide-ArrowDown.svg) | `Lucide-ArrowDown` | 下移 | [frontend/src/connections.tsx:9](../frontend/src/connections.tsx#L9) |
 | ![Lucide-ArrowDownToLine](icons/Lucide-ArrowDownToLine.svg) | `Lucide-ArrowDownToLine` | 一键更新／升级／应用更新 | [frontend/src/ui_icons.tsx:61](../frontend/src/ui_icons.tsx#L61) |
 | ![Lucide-ArrowLeft](icons/Lucide-ArrowLeft.svg) | `Lucide-ArrowLeft` | 返回 | [frontend/src/ui_icons.tsx:61](../frontend/src/ui_icons.tsx#L61) |
