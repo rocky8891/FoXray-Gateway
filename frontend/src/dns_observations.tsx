@@ -18,7 +18,7 @@ export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { di
   if (list.length) return { display: list.join(", "), full };
   return { display: "—", full: "" };
 }
-const topologyStageLimit = 9;
+const topologyStageLimit = 7;
 const stages = [["source", "查询来源"], ["entry", "解析入口"], ["rule", "命中规则"], ["upstream", "应答上游"], ["exit", "查询出口"]];
 const actionName = (action: string) => action.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",block:"阻断"}[action] || "未确认");
 const resultName = (value: string) => ({NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败",REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答"}[value] || value);
