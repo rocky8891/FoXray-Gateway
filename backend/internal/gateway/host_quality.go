@@ -80,15 +80,16 @@ func aggregateHostFields(window []M, latest M) {
 }
 func installHostQuality(tx *sql.Tx) error {
 	defs := []string{"t REAL PRIMARY KEY", "cpu_peak REAL", "mem_min REAL", "load_peak REAL", "mem_peak REAL", "valid INTEGER", "missing INTEGER"}
-	values := []string{"NEW.t", "NEW.payload->>'$.cpu_percent_peak'", "NEW.payload->>'$.memory_available_min'", "NEW.payload->>'$.load1_peak'", "NEW.payload->>'$.memory_percent_peak'", "NEW.payload->>'$.valid_samples'", "NEW.payload->>'$.missing'"}
+	values := []string{"NEW.t", "json_extract(NEW.payload,'$.cpu_percent_peak')", "json_extract(NEW.payload,'$.memory_available_min')", "json_extract(NEW.payload,'$.load1_peak')", "json_extract(NEW.payload,'$.memory_percent_peak')", "json_extract(NEW.payload,'$.valid_samples')", "json_extract(NEW.payload,'$.missing')"}
 	for _, k := range hostChartFields {
 		defs = append(defs, k+"_s REAL")
-		values = append(values, "NEW.payload->>'$."+k+"_s'")
+		values = append(values, "json_extract(NEW.payload,'$."+k+"_s')")
 	}
-	insert := "DELETE FROM host_quality WHERE t=NEW.t; INSERT INTO host_quality SELECT " + strings.Join(values, ",") + " WHERE NEW.payload->>'$.valid_samples' IS NOT NULL;"
+	insert := "DELETE FROM host_quality WHERE t=NEW.t; INSERT INTO host_quality SELECT " + strings.Join(values, ",") + " WHERE json_extract(NEW.payload,'$.valid_samples') IS NOT NULL;"
 	_, err := tx.Exec("CREATE TABLE IF NOT EXISTS host_quality(" + strings.Join(defs, ",") + `);
- CREATE TRIGGER IF NOT EXISTS host_quality_i AFTER INSERT ON host_samples BEGIN ` + insert + ` END;
- CREATE TRIGGER IF NOT EXISTS host_quality_u AFTER UPDATE ON host_samples BEGIN DELETE FROM host_quality WHERE t=OLD.t;` + insert + ` END;
+ DROP TRIGGER IF EXISTS host_quality_i; DROP TRIGGER IF EXISTS host_quality_u;
+ CREATE TRIGGER host_quality_i AFTER INSERT ON host_samples BEGIN ` + insert + ` END;
+ CREATE TRIGGER host_quality_u AFTER UPDATE ON host_samples BEGIN DELETE FROM host_quality WHERE t=OLD.t;` + insert + ` END;
  CREATE TRIGGER IF NOT EXISTS host_quality_d AFTER DELETE ON host_samples BEGIN DELETE FROM host_quality WHERE t=OLD.t; END;`)
 	return err
 }

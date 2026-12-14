@@ -11,6 +11,19 @@ import (
 	"time"
 )
 
+func TestHostQualityRepairsOlderSQLiteCompatibility(t *testing.T) {
+	a, _ := fixture(t)
+	if _, err := a.histdb.Exec(`DROP TRIGGER host_quality_i; CREATE TRIGGER host_quality_i AFTER INSERT ON host_samples BEGIN SELECT NEW.payload->>'$.valid_samples'; END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := installHostChartHistory(a.histdb); err != nil {
+		t.Fatal(err)
+	}
+	var bad int
+	if err := a.histdb.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND instr(sql,'->>')>0").Scan(&bad); err != nil || bad != 0 {
+		t.Fatal(bad, err)
+	}
+}
 func TestHostQualityRoundTrip(t *testing.T) {
 	a, _ := fixture(t)
 	h := a.host

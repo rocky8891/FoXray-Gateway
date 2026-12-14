@@ -47,7 +47,7 @@ def main():
             elif member.endswith(".md") or ("/" not in member and member.endswith((".py", ".sh"))):
                 files[member] = archive.read(member)
     files["START_HERE_v0.9.251.md"] = ("# FoXray Gateway v0.9.251 完整项目资料\n\n先读 [项目总览与资料索引](docs/PROJECT_GUIDE_v0.9.251.md)，再读 [验收结果](docs/VERIFICATION_v0.9.251.md)。\n\n完整源码位于 release/FoXray-Gateway-v0.9.251-source.zip；在线安装包、校验文件也在 release/。当前工具及同版本手册保留原目录结构，相对链接可直接使用。需要构建时先解压完整源码包。\n").encode()
-    # This release does not change UI layout; do not attach old screenshots.
+    # Include current verification files only. Never attach screenshots from older builds.
     for name in ["verification-regression-v0.9.251.txt", "verification-race-v0.9.251.txt", "verification-python-v0.9.251.txt", "verification-frontend-v0.9.251.txt", "verification-install-v0.9.251.txt", "verification-config-sync-v0.9.251.txt"]:
         path = output / name
         if path.is_file():
