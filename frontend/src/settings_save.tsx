@@ -52,7 +52,7 @@ export function SettingsSaveProvider({
       [...entries.current.values()].filter((item) => item.disabled).length,
     );
   }, [parentRegister]);
-  const footer = count > 1 && (
+  const footer = count > 1 && (inline || !parentRegister) && (
         <div className={inline ? "save-card-footer save-group-footer" : "save-all-footer"}>
           <div>
             {!inline && <h2 className="metric-heading tone-green">

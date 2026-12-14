@@ -52,12 +52,15 @@ export function LiveTopologySettings({ state }: { state: State }) {
           </Button>
         </div>}
       />
-      <div className="small muted" role="status">
+      <div className="live-topology-status-grid" role="status">
         {lanes.map(([id, label]) => {
           const lane = current[id];
-          return <div key={id}>{label} 实时拓扑 · {current.enabled && lane.enabled
-            ? "每 " + lane.refresh_seconds + " 秒刷新 · 最近 " + lane.retention_minutes + " 分钟 · 最多 " + lane.capacity + " 条"
-            : current.enabled ? "已关闭" : "总开关已关闭"}</div>;
+          const enabled = current.enabled && lane.enabled;
+          return <div className="live-topology-status-card" key={id}>
+            <span className="muted">{label} 实时拓扑</span>
+            <strong className={enabled ? "good" : "muted"}>{enabled ? "已开启" : current.enabled ? "已关闭" : "总开关已关闭"}</strong>
+            <span className="small muted">每 {lane.refresh_seconds} 秒刷新 · 最近 {lane.retention_minutes} 分钟 · 最多 {lane.capacity} 条</span>
+          </div>;
         })}
       </div>
       <ErrorLine error={error}/>

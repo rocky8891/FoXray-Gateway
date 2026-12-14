@@ -120,3 +120,57 @@
   #root .version-check-policy > .field { flex:1 1 180px; gap:8px; }
   #root .version-check-policy > .field input { flex:1; width:64px; }
 }
+
+/* Monitoring headers share one center line, including metric readouts. */
+#root .host-monitor-page .host-runtime-panel > .host-status > .page-heading > div:first-child,
+#root .host-monitor-page .host-history-charts .page-heading > div:first-child {
+  align-self: stretch;
+  padding-block: 0;
+}
+#root .host-monitor-page .host-runtime-panel > .host-status > .page-heading .page-title-row,
+#root .host-monitor-page .host-history-charts .page-heading .page-title-row {
+  align-items: center;
+  min-height: 42px;
+}
+#root .host-monitor-page .host-runtime-panel > .host-status > .page-heading .page-title-row > h2,
+#root .host-monitor-page .host-history-charts .page-title-row > h2 {
+  align-self: center;
+}
+#root .host-monitor-page .host-history-charts .host-card-readings {
+  align-items: center;
+}
+.live-topology-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--group-gap);
+}
+.live-topology-status-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  min-height: 86px;
+  padding: 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--status-card-bg);
+}
+.live-topology-status-card:hover { border-color: var(--line); }
+.live-topology-status-card > .muted:first-child { font-size: 12px; line-height: 18px; }
+.live-topology-status-card > strong { font-size: 15px; line-height: 22px; }
+@media (max-width: 599px) {
+  .live-topology-status-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* One shared gap, with no stacked toolbar/table margins. */
+#root :is(.adaptive-table-tools, .management-toolbar):has(+ .table-wrap) {
+  margin-block-end: var(--group-gap);
+}
+#root :is(.adaptive-table-tools, .management-toolbar) + .table-wrap {
+  margin-block-start: 0;
+}
+#root .settings-section:has(> .adaptive-table-tools + .table-wrap) {
+  row-gap: var(--group-gap);
+}
+#root .settings-section > .adaptive-table-tools:has(+ .table-wrap) {
+  margin-block-end: 0;
+}

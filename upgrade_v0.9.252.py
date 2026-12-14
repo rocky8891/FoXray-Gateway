@@ -1,5 +1,6 @@
-"""FoXray Gateway 0.9.242 management deployment with validated core telemetry migration; see upgrade_v0.9.242_README.md."""
+"""FoXray Gateway 0.9.252 management deployment with validated core telemetry migration; see upgrade_v0.9.252_README.md."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import shutil
@@ -7,6 +8,7 @@ import sys
 import io
 import json
 import os
+import signal
 from pathlib import Path, PurePosixPath
 import platform
 import subprocess
@@ -14,8 +16,8 @@ import time
 import urllib.request
 import zipfile
 
-VERSION = "0.9.242"
-_spec = importlib.util.spec_from_file_location("dns_unification", Path(__file__).with_name("dns_unification_v0.9.242.py"))
+VERSION = "0.9.252"
+_spec = importlib.util.spec_from_file_location("dns_unification", Path(__file__).with_name("dns_unification_v0.9.252.py"))
 dns = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(dns)
 
@@ -60,6 +62,154 @@ def verify_archive(raw, expected):
 def command(*args):
     return subprocess.check_output(args, text=True, timeout=25).strip()
 
+
+def capture(base, record, action):
+    output = command(record["new_binary"], "--base", str(base),
+        "--capture-maintenance", action, "--capture-record", record["capture_record"])
+    return json.loads(output) if output else {}
+
+
+def verify_business(base):
+    config = json.loads((base / "config.json").read_text())
+    checks = dns.validate_dns((53, 1057))
+    if config.get("enabled") and config.get("lan_dns_intercept"):
+        checks += dns.validate_dns((1053,))
+    # Ordinary sockets must traverse the configured capture, never bind WARP.
+    addresses = ["https://www.baidu.com/"]
+    managed_path = base / "private/network-managed.json"
+    managed = json.loads(managed_path.read_text()) if managed_path.exists() else {}
+    if config.get("enabled") and config.get("capture_host") or managed.get("warp-host"):
+        addresses.append("https://www.google.com/generate_204")
+    for address in addresses:
+        probe = subprocess.run(["curl", "--noproxy", "*", "-4", "--connect-timeout", "5",
+            "--max-time", "15", "--retry", "1", "--fail", "--silent", "--output", "/dev/null", address],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=40)
+        if probe.returncode:
+            raise RuntimeError("ordinary capture HTTPS verification failed: " + address.split('/')[2])
+    return checks
+
+
+def recover_capture(base, record):
+    # Even a failed/unfinished checkpoint must not leave the old manager down.
+    # Failure still propagates: a running manager is not a verified baseline.
+    try:
+        capture(base, record, "rollback")
+    finally:
+        command("systemctl", "restart", "foxray.service")
+    verify_business(base)
+
+
+def stage_dns_worker(base, record):
+    # Always use the versioned helper, including after switching links back.
+    command(record["new_binary"], "--base", str(base), "--dns-worker-unit", "install")
+    command("systemctl", "daemon-reload")
+    command("systemctl", "enable", "foxray-dns.service")
+    command("systemctl", "restart", "foxray-dns.service")
+
+def save_monitor_settings(base, record, record_path):
+    path = base / "monitoring-items.json"
+    if path.is_symlink():
+        raise RuntimeError("monitor settings symlink refused")
+    record["monitor_settings"] = {"present": path.is_file()}
+    if path.is_file():
+        raw = path.read_bytes()
+        backup = record_path.with_suffix(".monitor-items-backup")
+        with backup.open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(raw)
+        record["monitor_settings"].update(backup=str(backup), sha256=digest(raw))
+
+
+def restore_monitor_settings(base, record):
+    saved = record.get("monitor_settings")
+    if saved is None or record.get("verified"):
+        return
+    path = base / "monitoring-items.json"
+    if path.is_symlink():
+        raise RuntimeError("monitor settings symlink refused")
+    if not saved["present"]:
+        path.unlink(missing_ok=True)
+        return
+    raw = Path(saved["backup"]).read_bytes()
+    if digest(raw) != saved["sha256"]:
+        raise RuntimeError("monitor settings backup checksum mismatch")
+    if path.is_file() and path.read_bytes() == raw:
+        return
+    temp = path.with_suffix(".restore")
+    with temp.open("xb") as output:
+        os.fchmod(output.fileno(), 0o600)
+        output.write(raw)
+    temp.replace(path)
+
+
+def restore_dns_worker(base, record):
+    if not record.get("dns_transition"):
+        return
+    command("systemctl", "stop", "foxray.service")
+    if record.get("previous_dns_worker"):
+        backup = Path(record["dns_policy_backup"])
+        raw = backup.read_bytes()
+        if digest(raw) != record["dns_policy_sha256"]:
+            raise RuntimeError("DNS policy backup checksum mismatch")
+        policy = base / "private/dns-policy-v1.json"
+        tmp = policy.with_suffix(".restore")
+        with tmp.open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(raw)
+        tmp.replace(policy)
+        command("systemctl", "restart", "foxray-dns.service")
+    elif (base / "private/dns-worker.enabled").is_file():
+        command("systemctl", "disable", "--now", "foxray-dns.service")
+        command(record["new_binary"], "--base", str(base), "--dns-worker-unit", "remove")
+        command("systemctl", "daemon-reload")
+        (base / "private/dns-policy-v1.json").unlink(missing_ok=True)
+    restore_monitor_settings(base, record)
+
+
+def check_dns_worker(base, record):
+    output = command(record["new_binary"], "--base", str(base), "--dns-worker-status")
+    status = json.loads(output)
+    if (status["version"] != VERSION or status["pid"] <= 1 or
+            str(status["pid"]) != command("systemctl", "show", "foxray-dns.service", "-p", "MainPID", "--value")):
+        raise RuntimeError("DNS worker PID or version mismatch")
+    if not {1057}.issubset(status["ports"]):
+        raise RuntimeError("system DNS listener not ready")
+    expected = set(status["ports"])
+    for flag in ("-lntp4", "-lnup4"):
+        output = command("ss", "-H", flag)
+        seen = set()
+        for line in output.splitlines():
+            columns = line.split()
+            if len(columns) < 5:
+                continue
+            port = columns[3].rsplit(":", 1)[-1]
+            if not port.isdigit() or int(port) not in expected:
+                continue
+            if int(port) in seen or "pid=" + str(status["pid"]) + "," not in line:
+                raise RuntimeError("DNS listener ownership mismatch")
+            seen.add(int(port))
+        if seen != expected:
+            raise RuntimeError("missing DNS TCP or UDP listener")
+    return status
+
+
+def fence_worker(record):
+    """Stop the original worker before watchdog rollback, with PID reuse guard."""
+    pid = record.get("worker_pid", 0)
+    if not pid or pid == os.getpid():
+        return
+    try:
+        start = Path('/proc/' + str(pid) + '/stat').read_text().rsplit(')', 1)[1].split()[19]
+        if start != record.get("worker_start"):
+            return
+        if os.getpgid(pid) != pid:
+            raise RuntimeError("upgrade worker group identity changed")
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except FileNotFoundError:
+        pass
+
 def get_json(base, path):
     with urllib.request.urlopen(base + path, timeout=25) as response:
         return json.load(response)
@@ -86,6 +236,25 @@ def write_record(path, record):
     temporary = path.with_suffix(".tmp")
     dns.save(temporary, record)
     temporary.replace(path)
+
+
+@contextmanager
+def decision_lock(path):
+    import fcntl
+    with path.with_suffix(".lock").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def arm_watchdog(base, record_path, health, name):
+    recovery = record_path.with_suffix(".recovery")
+    recovery.mkdir(mode=0o700)
+    for filename in [Path(__file__).name, "dns_unification_v0.9.252.py"]:
+        shutil.copyfile(Path(__file__).with_name(filename), recovery / filename)
+        (recovery / filename).chmod(0o600)
+    command("systemd-run", "--unit=" + name, "--on-active=300s", sys.executable,
+            str(recovery / Path(__file__).name), "--base", str(base), "--health", health,
+            "--rollback", str(record_path), "--apply", "--watchdog")
 
 def ensure_public_rules(base, files):
     """Install the bundled public domain dataset only when absent."""
@@ -209,6 +378,24 @@ def expected_baseline(base, before, after, record):
     return expected
 
 
+def wait_for_settled_baseline(base, record, timeout=50):
+    """Require two healthy DNS and unchanged baseline samples after restart."""
+    deadline, stable = time.monotonic() + timeout, 0
+    while time.monotonic() < deadline:
+        try:
+            dns.validate_dns((1057, 53))
+            after = dns.protected_snapshot(base, include_dns=not record.get("dns_backup"))
+            expected = expected_baseline(base, record["baseline"], after, record)
+            equal = all(expected[key] == after[key] for key in expected if key != "configuration_categories")
+            stable = stable + 1 if equal else 0
+        except Exception:
+            stable = 0
+        if stable >= 2:
+            return
+        time.sleep(2)
+    raise RuntimeError("DNS and protected baseline did not settle after service restart")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path)
@@ -235,22 +422,34 @@ def main():
     if args.rollback:
         if not args.apply or os.geteuid() != 0:
             parser.error("rollback requires root and --apply")
+        import fcntl
+        transaction_lock = args.rollback.with_suffix(".lock").open("a")
+        fcntl.flock(transaction_lock, fcntl.LOCK_EX)
         record = json.loads(args.rollback.read_text(encoding="utf8"))
         if record.get("version") != VERSION or record.get("base") != str(base):
             parser.error("rollback record does not match installation")
         if args.watchdog and record.get("verified"):
             return
+        if record.get("rolled_back"):
+            return
+        if args.watchdog:
+            fence_worker(record)
         destinations = [Path(record[k]).resolve() for k in ["previous_binary", "previous_web"]]
         if not all(path.exists() and path.is_relative_to(base) for path in destinations):
             parser.error("rollback targets unavailable")
         restore_engine_telemetry(base, record)
         restore_routing(base, record)
         switch_link(destinations[0], binary); switch_link(destinations[1], web)
+        restore_dns_worker(base, record)
         command("systemctl", "restart", "foxray.service")
         if record.get("dns_backup"):
             dns.restore_legacy(record["dns_backup"])
         if not healthy(args.health, record["previous_version"]):
             raise RuntimeError("rollback health check failed")
+        recover_capture(base, record)
+        command("systemctl", "restart", "foxray.service")
+        record["rolled_back"] = True
+        write_record(args.rollback, record)
         print(json.dumps({"rolled_back": True, "version": record["previous_version"]}))
         return
     if not args.archive or not args.sha256:
@@ -262,6 +461,8 @@ def main():
         return
     if os.geteuid() != 0:
         parser.error("--apply requires root")
+    if os.getpgrp() != os.getpid():
+        os.setpgid(0, 0)
     if not current or not isinstance(current, str):
         parser.error("current management version is unavailable")
     pending = base / "private/manager-upgrade-plan.json"
@@ -285,20 +486,69 @@ def main():
               "previous_binary": str(previous_binary), "previous_web": str(previous_web),
               "new_binary": str(stage / ("foxray_v" + VERSION)), "new_web": str(stage / "web"),
               "package_sha256": args.sha256, "baseline": before}
+    record["worker_pid"] = os.getpid()
+    record["worker_start"] = Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]
     record_path = private / ("migration-v" + VERSION + "-" + stamp + ".json")
+    record["capture_record"] = str(private / ("capture-v" + VERSION + "-" + stamp + ".json"))
+    # Repair is separate from upgrade. Never accept a damaged retry baseline.
+    repair_path = record_path.with_name("pre-repair-v" + VERSION + "-" + stamp + ".json")
+    write_record(repair_path, record)
+    repair_watchdog = "foxray-pre-repair-" + stamp
+    arm_watchdog(base, repair_path, args.health, repair_watchdog)
+    try:
+        command("systemctl", "stop", "foxray.service")
+        capture(base, record, "checkpoint")
+        command(record["new_binary"], "--base", str(base), "--install-capture-lifecycle")
+        capture(base, record, "reconcile")
+        command("systemctl", "restart", "foxray.service")
+        if not healthy(args.health, current):
+            raise RuntimeError("pre-repair manager failed health check")
+        capture(base, record, "verify")
+        verify_business(base)
+        with decision_lock(repair_path):
+            if json.loads(repair_path.read_text()).get("rolled_back"):
+                raise RuntimeError("pre-repair watchdog rolled back")
+            capture(base, record, "commit")
+            record["verified"] = True
+            write_record(repair_path, record)
+        command("systemctl", "stop", repair_watchdog + ".timer")
+    except Exception:
+        with decision_lock(repair_path):
+            try:
+                recover_capture(base, record)
+                if not healthy(args.health, current):
+                    raise RuntimeError("old manager unavailable")
+                record["rolled_back"] = True
+                write_record(repair_path, record)
+                command("systemctl", "stop", repair_watchdog + ".timer")
+            except Exception:
+                record["rollback_failed"] = True
+                write_record(repair_path, record)
+                raise RuntimeError("pre-repair failed; recovery not verified, watchdog retained; upgrade was not started") from None
+        raise RuntimeError("pre-repair failed; saved capture restored and verified; upgrade was not started") from None
+    before = dns.protected_snapshot(base, include_dns=not args.retire_legacy_dns)
+    record["baseline"] = before
+    record["verified"] = False
+    record["capture_record"] = str(private / ("capture-upgrade-v" + VERSION + "-" + stamp + ".json"))
+    record["previous_dns_worker"] = (private / "dns-worker.enabled").is_file()
+    save_monitor_settings(base, record, record_path)
+    if record["previous_dns_worker"]:
+        raw = (private / "dns-policy-v1.json").read_bytes()
+        backup = record_path.with_suffix(".dns-policy-backup")
+        with backup.open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(raw)
+        record.update(dns_policy_backup=str(backup), dns_policy_sha256=digest(raw))
+    elif (private / "dns-policy-v1.json").exists():
+        raise RuntimeError("unexpected inactive DNS policy file")
     if args.retire_legacy_dns:
         record["dns_backup"] = dns.backup_legacy(private / ("dns-v" + VERSION + "-" + stamp))
     write_record(record_path, record)
-    recovery = private / ("recovery-v" + VERSION + "-" + stamp)
-    recovery.mkdir(mode=0o700)
-    for name in [Path(__file__).name, "dns_unification_v0.9.242.py"]:
-        shutil.copyfile(Path(__file__).with_name(name), recovery / name)
-        (recovery / name).chmod(0o600)
     watchdog = "foxray-rollback-" + stamp
-    command("systemd-run", "--unit=" + watchdog, "--on-active=240s", sys.executable,
-            str(recovery / Path(__file__).name), "--base", str(base), "--health", args.health,
-            "--rollback", str(record_path), "--apply", "--watchdog")
+    arm_watchdog(base, record_path, args.health, watchdog)
     try:
+        command("systemctl", "stop", "foxray.service")
+        capture(base, record, "checkpoint")
         if dns.protected_snapshot(base, include_dns=not args.retire_legacy_dns) != before:
             raise RuntimeError("protected baseline changed before activation")
         ensure_public_rules(base, files)
@@ -331,11 +581,23 @@ def main():
             record["routing_after_sha256"] = digest(config_path.read_bytes())
             write_record(record_path, record)
         prepare_engine_telemetry(base, Path(record["new_binary"]), record, record_path)
+        record["dns_transition"] = True
+        write_record(record_path, record)
         switch_link(record["new_binary"], binary); switch_link(record["new_web"], web)
+        stage_dns_worker(base, record)
         command("systemctl", "restart", "foxray.service")
         if not healthy(args.health, VERSION):
             raise RuntimeError("new management service failed health check")
         activate_engine_telemetry(base, record)
+        capture(base, record, "reconcile")
+        worker = check_dns_worker(base, record)
+        command("systemctl", "restart", "foxray.service")
+        wait_for_settled_baseline(base, record)
+        if not healthy(args.health, VERSION):
+            raise RuntimeError("management health check failed after DNS isolation restart")
+        record["dns_worker"] = check_dns_worker(base, record)
+        if record["dns_worker"]["pid"] != worker["pid"]:
+            raise RuntimeError("DNS worker restarted during management restart")
         record["dns_checks"] = dns.validate_dns((1057,))
         if record.get("dns_backup"):
             dns.apply_legacy(record["dns_backup"])
@@ -346,21 +608,30 @@ def main():
         if changed:
             record["changed_categories"] = changed
             raise RuntimeError("post-update baseline changed: " + ", ".join(changed))
-        record["verified"] = True; record["after"] = after
-        write_record(record_path, record)
+        capture(base, record, "verify")
+        record["business_checks"] = verify_business(base)
+        with decision_lock(record_path):
+            if json.loads(record_path.read_text()).get("rolled_back"):
+                raise RuntimeError("independent watchdog already rolled back")
+            capture(base, record, "commit")
+            record["verified"] = True; record["after"] = after
+            write_record(record_path, record)
         command("systemctl", "stop", watchdog + ".timer")
     except Exception:
-        record["verified"] = False
-        restore_engine_telemetry(base, record)
-        restore_routing(base, record)
-        switch_link(previous_binary, binary); switch_link(previous_web, web)
-        command("systemctl", "restart", "foxray.service")
-        if record.get("dns_backup"):
-            dns.restore_legacy(record["dns_backup"])
-        record["rolled_back"] = healthy(args.health, current)
-        write_record(record_path, record)
-        if record["rolled_back"]:
-            command("systemctl", "stop", watchdog + ".timer")
+        with decision_lock(record_path):
+            record["verified"] = False
+            restore_engine_telemetry(base, record)
+            restore_routing(base, record)
+            switch_link(previous_binary, binary); switch_link(previous_web, web)
+            restore_dns_worker(base, record)
+            command("systemctl", "restart", "foxray.service")
+            if record.get("dns_backup"):
+                dns.restore_legacy(record["dns_backup"])
+            recover_capture(base, record)
+            record["rolled_back"] = healthy(args.health, current)
+            write_record(record_path, record)
+            if record["rolled_back"]:
+                command("systemctl", "stop", watchdog + ".timer")
         raise
     print(json.dumps({"updated": True, "version": VERSION, "forwarding_semantics_unchanged": True, "core_telemetry_migrated": bool(record.get("engine_telemetry")), "record": str(record_path)}))
 

@@ -1,7 +1,6 @@
 import { homeMotionEnabled, setHomeMotionEnabled } from "./home_header";
 import { PageBackgroundSettings } from "./page_background";
 import { hasChanges } from "./settings_save";
-import { SettingInfo } from "./ui";
 import { PageDisplayRangeIcon } from "./requirement_icons";
 import { ColorInput } from "./color_input";
 import { createPortal } from "react-dom";
@@ -25,7 +24,6 @@ import {
   overviewSurfaceError,
   overviewTextError,
 } from "./overview_surfaces";
-import { SlidersHorizontal } from "lucide-react";
 import {
   DEFAULT_SERVICE_THEME,
   SERVICE_STYLE_FIELDS,
@@ -706,8 +704,8 @@ function OverviewLayoutSettings({
       duplicateTarget={topSaveTarget}
       localActionsEnabled={!!r.data}
       title="配置与同步"
-      defaultsLabel="全部恢复默认"
-      saveLabel="全部保存并应用"
+      defaultsLabel="恢复默认"
+      saveLabel="保存并应用"
       disabled={!r.data || !!surfaceError || sectionBusy}
       defaults={() =>
         setDraft({
@@ -1463,27 +1461,8 @@ function OverviewLayoutSettings({
           )}
         </div>
       </div>
-      {usePageSave ? (
-        <>
-          <ErrorLine error={r.error || sectionError} />
-          {saveCard}
-        </>
-      ) : (
-        <div className="save-all-footer overview-sync-footer">
-          <div className="overview-sync-copy">
-            <h2 className="metric-heading tone-green">
-              <SlidersHorizontal size={18} />
-              配置与同步
-              <SettingInfo
-                label="配置与同步"
-                text={<>在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。</>}
-              />
-            </h2>
-          </div>
-          <ErrorLine error={r.error || sectionError} />
-          {saveCard}
-        </div>
-      )}
+      <ErrorLine error={r.error || sectionError} />
+      {saveCard}
     </>
   );
 }

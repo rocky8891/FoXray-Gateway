@@ -1723,8 +1723,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           </div>
         </Panel>}
         {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
-        {(network ? (basic||advanced||automatic) : state.components.xray) && <div className="save-all-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
-          <div><h2 className="metric-heading tone-green">{labelIcon("配置与同步",20)}配置与同步<SettingInfo label="配置与同步" text="分流配置与高级设置共用草稿。系统 DNS、WARP 专用 DNS 与额外转发规则通过独立变更预览应用。"/></h2>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}</div>
+        {network && (basic||advanced||automatic) && <div className="save-card-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
+          <div>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}</div>
           <div className="actions">
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>恢复默认</Button>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃修改</Button>

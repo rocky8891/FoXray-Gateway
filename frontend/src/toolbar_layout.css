@@ -311,7 +311,7 @@
 .capture-rules-toolbar > select { width: auto; max-width: 100%; }
 .capture-rules-toolbar .adaptive-search:not(.is-collapsed) { flex: 1 1 160px; min-width: 0; }
 .capture-rules-toolbar .filter-reset { margin: 0; }
-.xray-capture-exclusions .capture-rules-section > .table-wrap { margin-block: var(--group-gap) 0; }
+.xray-capture-exclusions .capture-rules-section > .table-wrap { margin-block: 0; }
 .capture-rules-section td[data-column="scope"] small { display: block; }
 .capture-rules-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--group-gap); padding: var(--capture-content-inset); border: 1px solid var(--line); border-radius: var(--radius-section); }
 .capture-rules-empty > div { flex: 1 1 220px; min-width: 0; }
