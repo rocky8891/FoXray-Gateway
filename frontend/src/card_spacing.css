@@ -174,3 +174,8 @@
 #root .settings-section > .adaptive-table-tools:has(+ .table-wrap) {
   margin-block-end: 0;
 }
+
+/* The table wrapper owns spacing. Nested toolbars must not add it again. */
+#root .adaptive-table-actions > .management-toolbar {
+  margin-block: 0;
+}
