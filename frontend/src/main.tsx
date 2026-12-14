@@ -722,6 +722,7 @@ function App() {
           </div>
         </header>
       </div>
+      {state && <NetworkPending act={act} readOnly={state.read_only} />}
       <TrafficWindowContext.Provider
         value={{
           global: Number(state?.manager_settings.traffic_chart_window_seconds || 30),
@@ -777,7 +778,6 @@ function App() {
                       可预览配置和临时密钥，不会修改接口、路由或服务
                     </div>
                   )}
-                  {state && ["network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
                   {!state ? (
                     <Panel>
                       <div className="loading">
@@ -808,7 +808,6 @@ function App() {
           </LiveRefreshContext.Provider>
         </RangeDefaultsContext.Provider>
       </TrafficWindowContext.Provider>
-      {state && !state.read_only && !["proxy","network","routes","rules","firewall"].includes(page) && <NetworkPending act={act} />}
       <ThemedSelects />
     </UpdatesContext.Provider>
     </HomeHeaderContext.Provider>

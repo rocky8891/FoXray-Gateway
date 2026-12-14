@@ -978,28 +978,6 @@ td .score {
   border-radius: var(--radius);
   margin: 14px 0;
 }
-.network-pending {
-  position: fixed;
-  left: 20px;
-  bottom: 20px;
-  z-index: 150;
-  width: min(520px, calc(var(--layout-width,100vw) - 40px));
-  padding: 20px;
-  background: var(--card);
-  border: 1px solid #e8b757;
-  border-radius: var(--radius);
-  box-shadow: 0 10px 40px #0004;
-}
-.network-pending strong {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #e8b757;
-  font-size: 13px;
-}
-.network-pending p {
-  font-size: 12px;
-}
 .task-dock {
   position: fixed;
   right: 16px;
@@ -1308,11 +1286,6 @@ footer {
   }
   .online {
     max-width: 90px;
-  }
-  .network-pending {
-    bottom: 10px;
-    left: 10px;
-    width: calc(var(--layout-width,100vw) - 20px);
   }
   .table-wrap table,
   .table-wrap tbody {

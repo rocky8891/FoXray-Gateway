@@ -12,7 +12,7 @@ import { SettingInfo } from "./ui";
 import { NumberInput } from "./ui";
 import { ActionMenu } from "./action_menu";
 import { formatCapacity } from "./host";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -1634,25 +1634,76 @@ function PeerEditor({
     </div>
   );
 }
-export function NetworkPending({ act, inline = false, readOnly = false }: { act: Act; inline?: boolean; readOnly?: boolean }) {
+export function NetworkPending({ act, readOnly = false }: { act: Act; readOnly?: boolean }) {
   const { data, error: resourceError, refresh } = useResource<{ plans: Plan[]; server_time?: number }>("/api/network/plans", 2000);
-  useEffect(() => observeConfigurationPlans(data?.plans || []), [data]);
-  const [, tick] = useState(0), [offset, setOffset] = useState(0), [busy,setBusy] = useState(""), [failure,setFailure]=useState("");
-  useEffect(() => { const t=setInterval(()=>tick(n=>n+1),1000); return ()=>clearInterval(t); }, []);
-  useEffect(() => { if (typeof data?.server_time === "number" && Number.isFinite(data.server_time)) setOffset(Date.now()/1000-data.server_time); },[data]);
-  const pending = data?.plans.filter(p=>p.status === "awaiting_confirmation") || [];
-  const [dismissed,setDismissed]=useState("");
-  const notice=pending.find(p=>p.id!==dismissed);
-  const run = async (p:Plan, operation:string) => {
-    if (readOnly || busy) return;
-    setBusy(p.id+operation); setFailure("");
-    try { const ok = await act("/api/network/"+operation,{id:p.id}); if(!ok) setFailure("操作未完成，请核对状态后重试；变更仍按服务端期限自动回退。"); await refresh(); }
-    catch(e) {setFailure(errorMessage(e));} finally {setBusy("");}
+  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const [busy, setBusy] = useState(""), [failure, setFailure] = useState("");
+  const [, tick] = useState(0);
+  const pending = useMemo(() => data?.plans.filter(p => p.status === "awaiting_confirmation") || [], [data]);
+  const offset = useMemo(() => typeof data?.server_time === "number" && Number.isFinite(data.server_time)
+    ? Date.now() / 1000 - data.server_time : 0, [data]);
+  useEffect(() => {
+    if (!data) return;
+    observeConfigurationPlans(data.plans);
+    setDismissed(old => {
+      const keep = pending.filter(p => old.has(p.id));
+      return old.size === keep.length ? old : new Set(keep.map(p => p.id));
+    });
+    if (!pending.length) setFailure("");
+  }, [data, pending]);
+  useEffect(() => {
+    if (!pending.length) return;
+    const timer = setInterval(() => tick(n => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [pending.length]);
+  const notice = pending.find(p => !dismissed.has(p.id));
+  const remaining = (p: Plan) => remainingPlanSeconds(p.expires, Date.now() / 1000 - offset);
+  const run = async (p: Plan, operation: "confirm" | "rollback") => {
+    if (readOnly || busy || (operation === "confirm" && (!remaining(p) || resourceError))) return;
+    setBusy(p.id + operation);
+    setFailure("");
+    try {
+      const ok = await act("/api/network/" + operation, { id: p.id });
+      if (!ok) setFailure("操作未完成，请核对状态后重试。变更仍按服务端期限自动回退。");
+      await refresh();
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
   };
-  return pending.length ? <>{notice&&<Modal title="网络变更待确认" onClose={()=>setDismissed(notice.id)}><div className="network-confirm-content"><p>{notice.summary}</p><p className="network-confirm-countdown" role="timer">{remainingPlanSeconds(notice.expires,Date.now()/1000-offset)} 秒后自动回退</p><p>请确认管理连接、VPN 和业务访问正常，再保留本次变更。</p><ErrorLine error={failure||resourceError||""}/><div className="modal-actions"><Button variant="danger" disabled={readOnly||!!busy} onClick={()=>void run(notice,"rollback")}>立即回退</Button><Button variant="primary" disabled={readOnly||!!busy||remainingPlanSeconds(notice.expires,Date.now()/1000-offset)===0||!!resourceError} onClick={()=>void run(notice,"confirm")}>确认保留</Button></div></div></Modal>}{!notice&&<section className={inline?"network-pending-banner":"network-pending"} aria-label="网络变更待确认" role="region">
-    {pending.map(p=>{const remaining=remainingPlanSeconds(p.expires,Date.now()/1000-offset);return <div className="network-pending-item" key={p.id}>
-      <div className="network-pending-description"><strong><AlertTriangle size={17}/>有 {pending.length} 项网络变更待确认</strong><p>{p.summary}</p><small role="timer" aria-live="off">{remaining>0?remaining+"秒后自动回退":"确认期限已到，正在核对自动回退状态"}</small>{readOnly&&<small>只读预览：请在正式服务确认或回退。</small>}</div>
-      <div className="actions"><Button variant="primary" disabled={readOnly||!!busy||remaining===0||!!resourceError} onClick={()=>void run(p,"confirm")}>{busy===p.id+"confirm"?"正在确认…":"确认保留"}</Button><Button variant="danger" disabled={readOnly||!!busy} onClick={()=>void run(p,"rollback")}>{busy===p.id+"rollback"?"正在回退…":"立即回退"}</Button></div>
-    </div>})}<ErrorLine error={failure||resourceError||""}/>
-  </section>}</> : null;
+  if (!pending.length) return null;
+  const countdown = (p: Plan) => {
+    const seconds = remaining(p);
+    return seconds ? seconds + " 秒后自动回退" : "确认期限已到，正在核对自动回退状态";
+  };
+  const confirm = (p: Plan) => <Button variant="primary" disabled={readOnly || !!busy || !remaining(p) || !!resourceError} onClick={() => void run(p, "confirm")}>{busy === p.id + "confirm" ? "正在确认…" : "确认保留"}</Button>;
+  const rollback = (p: Plan) => <Button variant="danger" disabled={readOnly || !!busy} onClick={() => void run(p, "rollback")}>{busy === p.id + "rollback" ? "正在回退…" : "立即回退"}</Button>;
+  if (notice) return (
+    <Modal key={notice.id} title="网络变更待确认" onClose={() => setDismissed(old => new Set(old).add(notice.id))}>
+      <div className="network-confirm-content">
+        <p>{notice.summary}</p>
+        <p className="network-confirm-countdown" role="timer">{countdown(notice)}</p>
+        <p>{readOnly ? "只读预览，请在正式服务确认或回退。" : "请确认管理连接、VPN 和业务访问正常，再保留本次变更。"}</p>
+        <ErrorLine error={failure || resourceError} />
+        <div className="modal-actions">{rollback(notice)}{confirm(notice)}</div>
+      </div>
+    </Modal>
+  );
+  return (
+    <section className="network-pending-banner" aria-label="网络变更待确认" role="region">
+      {pending.map(p => (
+        <div className="network-pending-item" key={p.id}>
+          <div className="network-pending-description">
+            <strong><AlertTriangle size={17} />有 {pending.length} 项网络变更待确认</strong>
+            <p>{p.summary}</p>
+            <small role="timer" aria-live="off">{countdown(p)}</small>
+            {readOnly && <small>只读预览，请在正式服务确认或回退。</small>}
+          </div>
+          <div className="actions">{confirm(p)}{rollback(p)}</div>
+        </div>
+      ))}
+      <ErrorLine error={failure || resourceError} />
+    </section>
+  );
 }

@@ -184,6 +184,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   const [dataPath, setDataPath] = useState("");
+  const [errorPath, setErrorPath] = useState("");
   const previousScope = useRef("");
   const lastRevision = useRef({ path: "", revision: "", at: 0 });
   const previousTraffic = useRef<{ path: string; result: Dict; refreshed: number } | null>(null);
@@ -230,6 +231,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
           if (kind) lastRevision.current = { path, revision, at: Date.now() };
           setData(next);
           setDataPath(path);
+          setErrorPath("");
           setError("");
           const value = next as unknown as Dict;
           if (trafficHistory && value.complete === true) {
@@ -255,6 +257,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
       } catch (e) {
         if (current === seq.current && !controller.signal.aborted) {
           lastRevision.current = { path: "", revision: "", at: 0 };
+          setErrorPath(path);
           setError(errorMessage(e));
           const old = health.get(path);
           health.set(path, {
@@ -300,6 +303,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
   return {
     data,
     dataPath,
+    errorPath,
     error,
     loading,
     refresh: useCallback(async () => { await refresh(true); }, [refresh]),

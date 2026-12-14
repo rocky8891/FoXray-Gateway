@@ -317,9 +317,9 @@ export function LogsHub({ state, act }: { state: State; act: Act }) {
       ) : tab === "settings" ? (
         <LogSettings state={state} act={act} />
       ) : tab === "probes" ? (
-        <Operations kind="probe" title="检测日志" />
+        <Operations key="probes" kind="probe" title="检测日志" />
       ) : tab === "events" ? (
-        <Operations />
+        <Operations key="events" />
       ) : (
         <Switches />
       )}

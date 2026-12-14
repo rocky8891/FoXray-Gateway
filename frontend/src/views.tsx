@@ -1,4 +1,3 @@
-import { NetworkPending } from "./network";
 import { ProxyLive } from "./proxy_live";
 import { LiveTopologySettings } from "./live_topology";
 import { DNSDiagnostic } from "./dns_diagnostic";
@@ -587,32 +586,68 @@ export function Operations({
   title?: string;
 }) {
   const { isLogRead: isWithinReadState, markRead, markAllLogsRead, saving } = useReadState();
-  const [before, setBefore] = useState(""),
-    [archive, setArchive] = useState<Operation[]>([]),
-    [detail, setDetail] = useState<Dict | null>(null),
-    [failure, setFailure] = useState("");
-  const { data, error, refresh } = useResource<{
-    items: Operation[];
-    next: string;
-  }>(
-    (kind === "probe" ? "/api/detection-logs" : "/api/operations") +
-      (before ? "?before=" + encodeURIComponent(before) : ""),
-    10000,
-  );
+  type LogPage = { items: Operation[]; next?: string };
+  const path = kind === "probe" ? "/api/detection-logs" : "/api/operations";
+  // The poller always owns the latest page. Only explicit history requests advance the cursor.
+  const { data, error, refresh } = useResource<LogPage>(path, 10000);
+  const [archive, setArchive] = useState<LogPage | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const [detail, setDetail] = useState<Dict | null>(null);
+  const [failure, setFailure] = useState("");
+  const olderRequest = useRef<AbortController | null>(null);
+  const detailRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    olderRequest.current?.abort();
+    detailRequest.current?.abort();
+  }, []);
+  const merge = (items: Operation[]) => [...new Map(items.map(row => [row.id, row])).values()];
+  const rows = merge([...(archive?.items || []), ...(data?.items || [])]);
+  const before = archive ? archive.next : data?.next;
+  // Once history is expanded, retain rows displaced by incoming entries.
   useEffect(() => {
-    if (data?.items && before)
-      setArchive((old) => [
-        ...new Map([...old, ...data.items].map((r) => [r.id, r])).values(),
-      ]);
-  }, [before, data]);
-  const rows = [
-    ...new Map(
-      [...(before ? archive : []), ...(data?.items || [])].map((r) => [
-        r.id,
-        r,
-      ]),
-    ).values(),
-  ];
+    if (!data) return;
+    setArchive(old => {
+      if (!old) return null;
+      const latest = new Set(data.items.map(row => row.id));
+      // Do not silently bridge a gap after a long absence or a burst larger than one page.
+      if (!old.items.some(row => latest.has(row.id))) return null;
+      return { ...old, items: merge([...old.items, ...data.items]) };
+    });
+  }, [data]);
+  const loadOlder = async () => {
+    if (!before || olderRequest.current) return;
+    const controller = new AbortController();
+    olderRequest.current = controller;
+    setLoadingOlder(true);
+    setArchiveError("");
+    try {
+      const page = await api<LogPage>(path + "?before=" + encodeURIComponent(before), undefined, controller.signal);
+      if (!controller.signal.aborted) setArchive(old => ({
+        next: page.next,
+        items: merge([...page.items, ...rows, ...(old?.items || [])]),
+      }));
+    } catch (e) {
+      if (!controller.signal.aborted) setArchiveError(errorMessage(e));
+    } finally {
+      if (!controller.signal.aborted) setLoadingOlder(false);
+      olderRequest.current = null;
+    }
+  };
+  const showDetail = async (row: Operation) => {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    setFailure("");
+    try {
+      const result = await api<Dict>("/api/operations/" + encodeURIComponent(row.id), undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      setDetail(result);
+      if (kind === "probe") markRead(logReadKeys(row));
+    } catch (e) {
+      if (!controller.signal.aborted) setFailure(errorMessage(e));
+    }
+  };
   const widthKey = `logs-${kind || "operations"}`;
   const logScope = () => kind === "probe" ? "probes" : "operations";
   const isLogRead = (row: Operation) => kind !== "probe" || row.read === true || isWithinReadState(logScope(), row.time, logReadKeys(row));
@@ -632,21 +667,14 @@ export function Operations({
           {kind === "probe" && <MarkAllReadButton disabled={saving || !rows.some(r => !isLogRead(r))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />}
         </>}
       />
-      <ErrorLine error={error || failure} />
+      <ErrorLine error={error || archiveError || failure} />
       <Table
         columnSizingKey={widthKey}
-        footerActions={
-          data?.next && (
-            <Button
-              onClick={() => {
-                setArchive(rows);
-                setBefore(data.next);
-              }}
-            >
-              加载更早记录
-            </Button>
-          )
-        }
+        footerActions={before && (
+          <Button disabled={loadingOlder} onClick={() => void loadOlder()}>
+            {loadingOlder ? "加载中…" : "加载更早记录"}
+          </Button>
+        )}
         rows={table.rows}
         rowKey={(r) => r.id}
         columns={table.columns([
@@ -694,11 +722,7 @@ export function Operations({
                 iconOnly
                 title="查看日志"
                 ariaLabel="查看日志"
-                onClick={() => {
-                  void api<Dict>("/api/operations/" + encodeURIComponent(r.id))
-                    .then((data) => { setDetail(data); if (kind === "probe") markRead(logReadKeys(r)); })
-                    .catch((e) => setFailure(errorMessage(e)));
-                }}
+                onClick={() => void showDetail(r)}
               >
                 {labelIcon("查看日志", 18)}
               </Button>
@@ -708,7 +732,7 @@ export function Operations({
       />
       {detail && (
         <Modal
-          title="操作日志详情"
+          title={title + "详情"}
           className="log-detail-modal"
           inlineCopy
           copyText={JSON.stringify(detail, null, 2)}
@@ -1251,7 +1275,6 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
       {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
-      {(basic||advanced||automatic) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
       {network && <ProxyLive state={state} active={proxyTab} />}
       {advanced && <LiveTopologySettings state={state} />}
       {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
