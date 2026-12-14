@@ -17,7 +17,19 @@ export function isConfigurationWrite(path: string) {
   return route.startsWith("/api/") && !/(?:^|[/-])(?:preview|test|diagnostics?|targets|check|view|address|keys|export|home-monitor|login|logout|cancel)(?:[/-]|$)/.test(route) && !["/api/probe", "/api/speed", "/api/network/plan", "/api/logs/read-state"].includes(route);
 }
 let revision = 0;
+let batchDepth = 0, needsRefresh = false;
+export async function batchConfiguration(work: () => Promise<void>) {
+  batchDepth++;
+  try { await work(); }
+  finally {
+    if (--batchDepth === 0 && needsRefresh) {
+      needsRefresh = false;
+      await refreshConfiguration();
+    }
+  }
+}
 export async function refreshConfiguration() {
+  if (batchDepth) { needsRefresh = true; return; }
   const current = ++revision;
   const jobs = [...readers].filter(({ path }) =>
     !/^\/api\/(?:tasks|diagnostics|connections|latency-history|traffic\/history|system\/history)(?:[/?]|$)/.test(path));

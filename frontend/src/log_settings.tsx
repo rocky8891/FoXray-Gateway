@@ -15,16 +15,17 @@ const defaults: Dict = {
   size_unit: "GB",
 };
 function LogTypeSettings({
+  resource,
   kind,
   title,
   act,
 }: {
+  resource: ReturnType<typeof useResource<Dict>>;
   kind: string;
   title: string;
   act: Act;
 }) {
-  const resource = useResource<Dict>("/api/logs/retention", 15000),
-    [draft, setDraft] = useState<Dict | null>(null);
+  const [draft, setDraft] = useState<Dict | null>(null);
   const policy = { ...defaults, ...record(resource.data?.[kind]), ...draft };
   const set = (key: string, value: unknown) =>
     setDraft({ ...policy, [key]: value });
@@ -113,8 +114,7 @@ function LogTypeSettings({
         save={async () => {
           const ok = await act("/api/logs/retention?kind=" + kind, policy);
           if (ok) {
-            await resource.refresh();
-            setDraft(null);
+            setDraft(previous => previous && hasChanges(previous,policy) ? previous : null);
           }
           return ok;
         }}
@@ -123,6 +123,7 @@ function LogTypeSettings({
   );
 }
 export function LogRetentionSettings({ act }: { act: Act }) {
+  const resource = useResource<Dict>("/api/logs/retention", 15000);
   return (
     <SettingsSaveProvider expected={4}>
       {[
@@ -131,7 +132,7 @@ export function LogRetentionSettings({ act }: { act: Act }) {
         ["switches", "切换日志"],
         ["diagnostics", "诊断日志"],
       ].map(([kind, title]) => (
-        <LogTypeSettings key={kind} kind={kind} title={title} act={act} />
+        <LogTypeSettings resource={resource} key={kind} kind={kind} title={title} act={act} />
       ))}
     </SettingsSaveProvider>
   );

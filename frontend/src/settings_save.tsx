@@ -1,3 +1,5 @@
+import { useDraftGuard, useDrafts, locate } from "./drafts";
+import { batchConfiguration } from "./config_sync";
 import { SettingInfo } from "./ui";
 import { createPortal } from "react-dom";
 import { SlidersHorizontal } from "lucide-react";
@@ -69,9 +71,17 @@ export function SettingsSaveProvider({
       [...entries.current.values()].filter((item) => item.dirty).length,
     );
     setBlockedCount(
-      [...entries.current.values()].filter((item) => item.disabled).length,
+      [...entries.current.values()].filter((item) => item.dirty && item.disabled).length,
     );
   }, [parentRegister]);
+  const drafts = useDrafts();
+  const independent = drafts.filter(item => item.separate);
+  const changed = [...entries.current.values()].filter(item => item.dirty);
+  const [failed, setFailed] = useState<Entry>();
+  const pending = useRef(false);
+  useEffect(()=>{
+    if (!dirtyCount && !busy) setFailed(undefined);
+  },[dirtyCount,busy]);
   const controls = (
     <>
           <Button
@@ -86,8 +96,8 @@ export function SettingsSaveProvider({
           <Button
             disabled={busy}
             onClick={() => {
-              for (const item of entries.current.values()) item.discard?.();
-              setMessage("已放弃未保存修改");
+              for (const item of entries.current.values()) item.dirty && item.discard?.();
+              setMessage("已放弃随本页保存的修改");
             }}
           >
             放弃保存
@@ -95,40 +105,44 @@ export function SettingsSaveProvider({
           <Button
             variant="primary"
             highlighted={dirtyCount > 0}
-            disabled={busy || count < expected || blockedCount > 0}
+            disabled={busy || !dirtyCount || count < expected || blockedCount > 0}
             onClick={() => {
+              if(pending.current)return;
+              pending.current=true;
               setBusy(true);
+              setFailed(undefined);
               void (async () => {
+                const queue = changed.slice().sort((a,b) => a.node && b.node && (a.node.compareDocumentPosition(b.node) & Node.DOCUMENT_POSITION_PRECEDING) ? 1 : -1);
+                let done = 0;
                 try {
-                  for (const item of [...entries.current.values()].sort(
-                    (a, b) =>
-                      a.node && b.node
-                        ? a.node.compareDocumentPosition(b.node) &
-                          Node.DOCUMENT_POSITION_FOLLOWING
-                          ? -1
-                          : 1
-                        : 0,
-                  )) {
-                    setMessage("正在提交：" + item.title);
-                    if (!(await item.save())) {
-                      setMessage("未完成：" + item.title + "；已停止后续提交");
-                      return;
+                  await batchConfiguration(async () => {
+                    for (const item of queue) {
+                      setMessage("正在提交 " + item.title);
+                      if (!await item.save()) throw new Error();
+                      done++;
                     }
-                  }
-                  setMessage("全部配置已提交；异步应用状态见当前任务");
+                  });
+                  setMessage("已提交 " + done + " 项，异步应用结果见任务中心");
                 } catch {
-                  setMessage("提交失败，请查看操作提示");
+                  setFailed(queue[done]);
+                  setMessage("已提交 " + done + " 项、失败 1 项、未提交 " + (queue.length-done-1) + " 项。修正后可重试");
                 } finally {
+                  pending.current=false;
                   setBusy(false);
                 }
               })();
             }}
           >
-            {inline ? "保存并应用" : "全部保存并应用"}
+            {failed && dirtyCount ? "重试未保存项" : inline ? "保存并应用" : "全部保存并应用"}
           </Button>
     </>
   );
-  const feedback = message && <p className="small muted" role="status">{message}</p>;
+  const feedback = <>
+    {dirtyCount > 0 && <span className="small">随本页保存 {dirtyCount} 项 · {changed.map(item=>item.title).join("、")}</span>}
+    {!inline && independent.length > 0 && <span className="small"> 独立保存，批量操作不处理 · {independent.map(item=>item.title).join("、")}</span>}
+    {message && <span role="status" className="small muted"> {message}</span>}
+    {failed && changed.some(item=>item.title===failed.title) && <button className="link-button" type="button" onClick={()=>locate(failed.node)}>定位失败项 · {failed.title}</button>}
+  </>;
   const footer = count > 1 && (inline || !parentRegister) && (
     inline ? <div className="save-card-footer save-group-footer">{feedback}{controls}</div>
       : <SettingsSavePanel feedback={feedback}>{controls}</SettingsSavePanel>
@@ -170,6 +184,7 @@ export function SaveCard({
     latest = useRef(save),
     blocked = useRef(disabled),
     [busy, setBusy] = useState(false);
+  useDraftGuard(title, dirty, !register, element);
   const reset = useRef(discard);
   const defaultRef = useRef(defaults);
   defaultRef.current = defaults;
@@ -202,6 +217,7 @@ export function SaveCard({
   }, [register, id, title, perform, disabled, busy, dirty]);
   const controls = (duplicate = false) => (
     <div className="save-card-footer" ref={duplicate ? undefined : element}>
+      <span className="small muted scope-label">{register ? "随本页保存" : "独立保存"}{dirty ? " · 已修改" : ""}</span>
       <Button
         disabled={(disabled && !localActionsEnabled) || busy || !defaults}
         onClick={() => defaults?.()}
@@ -217,7 +233,7 @@ export function SaveCard({
       <Button
         variant="primary"
         highlighted={dirty}
-        disabled={disabled || busy}
+        disabled={disabled || busy || !dirty}
         onClick={() => void perform()}
       >
         {saveLabel}

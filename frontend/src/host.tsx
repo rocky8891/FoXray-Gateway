@@ -805,16 +805,35 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   useEffect(() => setLoads([defaultLoad]), [defaultLoad]);
   useEffect(() => setCPUs([defaultCPU]), [defaultCPU]);
   useEffect(() => setMemories([defaultMemory]), [defaultMemory]);
-  const query = "?view=charts&" + timeRange.query;
-  const history = useResource<Dict>("/api/system/history" + query, 60000),
-    items = list(history.data?.items),
-    current = record(system.data?.current);
+  const hostPath = "/api/system/history?view=charts&" + timeRange.query;
+  const charts = useResource<Dict>(hostPath, 60000, true, true);
+  const current = record(system.data?.current);
   const chartWindow = useTrafficWindow("host");
   const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
   const networkScope = `${nic}|${timeRange.query}`;
   const zoomRange = networkZoom?.scope === networkScope ? networkZoom.range : undefined;
   const networkQuery = zoomRange ? `start=${zoomRange[0]}&end=${zoomRange[1]}` : timeRange.query;
-  const network = useResource<Dict>(`/api/system/history?view=network&device=${encodeURIComponent(nic)}&${networkQuery}&window=${chartWindow}`, 60000, enabledItems.network !== false);
+  const networkPath = `/api/system/history?view=network&device=${encodeURIComponent(nic)}&${networkQuery}&window=${chartWindow}`;
+  const withNetwork = enabledItems.network !== false;
+  const traffic = useResource<Dict>(networkPath, 60000, withNetwork, true);
+  // Publish both series together, retaining the last complete range on failure.
+  const [shown,setShown]=useState<{host:Dict;net:Dict|null;device:string;range:string;query:string}>();
+  const ready=charts.dataPath===hostPath && !charts.error && !!charts.data && charts.data.complete!==false &&
+    (!withNetwork || (traffic.dataPath===networkPath && !traffic.error && traffic.data?.complete===true));
+  useEffect(()=>{
+    if(ready && charts.data) setShown({host:charts.data,net:withNetwork?traffic.data:null,device:nic,range:timeRange.active,query:timeRange.query});
+  },[ready,charts.data,traffic.data,nic,timeRange.active,timeRange.query,withNetwork]);
+  const history={...charts,data:shown?.host};
+  const network={...traffic,data:shown?.device===nic && withNetwork ? shown.net : null};
+  const items=useMemo(()=>list(history.data?.items),[history.data]);
+  const pointsWithGaps=useMemo(()=>{
+    const width=Number(history.data?.bucket_seconds);
+    if(!width)return items;
+    return items.flatMap((r,i)=>{
+      const last=i?Number(items[i-1].time):0;
+      return last && Number(r.time)-last>width*1.5 ? [{time:last+width} as Dict,r]:[r];
+    });
+  },[items,history.data]);
   const networkBucket = Number(network.data?.bucket_seconds || 0);
   const networkStart = Number(network.data?.start);
   const networkEnd = Number(network.data?.end);
@@ -822,21 +841,9 @@ export const HostHistoryPage = memo(function HostHistoryPage({
     if (network.data?.complete !== true) return [];
     const points = flowChartPoints(list(network.data.items), networkBucket, [networkStart, networkEnd], uploadDownload);
     if (nic === "physical" || nic === "all") return points;
-    const gaps = list(network.data.link_events).filter(row => row.state === "down").map(row => ({ time: Number(row.time) }));
+    const gaps = list(network.data.link_events).filter(row => row.state === "down").map(row => ({ time: Number(row.time),state:"断链" } as Dict));
     return [...points, ...gaps].sort((a, b) => Number(a.time) - Number(b.time));
   }, [network.data, networkBucket, networkStart, networkEnd, nic]);
-  const net = useMemo(
-    () =>
-      items.map((r) => {
-        const rows = selected(list(r.interfaces), nic);
-        return {
-          time: r.time,
-          download: total(rows, "download_bps"),
-          upload: total(rows, "upload_bps"),
-        };
-      }),
-    [history.data, nic],
-  );
   const io = useMemo(
     () =>
       items.map((r) => {
@@ -878,14 +885,13 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   const exportData = () => {
     const rows = [
       [
-        "时间",
+        "时间(UTC)",
         "CPU(%)",
         "内存(%)",
         "负载1分钟",
         "负载5分钟",
         "负载15分钟",
-        "下载(B/s)",
-        "上传(B/s)",
+        "网卡","网卡桶结束(UTC)","下载均速(B/s)","上传均速(B/s)","下载采样峰值(B/s)","上传采样峰值(B/s)","覆盖率(%)","链路事件",
         "磁盘读取(B/s)",
         "磁盘写入(B/s)",
         "读写次数(次/s)",
@@ -898,16 +904,28 @@ export const HostHistoryPage = memo(function HostHistoryPage({
         r.load1,
         r.load5,
         r.load15,
-        net[i]?.download,
-        net[i]?.upload,
+        ...Array(8).fill(""),
         io[i]?.read,
         io[i]?.write,
         io[i]?.iops,
         io[i]?.latency,
       ]),
     ];
+    // Network zoom and device aggregation use independent bucket boundaries.
+    const byTime = new Map(rows.slice(1).map(row=>[row[0],row]));
+    const iso=(stamp:unknown)=>new Date(Number(stamp)*1000).toISOString();
+    for (const point of networkPoints) {
+      const key=iso(point.time);
+      const rowKey=point.state==='断链'?key+'-link':key;
+      const row=byTime.get(rowKey) || [key,...Array(17).fill("")];
+      row.splice(6,8,nic,point.end==null?"":iso(point.end),point.download,point.upload,
+        point.download_peak,point.upload_peak,point.download_coverage??point.upload_coverage,point.state??"");
+      byTime.set(rowKey,row);
+    }
+    const ordered=[rows[0],...[...byTime.values()].sort((a,b)=>String(a[0]).localeCompare(String(b[0])))];
+    const cell=(v:unknown)=>typeof v==="string" ? '"'+(/^[=+@-]/.test(v)?"'":"")+v.replaceAll('"','""')+'"' : v??"";
     const blob = new Blob(
-      ["\ufeff" + rows.map((r) => r.map((v) => v ?? "").join(",")).join("\n")],
+      ["\ufeff" + ordered.map(r=>r.map(cell).join(",")).join("\n")],
       { type: "text/csv;charset=utf-8" },
     );
     const url = URL.createObjectURL(blob),
@@ -997,7 +1015,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   <RefreshCw size={15} />
                   刷新
                 </Button>
-                <Button disabled={!items.length} onClick={exportData}>
+                <Button disabled={!items.length && !networkPoints.length} onClick={exportData}>
                   <Download size={15} />
                   导出 CSV
                 </Button>
@@ -1011,7 +1029,8 @@ export const HostHistoryPage = memo(function HostHistoryPage({
           />
         )}
 
-        <ErrorLine error={system.error || history.error} />
+        <ErrorLine error={system.error || history.error || (charts.data?.complete===false?"主机历史数据不完整，请重试。":"")} />
+        {shown && !ready && <p role="status" className="small muted">新范围尚未生效，图表和导出仍使用 {shown.range}</p>}
         <HostCoverage items={items} />
         {system.data &&
           ["load", "cpu", "memory", "root"].some(
@@ -1056,7 +1075,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               description="1、5、15 分钟负载；与 CPU 使用率含义不同"
             />
             <HostChart
-              data={items}
+              data={pointsWithGaps}
               fields={loads}
               labels={loads.map(
                 (k) => LOAD_OPTIONS.find((o) => o[0] === k)?.[1] || k,
@@ -1084,7 +1103,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               }
             />
             <HostChart
-              data={items}
+              data={pointsWithGaps}
               fields={cpus}
               labels={cpus.map(
                 (k) => CPU_OPTIONS.find((o) => o[0] === k)?.[1] || k,
@@ -1111,7 +1130,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
               }
             />
             <HostChart
-              data={items}
+              data={pointsWithGaps}
               fields={memories}
               labels={memories.map(
                 (k) => MEMORY_OPTIONS.find((o) => o[0] === k)?.[1] || k,
@@ -1178,7 +1197,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 <div className="inline-metrics host-card-readings host-network-metrics">
                   <span>
                     <ArrowUp size={14} className="traffic-up" />
-                    上传{" "}
+                    当前上传{" "}
                     <strong>
                       {formatRate(
                         total(
@@ -1190,7 +1209,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   </span>
                   <span>
                     <ArrowDown size={14} className="traffic-down" />
-                    下载{" "}
+                    当前下载{" "}
                     <strong>
                       {formatRate(
                         total(
@@ -1231,7 +1250,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 <DevicePicker kind="network" rows={list(current.interfaces)} value={nic} onChange={setNic} />
               </>}
             />
-            <ErrorLine error={network.error || (network.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
+            <ErrorLine error={network.error || (traffic.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
             <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
               onZoom={range => setNetworkZoom({ scope: networkScope, range })} />
           </Panel>
@@ -1241,7 +1260,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
             className="host-connections-wrap"
             style={{ order: "var(--order-connections)" }}
           >
-            <ServerConnections range={timeRange} />
+            <ServerConnections range={{...timeRange,query:shown?.query||timeRange.query}} />
           </div>
         )}
       </div>
@@ -1471,9 +1490,12 @@ function HostCoverage({items}: {items: Dict[]}) {
   const valid = stored.reduce((n, r) => n + Number(r.valid_samples || 0), 0);
   const seconds = stored.reduce((n, r) => n + Number(r.coverage_seconds || 0), 0);
   const missing = stored.filter(r => r.missing === true).length;
+  const observed=stored.filter(r=>typeof r.cpu_percent==="number" && Number(r.valid_samples)>0 && !r.legacy_count);
+  const weight=observed.reduce((sum,r)=>sum+Number(r.valid_samples),0);
+  const mean=weight?observed.reduce((sum,r)=>sum+Number(r.cpu_percent)*Number(r.valid_samples),0)/weight:null;
   const peaks = stored.flatMap(r => typeof r.cpu_percent_peak === "number" && r.peak_basis === "sample" ? [r.cpu_percent_peak] : []);
   return <p className="small muted">
-    {valid > 0 && <>CPU 有效采样 {valid} 次 · 覆盖 {Math.round(seconds)} 秒{peaks.length > 0 && <> · 采样峰值 {Math.max(...peaks).toFixed(2)}%</>}。 </>}
+    {valid > 0 && <>CPU 区间均值 {mean==null||legacy?"—":mean.toFixed(2)+"%"} · 有效采样 {valid} 次 · 覆盖 {Math.round(seconds)} 秒{peaks.length > 0 && <> · 采样峰值 {Math.max(...peaks).toFixed(2)}%</>}。 </>}
     {missing > 0 && <>检测到 {missing} 个采样不完整的时间段。 </>}
     {legacy && <>旧数据仅保留窗口均值，原始峰值与覆盖时间未知。</>}
   </p>;

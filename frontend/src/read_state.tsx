@@ -94,10 +94,16 @@ export function ReadAllIcon() {
   </svg>;
 }
 
-export function MarkAllReadButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return <Button disabled={disabled} onClick={onClick} title="将当前日志范围内截至最新显示记录的日志标为已读">
-    <ReadAllIcon />全部标为已读
-  </Button>;
+export function MarkAllReadButton({disabled,filtered,count,onMatch,canMatch,onClick,cutoff}:{
+  disabled:boolean;filtered:boolean;count:number;onMatch:()=>void;canMatch:boolean;onClick:()=>void;cutoff:number;
+}) {
+  const scope = "将该分类截至 " + new Date(cutoff*1000).toLocaleString() + " 的全部记录标为已读，包含未加载记录。同一环境共享。";
+  return <>
+    {filtered && <Button disabled={disabled||!canMatch} onClick={onMatch} title="只处理已加载且匹配的记录">标记筛选结果已读（{count}）</Button>}
+    <Button disabled={disabled} onClick={()=>{if(window.confirm(scope))onClick()}} title={scope}>
+      <ReadAllIcon />标记该分类全部已读
+    </Button>
+  </>;
 }
 
 export const switchReadKeys = (row: { id?: unknown; time?: unknown; target?: unknown; ui_action?: unknown }) =>

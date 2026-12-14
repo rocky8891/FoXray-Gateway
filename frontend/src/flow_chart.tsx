@@ -130,7 +130,7 @@ export function FlowChart({ points, series, domain, onZoom, loading }: {
           {series.map(({ key, label, color }, index) => <Area
             key={key}
             dataKey={key + "_peak"}
-            name={label + "峰值"}
+            name={label + "采样峰值"}
             type="linear"
             stroke={color}
             fill={`url(#${gradientId}-${index})`}

@@ -4,7 +4,7 @@ import { WireGuardServicePanel } from "./version_panel";
 import type { TimeRange } from "./time_range";
 import { TrafficPage } from "./traffic";
 import { History } from "./views";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NetworkPage } from "./network";
 import { ModuleHeading } from "./hubs";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
@@ -59,6 +59,13 @@ function PeerICMPTargets({ interfaces, policy, onChange, onRefresh }: {
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Partial<Record<PeerICMPField, string>>>({});
   const [sort, setSort] = useState<{ key: PeerICMPField; direction: 1 | -1 }>({ key: "name", direction: 1 });
+  const [narrow,setNarrow]=useState(()=>innerWidth<700);
+  useEffect(()=>{
+    const media=matchMedia("(max-width:699px)");
+    const update=()=>setNarrow(media.matches);
+    media.addEventListener("change",update);
+    return ()=>media.removeEventListener("change",update);
+  },[]);
   const targets = record(policy.peer_targets);
   const settings = (id: string) => ({ enabled: false, mode: "auto", target: "", recognition_error: "", ...record(targets[id]) });
   const allRows: PeerICMPRow[] = interfaces.flatMap(iface => list(iface.peers).flatMap((peer, index) => {
@@ -100,7 +107,7 @@ function PeerICMPTargets({ interfaces, policy, onChange, onRefresh }: {
           <option value="auto">自动识别</option>
           <option value="manual">手动指定</option>
         </select> },
-    target: { fixedWidth: 280, className: "peer-icmp-target", render: row => <>
+    target: { fixedWidth: narrow ? 114 : 280, className: "peer-icmp-target", render: row => <>
       <input aria-label={`${row.name} 对端隧道 IP`} value={row.target} title={row.recognitionError || row.target || undefined}
         placeholder={row.mode === "auto" ? (row.recognitionError ? "识别失败" : "保存后显示识别结果") : "IPv4 或 IPv6"}
         readOnly={row.mode === "auto"}
@@ -111,7 +118,7 @@ function PeerICMPTargets({ interfaces, policy, onChange, onRefresh }: {
     const { key, label } = field;
     const direction = sort.key === key ? sort.direction : undefined;
     return {
-      key, label, ...cells[key],
+      key, label: narrow && key==="target"?"隧道 IP":label, ...cells[key],
       sortDirection: direction === 1 ? "ascending" : direction === -1 ? "descending" : undefined,
       heading: <span className="table-heading-tools">
         <SortHeading label={label} direction={direction} onClick={() => setSort({ key, direction: direction === 1 ? -1 : 1 })} />

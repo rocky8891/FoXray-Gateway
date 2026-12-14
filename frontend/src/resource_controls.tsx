@@ -334,6 +334,9 @@ export function useRowSelection<T>(rows: T[], key: (row: T) => string, selectabl
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const eligible = rows.filter(selectable);
   const chosen = eligible.filter((row) => selected.has(key(row)));
+  useEffect(()=>{
+    if(chosen.length!==selected.size)setSelected(new Set(chosen.map(key)));
+  },[chosen.length,selected.size,rows]);
   const toggle = (row: T, on: boolean) =>
     setSelected((old) => {
       const next = new Set(old);
@@ -342,6 +345,8 @@ export function useRowSelection<T>(rows: T[], key: (row: T) => string, selectabl
     });
   const column = {
     key: "selected",
+    selection: {count:chosen.length,eligible:eligible.length,selected:(row:T)=>selected.has(key(row)),
+      selectPage:(page:T[])=>setSelected(new Set(page.filter(selectable).map(key))),clear:()=>setSelected(new Set<string>())},
     label: "选择",
     heading: (
       <input

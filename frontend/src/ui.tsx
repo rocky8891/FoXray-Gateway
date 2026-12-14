@@ -322,11 +322,38 @@ export function SecondaryNav({
     () => setTarget(document.getElementById("secondary-navigation")),
     [],
   );
+  const nav=useRef<HTMLElement>(null);
+  const [overflow,setOverflow]=useState(false);
+  useLayoutEffect(()=>{
+    const tabs=nav.current?.querySelector<HTMLElement>(".module-tabs");
+    if(!tabs)return;
+    const reveal=()=>{
+      const active=tabs.querySelector<HTMLElement>('[aria-selected=true],.module-tab-dropdown[data-active=true]');
+      if(!active)return;
+      const scroller=nav.current;
+      if (!scroller) return;
+      setOverflow(tabs.scrollWidth>(scroller.parentElement?.clientWidth||scroller.clientWidth)+2);
+      const a=active.getBoundingClientRect(),b=scroller.getBoundingClientRect();
+      if(a.left<b.left||a.right>b.right)scroller.scrollLeft+=a.left-b.left-(b.width-a.width)/2;
+    };
+    const observer=new ResizeObserver(reveal);observer.observe(tabs);observer.observe(nav.current!);
+    const mutation=new MutationObserver(reveal);
+    mutation.observe(tabs,{subtree:true,childList:true,attributes:true,attributeFilter:["aria-selected","data-active"]});
+    reveal();
+    return ()=>{observer.disconnect();mutation.disconnect()};
+  },[target]);
   return target
     ? createPortal(
-        <nav className="secondary-nav" aria-label={label}>
+        <><nav ref={nav} className="secondary-nav" aria-label={label}>
           {children}
-        </nav>,
+        </nav>
+        {overflow && <select aria-label={label+"更多标签"} className="more-tabs" value="" onChange={event=>{
+          const el=nav.current?.querySelectorAll<HTMLElement>(".module-tabs > button, .module-tab-dropdown button")[Number(event.target.value)];
+          el?.click();el?.focus();
+        }}>
+          <option value="" disabled>更多</option>
+          {[...nav.current?.querySelectorAll<HTMLElement>(".module-tabs > button, .module-tab-dropdown button")||[]].map((el,i)=><option key={i} value={i}>{el.textContent}</option>)}
+        </select>}</>,
         target,
       )
     : null;
@@ -545,6 +572,10 @@ export function Modal({
   close.current = onClose;
   useEffect(() => {
     const d = ref.current;
+    const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const row=trigger?.closest("tr");
+    const adjacent=[row?.nextElementSibling,row?.previousElementSibling];
+    const owner=trigger?.closest("dialog,main") || document.querySelector("main");
     d?.querySelector<HTMLButtonElement>(
       ".modal-heading > button",
     )?.setAttribute("autofocus", "");
@@ -567,6 +598,13 @@ export function Modal({
       observer.disconnect();
       d?.removeEventListener("cancel", handler);
       d?.close();
+      requestAnimationFrame(()=>{
+        if(document.querySelector("dialog[open]") && !owner?.closest("dialog[open]"))return;
+        const selector="button:not(:disabled),a[href],input:not(:disabled)";
+        const next=[trigger,...adjacent.map(el=>el?.querySelector<HTMLElement>(selector)),owner?.querySelector<HTMLElement>(selector)]
+          .find(el=>el?.isConnected && el.getClientRects().length && !el.matches(":disabled"));
+        if(document.activeElement===document.body||!document.activeElement?.isConnected||document.activeElement===trigger)next?.focus({preventScroll:true});
+      });
     };
   }, []);
   return (
@@ -879,7 +917,7 @@ export function Field({
     )
       message = `须为${min}～${max}的${step === undefined || step === 1 ? "整数" : "数值"}`;
   }
-  const visibleMessage = editing ? "" : message;
+  const visibleMessage = editing && !error ? "" : message;
   const controls = Children.map(children, (child) =>
     isValidElement(child)
       ? cloneElement(child as ReactElement<Record<string, unknown>>, {
@@ -1041,6 +1079,7 @@ export function RowActions({
   return <>{rowActions(children, label)}</>;
 }
 export type Column<T> = {
+  selection?: { count: number; eligible: number; selected: (row:T)=>boolean; selectPage: (rows:T[])=>void; clear:()=>void };
   width?: string;
   fixedWidth?: number;
   inlineAction?: boolean;
@@ -1095,6 +1134,9 @@ export function Table<T>({
   const pagination = usePagination(rows, pageScope, pageSizeLimit, autoPageSize);
   const shown = paginate ? pagination.items : rows;
   const offset = paginate ? pagination.start : 0;
+  const selection=columns.find(c=>c.selection)?.selection;
+  const selectedPages = selection && selection.count && paginate
+    ? new Set(rows.flatMap((row,index)=>selection.selected(row)?[Math.floor(index/pagination.pageSize)]:[])).size : 0;
   const tableRef = useRef<HTMLTableElement>(null);
   const [fullPage, setFullPage] = useState<{ scope: string; size: number; height: number }>();
   useLayoutEffect(() => {
@@ -1133,6 +1175,11 @@ export function Table<T>({
     <>
       {showAutoWidth && (!modalTable || resizeInModal) && (widthSlot ? createPortal(widthControl, widthSlot) : !toolbar && <div className="adaptive-table-tools">{widthControl}</div>)}
       {toolbar && <div className="adaptive-table-tools">{showAutoWidth && !widthSlot && widthControl}<div className="adaptive-table-actions">{toolbar}</div></div>}
+      {selection && (selection.count>0 || (paginate && pagination.pageCount>1)) && <div className="selection-info small" role="group" aria-label="批量选择范围">
+        <span aria-live="polite">已选{selection.count===selection.eligible&&selection.count>0?"全部 ":" "}{selection.count} 项{selectedPages>1?"，跨 "+selectedPages+" 页":""}</span>
+        {paginate && pagination.pageCount>1 && <button className="link-button" type="button" onClick={()=>selection.selectPage(shown)}>只选本页</button>}
+        {selection.count>0 && <button type="button" className="link-button" onClick={selection.clear}>清空选择</button>}
+      </div>}
       <div className="table-wrap" style={{ minHeight: reservedPageHeight }}>
         <table
           className={

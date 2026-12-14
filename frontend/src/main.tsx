@@ -1,3 +1,5 @@
+import { remember, restoreRoute, tabKeys } from "./navigation";
+import { allowLeave } from "./drafts";
 import { LogReadFeedback } from "./read_state";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { ProxyPage } from "./proxy_page";
@@ -68,6 +70,7 @@ import "./select_menus.css";
 import "./release_098.css";
 import "./feedback.css";
 import "./card_spacing.css";
+import "./interaction.css";
 const navigation: [Page, string][] = [
   ["overview", "主页"],
   ["monitoring", "监控"],
@@ -107,14 +110,18 @@ function readNavigationSnapshot(): NavigationSnapshot | null {
   }
 }
 
+function RouteContent({children}:{children:React.ReactNode}){return <>{children}</>}
 function App() {
   useCompactSelects();
   const pageScroll = useRef<HTMLDivElement>(null);
+  const [routeRevision,setRouteRevision]=useState(0);
   const [diagnosticTab, setDiagnosticTab] = useState("path");
   useEffect(() => {
     const handler = (event: Event) => {
       if (["wireguard", "network", "proxy"].includes((event as CustomEvent).detail)) {
         const target = (event as CustomEvent).detail as Page;
+        if (target !== localStorage.getItem("foxray.page") && !allowLeave()) return;
+        remember(target);
         setPage(target);
         localStorage.setItem("foxray.page", target);
         pageScroll.current?.scrollTo({ top: 0 });
@@ -348,7 +355,37 @@ function App() {
       window.removeEventListener("resize", update);
     };
   }, [headerCollapsed]);
+  const [moreModules,setMoreModules]=useState(false);
+  useLayoutEffect(()=>{
+    const nav=document.querySelector('nav[aria-label="功能模块"]');
+    const reveal=()=>{
+      if(!nav)return;
+      setMoreModules(nav.scrollWidth>nav.clientWidth+1);
+      nav.querySelector('[aria-current="page"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
+    };
+    reveal();
+    window.addEventListener("resize",reveal);
+    return ()=>window.removeEventListener("resize",reveal);
+  },[page,state?.components.xray,headerCollapsed]);
+  useEffect(()=>{
+    const back=(event:PopStateEvent)=>restoreRoute(event,page,route=>{
+      if(!navigation.some(([id])=>id===route.page)&&route.page!=="settings")return;
+      setPage(route.page as Page);
+      localStorage.setItem("foxray.page",route.page);
+      if(route.page==="diagnostics")setDiagnosticTab(route.tab||"path");
+      setRouteRevision(v=>v+1);
+      setOverviewEditor(undefined);
+    });
+    window.addEventListener("popstate",back);
+    document.addEventListener("keydown",tabKeys);
+    return ()=>{window.removeEventListener("popstate",back);document.removeEventListener("keydown",tabKeys)};
+  },[page]);
+  useLayoutEffect(()=>{
+    if(history.state?.foxrayRoute?.page!==page)remember(page);
+    if(page==="diagnostics")remember(page,diagnosticTab);
+  },[page,diagnosticTab]);
   const navigate = (next: Page, keepHeaderHidden = false) => {
+    if (next !== page && !allowLeave()) return;
     if (collapseInNav && next !== page) animateHeaderNavigation.current = true;
     const url = new URL(location.href);
     if (next !== "firewall" && url.searchParams.has("firewallRule")) {
@@ -358,6 +395,7 @@ function App() {
     setMonitorHeaderHidden(keepHeaderHidden);
     sessionStorage.setItem("foxray.monitor.header-hidden", String(keepHeaderHidden));
     setOverviewEditor(undefined);
+    if (next!==page) remember(next);
     setPage(next);
     localStorage.setItem("foxray.page", next);
     pageScroll.current?.scrollTo({ top: 0 });
@@ -371,7 +409,7 @@ function App() {
     };
     window.addEventListener("foxray:open-monitor",openMonitor);
     return ()=>window.removeEventListener("foxray:open-monitor",openMonitor);
-  },[hideHomeHeader]);
+  },[hideHomeHeader,page]);
   const randomRequest = useRef<unknown>(null),
     cancelRandom = useRef<() => Promise<void>>(() => Promise.resolve());
   const act: Act = useCallback(
@@ -695,6 +733,10 @@ function App() {
           </nav>
           <div className="header-status">
             <div className="header-tools">
+              {moreModules && <select className="module-more" aria-label="更多功能模块" value="" onChange={e=>navigate(e.target.value as Page)}>
+                <option value="" disabled>更多</option>
+                {available.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+              </select>}
               <Tasks
                 notice={notice}
                 onClear={() => setNotice(null)}
@@ -787,7 +829,7 @@ function App() {
                       <ErrorLine error={error} />
                     </Panel>
                   ) : (
-                    <><ErrorLine error={syncWarning} /><LogReadFeedback />{content}</>
+                    <><ErrorLine error={syncWarning} /><LogReadFeedback /><RouteContent key={routeRevision}>{content}</RouteContent></>
                   )}
                   {state && page === "overview" && (
                     <OverviewFooter

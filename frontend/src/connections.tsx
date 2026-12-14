@@ -62,7 +62,10 @@ export function ConnectionsPage({
             series: metric === "count" ? ["活动连接"] : ["上传", "下载"],
           },
   });
-  const [query, setQuery] = useState(""),
+  const [terms, setTerms] = useState<Record<string,string>>({});
+  const query=terms[module]||"";
+  const setQuery=(value:string)=>setTerms(old=>({...old,[module]:value}));
+  const
     [protocol, setProtocol] = useState("all"),
     [detail, setDetail] = useState<Dict | null>(null),
     [detailRequest, setDetailRequest] = useState(false),
@@ -89,11 +92,13 @@ export function ConnectionsPage({
     "&node=" +
     encodeURIComponent(node);
   const historyMode = scope === "business";
-  const [settledQuery, setSettledQuery] = useState("");
+  const [submitted, setSubmitted] = useState<Record<string,string>>({});
+  const settledQuery=submitted[module]||"";
+  const setSettledQuery=(value:string)=>setSubmitted(old=>({...old,[module]:value}));
   useEffect(() => {
     const timer = window.setTimeout(() => setSettledQuery(query.trim()), 300);
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query,module]);
   const historyParams = new URLSearchParams({ query: settledQuery, status });
   if (historyMode) {
     for (const [key, filter] of Object.entries(historyTableView.filters)) {
@@ -127,7 +132,7 @@ export function ConnectionsPage({
   };
   const path = `/api/connections?${filters}&scope=${scope}&${range.query}` + (historyMode ? `&limit=${historyPageSize}&page=${page}&${historyParams}` : "");
   const r = useResource<Dict>(path, historyMode ? 10000 : 2000, true, true);
-  const pageData = r.dataPath === path ? r.data : null;
+  const pageData = r.dataPath === path && !r.error && (!historyMode||settledQuery===query.trim()) ? r.data : null;
   const lastHistoryResponse = useRef<Dict | null>(null);
   useEffect(() => {
     if (!pageData || pageData === lastHistoryResponse.current) return;
@@ -217,12 +222,14 @@ export function ConnectionsPage({
             (!proxyReady ? "当前采集端仍为入口统计口径；需配套更新后端，才能显示剔除直连后的代理业务连接数。" : "")
           }
         />
+        {query && <div className="small path-summary">{module} · {query}{historyMode && settledQuery!==query.trim()?" · 搜索中…":""}<button type="button" className="link-button" onClick={()=>{setQuery("");setSettledQuery("")}}>清除搜索</button></div>}
         <div className="monitor-search-row">
           <AdaptiveSearch>
             <Search size={18} />
             <input
               aria-label="查询连接"
               value={query}
+              onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)setSettledQuery(query.trim())}}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="查询源、目标、域名、接口或节点"
             />
@@ -230,7 +237,7 @@ export function ConnectionsPage({
           <TimeRangeControl range={range} />
           <ResetFilters
             active={
-              !!query ||
+              !!query || Object.keys(historyTableView.filters).length>0 || !!historyTableView.sort ||
               protocol !== "all" ||
               iface !== "all" ||
               node !== "all" ||
@@ -247,12 +254,13 @@ export function ConnectionsPage({
               .filter(Boolean)
               .join(" · ")}
             onClick={() => {
-              setQuery("");
+              setQuery("");setSettledQuery("");setHistoryTableView({filters:{},sort:null});
               setProtocol("all");
               setIface("all");
               setNode("all");
               setStatus("all");
               setMetric("count");
+              range.reset();
               setScope("business");
             }}
           />

@@ -108,7 +108,7 @@ function TopologyDialog({ close }: { close: () => void }) {
             </label>
             <div className="form-grid">
               {fields.map(([key, title, max]) => (
-                <Field key={key} label={title} info={"允许范围为 1～" + max + " 的整数"}>
+                <Field key={key} label={title} validateNumber error={!Number.isInteger(value[id][key]) || value[id][key]<1 || value[id][key]>max ? label+" "+title+"需为 1～"+max+" 的整数":undefined} info={"允许范围为 1～" + max + " 的整数"}>
                   <NumberInput aria-label={label + " " + title} min={1} max={max} step={1} disabled={saving}
                     value={value[id][key]}
                     onChange={e => setDraft({ ...value, [id]: { ...value[id], [key]: Number(e.target.value) } })} />
@@ -119,7 +119,12 @@ function TopologyDialog({ close }: { close: () => void }) {
         ))}
       </>}
       {res.loading && !value && <p role="status">正在读取实时拓扑配置…</p>}
-      <ErrorLine error={error || res.error || (invalid ? "请输入整数。刷新间隔 1～3600 秒，时间范围 1～60 分钟，最多保留 1～5000 条。" : "")} />
+      <ErrorLine error={error || res.error} />
+      {invalid && <button type="button" className="link-button" onClick={e=>{
+        const field=e.currentTarget.closest("dialog")?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        field?.closest(".field")?.scrollIntoView({block:"center"});
+        field?.focus({preventScroll:true});
+      }}>定位第一个错误</button>}
       <div className="modal-actions">
         <Button disabled={!value || saving} onClick={() => value && setDraft({ ...defaults, revision: value.revision })}>恢复默认</Button>
         <Button disabled={saving} onClick={() => { setDraft(undefined); setError(""); void res.refreshLatest(); }}>放弃修改</Button>

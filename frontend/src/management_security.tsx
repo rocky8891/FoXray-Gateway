@@ -1,3 +1,4 @@
+import { useDraftGuard } from "./drafts";
 import { HomeHeaderToggleIcon } from "./home_header";
 import { isConfigurationWrite, refreshConfiguration } from "./config_sync";
 import type { DDNSItem } from "./management_ddns";
@@ -106,6 +107,7 @@ export function ManagementUserSettings() {
   const userChanged = name !== target || password !== "";
   const userValid = !userChanged || (/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}$/.test(name) && (!!target || !!password));
   const dirty = userChanged || mode !== saved?.mode || Number(hours) !== (saved?.session_hours ?? 24) || homeMonitor !== (saved?.home_monitor_enabled ?? false) || (mode === "password" && account !== saved?.password_account);
+  useDraftGuard("账号与登录",dirty,true);
   const canSave = !!saved && dirty && validHours && userValid && (mode !== "password" || !!account);
   function resetUser() { setTarget(""); setName(""); setPassword(""); }
   function reset(defaults = false) {
@@ -132,6 +134,7 @@ export function ManagementUserSettings() {
   return <form className="account-login-settings" onSubmit={save}>
     <Panel className="presentation-settings account-login-card">
       <PageHeader title="账号与登录" icon={<Users size={20} />} actions={saved?.mode && saved.mode !== "off" && <Button disabled={busy} onClick={() => void managementRequest("/api/management/logout", {}).then(() => window.dispatchEvent(new Event("foxray:auth-expired"))).catch(() => setError("退出失败"))}>退出登录</Button>} />
+      <span className="small muted">独立保存 · 不参与本页批量操作</span>
       <SettingsSection className="account-login-fields">
         <div className="form-grid">
           <Field label="登录方式"><select value={mode} disabled={busy} onChange={e => setDraft(d => ({ ...d, mode: e.target.value as LoginMode }))}>
@@ -206,6 +209,8 @@ type HTTPSStatus = { enabled: boolean; mode: string; domain: string; expires?: s
 export function ManagementHTTPSSettings() {
   const ddns = useResource<{ items: DDNSItem[] }>("/api/management/ddns", 15000);
   const status = useResource<HTTPSStatus>("/api/management/https", 15000);
+  const [edited,setEdited] = useState(false);
+  useDraftGuard("HTTPS",edited,true);
   const [draftMode, setMode] = useState<string>();
   const [editedDomain, setEditedDomain] = useState<string>();
   const [token, setToken] = useState("");
@@ -291,6 +296,7 @@ export function ManagementHTTPSSettings() {
         }
       }
       const result = await managementRequest<{enabled: boolean; port: number; http_port?: number}>("/api/management/https", body);
+      setEdited(false);
       const next = new URL(location.href);
       if (result.enabled) {
         next.protocol = "https:";
@@ -304,7 +310,7 @@ export function ManagementHTTPSSettings() {
     } catch (failure) { setError(failure instanceof Error ? failure.message : "HTTPS 配置失败"); }
     finally { setBusy(false); }
   }
-  return <Panel className="presentation-settings">
+  return <Panel className="presentation-settings https-settings">
     <PageHeader title="HTTPS" icon={<Shield size={20} />} description={status.data?.enabled ? `已启用 · 端口 ${status.data.port}${status.data.expires ? ` · 有效期至 ${new Date(status.data.expires).toLocaleString()}` : ""}` : "启用后关闭 HTTP 管理访问"} />
     {current?.enabled && <dl className="settings-section https-current-certificate">
       <div><dt>当前证书</dt><dd>{current.subject || current.domain || "—"}</dd></div>
@@ -315,7 +321,8 @@ export function ManagementHTTPSSettings() {
       {current.last_renew_check && <div><dt>上次续期检查</dt><dd>{new Date(current.last_renew_check).toLocaleString()}</dd></div>}
       {current.next_renew_check && <div><dt>下次续期检查</dt><dd>{new Date(current.next_renew_check).toLocaleString()}</dd></div>}
     </dl>}
-    <form onSubmit={save}>
+    <span className="small muted">独立保存 · 不参与本页批量操作</span>
+    <form onChange={()=>setEdited(true)} onReset={()=>setEdited(false)} onSubmit={save}>
       <div className="settings-section form-grid">
         <Field label="证书来源"><select value={mode} onChange={event => { setMode(event.target.value); setEditedDomain(undefined); setToken(""); }} disabled={busy}>
           <option value="self">自签名证书</option><option value="import">导入第三方证书</option>

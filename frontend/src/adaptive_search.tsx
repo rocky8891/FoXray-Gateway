@@ -27,7 +27,8 @@ export function AdaptiveSearch({ children, tableWidthKey }: { children: ReactNod
         (n, e) => n + e.getBoundingClientRect().width + 8,
         0,
       );
-      setCollapsed(bar.clientWidth - occupied < 220);
+      if (fieldRef.current?.contains(document.activeElement)) return;
+      setCollapsed(bar.clientWidth - occupied < 220 || (bar.closest(".proxy-records-layout") && bar.clientWidth<490 ? true:false));
     };
     measure();
     const ro = new ResizeObserver(measure);

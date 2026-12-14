@@ -1,3 +1,4 @@
+import { rememberTab } from "./navigation";
 import { FirewallDiagnosis } from "./firewall_diagnosis";
 import { CrossZoneRules } from "./cross_zone_rules";
 import { FirewallServiceSelect } from "./firewall_service_select";
@@ -55,7 +56,7 @@ export function FirewallPage({ act }: { act: Act }) {
   const linkedRule = link.get("firewallRule") || "";
   const linkedDriver = linkedRule ? link.get("ruleDriver") : null;
   const linkedZone = linkedRule ? link.get("ruleZone") : null;
-  const linkedCategory = linkedRule ? link.get("ruleCategory") : null;
+  const linkedCategory = linkedRule ? link.get("ruleCategory") : history.state?.foxrayRoute?.page==="firewall"?history.state.foxrayRoute.tab:null;
   const [driver, setDriver] = useState(
     () => linkedDriver && ["firewalld", "nftables", "iptables"].includes(linkedDriver) ? linkedDriver : localStorage.getItem("foxray.firewall.driver") || "firewalld",
   );
@@ -537,6 +538,7 @@ export function FirewallPage({ act }: { act: Act }) {
       render: actions,
     },
   );
+  useEffect(()=>rememberTab(category),[category]);
   return (
     <>
         <SecondaryNav label="防火墙规则分类">

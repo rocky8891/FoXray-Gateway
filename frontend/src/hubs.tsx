@@ -1,3 +1,5 @@
+import { rememberTab } from "./navigation";
+import { allowLeave } from "./drafts";
 import { SettingsIcon } from "./requirement_icons";
 import type { OverviewView } from "./overview_policy";
 import { ConnectionIcon } from "./monitor_icons";
@@ -10,7 +12,7 @@ import { labelIcon } from "./ui_icons";
 import { useTimeRange } from "./time_range";
 import { WireGuardMonitor, WireGuardSettings } from "./wg_monitor";
 import { WarpSettings } from "./warp";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
   History,
   DiagnosticLog,
@@ -64,6 +66,9 @@ export function ModuleHeading({
     onChange: (value: string) => void;
   };
 }) {
+  useLayoutEffect(()=>{
+    rememberTab(value,dropdown?.id===value?dropdown.value:undefined);
+  },[value,dropdown?.id,dropdown?.value]);
   return (
     <SecondaryNav label={title}>
       <div className="module-tabs" role="tablist">
@@ -83,6 +88,7 @@ export function ModuleHeading({
                 tone: "green",
               }))}
               onChange={(next) => {
+                if ((next !== dropdown.value || id !== value) && !allowLeave()) return;
                 dropdown.onChange(next);
                 onChange(id);
               }}
@@ -91,9 +97,9 @@ export function ModuleHeading({
         ) : (
           <button
             key={id}
-            role="tab"
+            role="tab" data-tab={id}
             aria-selected={value === id}
-            onClick={() => onChange(id)}
+            onClick={() => { if (value === id || title === "代理" || allowLeave()) onChange(id); }}
           >
             {id === "global" && title === "设置" ? <SettingsIcon size={14} /> : labelIcon(label, 14)}
             {label}

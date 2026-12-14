@@ -54,13 +54,16 @@ export function useTimeRange(override?: number) {
     [end, setEnd] = useState(() => localTime(Date.now())),
     [custom, setCustom] = useState<{ start: number; end: number } | null>(null),
     [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
   const touched = useRef(false);
   useEffect(() => {
     if (!touched.current) setValue(initial);
   }, [initial]);
   const choose = (next: string) => {
     touched.current = true;
-    setValue(next);
+    setError("");
+    setEditing(next === "custom");
+    if (next !== "custom") setValue(next);
   };
   const query = useMemo(() => {
     if (value === "custom")
@@ -97,11 +100,20 @@ export function useTimeRange(override?: number) {
       return;
     }
     setError("");
+    setValue("custom");
+    setEditing(false);
     setCustom({ start: a, end: b });
   };
   return {
-    value,
-    isChanged: value !== initial,
+    value: editing ? "custom" : value,
+    isChanged: editing || value !== initial,
+    active: value === "custom" && custom ? localTime(custom.start*1000).replace("T"," ")+" 至 "+localTime(custom.end*1000).replace("T"," ") : TIME_RANGES.find(([v])=>v===value)?.[1] || label,
+    cancel: () => {
+      setEditing(false);
+      setError("");
+      setStart(localTime(custom ? custom.start*1000 : Date.now()-86400000));
+      setEnd(localTime(custom ? custom.end*1000 : Date.now()));
+    },
     setValue: choose,
     start,
     setStart,
@@ -112,6 +124,7 @@ export function useTimeRange(override?: number) {
     error,
     apply,
     reset: () => {
+      setEditing(false);
       touched.current = false;
       setValue(initial);
       setCustom(null);
@@ -129,6 +142,9 @@ export function TimeRangeControl({
   label?: string;
   ariaLabel?: string;
 }) {
+  const id=useId();
+  const startRef=useRef<HTMLInputElement>(null),endRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(range.error)(range.start ? endRef : startRef).current?.focus()},[range.error]);
   return (
     <div className="time-range-control time-range-unlabelled">
       <Field label={label}>
@@ -153,7 +169,7 @@ export function TimeRangeControl({
         <div className="time-range-custom">
           <Field label="开始时间">
             <input
-              aria-label="开始时间"
+              ref={startRef} aria-describedby={range.error?id:undefined} aria-invalid={!!range.error} aria-label="开始时间"
               type="datetime-local"
               value={range.start}
               onChange={(e) => range.setStart(e.target.value)}
@@ -161,14 +177,16 @@ export function TimeRangeControl({
           </Field>
           <Field label="结束时间">
             <input
-              aria-label="结束时间"
+              ref={endRef} aria-describedby={range.error?id:undefined} aria-invalid={!!range.error} aria-label="结束时间"
               type="datetime-local"
               value={range.end}
               onChange={(e) => range.setEnd(e.target.value)}
             />
           </Field>
           <Button onClick={range.apply}>查询</Button>
-          {range.error && <small role="alert">{range.error}</small>}
+          <Button onClick={range.cancel}>取消</Button>
+          <small>已选范围 · {range.active}</small>
+          {range.error && <small id={id} role="alert">{range.error}</small>}
         </div>
       )}
     </div>

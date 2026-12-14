@@ -1,3 +1,6 @@
+import { remember } from "./navigation";
+import { useDrafts,locate } from "./drafts";
+import { useDraftGuard } from "./drafts";
 import { ProxyLive } from "./proxy_live";
 import { LiveTopologySettings } from "./live_topology";
 import { DNSDiagnostic } from "./dns_diagnostic";
@@ -570,12 +573,12 @@ function useLogTable<T>(source: T[], values: LogValues<T>, defaultSort: string) 
   const tools = (widthKey: string, name: string, exportColumns: [string, (row: T) => unknown][], resetExtra?: () => void) => <>
     <AdaptiveSearch tableWidthKey={widthKey}>
       <Search size={15} />
-      <input aria-label="搜索日志" placeholder="搜索当前已加载的日志" value={query} onChange={event => setQuery(event.target.value)} />
+      <input aria-label="搜索日志" placeholder="搜索已加载的时间、类型或内容" value={query} onChange={event => setQuery(event.target.value)} />
     </AdaptiveSearch>
     <ResetFilters active={!!term || Object.values(filters).some(Boolean)} onClick={() => { setQuery(""); setFilters({}); setSort({ key: defaultSort, direction: -1 }); resetExtra?.(); }} />
     <ExportButton name={name} rows={rows} columns={exportColumns} />
   </>;
-  return { rows, columns, tools };
+  return { rows, columns, tools, filtered: !!term || Object.values(filters).some(Boolean) };
 }
 
 export function Operations({
@@ -653,18 +656,23 @@ export function Operations({
   const isLogRead = (row: Operation) => kind !== "probe" || row.read === true || isWithinReadState(logScope(), row.time, logReadKeys(row));
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const status = (row: Operation) => row.status === "partial" ? "部分成功" : row.status === "error" ? "失败" : "成功";
-  const table = useLogTable(rows, { time: row => row.time, message: diagnosticDisplayMessage, read, status }, "time");
+  const table = useLogTable(rows, { time: row => row.time, date: row=>timestamp(row.time), action: row=>row.action, message: row=>row.message, read, status }, "time");
   return (
     <Panel className="log-table-panel">
       <PageHeader
         title={title}
         description={kind === "probe"
-          ? "检测日志查看详情或点击全部标为已读后保存到管理服务数据库；同一环境的各管理端共享，刷新、升级、换浏览器或清理站点数据后保留。首次打开会迁移当前浏览器已有标记。"
+          ? "查看详情、标记筛选结果或确认整个分类后，已读状态保存到服务端，同环境共享。筛选只处理已加载记录，整类操作包含截止时间前未加载的记录。"
           : "操作日志统一自动标为已读，仅用于记录和追溯；成功、失败与部分成功结果均保留，按服务器日志保留策略清理。"}
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
           {table.tools(widthKey, title, [["时间", row => timestamp(row.time)], ["类型", row => row.action], ["操作内容", row => row.message], ["阅读状态", read], ["结果", status]])}
-          {kind === "probe" && <MarkAllReadButton disabled={saving || !rows.some(r => !isLogRead(r))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />}
+          {kind === "probe" && <MarkAllReadButton filtered={table.filtered} count={table.rows.length}
+              disabled={saving || !(rows).some(r => !isLogRead(r))}
+              canMatch={table.rows.some(r=>!isLogRead(r))}
+              onMatch={()=>markRead(table.rows.filter(r=>!isLogRead(r)).flatMap(logReadKeys))}
+              cutoff={Math.max(0,...(rows).map(r=>Number(r.time)))}
+              onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />}
         </>}
       />
       <ErrorLine error={error || archiveError || failure} />
@@ -684,7 +692,8 @@ export function Operations({
             label: "时间 / 类型",
             render: (r) => (
               <>
-                {timestamp(r.time)}
+                <span className="compact-log-state">{status(r)} · {read(r)}</span>
+                <span className="log-display-time">{timestamp(r.time)}</span>
                 <small>{r.action}</small>
               </>
             ),
@@ -760,7 +769,7 @@ export function Switches() {
   const read = (row: Dict) => isLogRead(row) ? "已读" : "未读";
   const method = (row: Dict) => row.method === "auto" ? "自动" : "手动";
   const status = (row: Dict) => row.status === "success" ? "成功" : "失败";
-  const table = useLogTable(data?.items || [], { t: row => Number(row.time), method, source: row => text(row.source), target: row => text(row.target), duration: row => Number(row.duration) || 0, error: row => text(row.error), read, status }, "t");
+  const table = useLogTable(data?.items || [], { t: row => Number(row.time), date: row=>timestamp(row.time), method, source: row => text(row.source), target: row => text(row.target), duration: row => Number(row.duration) || 0, error: row => text(row.error), read, status }, "t");
   return (
     <Panel className="log-table-panel">
       <PageHeader
@@ -769,7 +778,12 @@ export function Switches() {
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
           {table.tools("logs-switches", "切换日志", [["时间", row => timestamp(row.time)], ["方式", method], ["原出口", row => row.source], ["目标出口", row => row.target], ["耗时（秒）", row => row.duration], ["原因", row => row.error], ["阅读状态", read], ["结果", status]])}
-          <MarkAllReadButton disabled={saving || !(data?.items || []).some(r => !isLogRead(r))} onClick={() => markAllLogsRead(data?.items || [], () => "switches", r => r.time, switchReadKeys)} />
+          <MarkAllReadButton filtered={table.filtered} count={table.rows.length}
+              disabled={saving || !(data?.items || []).some(r => !isLogRead(r))}
+              canMatch={table.rows.some(r=>!isLogRead(r))}
+              onMatch={()=>markRead(table.rows.filter(r=>!isLogRead(r)).flatMap(switchReadKeys))}
+              cutoff={Math.max(0,...(data?.items || []).map(r=>Number(r.time)))}
+              onClick={() => markAllLogsRead(data?.items || [], () => "switches", r => r.time, switchReadKeys)} />
         </>}
       />
       <ErrorLine error={error} />
@@ -779,7 +793,7 @@ export function Switches() {
         rowKey={(r) => String(r.time) + String(r.target)}
         columns={table.columns([
           { key: "i", label: "序号", render: (_, i) => i + 1 },
-          { key: "t", label: "时间", render: (r) => timestamp(r.time) },
+          { key: "t", label: "时间", render: (r) => <><span className="compact-log-state">{status(r)} · {read(r)}</span><span className="log-display-time">{timestamp(r.time)}</span></> },
           {
             key: "method",
             label: "方式",
@@ -1079,6 +1093,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     if(saved==="config"&&localStorage.getItem("foxray.proxy.config.tab")==="advanced")return "advanced";
     return ["dns-live","proxy-live","config","advanced","auto-switch","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
   });
+  useEffect(()=>{
+    if(!network)return;
+    const restore=(event:Event)=>setProxyTab((event as CustomEvent).detail);
+    window.addEventListener("foxray:proxy-tab",restore);
+    return ()=>window.removeEventListener("foxray:proxy-tab",restore);
+  },[network]);
   const [dnsFocus,setDNSFocus]=useState(0);
   const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("config");localStorage.setItem("foxray.proxy.tab","config");localStorage.removeItem("foxray.proxy.config.tab")};
   const basic=network && proxyTab==="config";
@@ -1171,9 +1191,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     lanDNSMode: warpMode.data?.lan_dns_mode || "client",
   };
   const warpConfig = warpDraft ?? savedWarp;
-  const canSaveWarp = warpDraft !== undefined ||
+  const canSaveWarp = (warpDraft !== undefined && hasChanges(warpDraft,savedWarp)) ||
     (warpMode.data?.active === true && (!warpMode.data.restore_on_start || warpMode.data.dns_active === false)) ||
     (warpMode.data?.active === false && warpMode.data.restore_on_start === true);
+  useDraftGuard("代理与分流配置",network && ((dirty && hasChanges(draft,state.config)) || (!!warpDraft && canSaveWarp)));
   const showXrayPolicy = network && (state.components.xray || warpConfig.mode==="warp-host");
   const saveWarpConfig = async (xrayAlreadyDisabled = false) => {
     const enable = warpConfig.mode === "warp-host";
@@ -1749,7 +1770,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         </Panel>}
         {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
         {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
-          feedback={<>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}<ErrorLine error={warpModeError}/></>}>
+          feedback={<>{(dirty||canSaveWarp)&&<span role="status">代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。</span>}<ErrorLine error={warpModeError}/></>}>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃保存</Button>
             <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
@@ -1799,6 +1820,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 setDraft(previous => ({ ...previous, enabled: false }));
                 if (action === "disable-for-warp") await changeWarpMode(true, false, warpConfig.captureLAN, warpConfig.lanDNSMode);
               }).finally(() => setWarpModeBusy(false));
+              return;
+            }
+            if (action === "save" && network && !dirty && canSaveWarp) {
+              void saveWarpConfig();
               return;
             }
             void act(
@@ -1860,6 +1885,21 @@ export function Diagnostics({ act }: { act: Act }) {
     source: "",
   });
   const isICMP = data.protocol === "icmp";
+  const lan = data.scope === "lan", dns = String(data.protocol).startsWith("dns");
+  const target = String(data.target).trim(), source = String(data.source).trim(), query = String(data.query).trim();
+  const port = Number(data.port);
+  const validSource = () => {
+    if (!source.includes(":")) return source.split(".").length === 4 && source.split(".").every(p => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+    try { return /^[\da-f:.]+$/i.test(source) && new URL("http://[" + source + "]").hostname.startsWith("["); }
+    catch { return false; }
+  };
+  const errors = {
+    target: !target || /[\s/;]/.test(target) ? "请输入有效的目标 IP 或域名" : "",
+    port: !isICMP && (!Number.isInteger(port) || port < 1 || port > 65535) ? "目标端口需为 1～65535 的整数" : "",
+    source: lan && source && !validSource() ? "请输入有效的来源 IP 或留空" : "",
+    query: dns && (!query || /\s/.test(query)) ? "请输入有效的 DNS 查询域名" : "",
+  };
+  const invalid = Object.values(errors).some(Boolean);
   const set = (k: string, v: unknown) => setData((old) => ({ ...old, [k]: v }));
   return (
     <>
@@ -1869,14 +1909,30 @@ export function Diagnostics({ act }: { act: Act }) {
           description="区分配置预计路径、核心事件确认的实际出站和目标响应；HTTPS测量首字节，DNS实际查询并验证A记录应答，TCP仅测建连、不代表应用可用。LAN来源只做规则模拟，实际请求由网关发起。"
         />
         <div className="form-grid">
-          <Field label="目标 IP 或域名">
+          <Field label="判断范围">
+            <select aria-label="路径判断范围"
+              value={String(data.scope)}
+              onChange={(e) => set("scope", e.target.value)}
+            >
+              <option value="host">本机</option>
+              <option value="lan">LAN 客户端（规则模拟）</option>
+            </select>
+          </Field>
+          {lan && <Field label="LAN 客户端来源 IP" hint="可留空，仅用于规则模拟。" error={errors.source}>
+            <input aria-label="LAN 客户端来源 IP"
+              value={String(data.source)}
+              onChange={(e) => set("source", e.target.value)}
+              placeholder="192.168.1.10"
+            />
+          </Field>}
+          <Field label="目标 IP 或域名" error={errors.target}>
             <input
               value={String(data.target)}
               onChange={(e) => set("target", e.target.value)}
             />
           </Field>
           <Field label="协议">
-            <select
+            <select aria-label="路径探测协议"
               value={String(data.protocol)}
               onChange={(e) => {
                 const protocol=e.target.value;
@@ -1890,7 +1946,7 @@ export function Diagnostics({ act }: { act: Act }) {
               <option value="icmp">ICMP</option>
             </select>
           </Field>
-          <Field label="目标端口" hint={isICMP ? "ICMP 探测不使用端口。" : undefined}>
+          <Field error={errors.port} label="目标端口" hint={isICMP ? "ICMP 探测不使用端口。" : undefined}>
             <input
               aria-label="目标端口"
               className="diagnostic-target-port"
@@ -1902,28 +1958,13 @@ export function Diagnostics({ act }: { act: Act }) {
               onChange={(e) => set("port", Number(e.target.value))}
             />
           </Field>
-          {String(data.protocol).startsWith("dns") && <Field label="DNS查询域名"><input aria-label="DNS查询域名" value={String(data.query || "")} onChange={e=>set("query",e.target.value)} /></Field>}
-          <Field label="判断范围">
-            <select
-              value={String(data.scope)}
-              onChange={(e) => set("scope", e.target.value)}
-            >
-              <option value="host">本机</option>
-              <option value="lan">LAN 客户端（规则模拟）</option>
-            </select>
-          </Field>
-          <Field label="LAN 客户端来源 IP">
-            <input
-              value={String(data.source)}
-              onChange={(e) => set("source", e.target.value)}
-              placeholder="192.168.1.10"
-            />
-          </Field>
+          {dns && <Field label="DNS查询域名" error={errors.query}><input aria-label="DNS查询域名" value={String(data.query || "")} onChange={e=>set("query",e.target.value)} /></Field>}
         </div>
+        {invalid && <button className="link-button" type="button" onClick={e=>e.currentTarget.parentElement?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>定位第一个错误</button>}
         <Button
           variant="primary"
-          disabled={diagnostic.pending}
-          onClick={() => void diagnostic.run("/api/diagnostics", { ...data, port: isICMP ? undefined : data.port })}
+          disabled={diagnostic.pending || invalid}
+          onClick={() => void diagnostic.run("/api/diagnostics", { ...data, target, source: lan ? source : undefined, query: dns ? query : undefined, port: isICMP ? undefined : port })}
         >
           {diagnostic.pending ? "正在诊断…" : "开始探测"}
         </Button>
@@ -1971,7 +2012,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const type = (row: Operation) => ({firewall:"防火墙规则诊断",dns:"DNS诊断",path:"转发路径诊断"}[diagnosticKind(row)]);
   const status = (row: Operation) => row.status === "success" ? "通过" : "未全部通过";
-  const table = useLogTable(rows, { time: row => row.time, type, message: row => row.message, read, status }, "time");
+  const table = useLogTable(rows, { time: row => row.time, date: row=>timestamp(row.time), type, action:row=>row.action, message: row => row.message+" "+diagnosticDisplayMessage(row), read, status }, "time");
   const exportColumns: [string, (row: Operation) => unknown][] = [["时间", row => timestamp(row.time)]];
   if (!scope) exportColumns.push(["诊断类型", type]);
   exportColumns.push(["内容", diagnosticDisplayMessage], ["阅读状态", read], ["结果", status]);
@@ -1984,7 +2025,12 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
           actions={<>
             <Button onClick={() => void history.refresh()}>刷新</Button>
             {table.tools(widthKey, "诊断日志", exportColumns, () => setKind(""))}
-            <MarkAllReadButton disabled={saving || !rows.some(row => !isLogRead(row))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />
+            <MarkAllReadButton filtered={table.filtered} count={table.rows.length}
+              disabled={saving || !(rows).some(r => !isLogRead(r))}
+              canMatch={table.rows.some(r=>!isLogRead(r))}
+              onMatch={()=>markRead(table.rows.filter(r=>!isLogRead(r)).flatMap(logReadKeys))}
+              cutoff={Math.max(0,...(rows).map(r=>Number(r.time)))}
+              onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />
           </>}
         />
         <DiagnosticProgress
@@ -1998,7 +2044,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
           rowKey={(r) => r.id}
           columns={table.columns([
             { key: "serial", label: "序号", fixedWidth: 42, className: "diagnostic-log-serial", render: (_, index) => index + 1 },
-            { key: "time", label: "时间", className: "diagnostic-log-time", render: (r) => <span className="diagnostic-log-timestamp">{timestamp(r.time)}</span> },
+            { key: "time", label: "时间", className: "diagnostic-log-time", render: (r) => <span className="diagnostic-log-timestamp"><span className="compact-log-state">{status(r)} · {read(r)}</span>{timestamp(r.time)}</span> },
             ...(!scope ? [{
               key: "type",
               label: "诊断类型",
@@ -2029,11 +2075,11 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
             {
               key: "actions",
               label: "操作",
-              className: "diagnostic-log-actions",
+              className: "diagnostic-log-actions", fixedWidth:96, inlineAction:true,
               render: (r) => (
                 <div className="actions">
-                  <Button onClick={() => { setDetail(r); markRead(logReadKeys(r)); }}>查看日志</Button>
-                  <Button
+                  <Button iconOnly ariaLabel="查看日志" title="查看日志" size="compact" onClick={() => { setDetail(r); markRead(logReadKeys(r)); }}>{labelIcon("查看日志",18)}</Button>
+                  <Button iconOnly ariaLabel="重新执行" title="重新执行" size="compact"
                     disabled={
                       readOnly || diagnostic.pending || !record(r.details).parameters
                     }
@@ -2043,7 +2089,7 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
                       })
                     }
                   >
-                    重新执行
+                    {labelIcon("刷新",18)}
                   </Button>
                 </div>
               ),
@@ -2428,9 +2474,29 @@ function ManagerServicePanel({ state, act }: { state: State; act: Act }) {
   );
 }
 
+function SettingLinks(){
+  const drafts=useDrafts();
+  const links=[["monitor","监控总开关",".monitor-master-settings"],["display","显示范围",".page-width-settings"],["account","账号与登录",".account-login-card"],["https","HTTPS",".https-settings"]];
+  const go=(id:string,selector:string)=>{
+    const node=document.querySelector<HTMLElement>(selector);
+    if(!node)return;
+    remember("settings","global",undefined,id);
+    locate(node);
+  };
+  return <nav className="section-shortcuts" aria-label="设置快速定位">
+    {links.map(([id,label,selector])=><button type="button" key={id} className="link-button" onClick={()=>go(id,selector)}>{label}</button>)}
+    {!!drafts.length && <details><summary>已改 {drafts.length} 处</summary>
+      {drafts.map((item,i)=><button className="link-button" type="button" key={i} onClick={()=>{
+        if(item.node)locate(item.node);
+        else {const link=links.find(([,title])=>title===item.title);if(link)go(link[0],link[2])}
+      }}>{item.title}{item.separate?" · 独立保存":""}</button>)}
+    </details>}
+  </nav>;
+}
 export function Settings({ state, act }: { state: State; act: Act }) {
   return (
     <SettingsSaveProvider>
+      <SettingLinks />
       <ManagerServicePanel state={state} act={act} />
       <ModuleSettings state={state} act={act} />
       <GlobalPreferencesCards act={act} />

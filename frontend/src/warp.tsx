@@ -1,3 +1,5 @@
+import { rememberTab } from "./navigation";
+import { allowLeave } from "./drafts";
 import { hasChanges } from "./settings_save";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
@@ -413,6 +415,7 @@ export function WarpPage({ act }: { act: Act }) {
       </Field>
     </div>
   );
+  useEffect(()=>rememberTab(tab),[tab]);
   return (
     <>
       <SecondaryNav label="WARP">
@@ -426,6 +429,7 @@ export function WarpPage({ act }: { act: Act }) {
               role="tab"
               aria-selected={tab === id}
               onClick={() => {
+                if(id!==tab&&!allowLeave())return;
                 setTab(id);
                 localStorage.setItem("foxray.warp.tab", id);
               }}

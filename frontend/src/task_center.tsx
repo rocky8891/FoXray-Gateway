@@ -15,7 +15,7 @@ import {
   LoaderCircle,
   X,
 } from "lucide-react";
-import { api, errorMessage, timestamp, type Task } from "./api";
+import { api, errorMessage, timestamp, type Task, type Operation } from "./api";
 import { Button, Empty, ErrorLine, useResource } from "./ui";
 
 export type OperationNotice = {
@@ -31,6 +31,15 @@ export function topOperationDialog() {
   return Array.from(document.querySelectorAll<HTMLDialogElement>("dialog:modal"))
     .reduce<HTMLDialogElement | null>((top, dialog) =>
       !top || Number(dialog.dataset.foxrayModalOrder || 0) >= Number(top.dataset.foxrayModalOrder || 0) ? dialog : top, null);
+}
+function TaskLog({id}:{id:string}) {
+  const result=useResource<Operation>("/api/operations/"+encodeURIComponent(id),0);
+  const row=result.data;
+  return <section className="task-linked-log">
+    <strong>{row?.action.startsWith("probe.")?"检测日志":row?.action.startsWith("diagnostic.")?"诊断日志":"操作记录"}</strong>
+    <ErrorLine error={result.error}/>
+    {row?<><p>{timestamp(row.time)} · {row.action} · {statusLabel(row.status)}</p><p>{row.message}</p></>:result.loading&&"读取中…"}
+  </section>;
 }
 type Detail = { task: Task } | { notice: OperationNotice };
 const visibleTask = (task: Task) =>
@@ -79,6 +88,7 @@ export function Tasks({
   const [open, setOpen] = useState(false),
     [tab, setTab] = useState<"current" | "history">("history"),
     [page, setPage] = useState(0);
+  const [linked,setLinked]=useState("");
   const [detail, setDetail] = useState<Detail | null>(null),
     [toast, setToast] = useState<OperationNotice | null>(null);
   const [topDialog, setTopDialog] = useState<HTMLDialogElement | null>(null);
@@ -322,6 +332,7 @@ export function Tasks({
   const showDetail = (value: Detail) => {
     setToast(null);
     onClear();
+    setLinked("");
     setDetail(value);
     setDetailModalOrder(activeModalOrder);
     setOpen(true);
@@ -346,6 +357,7 @@ export function Tasks({
         aria-expanded={open}
         onClick={() => {
           closeToast();
+          if(!open)setTab(running.length?"current":"history");
           setOpen((v) => !v);
           setDetail(null);
           setPage(0);
@@ -354,6 +366,8 @@ export function Tasks({
       >
         <ListTodo size={18} />
         <span>任务</span>
+        {running.length>0&&<span className="task-brief">执行中 {running.length}</span>}
+        {unreadErrors>0&&<span className="task-brief poor">失败待看 {unreadErrors}</span>}
         <span
           className={"task-count " + (running.length ? "running" : "unread") + (!count ? " empty" : "")}
           aria-hidden={!count}
@@ -410,6 +424,8 @@ export function Tasks({
                             : ""}
                         </p>
                         <p>{task.message}</p>
+                        {task.log_id && <Button onClick={()=>setLinked(linked?"":task.log_id!)}>{linked?"收起关联日志":"查看关联日志"}</Button>}
+                        {linked && <TaskLog key={linked} id={linked}/>}
                         {(task.details || []).map((line, i) => (
                           <p key={i}>{line}</p>
                         ))}
@@ -453,7 +469,7 @@ export function Tasks({
                       setCursor("");
                     }}
                   >
-                    操作历史
+                    任务结果（{unread.length} 未读）
                   </button>
                   <button
                     role="tab"
@@ -466,7 +482,8 @@ export function Tasks({
                     当前任务（{running.length}）
                   </button>
                 </div>
-                <ErrorLine error={resource.error || failure} />
+                <p className="small muted">执行中 {running.length} · 失败待看 {unreadErrors} · 未读结果 {unread.length}</p>
+                <ErrorLine error={resource.error || (tab==="history"?failure:"")} />
                 <div className="task-center-rows">
                   {rows.slice(start, start + pageSize).map((t) => (
                     <button
@@ -498,13 +515,13 @@ export function Tasks({
                         ? "正在读取…"
                         : tab === "current"
                           ? "暂无执行中的任务"
-                          : "暂无操作历史"}
+                          : "暂无任务结果"}
                     </Empty>
                   )}
                 </div>
                 <div className="task-center-footer">
                   {tab === "history" && <Button size="compact"
-                    title="将已加载的任务历史标为已读；阅读状态仅保存在当前浏览器"
+                    title="仅标记已加载的任务结果。关联日志由服务端确认，未关联日志的任务标记保存在本浏览器。"
                     disabled={!historyRows.some(t => !isRead(taskReadKeys(t)))}
                     onClick={() => markRead(historyRows.flatMap(taskReadKeys))}>
                     <ReadAllIcon />全部标为已读
