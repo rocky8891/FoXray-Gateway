@@ -83,10 +83,10 @@ export function CaptureExclusionsEditor({ value, onChange, disabled, captureHost
   const reset = () => { setQuery(""); setStatus("all"); setScope("all"); };
   const add = <Button variant="primary" disabled={disabled || rows.length >= 100} onClick={() => setEditing({ index: rows.length, rule: fresh() })}>新增排除</Button>;
   const unavailableScope = (rule: Dict) => !(rule.scope !== "lan" && captureHost || rule.scope !== "host" && captureLAN);
-  return <SettingsSection className="capture-rules-section" title="Bypass 白名单" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
+  return <SettingsSection className={"capture-rules-section" + (!rows.length ? " capture-rules-empty-section" : "")} title="Bypass 白名单" info="匹配的 IPv4 TCP/UDP 流量绕过 Xray，沿用系统选路。同一行所有已填条件必须同时满足。接口对本机表示出接口，对 LAN 表示入接口。端口留空表示不限。这里不改变防火墙放行和端口映射。">
+    {!rows.length && <div className="capture-rules-empty-actions">{add}</div>}
     {!rows.length ? <div className="capture-rules-empty">
       <div><Empty>暂无Bypass 白名单</Empty><p className="small muted">可按接口、目标 IP 或端口，让指定流量绕过 Xray 接管。</p></div>
-      {add}
     </div> : <Table rows={visible} rowKey={row => String(row.index)} keepHeaders paginate={visible.length > 10} paginationResetKey={JSON.stringify([query, scope, status])} columnSizingKey={widthKey}
       toolbar={<div className="management-toolbar capture-rules-toolbar">
         {add}<span className="table-width-slot" data-table-width-slot={widthKey} />

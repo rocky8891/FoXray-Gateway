@@ -24,6 +24,26 @@ type Entry = {
 const Registry = createContext<
   ((key: string, entry: Entry | null) => void) | null
 >(null);
+export function SettingsSavePanel({
+  children, feedback, className = "", label = "配置与同步",
+}: {
+  children: ReactNode;
+  feedback?: ReactNode;
+  className?: string;
+  label?: string;
+}) {
+  return <div className={"save-all-footer " + className} role="region" aria-label={label}>
+    <div className="save-panel-heading">
+      <h2 className="metric-heading tone-green">
+        <SlidersHorizontal size={20} />
+        配置与同步
+        <SettingInfo label="配置与同步" text="在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。" />
+      </h2>
+    </div>
+    <div className="actions">{children}</div>
+    {feedback && <div className="save-panel-feedback">{feedback}</div>}
+  </div>;
+}
 export function SettingsSaveProvider({
   children,
   expected = 0,
@@ -52,23 +72,8 @@ export function SettingsSaveProvider({
       [...entries.current.values()].filter((item) => item.disabled).length,
     );
   }, [parentRegister]);
-  const footer = count > 1 && (inline || !parentRegister) && (
-        <div className={inline ? "save-card-footer save-group-footer" : "save-all-footer"}>
-          <div>
-            {!inline && <h2 className="metric-heading tone-green">
-              <SlidersHorizontal size={18} />
-              配置与同步
-              <SettingInfo
-                label="配置与同步"
-                text="在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。"
-              />
-            </h2>}
-            {message && (
-              <p className="small muted" role="status">
-                {message}
-              </p>
-            )}
-          </div>
+  const controls = (
+    <>
           <Button
             disabled={busy}
             onClick={() => {
@@ -121,8 +126,13 @@ export function SettingsSaveProvider({
           >
             {inline ? "保存并应用" : "全部保存并应用"}
           </Button>
-        </div>
-      );
+    </>
+  );
+  const feedback = message && <p className="small muted" role="status">{message}</p>;
+  const footer = count > 1 && (inline || !parentRegister) && (
+    inline ? <div className="save-card-footer save-group-footer">{feedback}{controls}</div>
+      : <SettingsSavePanel feedback={feedback}>{controls}</SettingsSavePanel>
+  );
   return (
     <Registry.Provider value={register}>
       {typeof children === "function" ? children(footer) : <>{children}{footer}</>}

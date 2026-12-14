@@ -38,7 +38,7 @@ import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { ModuleSettings } from "./modules";
 import type { OperationNotice } from "./task_center";
 import { explicitRoutingSets, RuleSetsEditor } from "./custom_rules";
-import { SaveCard, SettingsSaveProvider } from "./settings_save";
+import { SaveCard, SettingsSaveProvider, SettingsSavePanel } from "./settings_save";
 import {
   AlignedAxisTick,
   CHART_AXIS_WIDTH,
@@ -1723,14 +1723,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           </div>
         </Panel>}
         {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
-        {network && (basic||advanced||automatic) && <div className="save-card-footer xray-savebar" role="region" aria-label={network?"代理与分流配置保存":"Xray 检测配置保存"}>
-          <div>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}</div>
-          <div className="actions">
-            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>恢复默认</Button>
-            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃修改</Button>
-            <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>保存并应用</Button>
-          </div><ErrorLine error={warpModeError}/>
-        </div>}
+        {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
+          feedback={<>{(dirty||canSaveWarp)&&<span role="status">有待应用配置；切换页面会保留草稿。</span>}<ErrorLine error={warpModeError}/></>}>
+            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
+            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃保存</Button>
+            <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
+        </SettingsSavePanel>}
       </div>
       {confirm && (
         <Confirm

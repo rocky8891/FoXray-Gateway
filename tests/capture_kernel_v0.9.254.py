@@ -1,4 +1,4 @@
-"""FoXray v0.9.244: isolated Linux TUN rp_filter regression."""
+"""FoXray v0.9.254: isolated Linux TUN rp_filter regression."""
 import fcntl
 import os
 import select
@@ -83,6 +83,6 @@ def main():
                 stop.set();worker.join(1)
                 run('ip','rule','del','pref','16080')
         # Closing the sole TUN descriptor removes it; repeat with a new ifindex.
-    print('v0.9.244 kernel PASS: strict drops TCP/UDP; loose accepts; recreation and global=1 verified')
+    print('v0.9.254 kernel PASS: strict drops TCP/UDP; loose accepts; recreation and global=1 verified')
 
 if __name__=='__main__': main()

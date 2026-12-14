@@ -179,3 +179,56 @@
 #root .adaptive-table-actions > .management-toolbar {
   margin-block: 0;
 }
+
+/* Shared independent save card. Adjacent grid layouts supply the 12px gap. */
+#root .save-all-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--group-gap);
+  min-height: 60px;
+  margin-block: var(--group-gap) 0 !important;
+  padding: 8px var(--panel-padding, 26px) !important;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+#root :is(.module-service-settings, .xray-config-form) > .save-all-footer {
+  margin-block: 0 !important;
+}
+#root .save-all-footer > .save-panel-heading {
+  display: block;
+  min-width: 0;
+}
+#root .save-all-footer .save-panel-heading h2 {
+  grid-area: auto;
+  margin: 0;
+  font-size: var(--card-title-size);
+  line-height: var(--card-title-line-height);
+}
+#root .save-all-footer > .actions {
+  grid-area: 1 / 2;
+  margin: 0 !important;
+  gap: 12px;
+  justify-self: end;
+  flex-wrap: wrap;
+}
+#root .save-all-footer > .save-panel-feedback {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#root .save-all-footer > .save-panel-feedback:empty { display: none; }
+@media (max-width: 760px) {
+  #root .save-all-footer { grid-template-columns: minmax(0, 1fr); }
+  #root .save-all-footer > .actions { grid-area: auto; max-width: 100%; }
+}
+
+/* Empty Bypass actions belong to the section header, outside the hint card. */
+#root .capture-rules-empty-section {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--group-gap);
+}
+#root .capture-rules-empty-section > .settings-section-title { grid-area: 1 / 1; }
+#root .capture-rules-empty-section > .capture-rules-empty-actions { grid-area: 1 / 2; }
+#root .capture-rules-empty-section > .capture-rules-empty { grid-column: 1 / -1; }
