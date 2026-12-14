@@ -113,17 +113,43 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	interval := a.historyInterval(module, "latency")
 	a.measurementMu.Lock()
 	defer a.measurementMu.Unlock()
-	var last sql.NullFloat64
-	if err := a.histdb.QueryRow("SELECT MAX(t) FROM "+table+" WHERE node=?", node).Scan(&last); err != nil {
+	tx, err := a.histdb.Begin()
+	if err != nil {
 		return err
 	}
-	if last.Valid && stamp-last.Float64 < interval {
+	defer tx.Rollback()
+	var last sql.NullFloat64
+	if err = tx.QueryRow("SELECT MAX(t) FROM "+table+" WHERE node=?", node).Scan(&last); err != nil {
+		return err
+	}
+	if last.Valid && stamp <= last.Float64 {
 		return nil
 	}
-	if icmp {
-		_, err := a.histdb.Exec("INSERT OR REPLACE INTO icmp_samples(node,t,latency,success,sent,received,status) VALUES(?,?,?,?,?,?,?)", node, stamp, first(row["icmp_average_ms"], -1), row["icmp_success_pct"], row["icmp_sent"], row["icmp_received"], row["packet_loss_status"])
+	current := !last.Valid || stamp-last.Float64 >= interval
+	if !current {
+		var exists bool
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM latency_stats WHERE kind=? AND node=? AND t=?)", table, node, last.Float64).Scan(&exists); err != nil {
+			return err
+		}
+		// Preserve the old representative point when migrating mid-window.
+		current = !exists
+	}
+	if current {
+		if icmp {
+			_, err = tx.Exec("INSERT INTO icmp_samples(node,t,latency,success,sent,received,status) VALUES(?,?,?,?,?,?,?)", node, stamp, first(row["icmp_average_ms"], -1), row["icmp_success_pct"], row["icmp_sent"], row["icmp_received"], row["packet_loss_status"])
+		} else {
+			_, err = tx.Exec("INSERT INTO samples(node,t,latency) VALUES(?,?,?)", node, stamp, row["latency"])
+		}
+		if err != nil {
+			return err
+		}
+		last.Float64 = stamp
+	}
+	if err = storeLatencyStats(tx, table, node, last.Float64, stamp, row); err != nil {
 		return err
 	}
-	_, err := a.histdb.Exec("INSERT OR REPLACE INTO samples(node,t,latency) VALUES(?,?,?)", node, stamp, row["latency"])
+	if err = tx.Commit(); err == nil && current {
+		a.historyChanged("latency", stamp)
+	}
 	return err
 }

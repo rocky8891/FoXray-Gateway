@@ -33,6 +33,14 @@ CREATE INDEX IF NOT EXISTS business_flow_last ON business_flows(last);
 CREATE INDEX IF NOT EXISTS business_flow_page ON business_flows(module,last,id);
 CREATE TABLE IF NOT EXISTS business_samples(t INTEGER,module TEXT,device TEXT,protocol TEXT,node TEXT,count INTEGER,upload REAL,download REAL,PRIMARY KEY(t,module,device,protocol,node));
 CREATE INDEX IF NOT EXISTS business_sample_scope ON business_samples(module,t);
+CREATE TABLE IF NOT EXISTS business_peaks(
+module TEXT NOT NULL,t INTEGER NOT NULL,device TEXT NOT NULL,protocol TEXT NOT NULL,node TEXT NOT NULL,
+count INTEGER NOT NULL,upload REAL,download REAL,partial INTEGER NOT NULL,observations INTEGER NOT NULL,
+PRIMARY KEY(module,device,protocol,node,t)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS business_peak_time ON business_peaks(module,t);
+CREATE TRIGGER IF NOT EXISTS business_peak_cleanup AFTER DELETE ON business_samples
+ WHEN NOT EXISTS(SELECT 1 FROM business_samples WHERE module=OLD.module AND t=OLD.t)
+ BEGIN DELETE FROM business_peaks WHERE module=OLD.module AND t=OLD.t; END;
 CREATE TABLE IF NOT EXISTS business_node_samples(node TEXT,t INTEGER,count INTEGER,PRIMARY KEY(node,t));`)
 	return err
 }
@@ -51,7 +59,7 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 	groups := map[string]M{}
 
 	for _, r := range rows {
-		if yes(r["_deferred"]) || !proxyConnectionCounted(r) {
+		if yes(r["_deferred"]) || !proxyConnectionCounted(r) || obj(m.summaries[str(r["module"])])["available"] == false {
 			continue
 		}
 		key := str(r["module"]) + "|" + str(r["interface"]) + "|" + str(r["protocol"]) + "|" + str(r["node_id"])
@@ -71,7 +79,7 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 		}
 	}
 	for protocol, value := range obj(obj(m.summaries["host"])["protocols"]) {
-		if yes(obj(m.summaries["host"])["_deferred"]) {
+		if yes(obj(m.summaries["host"])["_deferred"]) || obj(m.summaries["host"])["available"] == false {
 			continue
 		}
 		groups["host|"+protocol] = M{"module": "host", "device": "", "node": "", "protocol": protocol, "count": value, "upload": nil, "download": nil}
@@ -92,6 +100,11 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 			groups[module+"|empty"] = M{"module": module, "device": "", "protocol": "", "node": "", "count": 0, "upload": 0, "download": 0}
 		}
 	}
+	if len(m.pendingGroups)+len(groups) > businessPendingLimit || len(m.pendingPeaks)+8*len(groups) > businessPendingLimit {
+		m.droppedGroups.Add(int64(len(groups)))
+		groups = map[string]M{}
+	}
+	m.stageBusinessPeaks(groups, stamp)
 	for key, g := range groups {
 		interval := int64(m.app.historyInterval(str(g["module"]), "connections"))
 		bucket := int64(stamp) / interval * interval
@@ -110,6 +123,12 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 	if stamp-m.lastPersist < 5 {
 		return
 	}
+	m.app.detailGate.RLock()
+	defer m.app.detailGate.RUnlock()
+	saveDetails := map[string]bool{}
+	for _, module := range []string{"xray", "warp", "wireguard"} {
+		saveDetails[module] = m.app.monitorEnabled(module, "connection_details")
+	}
 	queued := time.Now()
 	tx, err := db.Begin()
 	m.writeWait.observe(time.Since(queued))
@@ -120,9 +139,9 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 	}
 	defer tx.Rollback()
 	signatures := map[string]string{}
-	saveXrayDetails := m.app.monitorEnabled("xray", "connection_details")
+	changed := false
 	for _, r := range rows {
-		if !saveXrayDetails && str(r["module"]) == "xray" {
+		if !saveDetails[str(r["module"])] || yes(r["_deferred"]) {
 			continue
 		}
 		key := str(r["id"])
@@ -131,7 +150,11 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 		if m.persisted[key] == signature {
 			continue
 		}
-		payload, _ := json.Marshal(publicBusinessRow(r))
+		changed = true
+		var payload []byte
+		if payload, err = json.Marshal(publicBusinessRow(r)); err != nil {
+			break
+		}
 		if _, err = tx.Exec(`INSERT INTO business_flows VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET first=MIN(first,excluded.first),last=excluded.last,payload=excluded.payload`, r["id"], r["module"], r["first_seen"], r["last_packet"], string(payload)); err != nil {
 			break
 		}
@@ -145,6 +168,9 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 	}
 
 	if err == nil {
+		err = m.persistBusinessPeaks(tx)
+	}
+	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
@@ -153,12 +179,24 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 	} else {
 		m.setHistoryError("")
 		m.lastPersist = stamp
+		if changed {
+			m.detailRevision.Add(1)
+		}
+		latest := int64(0)
+		for k := range m.pendingPeaks {
+			latest = max(latest, k.stamp)
+		}
+		if latest > 0 {
+			m.app.historyChanged("connections", float64(latest))
+		}
+		m.pendingPeaks = nil
 		m.persisted = signatures
 		m.pendingGroups = map[string]M{}
 	}
 }
 
 func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) error {
+	defer m.detailRevision.Add(1)
 	var err error
 	for _, module := range []string{"host", "xray", "warp", "wireguard"} {
 		policy := m.app.monitorDataPolicy(module, "connections")
@@ -167,7 +205,7 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 		if _, err = db.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? AND last<? ORDER BY last LIMIT 2000)", module, detailCutoff); err != nil {
 			break
 		}
-		if _, err = db.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) AND t<? ORDER BY t LIMIT 2000)", module, businessSampleModule(module), cutoff); err != nil {
+		if _, err = db.Exec("DELETE FROM business_samples WHERE module IN (?,?) AND t <= (SELECT MAX(t) FROM (SELECT t FROM business_samples WHERE module IN (?,?) AND t<? ORDER BY t LIMIT 2000))", module, businessSampleModule(module), module, businessSampleModule(module), cutoff); err != nil {
 			break
 		}
 		var bytes, count, samples, nodeCount int64
@@ -199,14 +237,18 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 				break
 			}
 		}
-		if excess := samples*160 + nodeCount*96 - budget; excess > 0 {
-			drop := min(2000, samples, excess/160+1)
-			_, err = db.Exec("DELETE FROM business_samples WHERE rowid IN (SELECT rowid FROM business_samples WHERE module IN (?,?) ORDER BY t LIMIT ?)", module, businessSampleModule(module), drop)
+		_, peakCount, err := historyUsage(db, "business_peaks", module)
+		if err != nil {
+			return err
+		}
+		if excess := (samples+peakCount)*160 + nodeCount*96 - budget; excess > 0 {
+			drop := min(2000, samples, excess/160*max(1, samples)/max(1, samples+peakCount)+1)
+			_, err = db.Exec("DELETE FROM business_samples WHERE module IN (?,?) AND t <= (SELECT MAX(t) FROM (SELECT t FROM business_samples WHERE module IN (?,?) ORDER BY t LIMIT ?))", module, businessSampleModule(module), module, businessSampleModule(module), drop)
 			if err != nil {
 				break
 			}
-			excess -= drop * 160
-			if excess > 0 {
+			if samples <= drop && nodeCount*96 > budget {
+				excess = nodeCount*96 - budget
 				_, err = db.Exec("DELETE FROM business_node_samples WHERE rowid IN (SELECT rowid FROM business_node_samples WHERE "+nodeScope+" ORDER BY t LIMIT ?)", min(int64(2000), excess/96+1))
 				if err != nil {
 					break
@@ -232,7 +274,7 @@ func (m *ConnectionMonitor) query(q url.Values) M { return m.queryContext(contex
 func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 	start, end, valid := connectionRange(q)
 	if !valid {
-		return M{"items": []M{}, "error": "时间范围无效"}
+		return M{"items": []M{}, "complete": false, "error": "时间范围无效"}
 	}
 	if q.Get("scope") == "transport" {
 		m.mu.RLock()
@@ -270,25 +312,36 @@ func (m *ConnectionMonitor) queryContext(ctx context.Context, q url.Values) M {
 	live := m.historyLiveRows(q.Get("module"))
 	if err == nil {
 		defer result.Close()
+		scanned := 0
 		for result.Next() {
-			var raw string
-			if result.Scan(&raw) == nil {
-				var r M
-				if jsonDecode(raw, &r) == nil && connectionMatches(r, q) {
-					if len(rows) == 10000 {
-						truncated = true
-						break
-					}
-					r["state"], r["state_note"] = historyConnectionStatus(r, live[str(r["id"])], num(r["first_seen"]), num(r["last_packet"]))
-					rows = append(rows, r)
-				}
+			scanned++
+			if scanned > 10000 {
+				truncated = true
+				break
 			}
+			var raw string
+			var r M
+			if err = result.Scan(&raw); err != nil {
+				break
+			}
+			if err = jsonDecode(raw, &r); err != nil {
+				break
+			}
+			if !connectionMatches(r, q) {
+				continue
+			}
+			r["state"], r["state_note"] = historyConnectionStatus(r, live[str(r["id"])], num(r["first_seen"]), num(r["last_packet"]))
+			rows = append(rows, r)
 		}
-		err = result.Err()
+		if err == nil {
+			err = result.Err()
+		}
 	}
-	out := M{"items": rows, "start": start, "end": end, "truncated": truncated, "summaries": m.historySummaries(), "time": now(), "note": "按本模块保留策略保存的连接元数据，单次查询最多10000条；字节为该连接的观测累计值，包含所选区间外已累计部分。图表仅统计所选时间范围。"}
+	out := M{"items": rows, "start": start, "end": end, "truncated": truncated, "complete": err == nil && !truncated, "summaries": m.historySummaries(), "time": now(), "note": "按本模块保留策略保存的连接元数据，单次查询最多10000条；字节为该连接的观测累计值，包含所选区间外已累计部分。图表仅统计所选时间范围。"}
 	if err != nil {
-		out["error"] = "业务连接历史不可读取，等待首次成功采样"
+		out["error"] = "业务连接历史读取中断或不可用"
+	} else if truncated {
+		out["error"] = "扫描超过 10000 条，请缩小查询时间范围或使用分页"
 	}
 	return out
 }
@@ -302,42 +355,9 @@ func (m *ConnectionMonitor) businessHistoryContext(ctx context.Context, q url.Va
 	defer cancel()
 	start, end, valid := connectionRange(q)
 	if !valid {
-		return M{"items": []M{}, "error": "时间范围无效"}
+		return M{"items": []M{}, "complete": false, "error": "时间范围无效"}
 	}
-	width := max(int(m.app.historyInterval(q.Get("module"), "connections")), int((end-start)/600))
-	where, args := "module=? AND t>=? AND t<=?", []any{businessSampleModule(q.Get("module")), start, end}
-	for key, column := range map[string]string{"protocol": "protocol", "interface": "device", "node": "node"} {
-		if v := q.Get(key); v != "" && v != "all" {
-			where += " AND " + column + "=?"
-			args = append(args, v)
-		}
-	}
-	args = append([]any{width, width}, args...)
-	result, err := m.app.historyReader().QueryContext(ctx, `SELECT CAST(t/? AS INTEGER)*?,MAX(n),MAX(u),MAX(d) FROM (SELECT t,SUM(count) n,SUM(upload) u,SUM(download) d FROM business_samples WHERE `+where+` GROUP BY t) GROUP BY 1 ORDER BY 1`, args...)
-	items := []M{}
-	if err == nil {
-		defer result.Close()
-		for result.Next() {
-			var t, n float64
-			var u, d sql.NullFloat64
-			if result.Scan(&t, &n, &u, &d) == nil {
-				row := M{"time": t, "count": n, "upload": nil, "download": nil}
-				if u.Valid {
-					row["upload"] = u.Float64
-				}
-				if d.Valid {
-					row["download"] = d.Float64
-				}
-				items = append(items, row)
-			}
-		}
-		err = result.Err()
-	}
-	out := M{"items": items, "start": start, "end": end, "note": "业务连接曲线按历史写入间隔记录观测峰值，按本模块保留周期和大小清理；缺失采样不补零。"}
-	if err != nil {
-		out["error"] = "业务连接历史尚不可用，等待首次成功采样"
-	}
-	return out
+	return m.connectionPeaks(ctx, q, start, end)
 }
 
 func (m *ConnectionMonitor) setHistoryError(value string) {

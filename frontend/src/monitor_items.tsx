@@ -42,17 +42,21 @@ export const MONITOR_ITEMS: Record<string, string[][]> = {
     ["traffic", "流量监控"],
     ["latency", "延迟监控"],
     ["connections", "活动连接"],
+    ["connection_details", "历史连接明细"],
   ],
   wireguard: [
     ["traffic", "流量监控"],
     ["latency", "延迟监控"],
     ["connections", "活动连接"],
+    ["connection_details", "历史连接明细"],
   ],
 };
 export function monitorEnabled(state: State, module: string, key: string) {
   return (
     record(record(state.monitoring_items)._modules)[module] !== false &&
-    record(record(state.monitoring_items)[module])[key] !== false
+    (key === "connection_details"
+      ? record(record(state.monitoring_items)[module])[key] === true && record(record(state.monitoring_items)[module]).connections !== false
+      : record(record(state.monitoring_items)[module])[key] !== false)
   );
 }
 export function MonitorItemsSettings({
@@ -76,7 +80,7 @@ export function MonitorItemsSettings({
   const [draft, setDraft] = useState<Dict | null>(null);
   const options = MONITOR_ITEMS[module] || [];
   const defaults: Dict = {
-    ...Object.fromEntries(options.map(([key]) => [key, true])),
+    ...Object.fromEntries(options.map(([key]) => [key, key !== "connection_details"])),
     ...(module === "host" && layoutEditor
       ? {
           layout: "single",
@@ -99,10 +103,10 @@ export function MonitorItemsSettings({
           title={module === "host" ? "监控指标采集与展示" : "监控项开关"}
           description={
             <>
-              {"默认全部开启。关闭后隐藏对应卡片并将监控菜单置灰，历史数据保留；不修改代理、自动选路、探测策略或网络连接。连接监控关闭后停止该模块的连接采集。" +
+              {"关闭后隐藏对应卡片并将监控菜单置灰，保留已有历史，不修改代理、自动选路、探测策略或网络连接。关闭活动连接后停止该模块的连接采集。" +
                 (module === "host"
                   ? "各指标开关控制卡片显示，隐藏卡片不会关闭服务器指标采集；下方“采集服务器指标”决定是否采集，默认指标决定首次显示内容。采集频率、保留和历史写入间隔在监控数据卡片中管理。磁盘使用率仅在服务器运行状态和服务总览显示，不生成历史图，也不参与历史卡片排序。"
-                  : module === "xray" ? "关闭历史连接明细后，实时连接和历史趋势继续采集，已有明细按最后活跃时间清理。保留天数取活动连接设置与 7 天的较小值，估算容量上限取活动连接设置与 256 MiB 的较小值，超额时先清理最早的记录。" : "")}
+                  : "历史连接明细默认关闭。开启后仅在模块监控和活动连接都启用时保存明细。单独关闭明细不会中断实时连接或历史趋势。已有明细按最后活跃时间清理，最长保留 7 天、最多 256 MiB。活动连接设置更严格时按其上限执行。")}
               <p>
                 {layoutEditor &&
                   layoutEditorHelp(

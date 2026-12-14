@@ -257,6 +257,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
       xray: true,
       warp: true,
       wireguard: true,
+      live_topology: true,
       ...modules.data,
       ...moduleDraft,
     };
@@ -264,7 +265,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
     <Panel className="presentation-settings monitor-master-settings">
       <PageHeader
         title="监控总开关"
-        description="控制各模块监控的采集、保存和显示；保留单项设置与已有历史，不停用转发服务，主动探测策略保持独立。"
+        description="控制各模块监控的采集、保存和显示；保留单项设置与已有历史，不停用转发服务，主动探测策略保持独立。关闭实时拓扑会停止 DNS 和代理两类拓扑采集并清空内存记录。重新开启后恢复各自设置。"
       />
       <SettingsSection>
         <div className="monitor-master-switches">
@@ -274,13 +275,14 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
               ["xray", "Xray"],
               ["warp", "WARP"],
               ["wireguard", "WireGuard"],
+              ["live_topology", "DNS & 代理实时拓扑"],
             ].map(([id, label]) => (
               <label className="check" key={id}>
                 <input
                   type="checkbox"
                   checked={values[id as keyof typeof values] !== false}
                   onChange={(e) =>
-                    setModuleDraft({ ...values, [id]: e.target.checked })
+                    setModuleDraft({ ...moduleDraft, [id]: e.target.checked })
                   }
                 />
                 {label}
@@ -295,6 +297,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
                   xray: true,
                   warp: true,
                   wireguard: true,
+                  live_topology: true,
                 })
               }
             >
@@ -307,6 +310,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
                   xray: false,
                   warp: false,
                   wireguard: false,
+                  live_topology: false,
                 })
               }
             >
@@ -338,11 +342,12 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
       <SaveCard
         dirty={
           hasChanges(draft, { ...defaults, ...r.data }) ||
-          hasChanges(moduleDraft, {
+          hasChanges(moduleDraft && values, {
             host: true,
             xray: true,
             warp: true,
             wireguard: true,
+            live_topology: true,
             ...modules.data,
           })
         }
@@ -355,6 +360,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
             xray: true,
             warp: true,
             wireguard: true,
+            live_topology: true,
           });
         }}
         discard={() => {
@@ -363,7 +369,10 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
         }}
         save={async () => {
           if (moduleDraft) {
-            if (!(await act("/api/monitoring/modules", values))) return false;
+            const input: Dict = { ...values };
+            if (moduleDraft.live_topology == null) delete input.live_topology;
+            else input._expected_live_topology = modules.data?.live_topology !== false;
+            if (!(await act("/api/monitoring/modules", input))) return false;
             await modules.refresh();
             setModuleDraft(null);
           }

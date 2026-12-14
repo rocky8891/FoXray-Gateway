@@ -47,7 +47,7 @@ func (a *App) publicRuleMetadataLocked() M {
 		}
 		a.publicRules = M{"custom_rules": compactRuleRows(a.cfg["custom_rules"]), "rule_sets": sets}
 	}
-	return clone(a.publicRules)
+	return obj(copyValue(a.publicRules))
 }
 func (a *App) publicConfigLocked() M {
 	result := M{}
@@ -59,7 +59,7 @@ func (a *App) publicConfigLocked() M {
 		if key == "custom_rules" || key == "rule_sets" {
 			result[key] = rules[key]
 		} else {
-			result[key] = clone(value)
+			result[key] = copyValue(value)
 		}
 	}
 	return result

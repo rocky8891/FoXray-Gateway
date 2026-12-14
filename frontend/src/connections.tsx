@@ -31,12 +31,14 @@ import {
   useResource,
 } from "./ui";
 export function ConnectionsPage({
+  saveDetails,
   module,
   act,
   range,
   viewControl,
 }: {
   module: string;
+  saveDetails: boolean;
   act: Act;
   range: TimeRange;
   viewControl?: ReactNode;
@@ -145,7 +147,7 @@ export function ConnectionsPage({
   const filterOptions = record(pageData?.filter_options ?? historyStats?.options);
   const chart = useResource<Dict>(
     "/api/connections/business-history?" + filters + "&" + range.query,
-    10000,
+    10000, scope !== "transport",
   );
   const summary = record(record(r.data?.summaries)[module]);
   const legacyProxyScope = module === "xray" && historyMode && summary.available === true && summary.count_scope !== "confirmed-proxy-v2";
@@ -405,6 +407,8 @@ export function ConnectionsPage({
                 <ErrorLine
                   error={chart.error || String(chart.data?.error || "")}
                 />
+                {list(chart.data?.items).some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
+                {list(chart.data?.items).some(row => row.partial === true) && <p className="small muted">部分时段采集不完整。</p>}
                 {proxyReady ? <HostChart
                   data={list(chart.data?.items)}
                   adaptiveTimeLabels
@@ -424,7 +428,8 @@ export function ConnectionsPage({
         ),
         details: (
           <Panel className="connections-table-panel">
-            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
+            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
+            {historyMode && !saveDetails && <p className="small muted" role="status">历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</p>}
             <Table
               columnSizingKey={"connections-" + module}
               toolbar={detailsTable.toolbar}

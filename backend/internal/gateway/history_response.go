@@ -11,7 +11,31 @@ import (
 // History contains numeric monitoring data only. Compress large responses while
 // leaving small payloads and clients that disable gzip untouched.
 func writeHistoryResponse(w http.ResponseWriter, r *http.Request, data any) {
+	if res, ok := data.(M); ok {
+		points := 0
+		if rows, ok := res["items"].([]M); ok {
+			points = len(rows)
+			for _, r := range rows {
+				points += len(arr(r["disks"])) + len(arr(r["interfaces"]))
+			}
+		}
+		for _, v := range obj(res["series"]) {
+			if r, ok := v.([]M); ok {
+				points += len(r)
+			} else {
+				points += len(arr(v))
+			}
+		}
+		if points > historyPointLimit {
+			writeResponse(w, 422, M{"complete": false, "error": "历史记录超过总点数上限，请减少目标或缩小范围"})
+			return
+		}
+	}
 	raw, err := json.Marshal(data)
+	if len(raw) > 8<<20 {
+		writeResponse(w, 422, M{"complete": false, "error": "历史响应超过 8 MiB，请减少目标或缩小范围"})
+		return
+	}
 	if err != nil {
 		writeResponse(w, 500, M{"error": "历史数据编码失败"})
 		return

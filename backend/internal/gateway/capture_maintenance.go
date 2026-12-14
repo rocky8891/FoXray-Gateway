@@ -543,6 +543,7 @@ func (a *App) refreshCaptureAdoption() {
 	a.applied = true
 	a.verifiedCorePID = strings.TrimSpace(pid)
 	a.recoveryIssue = ""
+	a.markDNSDirty()
 }
 
 func (a *App) capturePublicStateLocked() M {

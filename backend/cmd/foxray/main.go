@@ -20,6 +20,9 @@ import (
 )
 
 func main() {
+	dnsWorker := flag.Bool("dns-worker", false, "run only the isolated DNS service")
+	dnsCheck := flag.Bool("dns-worker-status", false, "verify DNS worker version, policy and active listeners")
+	dnsInstall := flag.String("dns-worker-unit", "", "install or remove the managed DNS systemd unit")
 	rollbackManagerUpdate := flag.Bool("rollback-manager-update", false, "run independent upgrade rollback")
 	captureMaintenance := flag.String("capture-maintenance", "", "root-only capture transaction: checkpoint, reconcile, verify, rollback, commit")
 	captureRecord := flag.String("capture-record", "", "private capture transaction record")
@@ -55,6 +58,31 @@ func main() {
 	backupIdentity := flag.String("backup-identity", "", "RSA private key file for offline restoration")
 	backupDest := flag.String("backup-dest", "", "new directory for staged restoration")
 	flag.Parse()
+	if *dnsWorker || *dnsCheck || *dnsInstall != "" {
+		if *readonly || *checkMigration || os.Geteuid() != 0 {
+			log.Fatal("DNS 服务操作需要 root")
+		}
+		if *dnsCheck {
+			status, e := gateway.CheckDNSWorker(*base)
+			if e != nil {
+				log.Fatal(e)
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(status)
+			return
+		}
+		if *dnsInstall != "" {
+			if e := gateway.DNSWorkerUnit(*base, *dnsInstall); e != nil {
+				log.Fatal(e)
+			}
+			return
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		if e := gateway.ServeDNSWorker(ctx, *base); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if (*rollbackManagerUpdate || *setupCaptureTUN || *installCaptureTUN || *captureMaintenance != "") && (*readonly || *checkMigration) {
 		log.Fatal("只读模式不能执行接管维护")
 	}
@@ -226,6 +254,9 @@ func main() {
 		log.Fatal("无法加载管理登录：", err)
 	}
 	defer security.Close()
+	if err := app.ConnectDNSWorker(); err != nil {
+		log.Fatal("独立 DNS 服务初始化失败：", err)
+	}
 	app.Start()
 	srv := &http.Server{Addr: *listen, Handler: security, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	// Reuse the UI on loopback for SSH-forwarded backup exports even when LAN binds to a specific IPv4 address.

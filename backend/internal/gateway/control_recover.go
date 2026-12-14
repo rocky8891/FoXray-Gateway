@@ -63,6 +63,9 @@ func (a *App) recoverControl(data M, uiAction ...string) error {
 	a.lastSwitch = a.activeSince
 	lastSwitch := a.lastSwitch
 	a.mu.Unlock()
+	if err := a.syncDNSPolicy(); err != nil {
+		return err
+	}
 	cfgRaw, _ := os.ReadFile(filepath.Join(a.base, "config.json"))
 	engineRaw, _ := os.ReadFile(filepath.Join(a.base, "engine.json"))
 	if err = writeJSON(filepath.Join(a.base, "private", "control-state.json"), M{"time": now(), "active": str(candidate["selected"]), "applied": true, "engine_pid": expected, "config_hash": fingerprint(string(cfgRaw)), "engine_hash": fingerprint(string(engineRaw)), "last_switch": lastSwitch}); err != nil {

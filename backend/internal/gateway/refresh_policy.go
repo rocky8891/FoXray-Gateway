@@ -67,6 +67,11 @@ func (a *App) saveDisplayPolicy(data M) error {
 			return fmt.Errorf("%s：%w", labels[key], err)
 		}
 	}
+	if data["live_refresh_seconds"] != nil {
+		if err := a.preserveTopologyIntervals(); err != nil {
+			return err
+		}
+	}
 	a.mu.Lock()
 	old := clone(a.settings)
 	for key, value := range data {

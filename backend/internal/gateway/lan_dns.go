@@ -25,6 +25,8 @@ type LANResolver struct {
 	app                          *App
 	systemDNS                    bool
 	systemRouteAt                time.Time
+	routeChecking                chan struct{}
+	stopOnCancel                 func() bool
 	systemWarp, systemRouteError bool
 	warpHost                     bool
 	warpLANMode                  string
@@ -122,13 +124,24 @@ func (d *LANResolver) policySnapshot() M {
 	return c
 }
 func (d *LANResolver) status() M {
+	if m := d.app.dnsControl; m != nil {
+		return m.statusAt(d.dnsPort())
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return M{"ready": d.udp != nil && d.tcp != nil, "error": d.issue, "queries": d.queries, "answers": d.answers, "failovers": d.failovers}
 }
 func (d *LANResolver) stop() {
+	if d.app.dnsControl != nil {
+		d.app.markDNSDirty()
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.stopOnCancel != nil {
+		d.stopOnCancel()
+		d.stopOnCancel = nil
+	}
 	if d.udp != nil {
 		d.udp.Close()
 		d.udp = nil
@@ -140,6 +153,9 @@ func (d *LANResolver) stop() {
 	d.issue = ""
 }
 func (d *LANResolver) start() error {
+	if d.app.dnsControl != nil {
+		return d.app.prepareDNSListener(d.dnsPort())
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.udp != nil && d.tcp != nil {
@@ -173,7 +189,7 @@ func (d *LANResolver) start() error {
 		return errors.New(d.issue)
 	}
 	d.tcp, d.udp, d.issue = tcp, udp, ""
-	go func() { <-d.app.ctx.Done(); udp.Close(); tcp.Close() }()
+	d.stopOnCancel = context.AfterFunc(d.app.ctx, func() { udp.Close(); tcp.Close() })
 	go d.serveUDP(udp)
 	go d.serveTCP(tcp)
 	return nil
@@ -183,9 +199,9 @@ func lanDNSClientAllowed(ip net.IP) bool {
 	return ip.IsLoopback() || err == nil && prefix.Contains(ip)
 }
 func (d *LANResolver) serveUDP(conn *net.UDPConn) {
+	raw := make([]byte, 65535)
+	oob := make([]byte, 256)
 	for {
-		raw := make([]byte, 65535)
-		oob := make([]byte, 256)
 		n, on, _, peer, err := conn.ReadMsgUDP(raw, oob)
 		if err != nil {
 			return
@@ -281,6 +297,10 @@ func (d *LANResolver) serveTCP(listener net.Listener) {
 	}
 }
 func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network string) (response []byte) {
+	ctx, ready := d.initQueryContext(ctx)
+	if !ready {
+		return dnsErrorReply(raw, 2, false)
+	}
 	ctx, observation := d.observeDNS(ctx, raw, original, network)
 	if observation != nil {
 		defer func() { d.finishDNSObservation(observation, response) }()
@@ -298,12 +318,8 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		return d.resolveWarpHost(ctx, raw, question.name, original)
 	}
 	dnsTraceStage(ctx, "FoXray 智能 DNS 解析器 :1053")
-	d.app.mu.RLock()
-	applied := d.app.applied
-	enabled := (yes(d.app.cfg["capture_lan"]) || yes(d.app.cfg["capture_host"])) && yes(d.app.cfg["lan_dns_intercept"])
-	d.app.mu.RUnlock()
-	c := d.policySnapshot()
-	if !applied || !enabled {
+	c := d.requestPolicy(ctx)
+	if !d.captureEnabled(ctx) {
 		return dnsErrorReply(raw, 5, false)
 	}
 	if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && dnsNeedsOriginalIP(c) {
@@ -562,9 +578,7 @@ func exchangeLANQuery(ctx context.Context, action, server string, query []byte) 
 	target := net.JoinHostPort(server, "53")
 	if trace, ok := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
 		flow := M{"action": action, "network": "tcp", "source": conn.LocalAddr().String(), "target": target}
-		if trace.routes != nil {
-			trace.routes.expectProbe("tcp", str(flow["source"]), target)
-		}
+		trace.expect("tcp", str(flow["source"]), target)
 		trace.mu.Lock()
 		trace.flows = append(trace.flows, flow)
 		trace.mu.Unlock()

@@ -66,6 +66,8 @@ type Traffic struct {
 	done                 chan struct{}
 	writeWait, queryTime monitorDuration
 	historyCache         monitorHistoryCache
+	flushMu              sync.Mutex
+	flushNotify          chan time.Time
 }
 
 func NewTraffic(a *App) (*Traffic, error) {
@@ -171,7 +173,11 @@ func (t *Traffic) readXray(ctx context.Context) (map[string]trafficCounter, erro
 func (t *Traffic) collect() {
 	a := t.app
 	a.mu.RLock()
-	nodes := clone(arr(a.native["nodes"]))
+	nodes := make([]any, 0, len(arr(a.native["nodes"])))
+	for _, v := range arr(a.native["nodes"]) {
+		n := obj(v)
+		nodes = append(nodes, M{"id": n["id"], "enabled": n["enabled"], "name": n["name"]})
+	}
 	warp := yes(a.components["warp"])
 	a.mu.RUnlock()
 	policy := M{}
@@ -267,23 +273,51 @@ func (t *Traffic) collect() {
 		row.previous, row.previousAt = current, stamp
 		row.previousInterval = moduleInterval
 	}
+	notify := t.flushNotify
 	t.mu.Unlock()
-	_ = t.flushDue(stamp, false)
+	if notify == nil {
+		_ = t.flushDue(stamp, false)
+	} else {
+		select {
+		case notify <- stamp:
+		default:
+		}
+	}
 }
 func (t *Traffic) flushLocked() error { return t.flushDue(time.Now(), true) }
 
-func (t *Traffic) flushDue(at time.Time, force bool) error {
+func (t *Traffic) flushDue(at time.Time, force bool) (err error) {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
 	t.mu.Lock()
 	due := []trafficReading{}
 	for _, r := range t.rows {
 		if r.pendingSeconds > 0 && (force || at.Sub(r.lastStoredAt).Seconds() >= t.historyIntervalLocked(trafficModule(r.ID))) {
 			due = append(due, *r)
+			r.pendingUp, r.pendingDown, r.pendingSeconds = 0, 0, 0
+			r.pendingUploadPeak, r.pendingDownloadPeak = 0, 0
 		}
 	}
 	t.mu.Unlock()
 	if len(due) == 0 {
 		return nil
 	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		for _, v := range due {
+			if r := t.rows[v.ID]; r != nil {
+				r.pendingUp += v.pendingUp
+				r.pendingDown += v.pendingDown
+				r.pendingSeconds += v.pendingSeconds
+				r.pendingUploadPeak = max(r.pendingUploadPeak, v.pendingUploadPeak)
+				r.pendingDownloadPeak = max(r.pendingDownloadPeak, v.pendingDownloadPeak)
+			}
+		}
+	}()
 	queued := time.Now()
 	tx, e := t.app.histdb.Begin()
 	t.writeWait.observe(time.Since(queued))
@@ -291,7 +325,7 @@ func (t *Traffic) flushDue(at time.Time, force bool) error {
 		return e
 	}
 	defer tx.Rollback()
-	stamp := now()
+	stamp := float64(at.UnixMilli()) / 1000
 	for _, r := range due {
 		if r.pendingSeconds > 0 {
 			if _, e = tx.Exec("INSERT INTO traffic_samples(node,t,up,down,seconds,up_peak,down_peak) VALUES(?,?,?,?,?,?,?) ON CONFLICT(node,t) DO UPDATE SET up=excluded.up,down=excluded.down,seconds=excluded.seconds,up_peak=excluded.up_peak,down_peak=excluded.down_peak", r.ID, stamp, r.pendingUp, r.pendingDown, r.pendingSeconds, r.pendingUploadPeak, r.pendingDownloadPeak); e != nil {
@@ -305,19 +339,21 @@ func (t *Traffic) flushDue(at time.Time, force bool) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	t.app.historyChanged("traffic", stamp)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, persisted := range due {
-		r := t.rows[persisted.ID]
-		r.pendingUp, r.pendingDown, r.pendingSeconds = 0, 0, 0
-		r.pendingUploadPeak, r.pendingDownloadPeak = 0, 0
-		r.lastStoredAt = at
+		if r := t.rows[persisted.ID]; r != nil {
+			r.lastStoredAt = at
+		}
 	}
 	return nil
 }
 func (t *Traffic) historyMaintenance() {
 	backfill := time.NewTicker(10 * time.Second)
 	defer backfill.Stop()
+	storage := time.NewTicker(30 * time.Minute)
+	defer storage.Stop()
 	cleanup := time.NewTicker(time.Minute)
 	defer cleanup.Stop()
 	for {
@@ -326,11 +362,17 @@ func (t *Traffic) historyMaintenance() {
 			return
 		case <-backfill.C:
 			_ = t.backfillTrafficRollups()
-		case <-cleanup.C:
-			err := t.pruneModulesLocked()
-			bytes, method, _ := t.storageLocked()
+		case <-storage.C:
+			bytes, method, err := t.storageLocked()
+			if err != nil {
+				continue
+			}
 			t.mu.Lock()
 			t.storageBytes, t.storageMethod, t.storageChecked = bytes, method, now()
+			t.mu.Unlock()
+		case <-cleanup.C:
+			err := t.pruneModulesLocked()
+			t.mu.Lock()
 			t.cleanupError = ""
 			if err != nil {
 				t.cleanupError = err.Error()
@@ -439,9 +481,19 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 			filters = append(filters, node)
 		}
 	}
-	width = max(width, (end-start)*float64(max(1, len(selected)))/historyPointLimit)
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
+	series := len(selected)
+	if series == 0 {
+		// Walk primary key prefixes instead of scanning an entire time range.
+		err := t.app.historyReader().QueryRowContext(ctx, latencyNodeSQL("traffic_samples")+" SELECT COUNT(*) FROM nodes n WHERE node IS NOT NULL "+scope+" AND EXISTS(SELECT 1 FROM traffic_samples x WHERE x.node=n.node AND t BETWEEN ? AND ?)", start, end).Scan(&series)
+		if err != nil {
+			return M{"items": []M{}, "complete": false, "error": "流量序列读取失败"}
+		}
+	}
+	if series >= 20 {
+		width = historyBucketWidth(start, end, width, series)
+	}
 	resolution := 0
 	if width >= 900 {
 		resolution = 900
@@ -582,11 +634,22 @@ func (t *Traffic) start() {
 		return
 	}
 	t.started = true
+	t.flushNotify = make(chan time.Time, 1)
 	t.mu.Unlock()
 	go func() {
 		defer close(t.done)
 		var workers sync.WaitGroup
 		workers.Go(t.historyMaintenance)
+		workers.Go(func() {
+			for {
+				select {
+				case <-t.app.ctx.Done():
+					return
+				case <-t.flushNotify:
+					_ = t.flushDue(time.Now(), false)
+				}
+			}
+		})
 		t.run()
 		workers.Wait()
 	}()

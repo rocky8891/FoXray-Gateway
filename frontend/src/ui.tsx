@@ -96,7 +96,7 @@ export function DataFreshness({
       title="后台采集产生数据，页面更新负责读取数据。最近获取表示请求成功时间；检测结果和采样时间仍以各自记录为准。"
     >
       页面更新：状态 {statusRefresh / 1000} 秒 · 实时指标 {liveRefresh / 1000}{" "}
-      秒 · 历史图 {chartRefresh / 1000} 秒{" ｜ 最近获取："}
+      秒 · 历史更新检查 {chartRefresh / 1000} 秒{" ｜ 最近获取："}
       {time && Number.isFinite(time)
         ? new Date(time).toLocaleTimeString("zh-CN", { hour12: false })
         : "—"}{" "}
@@ -161,6 +161,16 @@ async function fetchTrafficHistory<T>(path: string, signal: AbortSignal, previou
   return next as T;
 }
 
+function historyKind(path: string) {
+  switch (path.split("?")[0]) {
+    case "/api/system/history": return "host";
+    case "/api/traffic/history": return "traffic";
+    case "/api/connections/history":
+    case "/api/connections/business-history": return "connections";
+    case "/api/latency-history": return "latency";
+    default: return "";
+  }
+}
 export function useResource<T>(path: string, interval = 10000, enabled = true, keepPreviousData = false) {
   const chartRefresh = useChartRefresh();
   const liveRefresh = useContext(LiveRefreshContext);
@@ -169,17 +179,13 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     (/^\/api\/connections(?:\?|$)/.test(path) && !/[?&]scope=(history|business)(?:&|$)/.test(path))
   )
     interval = liveRefresh;
-  if (
-    /^\/api\/(?:system\/history|traffic\/history|connections\/history|latency-history)/.test(
-      path,
-    )
-  )
-    interval = chartRefresh;
+  if (historyKind(path)) interval = chartRefresh;
   const [data, setData] = useState<T | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   const [dataPath, setDataPath] = useState("");
   const previousScope = useRef("");
+  const lastRevision = useRef({ path: "", revision: "", at: 0 });
   const previousTraffic = useRef<{ path: string; result: Dict; refreshed: number } | null>(null);
   const seq = useRef(0),
     pending = useRef<AbortController | null>(null);
@@ -192,6 +198,25 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
       pending.current = controller;
       const current = ++seq.current;
       try {
+        const kind = historyKind(path);
+        let revision = "";
+        if (kind) {
+          const prior = lastRevision.current;
+          const fixed = new URLSearchParams(path.split("?")[1]).has("end");
+          if (!force && fixed && path === prior.path && Date.now() - prior.at < 300000) {
+            const previous = health.get(path);
+            if (previous) health.set(path, { ...previous, at: Date.now() });
+            return true;
+          }
+          const versions = await liveSnapshot<Dict>("/api/monitoring/revisions", interval);
+          if (controller.signal.aborted || current !== seq.current) return false;
+          revision = String(versions.epoch) + "/" + String(versions[kind] ?? 0);
+          if (!force && prior.path === path && revision === prior.revision && Date.now() - prior.at < 300000) {
+            const previous = health.get(path);
+            if (previous) health.set(path, { ...previous, at: Date.now(), fetchedAt: Date.now() });
+            return true;
+          }
+        }
         const trafficHistory = path.startsWith("/api/traffic/history?") && new URLSearchParams(path.split("?")[1]).get("live") === "0";
         const prior = previousTraffic.current;
         const reuse = !force && prior?.path === path && Date.now() - prior.refreshed < 60000;
@@ -202,6 +227,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             ? fetchTrafficHistory<T>(path, controller.signal, reuse ? prior.result : undefined, force)
             : api<T>(path, undefined, controller.signal));
         if (current === seq.current) {
+          if (kind) lastRevision.current = { path, revision, at: Date.now() };
           setData(next);
           setDataPath(path);
           setError("");
@@ -228,6 +254,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
         }
       } catch (e) {
         if (current === seq.current && !controller.signal.aborted) {
+          lastRevision.current = { path: "", revision: "", at: 0 };
           setError(errorMessage(e));
           const old = health.get(path);
           health.set(path, {
@@ -275,7 +302,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     dataPath,
     error,
     loading,
-    refresh: useCallback(async () => { await refresh(); }, [refresh]),
+    refresh: useCallback(async () => { await refresh(true); }, [refresh]),
     refreshLatest: useCallback(async () => { await refresh(true); }, [refresh]),
   };
 }

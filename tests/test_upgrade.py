@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.250.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.251.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -27,6 +27,40 @@ def archive(extra=None, version=None):
     return raw, hashlib.sha256(raw).hexdigest()
 
 class UpgradeArchiveTest(unittest.TestCase):
+    def test_worker_owns_both_transports(self):
+        status = json.dumps({"version":m.VERSION, "pid":912, "ports":[1053,1057]})
+        sockets = "\n".join("LISTEN 0 200 127.0.0.1:%s 0.0.0.0:* users:((pid=912,fd=3))" % p for p in [1053,1057])
+        with patch.object(m,"command",side_effect=[status,"912",sockets,sockets]):
+            self.assertEqual(m.check_dns_worker(Path("."),{"new_binary":"fixture"})["pid"],912)
+        for bad in [sockets.replace("pid=912","pid=312"),sockets.splitlines()[0],sockets+"\n"+sockets]:
+            with patch.object(m,"command",side_effect=[status,"912",sockets,bad]), self.assertRaises(RuntimeError):
+                m.check_dns_worker(Path("."),{"new_binary":"fixture"})
+
+    @unittest.skipIf(os.name == "nt", "Linux permissions")
+    def test_worker_rollback_restores_embedded_and_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory)
+            private=base/"private"
+            private.mkdir()
+            (private/"dns-worker.enabled").write_text("1")
+            (private/"dns-policy-v1.json").write_text("{}")
+            path=base/"monitoring-items.json"
+            record={"new_binary":"fixture","dns_transition":True}
+            m.save_monitor_settings(base,record,private/"upgrade.json")
+            path.write_text('{"host":{}}')
+            with patch.object(m,"command") as commands:
+                m.restore_dns_worker(base,record)
+                commands.assert_any_call("systemctl","disable","--now","foxray-dns.service")
+                commands.assert_any_call("fixture","--base",str(base),"--dns-worker-unit","remove")
+            self.assertFalse(path.exists())
+            self.assertFalse((private/"dns-policy-v1.json").exists())
+            path.write_text('{"xray":{"connections":false}}')
+            m.save_monitor_settings(base,record,private/"upgrade.json")
+            path.write_text('{}')
+            m.restore_monitor_settings(base,record)
+            self.assertFalse(json.loads(path.read_text())["xray"]["connections"])
+            self.assertEqual(path.stat().st_mode & 0o777,0o600)
+
     def test_failed_checkpoint_rollback_always_restarts_old_manager(self):
         with patch.object(m, "capture", side_effect=RuntimeError("checkpoint unavailable")), patch.object(m, "command") as commands, patch.object(m, "verify_business") as verify:
             with self.assertRaisesRegex(RuntimeError, "checkpoint unavailable"):
@@ -118,9 +152,9 @@ class UpgradeSwitchTest(unittest.TestCase):
             def snapshot(*args, **kwargs):
                 if telemetry: return {"files":{str(engine_path):m.digest(engine_path.read_bytes())},"services":{"foxray-engine":"MainPID=123\nActiveState=active\nUnitFileState=enabled"}}
                 return {"files":{str(config_path):m.digest(config_path.read_bytes())},"core_pid":123} if migrate else baseline
-            with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), \
+            with patch("sys.argv", args), patch.object(m, "get_json", return_value={"version":"0.9.0"}), patch.object(m, "check_dns_worker",return_value={"pid":123}), \
                  patch.object(m.dns, "protected_snapshot", side_effect=snapshot), patch.object(m.dns, "validate_dns", side_effect=validate), patch.object(m, "command", side_effect=run), patch.object(m.subprocess,"run",return_value=type("Result",(),{"returncode":0})()), \
-                 patch.object(m, "healthy", side_effect=[True,True,True] if telemetry and fail else [True,False,True] if fail else [True,True]), patch.object(m, "wait_for_settled_baseline", side_effect=RuntimeError("baseline unstable") if telemetry and fail else None), \
+                 patch.object(m, "healthy", side_effect=[True,True,True] if telemetry and fail else [True,False,True] if fail else [True,True,True]), patch.object(m, "wait_for_settled_baseline", side_effect=RuntimeError("baseline unstable") if telemetry and fail else None), \
                  patch.object(m.os, "geteuid", return_value=0), contextlib.redirect_stdout(io.StringIO()):
                 if fail:
                     with self.assertRaises(RuntimeError): m.main()

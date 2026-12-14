@@ -56,14 +56,14 @@ func (m *ConnectionMonitor) historySummaries() M {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	summaries := m.currentSummaries()
-	summaries["performance"] = M{"collection": m.collectTime.snapshot(), "write_wait": m.writeWait.snapshot(), "cleanup": m.app.historyCleanupTime.snapshot(), "write_failures": m.historyWriteFailures.Load(), "rows": m.collectRows.Load()}
+	summaries["performance"] = M{"collection": m.collectTime.snapshot(), "write_wait": m.writeWait.snapshot(), "cleanup": m.app.historyCleanupTime.snapshot(), "write_failures": m.historyWriteFailures.Load(), "rows": m.collectRows.Load(), "dropped_groups": m.droppedGroups.Load()}
 	return summaries
 }
 
 func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.Values, start, end float64) M {
 	limit, err := strconv.Atoi(q.Get("limit"))
 	if err != nil || limit < 1 || limit > 100 {
-		return M{"items": []M{}, "error": "分页大小必须为 1～100"}
+		return M{"items": []M{}, "complete": false, "error": "分页大小必须为 1～100"}
 	}
 	business := q.Get("scope") == "business"
 	live := m.historyLiveRows(q.Get("module"))
@@ -73,7 +73,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	if business {
 		encoded, err := json.Marshal(live)
 		if err != nil {
-			return M{"items": []M{}, "error": "无法读取实时连接快照"}
+			return M{"items": []M{}, "complete": false, "error": "无法读取实时连接快照"}
 		}
 		prefix += `live_flows AS MATERIALIZED (
 			SELECT key AS id, ? AS module, json_extract(value,'$.first_seen') AS first,
@@ -132,7 +132,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 
 	predicates, filterArgs, order, valid := historyTableClauses(q)
 	if !valid {
-		return M{"items": []M{}, "error": "历史连接筛选或排序参数无效"}
+		return M{"items": []M{}, "complete": false, "error": "历史连接筛选或排序参数无效"}
 	}
 	if len(predicates) > 0 {
 		cte += " WHERE " + strings.Join(predicates, " AND ")
@@ -145,28 +145,23 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	if q.Has("page") {
 		page, err = strconv.ParseInt(q.Get("page"), 10, 32)
 		if err != nil || page < 1 || q.Get("cursor") != "" {
-			return M{"items": []M{}, "error": "分页参数无效"}
+			return M{"items": []M{}, "complete": false, "error": "分页参数无效"}
 		}
 	}
 	if encoded := q.Get("cursor"); encoded != "" {
 		if business || q.Get("sort") != "" {
-			return M{"items": []M{}, "error": "自定义排序请使用页码"}
+			return M{"items": []M{}, "complete": false, "error": "自定义排序请使用页码"}
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(encoded)
 		var cursor connectionHistoryCursor
 		if err != nil || len(raw) > 1024 || json.Unmarshal(raw, &cursor) != nil || cursor.ID == "" || cursor.Last <= 0 {
-			return M{"items": []M{}, "error": "分页游标无效"}
+			return M{"items": []M{}, "complete": false, "error": "分页游标无效"}
 		}
 		where += " AND (last,id)<(?,?)"
 		args = append(args, cursor.Last, cursor.ID)
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
-	tx, err := m.app.historyReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return M{"items": []M{}, "error": "连接历史查询超时或不可用，请缩小查询时间范围"}
-	}
-	defer tx.Rollback()
 	if business && order == "" {
 		order = "CASE display_state WHEN 'ESTABLISHED' THEN 0 WHEN 'Active' THEN 0 WHEN 'Closed' THEN 2 ELSE 1 END, "
 	}
@@ -176,122 +171,118 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 		query += " OFFSET ?"
 		args = append(args, (page-1)*int64(limit))
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
-	items := []M{}
-	next := ""
-	if err == nil {
-		defer rows.Close()
-		var last connectionHistoryCursor
-		for rows.Next() {
-			var cursor connectionHistoryCursor
-			var raw string
-			var first float64
-			if err = rows.Scan(&cursor.ID, &first, &cursor.Last, &raw); err != nil {
-				break
-			}
-			if len(items) == limit {
-				if !business {
-					encoded, _ := json.Marshal(last)
-					next = base64.RawURLEncoding.EncodeToString(encoded)
-				}
-				break
-			}
-			var row M
-			if json.Unmarshal([]byte(raw), &row) != nil {
-				continue
-			}
-			state, note := historyConnectionStatus(row, live[cursor.ID], first, cursor.Last)
-			summary := M{"id": cursor.ID, "state": state, "state_note": note}
-			for _, key := range []string{"source", "destination", "protocol", "application_protocol", "destination_port", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
-				summary[key] = row[key]
-			}
-			if snapshot := live[cursor.ID]; business && num(snapshot["first_seen"]) == first && num(snapshot["last_packet"]) == cursor.Last {
-				summary = publicBusinessRow(snapshot)
-				summary["id"], summary["state"], summary["state_note"], summary["live_snapshot"] = cursor.ID, state, note, true
-			}
-			summary["first_seen"], summary["last_packet"] = first, cursor.Last
-			items = append(items, publicBusinessRow(summary))
-			last = cursor
-		}
+	ttl := 2 * time.Second
+	if end < now()-120 {
+		ttl = 30 * time.Second
+	}
+	revision := m.detailRevision.Load()
+	key := func(values ...any) string {
+		data, _ := json.Marshal(append(values, revision))
+		return fingerprint(string(data))
+	}
+	// Query callbacks never retain a caller's transaction. Each releases the
+	// sole required read connection before the next independent cache lookup.
+	result := M{"start": start, "end": end, "summaries": m.historySummaries(), "items": []M{}, "complete": false}
+	pageKey := key(query, args)
+	if !business {
+		pageKey = key(pageKey, live)
+	}
+	pageData := m.pageCache.read(ctx, pageKey, ttl, func(ctx context.Context) M {
+		rows, err := m.app.historyReader().QueryContext(ctx, query, args...)
+		items := []M{}
+		next := ""
 		if err == nil {
-			err = rows.Err()
-		}
-		_ = rows.Close()
-	}
-	// Release the page snapshot before waiting for a shared summary. Its query
-	// owns a separate transaction and may finish after this request is canceled.
-	_ = tx.Rollback()
-	result := M{"items": items, "next_cursor": next, "start": start, "end": end, "summaries": m.historySummaries()}
-	if err != nil {
-		result["error"] = "连接历史查询超时或不可用，请缩小查询时间范围"
-	}
-	if err == nil {
-		encoded, _ := json.Marshal([]any{cte, countArgs, rangeArgs})
-		ttl := 2 * time.Second
-		if end < now()-120 {
-			ttl = 30 * time.Second
-		}
-		metadata := m.summaryCache.read(ctx, fingerprint(string(encoded)), ttl, func(ctx context.Context) M {
-			tx, err := m.app.historyReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-			if err != nil {
-				return M{"complete": false, "error": "无法读取历史连接汇总"}
-			}
-			defer tx.Rollback()
-			metadata := M{}
-			var count int
-			var up, down sql.NullFloat64
-			err = tx.QueryRowContext(ctx, cte+`SELECT COUNT(*),SUM(CASE WHEN json_type(payload,'$.upload') IN ('integer','real') THEN json_extract(payload,'$.upload') END),SUM(CASE WHEN json_type(payload,'$.download') IN ('integer','real') THEN json_extract(payload,'$.download') END) FROM matched`, countArgs...).Scan(&count, &up, &down)
-			if err == nil {
-				metadata["total"] = count
-				metadata["totals"] = M{"upload": nil, "download": nil}
-				if up.Valid {
-					obj(metadata["totals"])["upload"] = up.Float64
+			defer rows.Close()
+			var last connectionHistoryCursor
+			for rows.Next() {
+				var cursor connectionHistoryCursor
+				var raw string
+				var first float64
+				if err = rows.Scan(&cursor.ID, &first, &cursor.Last, &raw); err != nil {
+					break
 				}
-				if down.Valid {
-					obj(metadata["totals"])["download"] = down.Float64
-				}
-				var interfaces, nodes string
-				optionsPrefix := "WITH "
-				if business {
-					optionsPrefix = prefix
-				}
-				err = tx.QueryRowContext(ctx, optionsPrefix+`options AS (
-              SELECT json_extract(payload,'$.interface') AS iface, json_extract(payload,'$.node_id') AS node, json_extract(payload,'$.node_name') AS name
-              FROM `+source+` WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
-            ) SELECT (SELECT json_group_array(iface) FROM (SELECT DISTINCT iface FROM options WHERE iface<>'' ORDER BY iface)),
-              (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, rangeArgs...).Scan(&interfaces, &nodes)
-				if err == nil {
-					var ifaceList []string
-					var nodeNames map[string]string
-					if json.Unmarshal([]byte(interfaces), &ifaceList) == nil && json.Unmarshal([]byte(nodes), &nodeNames) == nil {
-						metadata["filter_options"] = M{"interfaces": ifaceList, "nodes": nodeNames}
+				if len(items) == limit {
+					if !business {
+						encoded, _ := json.Marshal(last)
+						next = base64.RawURLEncoding.EncodeToString(encoded)
 					}
+					break
 				}
-				if err != nil {
-					metadata["error"] = "无法读取历史连接筛选项，请缩小查询时间范围"
+				var row M
+				if err = json.Unmarshal([]byte(raw), &row); err != nil {
+					break
 				}
-				if count == 0 {
-					metadata["totals"] = M{"upload": 0, "download": 0}
+				state, note := historyConnectionStatus(row, live[cursor.ID], first, cursor.Last)
+				summary := M{"id": cursor.ID, "state": state, "state_note": note}
+				for _, key := range []string{"source", "destination", "protocol", "application_protocol", "destination_port", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
+					summary[key] = row[key]
 				}
-			} else {
-				metadata["error"] = "无法汇总历史连接，请缩小查询时间范围"
+				if snapshot := live[cursor.ID]; business && num(snapshot["first_seen"]) == first && num(snapshot["last_packet"]) == cursor.Last {
+					summary = publicBusinessRow(snapshot)
+					summary["id"], summary["state"], summary["state_note"], summary["live_snapshot"] = cursor.ID, state, note, true
+				}
+				summary["first_seen"], summary["last_packet"] = first, cursor.Last
+				items = append(items, publicBusinessRow(summary))
+				last = cursor
 			}
-			metadata["complete"] = err == nil
-			return metadata
-		})
-		if !yes(metadata["complete"]) {
-			result["error"] = "历史连接汇总中断或不可用，请缩小查询时间范围"
-		}
-		for _, key := range []string{"total", "totals", "filter_options", "error"} {
-			if value, exists := metadata[key]; exists {
-				result[key] = value
+			if err == nil {
+				err = rows.Err()
 			}
+			_ = rows.Close()
 		}
-		if count, ok := metadata["total"].(int); ok {
-			result["total_pages"] = (count + limit - 1) / limit
-		}
-	}
 
+		return M{"items": items, "next_cursor": next, "complete": err == nil}
+	})
+	if !yes(pageData["complete"]) {
+		result["error"] = "连接历史查询超时或不可用，请缩小查询时间范围"
+		return result
+	}
+	result["items"], result["next_cursor"] = pageData["items"], pageData["next_cursor"]
+	metadata := m.summaryCache.read(ctx, key(cte, countArgs), ttl, func(ctx context.Context) M {
+		var count int
+		var up, down sql.NullFloat64
+		err := m.app.historyReader().QueryRowContext(ctx, cte+`SELECT COUNT(*),SUM(CASE WHEN json_type(payload,'$.upload') IN ('integer','real') THEN json_extract(payload,'$.upload') END),SUM(CASE WHEN json_type(payload,'$.download') IN ('integer','real') THEN json_extract(payload,'$.download') END) FROM matched`, countArgs...).Scan(&count, &up, &down)
+		totals := M{"upload": nil, "download": nil}
+		if up.Valid {
+			totals["upload"] = up.Float64
+		}
+		if down.Valid {
+			totals["download"] = down.Float64
+		}
+		if count == 0 {
+			totals = M{"upload": 0, "download": 0}
+		}
+		return M{"total": count, "totals": totals, "complete": err == nil}
+	})
+	if !yes(metadata["complete"]) {
+		result["error"] = "历史连接汇总中断或不可用，请缩小查询时间范围"
+		return result
+	}
+	count := metadata["total"].(int)
+	result["total"], result["totals"], result["total_pages"] = count, metadata["totals"], (count+limit-1)/limit
+	options := m.optionsCache.read(ctx, key(source, rangeArgs), ttl, func(ctx context.Context) M {
+		var interfaces, nodes string
+		optionsPrefix := "WITH "
+		if business {
+			optionsPrefix = prefix
+		}
+		err := m.app.historyReader().QueryRowContext(ctx, optionsPrefix+`options AS (
+ SELECT json_extract(payload,'$.interface') AS iface, json_extract(payload,'$.node_id') AS node, json_extract(payload,'$.node_name') AS name
+ FROM `+source+` WHERE module=? AND last>=? AND first<=? AND json_valid(payload)
+ ) SELECT (SELECT json_group_array(iface) FROM (SELECT DISTINCT iface FROM options WHERE iface<>'' ORDER BY iface)),
+ (SELECT json_group_object(node,name) FROM (SELECT node, COALESCE(MAX(NULLIF(name,'')),node) AS name FROM options WHERE node<>'' GROUP BY node))`, rangeArgs...).Scan(&interfaces, &nodes)
+		var ifaceList []string
+		var nodeNames map[string]string
+		if err != nil || json.Unmarshal([]byte(interfaces), &ifaceList) != nil || json.Unmarshal([]byte(nodes), &nodeNames) != nil {
+			return M{"complete": false}
+		}
+		return M{"complete": true, "filter_options": M{"interfaces": ifaceList, "nodes": nodeNames}}
+	})
+	if !yes(options["complete"]) {
+		result["error"] = "无法读取历史连接筛选项，请缩小查询时间范围"
+		return result
+	}
+	result["filter_options"], result["complete"] = options["filter_options"], true
 	return result
 }
 
@@ -385,13 +376,13 @@ func (m *ConnectionMonitor) historicalConnectionDetail(ctx context.Context, modu
 	var raw string
 	var first, last float64
 	if id == "" || len(id) > 512 || m.app.historyReader().QueryRowContext(ctx, "SELECT first,last,payload FROM business_flows WHERE id=? AND module=?", id, module).Scan(&first, &last, &raw) != nil {
-		return M{"error": "连接详情不可用或已清理"}
+		return M{"error": "连接详情不可用或已清理", "complete": false}
 	}
 	var row M
 	if json.Unmarshal([]byte(raw), &row) != nil {
-		return M{"error": "连接详情不可用"}
+		return M{"error": "连接详情不可用", "complete": false}
 	}
 	row["first_seen"], row["last_packet"] = first, last
 	row["state"], row["state_note"] = historyConnectionStatus(row, m.historyLiveRows(module)[id], first, last)
-	return M{"item": publicBusinessRow(row)}
+	return M{"item": publicBusinessRow(row), "complete": true}
 }

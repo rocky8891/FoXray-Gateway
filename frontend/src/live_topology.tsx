@@ -1,0 +1,127 @@
+import { useState } from "react";
+import { api, record, type State } from "./api";
+import { Button, ErrorLine, Field, Modal, NumberInput, PageHeader, Panel, SettingsSection, useResource } from "./ui";
+
+const initial = { enabled: true, refresh_seconds: 5, retention_minutes: 10, capacity: 2000 };
+const defaults = { enabled: true, dns: { ...initial }, proxy: { ...initial } };
+type Settings = typeof defaults;
+type Response = Settings & { revision: string };
+const path = "/api/monitoring/topology";
+const lanes = [["dns", "DNS"], ["proxy", "代理"]] as const;
+const fields = [
+  ["refresh_seconds", "自动刷新（秒）", 3600],
+  ["retention_minutes", "最近时间（分钟）", 60],
+  ["capacity", "最多保留（条）", 5000],
+] as const;
+
+export function liveTopology(state: State): Settings {
+  const saved = record(state.monitoring_items?._topology);
+  const inherited = { ...initial, refresh_seconds: Number(state.manager_settings.live_refresh_seconds || 5) };
+  return {
+    enabled: record(state.monitoring_items?._modules).live_topology !== false,
+    dns: { ...inherited, ...record(saved.dns) },
+    proxy: { ...inherited, ...record(saved.proxy) },
+  };
+}
+
+export function LiveTopologySettings({ state }: { state: State }) {
+  const current = liveTopology(state);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toggle = async () => {
+    setError("");
+    setBusy(true);
+    try {
+      await api<Response>(path, { enabled: !current.enabled });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "实时拓扑总开关保存失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel>
+      <PageHeader
+        title="实时拓扑设置"
+        description="此处与全局设置共用一个总开关。关闭后停止两类拓扑采集与刷新，立即清空内存记录。解析、转发、诊断及连接统计继续运行。"
+        actions={<div className="actions">
+          <Button disabled={busy || state.read_only} onClick={() => { setError(""); setOpen(true); }}>配置实时拓扑</Button>
+          <Button variant={current.enabled ? "danger" : "secondary"} disabled={busy || state.read_only} onClick={() => void toggle()}>
+            {current.enabled ? "一键关闭实时拓扑" : "开启实时拓扑总开关"}
+          </Button>
+        </div>}
+      />
+      <div className="small muted" role="status">
+        {lanes.map(([id, label]) => {
+          const lane = current[id];
+          return <div key={id}>{label} 实时拓扑 · {current.enabled && lane.enabled
+            ? "每 " + lane.refresh_seconds + " 秒刷新 · 最近 " + lane.retention_minutes + " 分钟 · 最多 " + lane.capacity + " 条"
+            : current.enabled ? "已关闭" : "总开关已关闭"}</div>;
+        })}
+      </div>
+      <ErrorLine error={error}/>
+      {open && <TopologyDialog close={() => setOpen(false)} />}
+    </Panel>
+  );
+}
+
+function TopologyDialog({ close }: { close: () => void }) {
+  const res = useResource<Response>(path, 0);
+  const [draft, setDraft] = useState<Response>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const value = draft || res.data;
+  const invalid = value && lanes.some(([id]) => fields.some(([k, , max]) =>
+    !Number.isInteger(value[id][k]) || value[id][k] < 1 || value[id][k] > max));
+  const save = async () => {
+    if (!draft || saving || invalid) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api<Response>(path, draft);
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "实时拓扑保存失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal title="实时拓扑设置" wide className="live-topology-editor" onClose={() => { if (!saving) close(); }}>
+      {value && <>
+        <label className="check">
+          <input type="checkbox" checked={value.enabled} disabled={saving}
+            onChange={e => setDraft({ ...value, enabled: e.target.checked })} />
+          DNS &amp; 代理实时拓扑总开关
+        </label>
+        <p className="small muted">时间或条数先达到上限时淘汰最早记录。关闭任一拓扑会清空该类记录。总开关关闭时保留下方设置，重新开启后生效。</p>
+        {lanes.map(([id, label]) => (
+          <SettingsSection key={id}>
+            <label className="check">
+              <input type="checkbox" checked={value[id].enabled} disabled={saving}
+                onChange={e => setDraft({ ...value, [id]: { ...value[id], enabled: e.target.checked } })} />
+              {label} 实时拓扑
+            </label>
+            <div className="form-grid">
+              {fields.map(([key, title, max]) => (
+                <Field key={key} label={title} info={"允许范围为 1～" + max + " 的整数"}>
+                  <NumberInput aria-label={label + " " + title} min={1} max={max} step={1} disabled={saving}
+                    value={value[id][key]}
+                    onChange={e => setDraft({ ...value, [id]: { ...value[id], [key]: Number(e.target.value) } })} />
+                </Field>
+              ))}
+            </div>
+          </SettingsSection>
+        ))}
+      </>}
+      {res.loading && !value && <p role="status">正在读取实时拓扑配置…</p>}
+      <ErrorLine error={error || res.error || (invalid ? "请输入整数。刷新间隔 1～3600 秒，时间范围 1～60 分钟，最多保留 1～5000 条。" : "")} />
+      <div className="modal-actions">
+        <Button disabled={!value || saving} onClick={() => value && setDraft({ ...defaults, revision: value.revision })}>恢复默认</Button>
+        <Button disabled={saving} onClick={() => { setDraft(undefined); setError(""); void res.refreshLatest(); }}>放弃修改</Button>
+        <Button variant="primary" disabled={!draft || saving || !!invalid} onClick={() => void save()}>保存并应用</Button>
+      </div>
+    </Modal>
+  );
+}

@@ -53,31 +53,20 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	d.mu.Lock()
-	if time.Since(d.systemRouteAt) > time.Second {
-		active, e := d.app.warpHostTableExists()
-		d.systemWarp = active
-		d.systemRouteError = e != nil
-		d.systemRouteAt = time.Now()
-	}
-	warp, routeError := d.systemWarp, d.systemRouteError
-	d.mu.Unlock()
+	warp, routeError := d.systemRoute(ctx)
 	if routeError {
 		return dnsErrorReply(raw, 2, false)
 	}
-	d.app.mu.RLock()
-	c := clone(d.app.cfg)
-	applied := d.app.applied
-	d.app.mu.RUnlock()
 	upstream := currentTopology().DNS
 	if warp {
 		// No conntrack peer context: dnsmasq is the client of this listener.
 		return d.app.warpHostDNS.resolve(ctx, raw, upstream, network)
 	}
 	// dnsmasq serves host and LAN clients through the same policy adapter.
-	if applied && (yes(c["capture_host"]) || yes(c["capture_lan"])) && yes(c["lan_dns_intercept"]) {
+	if d.captureEnabled(ctx) {
 		return d.app.lanDNS.resolve(ctx, raw, upstream, network)
 	}
+	c := d.requestPolicy(ctx)
 	servers := dnsPrivateServers(c, name)
 	action, reason := "private", "域名指定上游"
 	if len(servers) == 0 {

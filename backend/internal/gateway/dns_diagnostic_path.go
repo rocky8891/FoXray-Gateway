@@ -25,6 +25,11 @@ func dnsProbeKey(network, source, name string) string {
 // Register only this diagnostic socket and question for its lifetime. Ordinary
 // DNS traffic never receives a trace, even when it asks for the same domain.
 func (a *App) registerDNSProbe(network, source, name string, trace *dnsDiagnosticTrace) {
+	if a.dnsControl != nil {
+		id := trace.identity()
+		_, _ = dnsCall(a.ctx, a.base, false, dnsMessage{Action: "trace-start", TraceKey: dnsProbeKey(network, source, name), TraceID: id}, time.Second)
+		return
+	}
 	a.dnsProbeMu.Lock()
 	defer a.dnsProbeMu.Unlock()
 	if a.dnsProbes == nil {
@@ -36,6 +41,10 @@ func (a *App) registerDNSProbe(network, source, name string, trace *dnsDiagnosti
 }
 
 func (a *App) removeDNSProbe(trace *dnsDiagnosticTrace) {
+	if a.dnsControl != nil {
+		a.finishRemoteTrace(trace, "trace-end")
+		return
+	}
 	a.dnsProbeMu.Lock()
 	defer a.dnsProbeMu.Unlock()
 	for key, current := range a.dnsProbes {

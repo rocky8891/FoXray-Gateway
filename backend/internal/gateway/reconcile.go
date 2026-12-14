@@ -182,6 +182,7 @@ func (a *App) maintainControlState() {
 			a.applied = false
 			a.recoveryIssue = "核心进程变化，等待受控恢复核验"
 			a.mu.Unlock()
+			a.markDNSDirty()
 			return
 		}
 		if _, err := a.captureSnapshot(); err != nil {
@@ -189,6 +190,7 @@ func (a *App) maintainControlState() {
 			a.applied = false
 			a.recoveryIssue = err.Error()
 			a.mu.Unlock()
+			a.markDNSDirty()
 			return
 		}
 	}
@@ -256,7 +258,9 @@ func (a *App) adoptControl(record M) (bool, error) {
 		_, err = a.captureSnapshot()
 	}
 	if err != nil {
-		if captureMaintenanceActive(a.base) { return false, errors.New("维护期间接管待事务恢复") }
+		if captureMaintenanceActive(a.base) {
+			return false, errors.New("维护期间接管待事务恢复")
+		}
 		if a.readonly {
 			return false, errors.New("Xray 接管规则缺失，只读模式未恢复")
 		}

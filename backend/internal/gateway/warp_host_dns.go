@@ -57,9 +57,7 @@ func exchangeDNSAddressWithMode(ctx context.Context, dialer *net.Dialer, server,
 		defer conn.Close()
 		if trace, ok := callCtx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
 			flow := M{"action": callCtx.Value(dnsDiagnosticActionKey{}), "network": network[:3], "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
-			if trace.routes != nil {
-				trace.routes.expectProbe(network[:3], str(flow["source"]), str(flow["target"]))
-			}
+			trace.expect(network[:3], str(flow["source"]), str(flow["target"]))
 			trace.mu.Lock()
 			trace.flows = append(trace.flows, flow)
 			trace.mu.Unlock()
@@ -144,14 +142,14 @@ func warpPrivateName(config M, name string) bool {
 }
 
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
-	c := d.policySnapshot()
+	c := d.requestPolicy(ctx)
 	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
 	privateServers := dnsPrivateServers(c, name)
 	private := warpPrivateName(c, name)
 	servers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())
 	direct, _ := directDNSServers(c)
 	if len(privateServers) > 0 {
-		dnsObserveDecision(ctx, d.policySnapshot(), nil, "private", false, "域名指定上游")
+		dnsObserveDecision(ctx, c, nil, "private", false, "域名指定上游")
 		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), privateServers, raw); response != nil {
 			response = capWarpDNSTTL(response)
 			if err := d.app.rememberWarpDNS(c, response); err != nil {
@@ -182,7 +180,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	dialer := warpDialer()
 	action := "warp"
 	if private {
-		dnsObserveDecision(ctx, d.policySnapshot(), nil, "private", false, "WARP 本地域名 · 系统路由")
+		dnsObserveDecision(ctx, c, nil, "private", false, "WARP 本地域名 · 系统路由")
 		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
 		}

@@ -131,7 +131,7 @@ func measureLatency(ctx context.Context, p int, target string, timeout float64) 
 	return latencyWithClient(ctx, client, target)
 }
 func latencyWithClient(ctx context.Context, client *http.Client, target string) M {
-	result := M{"ok": false, "latency": -1, "time": now(), "latency_probe_count": 3, "probe_count": 3}
+	result := M{"ok": false, "latency": -1, "time": now(), "latency_probe_count": 3, "probe_count": 3, "attempts_actual": 0}
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		result["error"] = "真连接检测地址无效"
@@ -152,6 +152,7 @@ func latencyWithClient(ctx context.Context, client *http.Client, target string) 
 		req, _ := http.NewRequestWithContext(ctx, "GET", target, nil)
 		req.Header.Set("User-Agent", "FoXrayGateway/"+Version)
 		res, e := client.Do(req)
+		result["attempts_actual"] = i + 1
 		value := -1
 		if e == nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
@@ -165,6 +166,7 @@ func latencyWithClient(ctx context.Context, client *http.Client, target string) 
 			}
 		}
 		samples = append(samples, value)
+		result["latency_probe_samples"] = samples
 	}
 	result["latency_probe_samples"] = samples
 	result["latency_probe_successes"], result["probe_successes"] = success, success

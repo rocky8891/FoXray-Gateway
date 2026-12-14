@@ -8,12 +8,12 @@ import (
 	"time"
 )
 
-func TestMonitorItemsDefaultOnAndPersistedIndependently(t *testing.T) {
+func TestMonitorItemsDefaultAndPersistedIndependently(t *testing.T) {
 	a, _ := fixture(t)
 	for module, keys := range monitorItems {
 		for _, key := range keys {
-			if !a.monitorEnabled(module, key) {
-				t.Fatal("default off", module, key)
+			if a.monitorEnabled(module, key) != (key != "connection_details") {
+				t.Fatal("unexpected default", module, key)
 			}
 		}
 	}

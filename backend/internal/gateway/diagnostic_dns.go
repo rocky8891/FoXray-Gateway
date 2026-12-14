@@ -70,6 +70,9 @@ func measureDiagnosticDNSUsing(ctx context.Context, target string, port int, que
 
 type dnsDiagnosticTraceKey struct{}
 type dnsDiagnosticTrace struct {
+	remote   *App
+	traceID  string
+	expires  time.Time
 	mu       sync.Mutex
 	routes   *routeObserver
 	flows    []any
@@ -105,7 +108,17 @@ func (a *App) measureResolverDNS(ctx context.Context, target string, port int, q
 			if _, e := io.ReadFull(server, raw); e != nil {
 				return
 			}
-			reply := resolver.resolve(child, raw, target, network)
+			var reply []byte
+			if a.dnsControl != nil {
+				res, err := dnsCall(child, a.base, false, dnsMessage{Action: "trace-resolve", Network: network, Port: resolver.dnsPort(), Target: target, Raw: raw}, 10*time.Second)
+				if err != nil {
+					return
+				}
+				trace.merge(res.Trace)
+				reply = res.Raw
+			} else {
+				reply = resolver.resolve(child, raw, target, network)
+			}
 			binary.BigEndian.PutUint16(size, uint16(len(reply)))
 			server.Write(append(size, reply...))
 		}()

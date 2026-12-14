@@ -1,8 +1,7 @@
 import "./dns_observations.css";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Pause, Play, RefreshCw } from "lucide-react";
-import { Button, Empty, ErrorLine, Field, LiveRefreshContext, Modal, SettingInfo, Table, useResource } from "./ui";
-import { CopyButton, Pagination } from "./resource_controls";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Empty, ErrorLine, Modal, Table, useResource } from "./ui";
+import { CopyButton } from "./resource_controls";
 
 export type DNSNode = { id: string; kind: string; label: string; count: number };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
@@ -22,7 +21,6 @@ export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { di
 const stages = [["source", "查询来源"], ["entry", "解析入口"], ["rule", "命中规则"], ["upstream", "应答上游"], ["exit", "查询出口"]];
 const actionName = (action: string) => action.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",block:"阻断"}[action] || "未确认");
 const resultName = (value: string) => ({NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败",REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答"}[value] || value);
-const stamp = (time: number) => new Date(time * 1000).toLocaleString();
 function pathIDs(row: DNSRow) {
   return ["source:"+row.source,"entry:"+row.entry,"rule:"+row.policy_version+"|"+row.rule_id+"|"+row.rule,"upstream:"+(row.initial_action==="block"?"不查询上游":row.upstream||"未获有效上游应答"),"exit:"+row.expected_exit];
 }
@@ -80,36 +78,4 @@ export function DNSObservationDetail({ row, onClose }: { row:DNSRow; onClose:()=
     <h3>DNS 应答</h3><p className="dns-live-answers">{d.answers.length?d.answers.join("\n"):"无可展示的应答记录"}</p></>}
     <div className="modal-actions"><CopyButton text={copyText}/></div>
   </Modal>;
-}
-
-export function DNSObservations() {
-  const interval=useContext(LiveRefreshContext);
-  const [expanded,setExpanded]=useState(true),[paused,setPaused]=useState(false),[search,setSearch]=useState(""),[result,setResult]=useState(""),[filter,setFilter]=useState(""),[page,setPage]=useState(1),[size,setSize]=useState(20),[selected,setSelected]=useState<DNSRow|null>(null),[detail,setDetail]=useState<DNSRow|null>(null);
-  const q=new URLSearchParams({q:search,result,node:filter,page:String(page),page_size:String(size)});
-  const r=useResource<DNSView>("/api/network/dns/observations?"+q,interval,expanded&&!paused,true);
-  const data=r.data;
-  const changeFilter=(id:string)=>{if(paused)return;setFilter(id);setPage(1);setSelected(null)};
-  const total=data?.total||0,current=data?.page||1,pageCount=Math.max(1,Math.ceil(total/size));
-  return <section className="dns-live-section" aria-label="DNS 实时观测">
-    <div className="dns-live-heading"><h3>实时分流拓扑<SettingInfo label="实时分流拓扑" text={<><p>持续保留最近 10 分钟、最多 2000 条内存记录；重启清空。数量仅代表当前保留窗口。</p><p>{data?.coverage||"仅统计进入 FoXray 解析器的业务查询，不含缓存命中、DoH/DoT 与外部绕过流量。"}</p><p>实线：已记录的分流和上游应答。虚线：预计出口，实际接口及代理节点未确认。点击节点筛选记录，点击域名高亮路径。暂停仅冻结页面。</p></>}/></h3><Button ariaExpanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?<ChevronUp size={16}/>:<ChevronDown size={16}/ >}{expanded?"收起":"展开"}</Button></div>
-    {expanded&&<>
-      <div className="dns-live-controls"><Field label="域名 / 客户端"><input aria-label="DNS记录搜索" disabled={paused} value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="搜索域名或客户端"/></Field><Field label="查询结果"><select aria-label="DNS记录结果" disabled={paused} value={result} onChange={e=>{setResult(e.target.value);setPage(1)}}><option value="">全部结果</option>{["NOERROR","NXDOMAIN","BLOCKED","TIMEOUT","SERVFAIL","REFUSED","INVALID"].map(v=><option key={v} value={v}>{resultName(v)}</option>)}</select></Field><div className="actions"><Button disabled={paused} onClick={()=>void r.refresh()}><RefreshCw size={16}/>刷新</Button><Button onClick={()=>setPaused(!paused)}>{paused?<Play size={16}/>:<Pause size={16}/ >}{paused?"恢复显示":"暂停显示"}</Button>{filter&&<Button disabled={paused} onClick={()=>changeFilter("")}>清除路径筛选</Button>}</div></div>
-      <ErrorLine error={r.error}/>
-      {data?<><DNSTopology data={data} filter={filter} selected={selected} onFilter={changeFilter}/><div className="small muted dns-live-freshness" role="status" aria-live="polite">{paused?"已暂停显示":"自动刷新"} · 更新于 {stamp(data.updated)} · 当前保留 {data.retained} 条 · {data.total} 条符合条件</div>
-      <Table rows={data.items} paginate={false} rowKey={r=>r.id} columnSizingKey="dns-live-queries" columns={[
-        {key:"sequence",label:"序号",fixedWidth:42,className:"dns-live-sequence",render:(_r,i)=>(current-1)*size+i+1},
-        {key:"time",label:"时间",render:r=>stamp(r.time)},
-        {key:"source",label:"来源",render:r=><span title={r.source_basis}>{r.source}</span>},
-        {key:"domain",label:"域名 / 类型",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelected(selected?.id===r.id?null:r)}>{r.domain} · {r.type}</button>},
-        {key:"answers",label:"解析 IP",render:r=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
-        {key:"rule",label:"命中规则",render:r=>r.rule},
-        {key:"upstream",label:"实际应答上游",render:r=>r.upstream||"—"},
-        {key:"action",label:"转发动作",render:r=>actionName(r.final_action)+(r.fallback?" · 回退":r.failover?" · 备用":"")},
-        {key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},
-        {key:"result",label:"结果",render:r=><span className={r.result==="NOERROR"?"accent":r.result==="NXDOMAIN"?"muted":"warning"}>{resultName(r.result)}</span>},
-        {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setSelected(r);setDetail(r)}}>详情</Button>}]} />
-      <div inert={paused}><Pagination value={{automatic:false,autoPageSize:undefined,items:data.items,page:current,pageSize:size,pageCount,start:total?(current-1)*size:0,end:Math.min(current*size,total),count:total,setPage:p=>{setPage(p);setSelected(null)},setPageSize:v=>{setSize(v||20);setPage(1)}}}/></div></>:!r.error&&<p className="muted">正在读取 DNS 观测…</p>}
-    </>}
-    {detail&&<DNSObservationDetail row={detail} onClose={()=>setDetail(null)}/>}
-  </section>;
 }

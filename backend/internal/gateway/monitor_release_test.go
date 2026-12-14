@@ -83,6 +83,9 @@ func TestTrafficRollupsMatchRawHistoryWithPartialEdges(t *testing.T) {
 
 func TestXrayDisabledDetailsPreserveHistoryAndTrend(t *testing.T) {
 	a, _ := fixture(t)
+	if err := a.saveMonitorItems("xray", M{"traffic": true, "latency": true, "connections": true, "connection_details": true}); err != nil {
+		t.Fatal(err)
+	}
 	t0 := now()
 	item := M{"id": "old", "module": "xray", "first_seen": t0 - 60, "last_packet": t0 - 60, "active": true}
 	a.connections.saveBusinessHistory([]M{item}, t0-60)

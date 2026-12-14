@@ -1,5 +1,6 @@
 import { NetworkPending } from "./network";
 import { ProxyLive } from "./proxy_live";
+import { LiveTopologySettings } from "./live_topology";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { reconcileConfigDraft } from "./config_draft";
 import { ModuleHeading } from "./hubs";
@@ -386,7 +387,7 @@ export function History({
           </Field>}
         </FilterBar>
 
-        <ErrorLine error={error} />
+        <ErrorLine error={error || recent.error} />
       </Panel>
       {layout.render({
         trend: (
@@ -417,7 +418,7 @@ export function History({
                   </span>
                 </div>
               }
-              description="延迟检测失败保留断点，不连线伪造数据"
+              description={kind === "https" ? "按成功请求加权。旧记录仅有当轮代表值，尝试次数未知。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
             />
             {chart.length ? (
               <div className="large-chart">
@@ -1057,7 +1058,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
   const automatic=network && proxyTab==="auto-switch";
-  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 2500, state.components.warp);
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 5000, state.components.warp && (basic || advanced || automatic));
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
     mode: string; captureLAN: boolean; lanDNSMode: string;
@@ -1085,10 +1086,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const services = useResource<{ services: Record<string, Dict> }>(
     "/api/services",
     3000,
+    !network && state.components.xray,
   );
   const bypass = useResource<{ targets: Dict[]; manual: string[] }>(
     "/api/bypass",
     60000,
+    advanced,
   );
 
 
@@ -1247,7 +1250,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
       {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
       {(basic||advanced||automatic) && <NetworkPending act={act} inline readOnly={state.read_only}/>}
-      {network && <ProxyLive state={state} warp={warpMode.data ?? undefined} active={proxyTab} />}
+      {network && <ProxyLive state={state} active={proxyTab} />}
+      {advanced && <LiveTopologySettings state={state} />}
       {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
       {warpPlan && <Confirm title={warpPlan.summary} message={<>
         <ul role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}

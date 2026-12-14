@@ -13,7 +13,9 @@ func installTrafficRollups(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS traffic_rollup_cursor (width INTEGER PRIMARY KEY, since INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS traffic_rollups (width INTEGER,t INTEGER,node TEXT,first REAL,up INTEGER,down INTEGER,seconds REAL,up_peak REAL,down_peak REAL,n INTEGER,PRIMARY KEY(width,t,node)) WITHOUT ROWID`); err != nil {
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS traffic_dirty(width INTEGER,t INTEGER,node TEXT,PRIMARY KEY(width,t,node)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS traffic_batch(active INTEGER PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS traffic_rollup_cursor (width INTEGER PRIMARY KEY, since INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS traffic_rollups (width INTEGER,t INTEGER,node TEXT,first REAL,up INTEGER,down INTEGER,seconds REAL,up_peak REAL,down_peak REAL,n INTEGER,PRIMARY KEY(width,t,node)) WITHOUT ROWID`); err != nil {
 		return err
 	}
 	for _, width := range []int{60, 900} {
@@ -36,7 +38,15 @@ down_peak=CASE WHEN excluded.down_peak IS NULL THEN down_peak WHEN down_peak IS 
 			}
 			name := fmt.Sprintf("traffic_rollup_%d_%s", width, event)
 			// Replace the previous rebuild-on-insert implementation atomically.
-			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + name + "; CREATE TRIGGER " + name + " AFTER " + event + " ON traffic_samples BEGIN " + body + " END"); err != nil {
+			when := ""
+			if event == "DELETE" {
+				when = " WHEN NOT EXISTS(SELECT 1 FROM traffic_batch)"
+				dirty := fmt.Sprintf("CREATE TRIGGER IF NOT EXISTS batch_%s AFTER DELETE ON traffic_samples WHEN EXISTS(SELECT 1 FROM traffic_batch) BEGIN INSERT OR IGNORE INTO traffic_dirty VALUES(%d,CAST(OLD.t/%d AS INTEGER)*%d,OLD.node); END", name, width, width, width)
+				if _, err := tx.Exec(dirty); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec("DROP TRIGGER IF EXISTS " + name + "; CREATE TRIGGER " + name + " AFTER " + event + " ON traffic_samples" + when + " BEGIN " + body + " END"); err != nil {
 				return err
 			}
 		}
@@ -115,4 +125,30 @@ func trafficHistoryQuery(width, start, end float64, scope string, filters []any,
 		}
 	}
 	return aggregate + raw + scope + suffix, append([]any{width, start, end}, filters...), width
+}
+
+// The batch marker lives only inside this writer transaction. Normal SQL
+// outside retention still has immediate trigger semantics, including rollback.
+func (t *Traffic) pruneBatch(statement string, args ...any) error {
+	tx, err := t.app.histdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO traffic_batch VALUES(1)"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(statement, args...); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM traffic_rollups WHERE (width,t,node) IN (SELECT width,t,node FROM traffic_dirty);
+ INSERT INTO traffic_rollups
+ SELECT d.width,d.t,d.node,MIN(s.t),SUM(s.up),SUM(s.down),SUM(s.seconds),MAX(s.up_peak),MAX(s.down_peak),COUNT(*)
+ FROM traffic_dirty d CROSS JOIN traffic_samples s ON s.node=d.node AND s.t>=d.t AND s.t<d.t+d.width
+ WHERE d.t>=(SELECT since FROM traffic_rollup_cursor WHERE width=d.width)
+ GROUP BY d.width,d.t,d.node;
+ DELETE FROM traffic_dirty; DELETE FROM traffic_batch;`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

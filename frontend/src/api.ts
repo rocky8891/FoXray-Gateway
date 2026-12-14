@@ -216,11 +216,15 @@ export async function api<T>(
     if (response.status === 401) window.dispatchEvent(new Event("foxray:auth-expired"));
     const data = await response.json();
     clearTimeout(timer);
-    if (!response.ok)
+    if (!response.ok || (data?.complete === false && /^\/api\/(?:system\/history|traffic\/history|connections(?:\?|\/)|latency-history)/.test(path)))
       throw new Error(
         typeof data.error === "string" ? data.error : "请求未完成",
       );
     if (body !== undefined && data?.ok !== false && !data?.error && isConfigurationWrite(path)) {
+      if (path === "/api/monitoring/topology" || path === "/api/monitoring/modules") {
+        // Notify same-origin tabs, including paused views, without storing configuration.
+        try { localStorage.setItem("foxray.topology.changed", String(Date.now())); } catch { /* state refresh also checks epochs */ }
+      }
       if (path.split("?")[0] === "/api/config")
         window.dispatchEvent(new CustomEvent("foxray:config-written", { detail: { path: "/api/config", body } }));
       watchConfigurationTask(data?.id);

@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -88,33 +90,116 @@ func observationMatch(q url.Values, row M) bool {
 	}
 	return true
 }
-func observationLess(q url.Values, a, b M) bool {
+func hasObservationFilters(q url.Values) bool {
+	for k := range q {
+		if strings.HasPrefix(k, "f_") || strings.HasPrefix(k, "min_") || strings.HasPrefix(k, "max_") {
+			return true
+		}
+	}
+	return false
+}
+
+type observationSortKey struct {
+	id, text string
+	number   float64
+	index    int
+}
+
+// Compute the selected key once per matched event. In particular, avoid
+// formatting every field or parsing answers inside the O(n log n) comparator.
+func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values, rows []T) {
 	key := q.Get("sort")
-	if key == "" {
-		key = "time"
-	}
-	direction := q.Get("direction")
-	if direction == "" {
-		direction = "desc"
-	}
-	compared := 0
-	if key == "time" || key == "duration_ms" {
-		if num(a[key]) < num(b[key]) {
-			compared = -1
+	asc := q.Get("direction") == "asc"
+	order := make([]observationSortKey, len(rows))
+	for i := range rows {
+		v := &order[i]
+		v.index = i
+		switch row := any(rows[i]).(type) {
+		case *dnsQueryObservation:
+			v.id = row.ID
+			switch key {
+			case "", "time":
+				v.number = row.Time
+			case "duration_ms":
+				v.number = row.DurationMS
+			case "source":
+				v.text = row.Source
+			case "domain":
+				v.text = row.Domain
+			case "type":
+				v.text = row.Type
+			case "answers":
+				v.text = dnsObservationAnswerText(row.Answers)
+			case "entry":
+				v.text = row.Entry
+			case "rule":
+				v.text = row.Rule
+			case "upstream":
+				v.text = row.Upstream
+			case "final_action":
+				v.text = row.FinalAction
+			case "expected_exit":
+				v.text = row.ExpectedExit
+			case "result":
+				v.text = row.Result
+			case "failover":
+				v.text = strconv.FormatBool(row.Failover)
+			case "fallback":
+				v.text = strconv.FormatBool(row.Fallback)
+			}
+		case proxyObservation:
+			v.id = row.ID
+			switch key {
+			case "", "time":
+				v.number = row.Time
+			case "source":
+				v.text = row.Source
+			case "destination":
+				v.text = row.Destination
+			case "domain":
+				v.text = row.Domain
+			case "protocol":
+				v.text = row.Protocol
+			case "entry":
+				v.text = row.Entry
+			case "rule":
+				v.text = row.Rule
+			case "outbound":
+				v.text = row.Outbound
+			case "exit":
+				v.text = row.Exit
+			case "result":
+				v.text = row.Result
+			}
 		}
-		if num(a[key]) > num(b[key]) {
-			compared = 1
+		v.text = strings.ToLower(v.text)
+	}
+	slices.SortFunc(order, func(a, b observationSortKey) int {
+		comparison := cmp.Or(cmp.Compare(a.number, b.number), strings.Compare(a.text, b.text))
+		if comparison == 0 {
+			return strings.Compare(a.id, b.id)
 		}
-	} else {
-		compared = strings.Compare(strings.ToLower(fmt.Sprint(a[key])), strings.ToLower(fmt.Sprint(b[key])))
+		if asc {
+			return comparison
+		}
+		return -comparison
+	})
+	// Permute in-place by cycles, avoiding a second full proxy row buffer.
+	for i := range rows {
+		if order[i].index == i {
+			continue
+		}
+		saved := rows[i]
+		j := i
+		for order[j].index != i {
+			from := order[j].index
+			rows[j] = rows[from]
+			order[j].index = j
+			j = from
+		}
+		rows[j] = saved
+		order[j].index = j
 	}
-	if compared == 0 {
-		return str(a["id"]) < str(b["id"])
-	}
-	if direction == "desc" {
-		return compared > 0
-	}
-	return compared < 0
 }
 func proxyObservationValues(r proxyObservation) M {
 	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "protocol": r.Protocol, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}

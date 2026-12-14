@@ -33,7 +33,7 @@ func (a *App) latencyRetention(module ...string) M {
 	resolved := a.monitorDataPolicy(s, "latency")
 	days, size = resolved["retention_days"], resolved["max_storage_mb"]
 	var count int
-	_ = a.histdb.QueryRow("SELECT COALESCE(SUM(rows),0) FROM history_usage WHERE kind IN ('samples','icmp_samples') AND scope=?", s).Scan(&count)
+	_ = a.historyReader().QueryRow("SELECT COALESCE(SUM(rows),0) FROM history_usage WHERE kind IN ('samples','icmp_samples') AND scope=?", s).Scan(&count)
 	return M{"retention_days": days, "max_storage_mb": size, "estimated_bytes": count * 256}
 }
 func (a *App) saveLatencyRetention(d M, module ...string) error {
@@ -75,33 +75,45 @@ func (a *App) cleanupLatencySize() {
 		p := a.latencyRetention(s)
 		scope := monitorScope(s)
 		for _, table := range []string{"samples", "icmp_samples"} {
-			_, _ = a.histdb.Exec("DELETE FROM "+table+" WHERE ("+scope+") AND t<?", now()-num(p["retention_days"])*86400)
+			if _, err := a.histdb.Exec("DELETE FROM "+table+" WHERE rowid IN (SELECT rowid FROM "+table+" WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", now()-num(p["retention_days"])*86400); err != nil {
+				return
+			}
 		}
 		var count int
-		_ = a.histdb.QueryRow("SELECT (SELECT COUNT(*) FROM samples WHERE " + scope + ")+(SELECT COUNT(*) FROM icmp_samples WHERE " + scope + ")").Scan(&count)
+		if err := a.histdb.QueryRow("SELECT COALESCE(SUM(rows),0) FROM history_usage WHERE kind IN ('samples','icmp_samples') AND scope=?", s).Scan(&count); err != nil {
+			return
+		}
 		excess := count - int(num(p["max_storage_mb"])*1024*1024/256)
 		if excess <= 0 {
 			continue
 		}
 		limit := excess
-		if limit > 10000 {
-			limit = 10000
+		if limit > 1000 {
+			limit = 1000
 		}
-		rows, e := a.histdb.Query("SELECT kind,id FROM (SELECT 0 kind,rowid id,t FROM samples WHERE "+scope+" UNION ALL SELECT 1 kind,rowid id,t FROM icmp_samples WHERE "+scope+") ORDER BY t LIMIT ?", limit)
+		tx, e := a.histdb.Begin()
 		if e != nil {
+			return
+		}
+		rows, e := tx.Query("SELECT kind,id FROM (SELECT 0 kind,rowid id,t FROM samples WHERE "+scope+" UNION ALL SELECT 1 kind,rowid id,t FROM icmp_samples WHERE "+scope+") ORDER BY t LIMIT ?", limit)
+		if e != nil {
+			_ = tx.Rollback()
 			continue
 		}
 		type item struct{ kind, id int }
 		items := []item{}
 		for rows.Next() {
 			var r item
-			if rows.Scan(&r.kind, &r.id) == nil {
-				items = append(items, r)
+			if rows.Scan(&r.kind, &r.id) != nil {
+				_ = rows.Close()
+				_ = tx.Rollback()
+				return
 			}
+			items = append(items, r)
 		}
 		_ = rows.Close()
-		tx, e := a.histdb.Begin()
-		if e != nil {
+		if rows.Err() != nil {
+			_ = tx.Rollback()
 			continue
 		}
 		ok := true

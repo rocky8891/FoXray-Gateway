@@ -87,6 +87,7 @@ func (a *App) diagnoseDNS(ctx context.Context, j *Job, data, result M) error {
 	}
 	if (mode != "policy" && mode != "policy-lan") || result["lan_test_mode"] == "client-dns" {
 		result["dns_request_connections"] = result["probe_connections"]
+		a.finishRemoteTrace(trace, "trace-result")
 		dnsTraceResult(result, trace)
 	}
 	result["dns_packet_observations"] = packets(arr(result["probe_connections"]))

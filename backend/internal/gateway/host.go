@@ -17,6 +17,7 @@ type HostMonitor struct {
 	app                           *App
 	mu                            sync.Mutex
 	flushMu                       sync.Mutex
+	flushSignal, flushDone        chan struct{}
 	current, previous, policy     M
 	window                        []M
 	lastFlush                     time.Time
@@ -41,7 +42,7 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 	}
 	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256, "history_extra_interfaces": []any{}}
 	_ = readJSON(filepath.Join(a.base, "host-monitor-policy.json"), &policy)
-	return &HostMonitor{app: a, current: M{"supported": false, "status": "等待采样"}, policy: policy, lastFlush: time.Now(), done: make(chan struct{}), wake: make(chan struct{}, 1)}, nil
+	return &HostMonitor{app: a, current: M{"supported": false, "status": "等待采样"}, policy: policy, lastFlush: time.Now(), done: make(chan struct{}), wake: make(chan struct{}, 1), flushSignal: make(chan struct{}, 1), flushDone: make(chan struct{})}, nil
 }
 
 var hostCPUFields = []string{"user", "nice", "system", "idle", "iowait", "hi", "si", "st"}
@@ -145,18 +146,7 @@ func hostAggregate(window []M) M {
 		}
 		latest["interfaces"] = rows
 	}
-	for _, key := range []string{"cpu_percent", "cpu_hi", "cpu_si", "cpu_st", "memory_percent", "memory_used", "memory_free", "memory_shared", "memory_buff_cache", "memory_available", "load1", "load5", "load15"} {
-		sum, count := 0., 0.
-		for _, s := range window {
-			if s[key] != nil {
-				sum += num(s[key])
-				count++
-			}
-		}
-		if count > 0 {
-			latest[key] = sum / count
-		}
-	}
+	aggregateHostFields(window, latest)
 	for _, kind := range []string{"interfaces", "disks"} {
 		for _, v := range arr(latest[kind]) {
 			row := obj(v)
@@ -225,7 +215,7 @@ func (h *HostMonitor) collect() {
 	}
 	elapsed := num(raw["time"]) - num(h.previous["time"])
 	hostRates(h.previous, raw, elapsed)
-	h.previous = clone(raw)
+	h.previous = obj(copyValue(raw))
 	delete(raw, "_cpu_cores")
 	delete(raw, "_cpu_total")
 	delete(raw, "_cpu_idle")
@@ -233,7 +223,17 @@ func (h *HostMonitor) collect() {
 		delete(raw, "_cpu_"+key)
 	}
 	h.current = raw
-	historyRow := clone(raw)
+	historyRow := obj(copyValue(raw))
+	interval := max(1., num(h.app.monitorDataPolicy("host", "metrics")["interval"]))
+	historyRow["_observed_seconds"] = min(max(0., elapsed), interval*1.5)
+	if elapsed > 1.5*interval || elapsed <= 0 {
+		historyRow["_observed_seconds"] = interval
+		historyRow["_gap"] = true
+		if elapsed > interval*1.5 {
+			delete(historyRow, "cpu_percent")
+		}
+	}
+
 	h.filterNetworkHistory(historyRow, interfaceErr == nil)
 	delete(historyRow, "cpu_per_core")
 	for _, key := range []string{"user", "nice", "system", "idle", "iowait"} {
@@ -250,8 +250,9 @@ func (h *HostMonitor) collect() {
 	}
 	h.mu.Unlock()
 	if due {
-		if err := h.flush(); err != nil {
-			h.writeFailures.Add(1)
+		select {
+		case h.flushSignal <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -300,12 +301,21 @@ func (h *HostMonitor) flush() (err error) {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	h.app.historyChanged("host", num(sample["time"]))
 	return nil
 }
 func (h *HostMonitor) start() {
 	h.mu.Lock()
 	h.started = true
 	h.mu.Unlock()
+	go func() {
+		defer close(h.flushDone)
+		for range h.flushSignal {
+			if err := h.flush(); err != nil {
+				h.writeFailures.Add(1)
+			}
+		}
+	}()
 	go func() {
 		defer close(h.done)
 		for {
@@ -333,6 +343,8 @@ func (h *HostMonitor) close() {
 	h.mu.Unlock()
 	if started {
 		<-h.done
+		close(h.flushSignal)
+		<-h.flushDone
 	}
 	_ = h.flush()
 }
@@ -360,7 +372,7 @@ func (h *HostMonitor) historyContext(ctx context.Context, q url.Values) M {
 	if end-start > 365*86400 {
 		start = end - 365*86400
 	}
-	bucket := max(60., (end-start)/600)
+	bucket := historyBucketWidth(start, end, max(10., h.app.historyInterval("host", "metrics")), 1)
 	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
 	defer cancel()
 	if q.Get("view") == "network" {
@@ -369,7 +381,12 @@ func (h *HostMonitor) historyContext(ctx context.Context, q url.Values) M {
 	var items []M
 	var e error
 	if q.Get("view") == "charts" {
-		items, e = h.chartHistory(ctx, start, end, bucket)
+		var disks int
+		e = h.app.historyReader().QueryRowContext(ctx, "SELECT COUNT(DISTINCT name) FROM host_disk_samples WHERE t>=? AND t<=?", start, end).Scan(&disks)
+		if e == nil {
+			bucket = historyBucketWidth(start, end, bucket, 1+disks)
+			items, e = h.chartHistory(ctx, start, end, bucket)
+		}
 	} else {
 		items, e = h.fullHistory(ctx, start, end, bucket)
 	}
@@ -380,7 +397,7 @@ func (h *HostMonitor) historyContext(ctx context.Context, q url.Values) M {
 	stamp := num(current["time"])
 	last := 0.
 	if len(items) > 0 {
-		last = num(items[len(items)-1]["time"])
+		last = num(first(items[len(items)-1]["last_at"], items[len(items)-1]["time"]))
 	}
 	if enabled && yes(current["supported"]) && stamp >= start && stamp <= end && stamp > last {
 		current["live_tail"] = true
@@ -391,7 +408,7 @@ func (h *HostMonitor) historyContext(ctx context.Context, q url.Values) M {
 			items[i] = hostChartSample(row)
 		}
 	}
-	result := M{"items": items, "start": start, "end": end, "bucket_seconds": bucket, "complete": e == nil, "aggregation": "stored_sample_mean"}
+	result := M{"items": items, "start": start, "end": end, "bucket_seconds": bucket, "complete": e == nil, "aggregation": "time_weighted_mean"}
 	if e != nil {
 		result["error"] = "主机历史查询中断或不可用，请缩小时间范围"
 	}
@@ -407,7 +424,7 @@ func hostChartSample(row M) M {
 		}
 		return out
 	}
-	out := fields(row, "time", "live_tail", "sample_count", "cpu_percent_peak", "memory_available_min", "load1", "load5", "load15", "cpu_percent", "cpu_hi", "cpu_si", "cpu_st",
+	out := fields(row, "time", "live_tail", "sample_count", "valid_samples", "coverage_seconds", "missing", "legacy_count", "peak_basis", "cpu_percent_peak", "load1_peak", "memory_percent_peak", "memory_available_min", "load1", "load5", "load15", "cpu_percent", "cpu_hi", "cpu_si", "cpu_st",
 		"memory_percent", "memory_used", "memory_free", "memory_shared", "memory_buff_cache", "memory_available")
 	for _, entry := range []struct {
 		kind string

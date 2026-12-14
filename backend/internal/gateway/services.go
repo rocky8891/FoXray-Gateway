@@ -19,7 +19,8 @@ import (
 	"time"
 )
 
-func (a *App) services() M {
+func (a *App) services() M { return a.readServices(false) }
+func (a *App) readServices(summary bool) M {
 	out := M{}
 	if a.moduleEnabled("xray") {
 		out["xray"] = a.service("foxray-engine")
@@ -49,24 +50,31 @@ func (a *App) services() M {
 				}
 			}
 		}
-		raw, _ := a.command(4, "", filepath.Join(a.base, "xray"), "version")
-		if lines := textLines(raw); len(lines) > 0 {
-			obj(out["xray"])["version"] = label(lines[0])
-			fields := strings.Fields(lines[0])
-			if len(fields) > 1 {
-				obj(out["xray"])["update_available"] = str(update["latest"]) != "" && strings.TrimPrefix(str(update["latest"]), "v") != fields[1]
+		if !summary {
+			raw := str(a.display.get("xray-version", 5*time.Minute, func() M { v, _ := a.command(4, "", filepath.Join(a.base, "xray"), "version"); return M{"text": v} })["text"])
+			if lines := textLines(raw); len(lines) > 0 {
+				obj(out["xray"])["version"] = label(lines[0])
+				fields := strings.Fields(lines[0])
+				if len(fields) > 1 {
+					obj(out["xray"])["update_available"] = str(update["latest"]) != "" && strings.TrimPrefix(str(update["latest"]), "v") != fields[1]
+				}
 			}
 		}
 	}
 	if yes(a.components["warp"]) {
 		w := a.service("warp-svc")
-		v, _ := a.command(4, "", "rpm", "-q", "cloudflare-warp", "--qf", "%{VERSION}-%{RELEASE}")
-		w["version"] = strings.TrimSpace(v)
-		update := M{}
-		_ = readJSON(filepath.Join(a.base, "private", "warp-update.json"), &update)
-		w["latest"] = update["latest"]
-		w["update_available"] = str(update["latest"]) != "" && str(update["latest"]) != strings.TrimSpace(v)
-		w["rollback_available"] = false
+		if !summary {
+			v := str(a.display.get("warp-version", 5*time.Minute, func() M {
+				v, _ := a.command(4, "", "rpm", "-q", "cloudflare-warp", "--qf", "%{VERSION}-%{RELEASE}")
+				return M{"text": v}
+			})["text"])
+			w["version"] = strings.TrimSpace(v)
+			update := M{}
+			_ = readJSON(filepath.Join(a.base, "private", "warp-update.json"), &update)
+			w["latest"] = update["latest"]
+			w["update_available"] = str(update["latest"]) != "" && str(update["latest"]) != strings.TrimSpace(v)
+			w["rollback_available"] = false
+		}
 		w["tunnel"] = a.warp()
 		out["warp"] = w
 	}

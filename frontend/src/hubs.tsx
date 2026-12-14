@@ -205,6 +205,7 @@ export function MonitoringHub({
             </Panel>
           ) : view === "connections" ? (
             <ConnectionsPage
+              saveDetails={monitorEnabled(state, active, "connection_details")}
               act={act}
               module={active}
               range={range}

@@ -34,10 +34,12 @@ type proxyObservation struct {
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
 type proxyObservationStore struct {
-	mu            sync.Mutex
-	rows          []proxyObservation
-	sequence      uint64
-	kernelSeen    map[string]bool
+	observationWindow[proxyObservation]
+	kernelSeen map[string]bool
+	engineMu   sync.Mutex
+	engine     proxyEngineSnapshot
+}
+type proxyEngineSnapshot struct {
 	engineStamp   time.Time
 	engineVersion string
 	outbounds     map[string]proxyOutboundSnapshot
@@ -48,11 +50,11 @@ type proxyObservationStore struct {
 func (a *App) proxyObservationStatus() M {
 	s := &a.proxyObservations
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(time.Now())
-	status := M{"retained": len(s.rows), "attached": 0, "missing": 0}
+	rows := s.copyLocked(time.Now())
+	s.mu.Unlock()
+	status := M{"retained": len(rows), "attached": 0, "missing": 0}
 	attached, missing := 0, 0
-	for _, row := range s.rows {
+	for _, row := range rows {
 		if row.RuleSnapshot != nil {
 			attached++
 			status["last_name"], status["last_position"] = row.RuleSnapshot.Name, row.RuleSnapshot.Position
@@ -65,51 +67,41 @@ func (a *App) proxyObservationStatus() M {
 }
 
 func (s *proxyObservationStore) addLocked(row proxyObservation, at time.Time) {
+	if s.disabled {
+		return
+	}
 	s.sequence++
 	row.ID = strconv.FormatInt(at.UnixNano(), 36) + "-" + strconv.FormatUint(s.sequence, 36)
-	s.rows = append(s.rows, row)
-	s.pruneLocked(at)
+	s.pushLocked(row, at)
 }
-func (s *proxyObservationStore) pruneLocked(at time.Time) {
-	cutoff := float64(at.Add(-dnsObservationTTL).UnixMilli()) / 1000
-	kept := s.rows[:0]
-	for _, row := range s.rows {
-		if row.Time >= cutoff {
-			kept = append(kept, row)
-		}
-	}
-	if len(kept) > dnsObservationCapacity {
-		kept = kept[len(kept)-dnsObservationCapacity:]
-	}
-	s.rows = kept
-}
-func (a *App) observeProxyRoute(e routeEvent) {
-	if e.Inbound != "tun" {
-		return
-	} // DNS and diagnostic traffic have separate accounting.
-	if !a.monitorEnabled("xray", "connections") {
-		return
-	}
-	// Configuration saves take a.mu before clearing the observation store.
-	// Keep that lock order and serialize domain opt-out with in-flight events.
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+func (r proxyObservation) observationTimestamp() float64 { return r.Time }
+
+// Only engine metadata refreshes serialize here. Disk reads and compiling
+// immutable rule snapshots do not hold either the application or window lock.
+func (a *App) proxyEngineForEvent(generation uint64) proxyEngineSnapshot {
 	s := &a.proxyObservations
+	s.engineMu.Lock()
+	defer s.engineMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.disabled || s.generation != generation {
+		s.mu.Unlock()
+		return proxyEngineSnapshot{}
+	}
+	snapshot := s.engine
+	s.mu.Unlock()
 	enginePath := filepath.Join(a.base, "engine.json")
 	stat, statErr := os.Stat(enginePath)
 	if statErr != nil {
-		s.outbounds = nil
-		s.rules = nil
-		s.engineVersion = ""
-		s.engineStamp = time.Time{}
+		snapshot.outbounds = nil
+		snapshot.rules = nil
+		snapshot.engineVersion = ""
+		snapshot.engineStamp = time.Time{}
 	}
-	if statErr == nil && !stat.ModTime().Equal(s.engineStamp) {
-		s.outbounds = nil
-		s.rules = nil
-		s.engineVersion = ""
-		s.engineStamp = time.Time{}
+	if statErr == nil && !stat.ModTime().Equal(snapshot.engineStamp) {
+		snapshot.outbounds = nil
+		snapshot.rules = nil
+		snapshot.engineVersion = ""
+		snapshot.engineStamp = time.Time{}
 		engine := M{}
 		if raw, err := os.ReadFile(enginePath); err == nil && json.Unmarshal(raw, &engine) == nil {
 			snapshots := map[string]proxyOutboundSnapshot{}
@@ -130,13 +122,42 @@ func (a *App) observeProxyRoute(e routeEvent) {
 				}
 				snapshots[tag] = proxyOutboundSnapshot{label: label, class: class, iface: str(obj(obj(o["streamSettings"])["sockopt"])["interface"])}
 			}
-			s.outbounds, s.engineVersion, s.engineStamp = snapshots, routingEventVersion(engine), stat.ModTime()
-			s.rules = a.proxyRuleSnapshots(engine, snapshots)
+			snapshot.outbounds, snapshot.engineVersion, snapshot.engineStamp = snapshots, routingEventVersion(engine), stat.ModTime()
+			snapshot.rules = a.proxyRuleSnapshots(engine, snapshots)
 		}
 	}
-	meta, known := s.outbounds[e.Outbound]
+
+	s.mu.Lock()
+	if !s.disabled && generation == s.generation {
+		s.engine = snapshot
+	}
+	s.mu.Unlock()
+	return snapshot
+}
+func (a *App) observeProxyRoute(e routeEvent) {
+	if e.Inbound != "tun" || !a.monitorEnabled("xray", "connections") {
+		return
+	}
+	s := &a.proxyObservations
+	s.mu.Lock()
+	generation, disabled := s.generation, s.disabled
+	s.mu.Unlock()
+	if disabled || (e.receivedAt > 0 && uint64(e.receivedAt) < generation) {
+		return
+	}
+	engine := a.proxyEngineForEvent(generation)
+	// Preserve the existing lock order with domain opt-out. A lane reset
+	// during snapshot construction invalidates even a fast off/on transition.
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disabled || generation != s.generation {
+		return
+	}
+	meta, known := engine.outbounds[e.Outbound]
 	version := e.PolicyVersion
-	if s.engineStamp.Unix() > e.Timestamp || (version != "" && version != s.engineVersion) {
+	if engine.engineStamp.Unix() > e.Timestamp || (version != "" && version != engine.engineVersion) {
 		meta = proxyOutboundSnapshot{}
 		known = false
 	}
@@ -176,8 +197,8 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	if e.RuleID != "" && version != "" {
 		rule = "核心规则 " + e.RuleID
 		basis += "规则标识与配置版本来自核心事件的专属回调地址。"
-		if s.engineStamp.Unix() <= e.Timestamp && version == s.engineVersion {
-			ruleSnapshot = s.rules[version+"/"+e.RuleID]
+		if engine.engineStamp.Unix() <= e.Timestamp && version == engine.engineVersion {
+			ruleSnapshot = engine.rules[version+"/"+e.RuleID]
 		}
 		if ruleSnapshot != nil {
 			rule = ruleSnapshot.Name
@@ -191,12 +212,16 @@ func (a *App) observeProxyRoute(e routeEvent) {
 // Feed from the existing kernel connection collector; no second polling loop.
 func (a *App) observeProxyConnections(rows []M, summaries M) {
 	s := &a.proxyObservations
+	warp, wg := a.monitorEnabled("warp", "connections"), a.monitorEnabled("wireguard", "connections")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.disabled {
+		return
+	}
 	seen := map[string]bool{}
 	for _, r := range rows {
 		module := str(r["module"])
-		if module != "warp" && module != "wireguard" {
+		if !(module == "warp" && warp || module == "wireguard" && wg) {
 			continue
 		}
 		key := module + "|" + str(r["id"])
@@ -230,75 +255,88 @@ func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
 }
 func (s *proxyObservationStore) snapshot() []proxyObservation {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(time.Now())
-	rows := append([]proxyObservation{}, s.rows...)
+	rows := s.copyLocked(time.Now())
+	s.mu.Unlock()
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Time > rows[j].Time })
 	return rows
 }
 func (s *proxyObservationStore) view(q url.Values) M {
-	rows := s.snapshot()
-	matched := []proxyObservation{}
-	nodes := map[string]*dnsTopologyNode{}
-	edges := map[string]*dnsTopologyEdge{}
-	for _, row := range rows {
-		if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" && !strings.Contains(strings.ToLower(row.Source+" "+row.Destination+" "+row.Domain+" "+row.Outbound), search) {
-			continue
-		}
-		if result := q.Get("result"); result != "" && result != row.Result {
-			continue
-		}
-		if !observationMatch(q, proxyObservationValues(row)) {
-			continue
-		}
-		path := proxyObservationPath(row)
-		found := q.Get("node") == ""
-		for _, n := range path {
-			found = found || n.ID == q.Get("node")
-		}
-		if !found {
-			continue
-		}
-		// Rule details are fetched on demand, not repeated across every list row.
-		listed := row
-		listed.RuleSnapshot = nil
-		matched = append(matched, listed)
-		for i, n := range path {
-			if nodes[n.ID] == nil {
-				copy := n
-				nodes[n.ID] = &copy
+	policy, result, rows := s.prepare(q)
+	if rows != nil {
+		matched := rows[:0]
+		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+		filtered := hasObservationFilters(q)
+		nodes := map[string]*dnsTopologyNode{}
+		edges := map[string]*dnsTopologyEdge{}
+		for _, row := range rows {
+			result.latest = max(result.latest, row.Time)
+			if search != "" && !strings.Contains(strings.ToLower(row.Source+" "+row.Destination+" "+row.Domain+" "+row.Outbound), search) {
+				continue
 			}
-			nodes[n.ID].Count++
-			if i > 0 {
-				expected := i == 1 && row.Entry == "未确认" || i == 2 || i == 3 && row.Rule == "未采集" || i == 4 && row.ExitExpected
-				key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
-				if edges[key] == nil {
-					edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: expected}
+			if result := q.Get("result"); result != "" && result != row.Result {
+				continue
+			}
+			if filtered && !observationMatch(q, proxyObservationValues(row)) {
+				continue
+			}
+			path := proxyObservationPath(row)
+			found := q.Get("node") == ""
+			for _, n := range path {
+				found = found || n.ID == q.Get("node")
+			}
+			if !found {
+				continue
+			}
+			// Rule details are fetched on demand, not repeated across every list row.
+			listed := row
+			listed.RuleSnapshot = nil
+			matched = append(matched, listed)
+			for i, n := range path {
+				if nodes[n.ID] == nil {
+					copy := n
+					nodes[n.ID] = &copy
 				}
-				edges[key].Count++
+				nodes[n.ID].Count++
+				if i > 0 {
+					expected := i == 1 && row.Entry == "未确认" || i == 2 || i == 3 && row.Rule == "未采集" || i == 4 && row.ExitExpected
+					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
+					if edges[key] == nil {
+						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: expected}
+					}
+					edges[key].Count++
+				}
 			}
 		}
-	}
-	nodeList := []*dnsTopologyNode{}
-	edgeList := []*dnsTopologyEdge{}
-	for _, n := range nodes {
-		nodeList = append(nodeList, n)
-	}
-	for _, e := range edges {
-		edgeList = append(edgeList, e)
-	}
-	sort.Slice(nodeList, func(i, j int) bool {
-		if nodeList[i].Count != nodeList[j].Count {
-			return nodeList[i].Count > nodeList[j].Count
+		nodeList := []*dnsTopologyNode{}
+		edgeList := []*dnsTopologyEdge{}
+		for _, n := range nodes {
+			nodeList = append(nodeList, n)
 		}
-		return nodeList[i].ID < nodeList[j].ID
-	})
-	sort.Slice(edgeList, func(i, j int) bool {
-		return edgeList[i].From+edgeList[i].To+strconv.FormatBool(edgeList[i].Expected) < edgeList[j].From+edgeList[j].To+strconv.FormatBool(edgeList[j].Expected)
-	})
-	sort.SliceStable(matched, func(i, j int) bool {
-		return observationLess(q, proxyObservationValues(matched[i]), proxyObservationValues(matched[j]))
-	})
+		for _, e := range edges {
+			edgeList = append(edgeList, e)
+		}
+		sort.Slice(nodeList, func(i, j int) bool {
+			if nodeList[i].Count != nodeList[j].Count {
+				return nodeList[i].Count > nodeList[j].Count
+			}
+			return nodeList[i].ID < nodeList[j].ID
+		})
+		sort.Slice(edgeList, func(i, j int) bool {
+			a, b := edgeList[i], edgeList[j]
+			if a.From != b.From {
+				return a.From < b.From
+			}
+			if a.To != b.To {
+				return a.To < b.To
+			}
+			return !a.Expected && b.Expected
+		})
+		sortObservationRows(q, matched)
+		clear(rows[len(matched):])
+		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
+		s.remember(result)
+	}
+	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
 	size, _ := strconv.Atoi(q.Get("page_size"))
 	if size < 1 {
 		size = 20
@@ -307,10 +345,14 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	page, _ := strconv.Atoi(q.Get("page"))
 	page = max(1, min(page, max(1, (len(matched)+size-1)/size)))
 	start := min((page-1)*size, len(matched))
-	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": len(rows), "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "capacity": 2000, "retention_seconds": 600, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
+	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
-	for _, r := range s.snapshot() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(time.Now())
+	for i := 0; i < s.count; i++ {
+		r := s.rows[(s.head+i)%len(s.rows)]
 		if r.ID == id {
 			return &r
 		}
@@ -323,9 +365,14 @@ func (s *proxyObservationStore) clearDomains() {
 	for i := range s.rows {
 		s.rows[i].Domain = ""
 	}
+	s.invalidateLocked()
 }
 func (a *App) proxyObservationView(q url.Values) M {
 	result := a.proxyObservations.view(q)
+	if result["enabled"] == false {
+		result["collection"] = M{"state": "disabled", "note": "代理实时拓扑已关闭"}
+		return result
+	}
 	status := M{"state": "unavailable", "note": "采集器尚未就绪"}
 	if a.connections != nil {
 		a.connections.mu.RLock()
@@ -360,8 +407,8 @@ func (a *App) proxyObservationView(q url.Values) M {
 	if !enabled {
 		status["state"] = "disabled"
 	}
-	if rows := a.proxyObservations.snapshot(); len(rows) > 0 && rows[0].Time > num(status["updated"]) {
-		status["updated"] = rows[0].Time
+	if latest := num(result["latest"]); latest > num(status["updated"]) {
+		status["updated"] = latest
 	}
 	if a.routes != nil {
 		a.routes.mu.RLock()

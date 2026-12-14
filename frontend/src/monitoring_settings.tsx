@@ -141,7 +141,7 @@ export function DisplaySettings({ act }: { act: Act }) {
         </Field>
         <Field
           label="页面实时指标刷新（秒）"
-          info="每 1～3600 秒更新流量速率及主机实时数值，默认 5 秒。"
+          info="每 1～3600 秒更新流量速率及主机实时数值，默认 5 秒。DNS 与代理实时拓扑分别在代理的高级设置中配置刷新间隔。"
         >
           <NumberInput
             type="number"

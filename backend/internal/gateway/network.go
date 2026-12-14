@@ -72,6 +72,9 @@ func (n *Network) rollbackPending() {
 }
 func (n *Network) rollback(p *NetworkPlan, uiAction ...string) {
 	err := rollbackFile(n.specPath(p), n.app.runner)
+	if p.Kind == "warp-host" {
+		n.app.markDNSDirty()
+	}
 	n.refreshPlan(p)
 	if p.Details == nil {
 		p.Details = M{}
@@ -188,6 +191,13 @@ func (n *Network) ApplyProgress(ctx context.Context, identity string, progress f
 	if ctx.Err() != nil {
 		rollback()
 		return errors.New("已取消并回退本次变更")
+	}
+	if p.Kind == "warp-host" && n.app.dnsControl != nil {
+		releasePolicy()
+		if e := n.app.syncDNSPolicy(); e != nil {
+			rollback()
+			return e
+		}
 	}
 	if p.postcondition != nil {
 		releasePolicy()

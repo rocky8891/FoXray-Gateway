@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -56,50 +56,31 @@ type dnsQueryObservation struct {
 	Answers       []string          `json:"answers"`
 	Attempts      []dnsQueryAttempt `json:"attempts"`
 	started       time.Time
+	generation    uint64
 }
 type dnsObservationStore struct {
-	mu          sync.Mutex
-	rows        [dnsObservationCapacity]*dnsQueryObservation
-	head, count int
-	sequence    uint64
+	observationWindow[*dnsQueryObservation]
 }
 
-func (s *dnsObservationStore) pruneLocked(at time.Time) {
-	cutoff := float64(at.Add(-dnsObservationTTL).UnixMilli()) / 1000
-	for s.count > 0 && s.rows[s.head].Completed < cutoff {
-		s.rows[s.head] = nil
-		s.head = (s.head + 1) % dnsObservationCapacity
-		s.count--
-	}
-}
+func (r *dnsQueryObservation) observationTimestamp() float64 { return r.Completed }
 func (s *dnsObservationStore) add(row *dnsQueryObservation, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pruneLocked(at)
+	if !s.disabled {
+		s.addLocked(row, at)
+	}
+}
+func (s *dnsObservationStore) addLocked(row *dnsQueryObservation, at time.Time) {
 	s.sequence++
 	row.ID = strconv.FormatInt(at.UnixMilli(), 36) + "-" + strconv.FormatUint(s.sequence, 36)
 	row.Completed = float64(at.UnixMilli()) / 1000
-	if s.count == dnsObservationCapacity {
-		s.rows[s.head] = nil
-		s.head = (s.head + 1) % dnsObservationCapacity
-		s.count--
-	}
-	s.rows[(s.head+s.count)%dnsObservationCapacity] = row
-	s.count++
+	s.pushLocked(row, at)
 }
 func (s *dnsObservationStore) snapshot(at time.Time) []*dnsQueryObservation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pruneLocked(at)
-	rows := make([]*dnsQueryObservation, 0, s.count)
-	cutoff := float64(at.Add(-dnsObservationTTL).UnixMilli()) / 1000
-	for i := s.count - 1; i >= 0; i-- {
-		row := s.rows[(s.head+i)%dnsObservationCapacity]
-		// Concurrent completions can acquire the lock out of timestamp order.
-		if row.Completed >= cutoff {
-			rows = append(rows, row)
-		}
-	}
+	rows := s.copyLocked(at)
+	slices.Reverse(rows)
 	return rows
 }
 func dnsQueryObservationFrom(ctx context.Context) *dnsQueryObservation {
@@ -242,11 +223,15 @@ func dnsObservationAnswers(raw []byte) []string {
 	return out
 }
 func (d *LANResolver) observeDNS(ctx context.Context, raw []byte, original, network string) (context.Context, *dnsQueryObservation) {
-	if dnsQueryObservationFrom(ctx) != nil {
+	if d.app == nil || dnsQueryObservationFrom(ctx) != nil {
+		return ctx, nil
+	}
+	enabled, generation := d.app.effectiveDNSObservationMode()
+	if !enabled {
 		return ctx, nil
 	}
 	q, err := parseDNSQuestion(raw)
-	if err != nil || raw[2]&0x80 != 0 || d.app == nil {
+	if err != nil || raw[2]&0x80 != 0 {
 		return ctx, nil
 	}
 	entry := "Xray 智能 DNS"
@@ -269,6 +254,7 @@ func (d *LANResolver) observeDNS(ctx context.Context, raw []byte, original, netw
 	}
 	_, diagnostic := ctx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace)
 	row := &dnsQueryObservation{Time: float64(time.Now().UnixMilli()) / 1000, started: time.Now(), Source: source, SourceBasis: basis, OriginalDNS: original, Domain: q.name, Type: dnsTypeName(q.kind), Transport: network, Entry: entry, Diagnostic: diagnostic, Rule: "未确认", RuleID: "unknown", ExpectedExit: "未确认", ExitBasis: "未取得实际接口或节点证据", Attempts: []dnsQueryAttempt{}, Answers: []string{}}
+	row.generation = generation
 	return context.WithValue(ctx, dnsObservationContextKey{}, row), row
 }
 func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []byte) {
@@ -315,7 +301,7 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 			row.ExpectedExit = "Xray 转发入口 · 节点未确认"
 		}
 	}
-	d.app.dnsObservations.add(row, time.Now())
+	d.app.publishDNSObservation(row, time.Now())
 }
 
 type dnsTopologyNode struct {
@@ -352,72 +338,77 @@ func dnsObservationPath(row *dnsQueryObservation) []dnsTopologyNode {
 	return path
 }
 func (s *dnsObservationStore) view(q url.Values) M {
-	rows := s.snapshot(time.Now())
-	matched := []*dnsQueryObservation{}
-	nodes := map[string]*dnsTopologyNode{}
-	edges := map[string]*dnsTopologyEdge{}
-	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
-	selected := q.Get("node")
-	for _, row := range rows {
-		if row.Diagnostic && q.Get("diagnostic") != "1" {
-			continue
-		}
-		if search != "" && !strings.Contains(strings.ToLower(row.Domain+" "+row.Source+" "+row.Upstream+" "+strings.Join(row.Answers, " ")), search) {
-			continue
-		}
-		if result := q.Get("result"); result != "" && row.Result != result {
-			continue
-		}
-		if !observationMatch(q, dnsObservationValues(row)) {
-			continue
-		}
-		path := dnsObservationPath(row)
-		found := selected == ""
-		for _, n := range path {
-			found = found || n.ID == selected
-		}
-		if !found {
-			continue
-		}
-		matched = append(matched, row)
-		for i, n := range path {
-			if nodes[n.ID] == nil {
-				copy := n
-				nodes[n.ID] = &copy
+	policy, result, rows := s.prepare(q)
+	if rows != nil {
+		matched := rows[:0]
+		filtered := hasObservationFilters(q)
+		nodes := map[string]*dnsTopologyNode{}
+		edges := map[string]*dnsTopologyEdge{}
+		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+		selected := q.Get("node")
+		for _, row := range rows {
+			if row.Diagnostic && q.Get("diagnostic") != "1" {
+				continue
 			}
-			nodes[n.ID].Count++
-			if i > 0 {
-				key := path[i-1].ID + "\x00" + n.ID
-				if edges[key] == nil {
-					edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && row.FinalAction != "block"}
+			if search != "" && !strings.Contains(strings.ToLower(row.Domain+" "+row.Source+" "+row.Upstream+" "+strings.Join(row.Answers, " ")), search) {
+				continue
+			}
+			if result := q.Get("result"); result != "" && row.Result != result {
+				continue
+			}
+			if filtered && !observationMatch(q, dnsObservationValues(row)) {
+				continue
+			}
+			path := dnsObservationPath(row)
+			found := selected == ""
+			for _, n := range path {
+				found = found || n.ID == selected
+			}
+			if !found {
+				continue
+			}
+			matched = append(matched, row)
+			for i, n := range path {
+				if nodes[n.ID] == nil {
+					copy := n
+					nodes[n.ID] = &copy
 				}
-				edges[key].Count++
+				nodes[n.ID].Count++
+				if i > 0 {
+					key := path[i-1].ID + "\x00" + n.ID
+					if edges[key] == nil {
+						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && row.FinalAction != "block"}
+					}
+					edges[key].Count++
+				}
 			}
 		}
-	}
-	nodeList := []*dnsTopologyNode{}
-	edgeList := []*dnsTopologyEdge{}
-	for _, n := range nodes {
-		nodeList = append(nodeList, n)
-	}
-	for _, e := range edges {
-		edgeList = append(edgeList, e)
-	}
-	sort.Slice(nodeList, func(i, j int) bool {
-		if nodeList[i].Count != nodeList[j].Count {
-			return nodeList[i].Count > nodeList[j].Count
+		nodeList := []*dnsTopologyNode{}
+		edgeList := []*dnsTopologyEdge{}
+		for _, n := range nodes {
+			nodeList = append(nodeList, n)
 		}
-		return nodeList[i].ID < nodeList[j].ID
-	})
-	sort.Slice(edgeList, func(i, j int) bool {
-		if edgeList[i].From == edgeList[j].From {
-			return edgeList[i].To < edgeList[j].To
+		for _, e := range edges {
+			edgeList = append(edgeList, e)
 		}
-		return edgeList[i].From < edgeList[j].From
-	})
-	sort.SliceStable(matched, func(i, j int) bool {
-		return observationLess(q, dnsObservationValues(matched[i]), dnsObservationValues(matched[j]))
-	})
+		sort.Slice(nodeList, func(i, j int) bool {
+			if nodeList[i].Count != nodeList[j].Count {
+				return nodeList[i].Count > nodeList[j].Count
+			}
+			return nodeList[i].ID < nodeList[j].ID
+		})
+		sort.Slice(edgeList, func(i, j int) bool {
+			if edgeList[i].From == edgeList[j].From {
+				return edgeList[i].To < edgeList[j].To
+			}
+			return edgeList[i].From < edgeList[j].From
+		})
+		sortObservationRows(q, matched)
+		clear(rows[len(matched):])
+		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
+		s.remember(result)
+	}
+	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
 		page = 1
@@ -437,7 +428,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	for _, row := range matched[start:end] {
 		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 	}
-	return M{"items": items, "total": len(matched), "retained": len(rows), "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "retention_seconds": 600, "capacity": dnsObservationCapacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
+	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }
 func (s *dnsObservationStore) detail(id string) *dnsQueryObservation {
 	for _, row := range s.snapshot(time.Now()) {

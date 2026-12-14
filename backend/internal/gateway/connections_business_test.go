@@ -58,6 +58,7 @@ func TestBusinessReadOnlyAndForeignTableNeverMutate(t *testing.T) {
 
 func TestBusinessHistoryFiltersRangeAndModule(t *testing.T) {
 	a, _ := fixture(t)
+	obj(a.monitoringItems["xray"])["connection_details"] = true
 	m := a.connections
 	stamp := now()
 	m.summaries = M{"xray": M{"available": true}, "warp": M{"available": true}}

@@ -43,13 +43,13 @@ func (t *Traffic) configureModule(module string, p M) error {
 	return t.pruneModulesLocked()
 }
 func (t *Traffic) moduleSnapshot(module string) M {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	s := monitorModule(module)
-	_, count, err := historyUsage(t.app.histdb, "traffic_samples", s)
+	_, count, err := historyUsage(t.app.historyReader(), "traffic_samples", s)
 	if err != nil {
 		return M{"error": "流量存储用量暂不可用"}
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return M{"policy": t.modulePolicyLocked(s), "used_bytes": count * 256, "usage_method": "conservative_estimate", "checked_at": now(), "storage_interval": t.historyIntervalLocked(s), "effective_interval": num(t.modulePolicyLocked(s)["interval"])}
 }
 
@@ -59,7 +59,7 @@ func (t *Traffic) pruneModulesLocked() error {
 		p := t.modulePolicyLocked(s)
 		scope := monitorScope(s)
 		cutoff := now() - num(p["retention_days"])*86400
-		if _, err := t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", cutoff); err != nil {
+		if err := t.pruneBatch("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE ("+scope+") AND t<? ORDER BY t LIMIT 1000)", cutoff); err != nil {
 			return err
 		}
 		_, count, err := historyUsage(t.app.histdb, "traffic_samples", s)
@@ -68,7 +68,7 @@ func (t *Traffic) pruneModulesLocked() error {
 		}
 		excess := count - int64(num(p["max_storage_mb"])*1024*1024/256)
 		if excess > 0 {
-			if _, err = t.app.histdb.Exec("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", min(excess, int64(1000))); err != nil {
+			if err = t.pruneBatch("DELETE FROM traffic_samples WHERE rowid IN (SELECT rowid FROM traffic_samples WHERE "+scope+" ORDER BY t LIMIT ?)", min(excess, int64(1000))); err != nil {
 				return err
 			}
 		}

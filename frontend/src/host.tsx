@@ -1012,6 +1012,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
         )}
 
         <ErrorLine error={system.error || history.error} />
+        <HostCoverage items={items} />
         {system.data &&
           ["load", "cpu", "memory", "root"].some(
             (key) => enabledItems[key] !== false,
@@ -1461,4 +1462,19 @@ function ServerConnections({ range }: { range: TimeRange }) {
       />
     </Panel>
   );
+}
+
+function HostCoverage({items}: {items: Dict[]}) {
+  const stored = items.filter(r => !r.live_tail);
+  if (!stored.length) return null;
+  const legacy = stored.some(r => Number(r.legacy_count) > 0);
+  const valid = stored.reduce((n, r) => n + Number(r.valid_samples || 0), 0);
+  const seconds = stored.reduce((n, r) => n + Number(r.coverage_seconds || 0), 0);
+  const missing = stored.filter(r => r.missing === true).length;
+  const peaks = stored.flatMap(r => typeof r.cpu_percent_peak === "number" && r.peak_basis === "sample" ? [r.cpu_percent_peak] : []);
+  return <p className="small muted">
+    {valid > 0 && <>CPU 有效采样 {valid} 次 · 覆盖 {Math.round(seconds)} 秒{peaks.length > 0 && <> · 采样峰值 {Math.max(...peaks).toFixed(2)}%</>}。 </>}
+    {missing > 0 && <>检测到 {missing} 个采样不完整的时间段。 </>}
+    {legacy && <>旧数据仅保留窗口均值，原始峰值与覆盖时间未知。</>}
+  </p>;
 }

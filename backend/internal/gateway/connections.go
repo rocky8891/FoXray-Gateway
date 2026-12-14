@@ -17,17 +17,17 @@ import (
 )
 
 type ConnectionMonitor struct {
-	collectTime, writeWait monitorDuration
-	summaryCache           monitorHistoryCache
-	collectRows            atomic.Int64
-	metadataAt             float64
-	domainHintStatus       string
-	domainHints            map[string]string
-	routeHints             map[string]string
-	applicationAt          float64
-	applicationSockets     string
-	wake                   chan struct{}
-	hosts                  map[string]struct {
+	collectTime, writeWait                monitorDuration
+	summaryCache, pageCache, optionsCache monitorHistoryCache
+	collectRows                           atomic.Int64
+	metadataAt                            float64
+	domainHintStatus                      string
+	domainHints                           map[string]string
+	routeHints                            map[string]string
+	applicationAt                         float64
+	applicationSockets                    string
+	wake                                  chan struct{}
+	hosts                                 map[string]struct {
 		at  float64
 		ips []string
 	}
@@ -41,6 +41,9 @@ type ConnectionMonitor struct {
 	lastPersist          float64
 	persisted            map[string]string
 	pendingGroups        map[string]M
+	pendingPeaks         map[businessPeakKey]businessPeak
+	droppedGroups        atomic.Int64
+	detailRevision       atomic.Uint64
 	lastHistory          int64
 	staleAfter           float64
 	app                  *App
@@ -50,6 +53,7 @@ type ConnectionMonitor struct {
 	summaries            M
 	at                   float64
 	previous             map[string]M
+	nodeCounts           map[string]M
 }
 
 func newConnectionMonitor(a *App) *ConnectionMonitor {
@@ -431,6 +435,7 @@ func (m *ConnectionMonitor) collect() {
 	}
 	rows = unique
 	stamp := now()
+	dnsDomains := a.lookupDNSDomains(rows, domainEnabled, stamp)
 	m.mu.Lock()
 	next := map[string]M{}
 	counts := map[string]int{}
@@ -445,7 +450,9 @@ func (m *ConnectionMonitor) collect() {
 			}
 			if domainEnabled && str(r["module"]) == "xray" && str(r["domain"]) == "" {
 				evidence := ""
-				if a.lanDNS != nil && old == nil {
+				if a.dnsControl != nil && old == nil {
+					evidence = dnsDomains[str(r["id"])]
+				} else if a.lanDNS != nil && old == nil {
 					evidence = a.lanDNS.connectionDNS.infer(str(r["source"]), str(r["destination"]), time.UnixMilli(int64(num(r["first_seen"])*1000)))
 				} else if str(old["domain_basis"]) == "DNS 推断" && num(old["first_seen"]) == num(r["first_seen"]) {
 					evidence = str(old["domain"])
@@ -499,6 +506,7 @@ func (m *ConnectionMonitor) collect() {
 			m.rows = append(m.rows, r)
 		}
 	}
+	m.nodeCounts = connectionNodeCounts(m.rows)
 	m.mu.Unlock()
 	m.collectRows.Store(int64(len(rows)))
 	m.saveBusinessHistory(rows, stamp)
@@ -518,6 +526,7 @@ func (m *ConnectionMonitor) collect() {
 				known = append(known, str(r["node_id"]))
 			}
 		}
+		nodeChanges := false
 		for _, id := range uniq(known) {
 			module := "xray"
 			if id == "warp" {
@@ -528,10 +537,15 @@ func (m *ConnectionMonitor) collect() {
 			if !deferred[module] && yes(obj(summaries[module])["available"]) && !yes(obj(summaries[module])["partial"]) && !yes(obj(obj(summaries[module])["node_unavailable"])[id]) {
 				if _, err := m.app.histdb.Exec("INSERT INTO business_node_samples(node,t,count) VALUES(?,?,?) ON CONFLICT(node,t) DO UPDATE SET count=excluded.count", id, minute, counts[id]); err != nil {
 					m.historyWriteFailures.Add(1)
+				} else {
+					nodeChanges = true
 				}
 			}
 		}
 
+		if nodeChanges {
+			m.app.historyChanged("connections", float64(minute))
+		}
 		m.lastHistory = minute
 	}
 }
@@ -552,6 +566,23 @@ func (m *ConnectionMonitor) snapshot(module string) M {
 	}
 	return M{"items": rows, "summaries": m.currentSummaries(), "time": stamp, "error": m.historyError, "note": "连接元数据按本模块设置保留，历史查询每次最多10000条；不反向解析域名、不采集请求内容。"}
 }
+func connectionNodeCounts(rows []M) map[string]M {
+	out := map[string]M{}
+	for _, r := range rows {
+		id := str(r["node_id"])
+		if id == "" {
+			continue
+		}
+		if out[id] == nil {
+			out[id] = M{"count": 0, "protocols": M{"tcp": 0, "udp": 0}}
+		}
+		out[id]["count"] = num(out[id]["count"]) + 1
+		if proto := str(r["protocol"]); proto == "tcp" || proto == "udp" {
+			obj(out[id]["protocols"])[proto] = num(obj(out[id]["protocols"])[proto]) + 1
+		}
+	}
+	return out
+}
 func (m *ConnectionMonitor) counts() map[string]M {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -566,18 +597,12 @@ func (m *ConnectionMonitor) counts() map[string]M {
 		}
 		out["module:"+module] = summary
 	}
-	for _, r := range m.rows {
-		id := str(r["node_id"])
-		if id == "" {
-			continue
-		}
-		if out[id] == nil {
-			out[id] = M{"count": 0, "protocols": M{"tcp": 0, "udp": 0}}
-		}
-		out[id]["count"] = num(out[id]["count"]) + 1
-		if proto := str(r["protocol"]); proto == "tcp" || proto == "udp" {
-			obj(out[id]["protocols"])[proto] = num(obj(out[id]["protocols"])[proto]) + 1
-		}
+	counts := m.nodeCounts
+	if counts == nil {
+		counts = connectionNodeCounts(m.rows)
+	}
+	for node, count := range counts {
+		out[node] = M{"count": count["count"], "protocols": M{"tcp": obj(count["protocols"])["tcp"], "udp": obj(count["protocols"])["udp"]}}
 	}
 	for _, r := range out {
 		if r["time"] == nil {
@@ -594,7 +619,7 @@ func (m *ConnectionMonitor) counts() map[string]M {
 			if summary["nodes"] == nil {
 				summary["nodes"] = M{}
 			}
-			obj(summary["nodes"])[identity] = clone(value)
+			obj(summary["nodes"])[identity] = value
 		}
 	}
 	return out
@@ -616,7 +641,10 @@ func (m *ConnectionMonitor) start() {
 	}()
 }
 
-func (m *ConnectionMonitor) history(q url.Values) M {
+func (m *ConnectionMonitor) history(q url.Values) M { return m.historyContext(context.Background(), q) }
+func (m *ConnectionMonitor) historyContext(ctx context.Context, q url.Values) M {
+	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
+	defer cancel()
 	end := now()
 	hours := 24.
 	if h, e := strconv.ParseFloat(q.Get("hours"), 64); e == nil && h >= 1./60 && h <= 8760 {
@@ -630,21 +658,29 @@ func (m *ConnectionMonitor) history(q url.Values) M {
 		end = v
 	}
 	if end <= start || end-start > 365*86400 {
-		return M{"items": []M{}, "error": "时间范围无效"}
+		return M{"items": []M{}, "complete": false, "error": "时间范围无效"}
 	}
-	width := max(60, int((end-start)/600))
-	rows, e := m.app.histdb.Query("SELECT CAST(t/? AS INTEGER)*?,MAX(count) FROM business_node_samples WHERE node=? AND t>=? AND t<=? GROUP BY 1 ORDER BY 1", width, width, q.Get("node"), start, end)
+	width := int(historyBucketWidth(start, end, 60, 1))
+	rows, e := m.app.historyReader().QueryContext(ctx, "SELECT CAST(t/? AS INTEGER)*?,MAX(count) FROM business_node_samples WHERE node=? AND t>=? AND t<=? GROUP BY 1 ORDER BY 1", width, width, q.Get("node"), start, end)
 	items := []M{}
 	if e == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var stamp, count float64
-			if rows.Scan(&stamp, &count) == nil {
-				items = append(items, M{"time": stamp, "latency": count})
+			if e = rows.Scan(&stamp, &count); e == nil {
+				items = append(items, M{"time": max(start, stamp), "latency": count})
+			} else {
+				break
 			}
 		}
+		if e == nil {
+			e = rows.Err()
+		}
 	}
-	return M{"items": items, "start": start, "end": end, "note": "业务连接数按分钟保存，长范围取每桶峰值，最多保留30天；无法可靠归属的Xray节点不生成节点曲线。"}
+	if e != nil {
+		return M{"items": []M{}, "complete": false, "error": "节点历史查询中断或不可用"}
+	}
+	return M{"items": items, "complete": true, "start": start, "end": end, "note": "业务连接数按分钟保存，长范围取每桶峰值，最多保留30天；无法可靠归属的Xray节点不生成节点曲线。"}
 }
 
 func (m *ConnectionMonitor) currentSummaries() M {

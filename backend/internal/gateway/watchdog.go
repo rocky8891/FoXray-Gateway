@@ -109,7 +109,13 @@ func rollbackFile(path string, runner Runner) error {
 		return nil
 	}
 	if spec.Kind == "warp-host" {
-		unlockPolicy, err := lockWarpPolicyFile(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+		base := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+		if regular(filepath.Join(base, "private", "dns-worker.enabled")) {
+			defer func() {
+				_, _ = dnsCall(context.Background(), base, false, dnsMessage{Action: "refresh"}, 10*time.Second)
+			}()
+		}
+		unlockPolicy, err := lockWarpPolicyFile(base)
 		if err != nil {
 			return err
 		}

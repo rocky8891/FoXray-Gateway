@@ -64,25 +64,35 @@ CREATE TABLE IF NOT EXISTS host_disk_samples(t REAL,name TEXT,physical INTEGER,`
 			return err
 		}
 	}
+	if err = installHostQuality(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 func (h *HostMonitor) chartHistory(ctx context.Context, start, end, width float64) ([]M, error) {
-	selects := []string{"CAST((t-?)/? AS INTEGER)", "MIN(t)", "COUNT(*)"}
+	selects := []string{"CAST((h.t-?)/? AS INTEGER)", "MIN(h.t)", "COUNT(*)"}
 	for _, field := range hostChartFields {
-		selects = append(selects, "AVG("+field+")")
+		weight := "COALESCE(q." + field + "_s,?)"
+		selects = append(selects, "SUM(h."+field+"*"+weight+")/NULLIF(SUM(CASE WHEN h."+field+" IS NOT NULL THEN "+weight+" END),0)")
 	}
-	selects = append(selects, "MAX(cpu_percent)", "MIN(memory_available)")
-	rows, err := h.app.historyReader().QueryContext(ctx, "SELECT "+strings.Join(selects, ",")+" FROM host_chart_samples WHERE t>=? AND t<=? GROUP BY 1 ORDER BY 1", start, width, start, end)
+	args := []any{start, width}
+	fallback := max(1., h.app.historyInterval("host", "metrics"))
+	for range hostChartFields {
+		args = append(args, fallback, fallback)
+	}
+	selects = append(selects, "MAX(COALESCE(q.cpu_peak,h.cpu_percent))", "MIN(COALESCE(q.mem_min,h.memory_available))", "MAX(COALESCE(q.load_peak,h.load1))", "MAX(COALESCE(q.mem_peak,h.memory_percent))", "SUM(q.valid)", "SUM(q.cpu_percent_s)", "MAX(q.missing)", "COUNT(*)-COUNT(q.t)", "MAX(h.t)")
+	rows, err := h.app.historyReader().QueryContext(ctx, "SELECT "+strings.Join(selects, ",")+" FROM host_chart_samples h LEFT JOIN host_quality q ON q.t=h.t WHERE h.t>=? AND h.t<=? GROUP BY 1 ORDER BY 1", append(args, start, end)...)
 	items := []M{}
 	if err != nil {
 		return items, err
 	}
 	byBucket := map[int64]M{}
+	var prior float64
 	for rows.Next() {
 		var bucket, count int64
 		var stamp float64
-		values := make([]sql.NullFloat64, len(hostChartFields)+2)
+		values := make([]sql.NullFloat64, len(hostChartFields)+9)
 		targets := []any{&bucket, &stamp, &count}
 		for i := range values {
 			targets = append(targets, &values[i])
@@ -91,12 +101,23 @@ func (h *HostMonitor) chartHistory(ctx context.Context, start, end, width float6
 			break
 		}
 		row := M{"time": stamp, "sample_count": count, "interfaces": []any{}, "disks": []any{}}
-		keys := append(append([]string{}, hostChartFields...), "cpu_percent_peak", "memory_available_min")
+		keys := append(append([]string{}, hostChartFields...), "cpu_percent_peak", "memory_available_min", "load1_peak", "memory_percent_peak", "valid_samples", "coverage_seconds", "missing", "legacy_count", "last_at")
 		for i, key := range keys {
 			if values[i].Valid {
 				row[key] = values[i].Float64
 			}
 		}
+		row["peak_basis"] = "sample"
+		if num(row["legacy_count"]) > 0 {
+			row["peak_basis"] = "stored_or_mixed"
+			row["missing"] = nil
+		} else {
+			row["missing"] = num(row["missing"]) != 0 || num(row["coverage_seconds"]) <= 0 || num(row["last_at"])-stamp > num(row["coverage_seconds"])+fallback*0.5
+		}
+		if prior > 0 && stamp-prior > 1.5*fallback && num(row["legacy_count"]) == 0 {
+			row["missing"] = true
+		}
+		prior = num(row["last_at"])
 		items = append(items, row)
 		byBucket[bucket] = row
 	}

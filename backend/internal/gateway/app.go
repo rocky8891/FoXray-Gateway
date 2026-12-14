@@ -17,6 +17,15 @@ import (
 )
 
 type App struct {
+	latencyDone   chan struct{}
+	dnsControl    *dnsManager
+	dnsWorker     *dnsWorker
+	snapshotMu    sync.Mutex
+	display       displayCache
+	metricsWriter metricsWriter
+	revisions     historyRevisions
+	queryGate     chan struct{}
+
 	historyCleanupTime                      monitorDuration
 	historyCleanupDone                      chan struct{}
 	measurementMu                           sync.Mutex
@@ -29,6 +38,8 @@ type App struct {
 	dataMu                                  sync.RWMutex
 	monitorData                             M
 	monitorMu                               sync.RWMutex
+	monitorWriteMu                          sync.Mutex
+	detailGate                              sync.RWMutex
 	monitoringItems                         M
 	connections                             *ConnectionMonitor
 	lanDNS                                  *LANResolver
@@ -92,19 +103,14 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a := &App{base: base, ui: ui, readonly: readonly, runner: SystemRunner{}, ctx: ctx, cancel: cancel, results: map[string]M{}, history: map[string][]M{}, pendingImports: map[string]M{}, jobs: jobSet{gate: make(chan struct{}, 8)}}
 	a.connections = newConnectionMonitor(a)
 	a.routes = newRouteObserver()
-	a.lanDNS = newLANResolver(a)
-	a.systemDNS = newLANResolver(a)
-	a.systemDNS.systemDNS = true
-	a.warpHostDNS = newLANResolver(a)
-	a.warpHostDNS.warpHost = true
-	a.warpLANDNS = map[string]*LANResolver{}
-	for _, mode := range []string{"smart", "force"} {
-		resolver := newLANResolver(a)
-		resolver.warpHost, resolver.warpLANMode = true, mode
-		a.warpLANDNS[mode] = resolver
-	}
+	a.initDNSResolvers()
+	a.queryGate = make(chan struct{}, 2)
 	a.monitoringItems = defaultMonitorItems()
-	_ = readJSON(filepath.Join(base, "monitoring-items.json"), &a.monitoringItems)
+	if err := readJSON(filepath.Join(base, "monitoring-items.json"), &a.monitoringItems); (err != nil && !os.IsNotExist(err)) || a.monitoringItems == nil {
+		// Do not collect details or live events if a saved opt-out cannot be read.
+		a.monitoringItems = defaultMonitorItems()
+		a.monitoringItems["_modules"] = M{"live_topology": false}
+	}
 	a.monitoringItems["host"] = canonicalHostMonitorItems(obj(a.monitoringItems["host"]))
 	a.cfg = M{"enabled": false, "mode": "manual", "fallback_active": false, "exit_order": []any{}, "selected": "direct", "interval": 60, "latency_enabled": true, "latency_concurrency": 4, "speed_url": "https://cachefly.cachefly.net/100mb.test", "speed_timeout": 15, "speed_enabled": true, "speed_size_mb": 50, "speed_concurrency": 1, "timeout": 10, "failures": 3, "hold": 300, "improvement": 5, "confirmations": 3, "route_profile": "bypass_cn", "capture_host": true, "capture_lan": true, "score_latency_window_minutes": 30, "score_latency_min_samples": 1, "score_metrics": []any{"latency"}, "score_weights": M{"latency": 80, "loss": 10, "speed": 10}, "latency_url": "https://www.google.com/generate_204", "custom_rules": []any{}, "rule_sets": []any{}, "geo_library": M{}, "geo_strategy": "", "active_rule_set": "", "bypass_ips": []any{}, "vpn_exclusions": defaultVPNExclusions(), "capture_exclusions": []any{}, "subscription_download_route": "current", "dns_private_upstreams": []any{}, "dns_direct_servers": defaultDirectDNSServers(), "dns_upstream_transport": defaultDNSUpstreamTransport, "domain_identification": false, "dns_force_proxy": false, "block_proxy_quic": false, "lan_dns_intercept": true, "dns_proxy_servers": defaultProxyDNSServers(), "endpoints": []any{}}
 	if e := readJSON(filepath.Join(base, "config.json"), &a.cfg); e != nil && !os.IsNotExist(e) {
@@ -123,6 +129,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 	}
 	a.settings = M{"log_retention_days": 30, "measurement_retention_days": 30, "log_max_rows": 10000, "chart_refresh_seconds": 15}
 	_ = readJSON(filepath.Join(base, "manager-settings.json"), &a.settings)
+	a.initLiveTopology()
 	normalizeRetiredOverview(obj(a.settings["presentation"]))
 	a.loadMonitorData()
 	a.icmp = M{"enabled": false, "interval": 60, "count": 20, "size": 56, "timeout": 2}
@@ -221,6 +228,9 @@ func New(base, ui string, readonly bool) (*App, error) {
 			return nil, e
 		}
 	}
+	if e = installLatencyHistory(a.histdb); e != nil {
+		return nil, e
+	}
 	prefs := M{}
 	_ = readJSON(filepath.Join(base, "service-preferences.json"), &prefs)
 	a.warpDisabled = yes(prefs["warp_manual_stop"])
@@ -288,6 +298,10 @@ func openDB(path string) (*sql.DB, error) {
 }
 func (a *App) Close() {
 	a.cancel()
+	if a.latencyDone != nil {
+		<-a.latencyDone
+	}
+	a.stopMetricsWriter()
 	if a.historyCleanupDone != nil {
 		<-a.historyCleanupDone
 	}
@@ -315,14 +329,18 @@ func (a *App) persist() error {
 	a.publicRulesMu.Lock()
 	a.publicRules = nil
 	a.publicRulesMu.Unlock()
-	return writeJSON(filepath.Join(a.base, "config.json"), a.cfg)
+	if err := writeJSON(filepath.Join(a.base, "config.json"), a.cfg); err != nil {
+		return err
+	}
+	a.markDNSDirty()
+	return nil
 }
 func (a *App) persistNative() error {
 	return writeJSON(filepath.Join(a.base, "private", "nodes.json"), a.native)
 }
-func (a *App) saveMetrics() {
+func (a *App) writeMetrics() {
 	a.mu.RLock()
-	data := M{"results": clone(a.results), "history": clone(a.history)}
+	data := M{"results": copyMetricResults(a.results), "history": copyMetricHistory(a.history)}
 	a.mu.RUnlock()
 	_ = writeJSON(filepath.Join(a.base, "measurements.json"), data)
 }
@@ -413,14 +431,13 @@ func (a *App) maintenance() {
 		case <-a.ctx.Done():
 			return
 		case <-timer.C:
-			a.cleanupLatencySize()
 			_ = a.pruneLogs(true)
-
 		}
 	}
 }
 func (a *App) publicNative() M {
 	nodes, subs := []M{}, []M{}
+	counts := map[string]int{}
 	for _, v := range arr(a.native["nodes"]) {
 		n := obj(v)
 		row := M{}
@@ -429,6 +446,7 @@ func (a *App) publicNative() M {
 		}
 		row["protocol"] = obj(n["outbound"])["type"]
 		nodes = append(nodes, row)
+		counts[str(n["subscription"])]++
 	}
 	for _, v := range arr(a.native["subscriptions"]) {
 		s := obj(v)
@@ -446,13 +464,7 @@ func (a *App) publicNative() M {
 			}
 		}
 		row["created"] = first(s["created"], s["created_at"])
-		count := 0
-		for _, n := range nodes {
-			if n["subscription"] == s["id"] {
-				count++
-			}
-		}
-		row["count"] = count
+		row["count"] = counts[str(s["id"])]
 		subs = append(subs, row)
 	}
 	return M{"nodes": nodes, "subscriptions": subs}
@@ -464,6 +476,11 @@ func (a *App) state() M {
 	nodes := []M{}
 	scores := a.scores()
 	connections := a.connections.counts()
+	byID := make(map[string]M, len(arr(a.native["nodes"])))
+	for _, v := range arr(a.native["nodes"]) {
+		n := obj(v)
+		byID[str(n["id"])] = n
+	}
 	lookup := map[string]M{}
 	for _, s := range scores {
 		lookup[str(s["id"])] = s
@@ -475,7 +492,7 @@ func (a *App) state() M {
 			continue
 		}
 		enabled := yes(e["enabled"]) && (identity != "warp" || !a.warpDisabled)
-		m := clone(a.results[identity])
+		m := a.results[identity]
 		if m == nil {
 			m = M{}
 		}
@@ -489,14 +506,11 @@ func (a *App) state() M {
 		}
 		name, protocol, subscription := str(e["name"]), str(e["kind"]), any(nil)
 		geo := M{}
-		for _, n := range arr(a.native["nodes"]) {
-			n := obj(n)
-			if n["id"] == identity {
-				name = str(n["name"])
-				protocol = str(obj(n["outbound"])["type"])
-				geo = a.entryGeo(str(obj(n["outbound"])["server"]))
-				subscription = n["subscription"]
-			}
+		if n := byID[identity]; n != nil {
+			name = str(n["name"])
+			protocol = str(obj(n["outbound"])["type"])
+			geo = a.entryGeo(str(obj(n["outbound"])["server"]))
+			subscription = n["subscription"]
 		}
 		metrics := M{"latency_ms": m["latency"], "checked_at": m["time"], "bandwidth_kib_s": first(m["last_speed"], m["speed"]), "bandwidth_at": first(m["last_speed_time"], m["speed_time"]), "request_success_pct": lookup[identity]["success_pct"], "latency_average_ms": lookup[identity]["latency_average_ms"], "latency_average_samples": lookup[identity]["latency_average_samples"], "latency_average_window_minutes": lookup[identity]["latency_average_window_minutes"], "latency_average_min_samples": lookup[identity]["latency_average_min_samples"]}
 		if a.connections != nil {
@@ -514,7 +528,7 @@ func (a *App) state() M {
 			metrics["connections_note"] = summary["note"]
 		}
 		for _, k := range []string{"icmp_success_pct", "icmp_average_ms", "packet_loss_at", "packet_loss_status", "packet_loss_pct", "packet_loss_ttl", "latency_probe_count", "latency_probe_successes", "latency_probe_samples"} {
-			metrics[k] = m[k]
+			metrics[k] = copyValue(m[k])
 		}
 		nodes = append(nodes, M{"id": identity, "name": name, "protocol": protocol, "source": map[bool]string{true: "Xray-core", false: "WARP"}[identity != "warp"], "native": identity != "warp", "enabled": enabled, "priority": e["priority"], "subscription": subscription, "active": a.active == identity, "status": status, "metrics": metrics, "geo": geo, "score": lookup[identity]})
 	}
@@ -527,7 +541,7 @@ func (a *App) state() M {
 	}
 	components := clone(a.components)
 	components["komari_url"], components["komari_url_has_query"] = komariURLSummary(str(a.components["komari_url"]))
-	return M{"capture": a.capturePublicStateLocked(), "dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorItemsSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": clone(a.history)}, "components": components, "manager_settings": clone(a.settings), "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
+	return M{"capture": a.capturePublicStateLocked(), "dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorStateSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": copyMetricHistory(a.history)}, "components": components, "manager_settings": clone(a.settings), "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
 }
 func first(a, b any) any {
 	if a != nil {
@@ -538,13 +552,15 @@ func first(a, b any) any {
 
 func (a *App) Start() {
 	a.started.Do(func() {
+		a.startMetricsWriter()
 		a.startRoutingWebhook()
-		if !a.readonly {
+		go a.runTopologyExpiry()
+		if !a.readonly && a.dnsControl == nil {
 			if err := a.systemDNS.start(); err != nil {
 				a.audit("dns.listener", "本地 DNS 策略监听启动失败", false, nil)
 			}
 		}
-		if !a.readonly {
+		if !a.readonly && a.dnsControl == nil {
 			a.restoreWarpRoutingPolicy()
 			if active, _ := a.warpHostTableExists(); active {
 				_ = a.warpHostDNS.start()
@@ -553,7 +569,7 @@ func (a *App) Start() {
 				}
 			}
 		}
-		if !a.readonly && a.applied && (yes(a.cfg["capture_lan"]) || yes(a.cfg["capture_host"])) && yes(a.cfg["lan_dns_intercept"]) {
+		if !a.readonly && a.dnsControl == nil && a.applied && (yes(a.cfg["capture_lan"]) || yes(a.cfg["capture_host"])) && yes(a.cfg["lan_dns_intercept"]) {
 			_ = a.lanDNS.start()
 		}
 		a.refreshSnapshot()
@@ -576,6 +592,8 @@ func (a *App) Start() {
 			}
 		}()
 		if !a.readonly {
+			a.latencyDone = make(chan struct{})
+			go a.runLatencyRollups()
 			go a.periodic()
 			go a.icmpAutomatic()
 			go a.wgMonitorLoop()
@@ -600,6 +618,8 @@ func (a *App) Start() {
 	})
 }
 func (a *App) refreshSnapshot() {
+	a.snapshotMu.Lock()
+	defer a.snapshotMu.Unlock()
 	b, e := json.Marshal(a.state())
 	if e == nil {
 		a.stateJSON.Store(b)

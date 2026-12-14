@@ -108,6 +108,10 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 	a.mu.Lock()
 	a.cfg, a.icmp = next, newICMP
 	err = a.persist()
+	a.mu.Unlock()
+	if err == nil {
+		err = a.syncDNSPolicy()
+	}
 	if err != nil {
 		if previousWarpRules != "" {
 			if unlock, err := a.lockWarpPolicy(); err == nil {
@@ -115,9 +119,12 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 				unlock()
 			}
 		}
+		a.mu.Lock()
 		a.cfg, a.icmp = oldConfig, oldICMP
+		a.invalidateDNSPolicies()
+		a.mu.Unlock()
+		a.markDNSDirty()
 	}
-	a.mu.Unlock()
 	if err != nil {
 		if routingChanged && (wasApplied || yes(next["enabled"])) {
 			_ = a.proxyControlConfigLocked(oldConfig, oldConfig, uiAction...)

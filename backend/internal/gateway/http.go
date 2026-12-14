@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,11 +126,16 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err := a.postAPI(r, d)
+		a.display.invalidate()
+		if errors.Is(err, errTopologyConflict) {
+			writeResponse(w, http.StatusConflict, M{"error": err.Error()})
+			return
+		}
 		if err != nil {
 			writeResponse(w, 400, M{"error": err.Error()})
 			return
 		}
-		if r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" {
+		if r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" && r.URL.Path != "/api/monitoring/topology" && r.URL.Path != "/api/monitoring/modules" && r.URL.Path != "/api/monitoring/items" {
 			a.maintainControlState()
 		}
 		writeResponse(w, 200, result)
@@ -204,7 +208,27 @@ func acceptsGzip(value string) bool {
 
 func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if heavyQuery(r.URL.Path, q.Get("scope")) && a.queryGate != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), historyQueryTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+		timer := time.NewTimer(1500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case a.queryGate <- struct{}{}:
+			defer func() { <-a.queryGate }()
+		case <-ctx.Done():
+			writeResponse(w, 503, M{"error": "历史查询已中断", "complete": false})
+			return
+		case <-timer.C:
+			w.Header().Set("Retry-After", "2")
+			writeResponse(w, 429, M{"error": "历史查询繁忙，请稍后重试", "complete": false})
+			return
+		}
+	}
 	switch path := r.URL.Path; {
+	case path == "/api/monitoring/revisions":
+		writeResponse(w, 200, a.revisions.snapshot())
 	case path == "/api/health":
 		writeResponse(w, 200, M{"ok": true, "version": Version, "backend": "Go"})
 	case path == "/api/modules":
@@ -265,26 +289,33 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/manager/service":
 		writeResponse(w, 200, a.managerServiceStatus())
 	case path == "/api/services":
-		writeResponse(w, 200, a.services())
+		summary := q.Get("summary") == "1"
+		writeResponse(w, 200, a.display.get("services"+strconv.FormatBool(summary), 5*time.Second, func() M { return a.readServices(summary) }))
 	case path == "/api/warp":
 		writeResponse(w, 200, a.warp())
 	case path == "/api/warp/candidate-feeds":
 		writeResponse(w, 200, a.warpFeedView(q.Get("source")))
 	case path == "/api/warp/host-mode":
-		active, err := a.warpHostTableExists()
-		if err != nil {
-			writeResponse(w, 503, M{"error": "无法读取主机接管状态"})
+		status := a.display.get("warp-host", 3*time.Second, func() M {
+			active, err := a.warpHostTableExists()
+			if err != nil {
+				return M{"error": "无法读取主机接管状态"}
+			}
+			dnsActive, lanActive := false, false
+			lanDNSMode := "client"
+			if active {
+				rules, _ := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
+				lanActive = strings.Contains(rules, "chain lan_prerouting")
+				lanDNSMode = warpLANDNSMode(rules)
+				dnsActive = strings.Contains(rules, "chain dns_output") && yes(a.warpHostDNS.status()["ready"])
+			}
+			return M{"active": active, "dns_active": dnsActive, "lan_active": lanActive, "lan_dns_mode": lanDNSMode, "restore_on_start": a.network.ownedItem("warp-host", "capture") != nil}
+		})
+		if status["error"] != nil {
+			writeResponse(w, 503, status)
 			return
 		}
-		dnsActive, lanActive := false, false
-		lanDNSMode := "client"
-		if active {
-			rules, _ := a.command(4, "", "nft", "list", "table", "ip", warpHostTable)
-			lanActive = strings.Contains(rules, "chain lan_prerouting")
-			lanDNSMode = warpLANDNSMode(rules)
-			dnsActive = strings.Contains(rules, "chain dns_output") && yes(a.warpHostDNS.status()["ready"])
-		}
-		writeResponse(w, 200, M{"active": active, "dns_active": dnsActive, "lan_active": lanActive, "lan_dns_mode": lanDNSMode, "restore_on_start": a.network.ownedItem("warp-host", "capture") != nil})
+		writeResponse(w, 200, status)
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":
@@ -338,7 +369,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/rulesets/builtin":
 		writeResponse(w, 200, a.builtinRuleView(q))
 	case path == "/api/network/dns/upstreams":
-		writeResponse(w, 200, a.network.DNSUpstreams())
+		writeResponse(w, 200, a.display.get("dns", 5*time.Second, a.network.DNSUpstreams))
 	case path == "/api/network/dns/observations":
 		if err := validateObservationQuery(q, dnsObservationFields); err != nil {
 			writeResponse(w, 400, M{"error": err.Error()})
@@ -368,11 +399,11 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/network/dns":
 		writeResponse(w, 200, a.network.DNSView(q.Get("scope"), q.Get("interface")))
 	case path == "/api/connections/business-history":
-		writeResponse(w, 200, a.connections.businessHistoryContext(r.Context(), q))
+		writeHistoryResponse(w, r, a.connections.businessHistoryContext(r.Context(), q))
 	case path == "/api/connections/history":
-		writeResponse(w, 200, a.connections.history(q))
+		writeHistoryResponse(w, r, a.connections.historyContext(r.Context(), q))
 	case path == "/api/connections":
-		writeResponse(w, 200, a.connections.queryContext(r.Context(), q))
+		writeHistoryResponse(w, r, a.connections.queryContext(r.Context(), q))
 	case path == "/api/connections/history-detail":
 		writeResponse(w, 200, a.connections.historicalConnectionDetail(r.Context(), q.Get("module"), q.Get("id")))
 	case path == "/api/traffic":
@@ -401,6 +432,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.monitorItemsSnapshot())
 	case path == "/api/monitoring/modules":
 		writeResponse(w, 200, a.monitorModules())
+	case path == "/api/monitoring/topology":
+		writeResponse(w, 200, topologyView(a.monitorItemsSnapshot()))
 	case path == "/api/connections/host":
 		a.connections.mu.RLock()
 		value := clone(obj(a.connections.currentSummaries()["host"]))
@@ -754,6 +787,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	case "/api/monitoring/modules":
 		err := a.saveMonitorModules(d)
 		return M{"ok": err == nil}, err
+	case "/api/monitoring/topology":
+		return a.saveLiveTopology(d)
 	case "/api/monitoring/presentation":
 		err := a.savePresentation(d)
 		return M{"ok": err == nil}, err
@@ -932,73 +967,11 @@ func (a *App) latencyHistoryContext(ctx context.Context, q url.Values) M {
 		start = v
 	}
 	if start >= end || end-start > 365*86400 {
-		return M{"error": "时间范围无效，最多365天"}
+		return M{"complete": false, "error": "时间范围无效，最多365天"}
 	}
-	kind := q.Get("kind")
-	table, selectFields := "samples", "node,t,latency"
-	if kind == "icmp" {
-		table = "icmp_samples"
-		selectFields += ""
-	}
-	_ = selectFields
-	bucket := int((end - start) / 600)
-	if bucket < 1 {
-		bucket = 1
-	}
-	query := "SELECT node, CAST(t/? AS INTEGER)*?, AVG(CASE WHEN latency>=0 THEN latency END),COUNT(*),SUM(CASE WHEN latency<0 THEN 1 ELSE 0 END)"
-	if table == "icmp_samples" {
-		query += ",AVG(success)"
-	}
-	query += " FROM " + table + " WHERE t>=? AND t<=?"
-	args := []any{bucket, bucket, start, end}
-	if module := q.Get("module"); module != "" {
-		query += " AND (" + monitorScope(module) + ")"
-	}
-	if node := q.Get("node"); node != "" {
-		query += " AND node=?"
-		args = append(args, node)
-	}
-	query += " GROUP BY node,CAST(t/? AS INTEGER) ORDER BY t"
-	args = append(args, bucket)
-	ctx, cancel := context.WithTimeout(ctx, historyQueryTimeout)
-	defer cancel()
-	rows, e := a.historyReader().QueryContext(ctx, query, args...)
-	series := M{}
-	if e == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var node string
-			var t float64
-			var latency, success sql.NullFloat64
-			var count, failed int
-			if table == "icmp_samples" {
-				e = rows.Scan(&node, &t, &latency, &count, &failed, &success)
-			} else {
-				e = rows.Scan(&node, &t, &latency, &count, &failed)
-			}
-			if e != nil {
-				break
-			}
-			value := -1.
-			if latency.Valid {
-				value = latency.Float64
-			}
-			row := M{"time": t, "latency": value, "count": count, "failed": failed}
-			if success.Valid {
-				row["success_pct"] = success.Float64
-			}
-			series[node] = append(arr(series[node]), row)
-		}
-		if e == nil {
-			e = rows.Err()
-		}
-	}
-	result := M{"start": start, "end": end, "bucket_seconds": bucket, "series": series, "complete": e == nil}
-	if e != nil {
-		result["error"] = "延迟历史查询中断或不可用，请缩小时间范围"
-	}
-	return result
+	return a.queryLatencyHistory(ctx, q, start, end)
 }
+
 func (a *App) updateStatus() M {
 	m := M{"status": "idle", "current": Version}
 	_ = readJSON(filepath.Join(a.base, "manager-update.json"), &m)

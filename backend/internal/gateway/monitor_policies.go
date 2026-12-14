@@ -25,13 +25,13 @@ func validateTrafficPolicy(policy M) error {
 
 func (t *Traffic) storageLocked() (int64, string, error) {
 	var bytes int64
-	err := t.app.histdb.QueryRow("SELECT COALESCE(SUM(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name='traffic_samples' AND type IN ('table','index'))").Scan(&bytes)
+	err := t.app.historyReader().QueryRow("SELECT COALESCE(SUM(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_schema WHERE tbl_name='traffic_samples' AND type IN ('table','index'))").Scan(&bytes)
 	if err == nil {
 		return bytes, "table_pages", nil
 	}
 	// Some SQLite distributions omit dbstat; expose the fallback explicitly.
 	var count int64
-	if err = t.app.histdb.QueryRow("SELECT COUNT(*) FROM traffic_samples").Scan(&count); err != nil {
+	if err = t.app.historyReader().QueryRow("SELECT COALESCE(SUM(rows),0) FROM history_usage WHERE kind='traffic_samples'").Scan(&count); err != nil {
 		return 0, "", err
 	}
 	return count * 256, "conservative_estimate", nil

@@ -222,6 +222,7 @@ func (a *App) prepareManagerUpgrade(ctx context.Context, j *Job, expected string
 	plan := M{"file_sha256": checks, "version": version, "binary": bin, "web": web, "previous_binary": oldBin, "previous_web": oldWeb, "health": "http://" + net.JoinHostPort(host, port) + "/api/health", "created_at": now(), "binary_sha256": hex.EncodeToString(sha256sum(files["foxray_v"+version]))}
 	plan["capture_record"] = filepath.Join(a.base, "private", "capture-manager-upgrade.json")
 	plan["previous_version"] = Version
+	plan["dns_worker"] = a.dnsControl != nil
 	planPath := filepath.Join(a.base, "private", "manager-upgrade-plan.json")
 	if err = writeJSON(planPath, plan); err != nil {
 		return err
@@ -319,6 +320,15 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 		_, err := runner.Run(ctx, []string{"systemctl", "restart", "foxray.service"}, "")
 		return err
 	}
+	restartDNS := func() error {
+		if !yes(plan["dns_worker"]) {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, err := runner.Run(ctx, []string{"systemctl", "restart", "foxray-dns.service"}, "")
+		return err
+	}
 	captureCall := func(action string) error {
 		if str(plan["capture_record"]) == "" {
 			return nil
@@ -333,8 +343,9 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 			return err
 		}
 		captureErr := captureCall("rollback")
+		dnsErr := restartDNS()
 		restartErr := restart()
-		if err := errors.Join(captureErr, restartErr); err != nil {
+		if err := errors.Join(captureErr, dnsErr, restartErr); err != nil {
 			return err
 		}
 		if str(plan["capture_record"]) != "" {
@@ -391,11 +402,22 @@ func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, s
 	if err = switchTo(str(plan["binary"]), str(plan["web"])); err != nil {
 		return fail("版本入口切换失败")
 	}
+	if err = restartDNS(); err != nil {
+		return fail("独立 DNS 服务升级失败")
+	}
 	if err = restart(); err != nil {
 		return fail("新版本启动失败")
 	}
 	if !healthy(str(plan["health"]), version) {
 		return fail("新版本健康检查未通过")
+	}
+	if yes(plan["dns_worker"]) {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		_, dnsErr := runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--dns-worker-status"}, "")
+		cancel()
+		if dnsErr != nil {
+			return fail("独立 DNS 版本或监听不匹配")
+		}
 	}
 	if err = captureCall("reconcile"); err != nil {
 		return fail("接管恢复失败")
@@ -499,10 +521,16 @@ func RollbackManagerUpdate(base string) error {
 	defer cancel()
 	runner := SystemRunner{}
 	_, captureErr := runner.Run(ctx, []string{str(plan["binary"]), "--base", base, "--capture-maintenance", "rollback", "--capture-record", str(plan["capture_record"])}, "")
+	var dnsErr error
+	if yes(plan["dns_worker"]) {
+		dnsCtx, dnsCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		_, dnsErr = runner.Run(dnsCtx, []string{"systemctl", "restart", "foxray-dns.service"}, "")
+		dnsCancel()
+	}
 	restartCtx, restartCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer restartCancel()
 	_, restartErr := runner.Run(restartCtx, []string{"systemctl", "restart", "foxray.service"}, "")
-	if err = errors.Join(captureErr, restartErr); err != nil {
+	if err = errors.Join(captureErr, dnsErr, restartErr); err != nil {
 		return err
 	}
 	if err = verifyCaptureBusiness(base, runner); err != nil {

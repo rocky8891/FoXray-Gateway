@@ -1,6 +1,12 @@
 // Successful writes invalidate mounted server resources, including reads already in flight.
 type Reader = { path: string; refresh: () => Promise<boolean | void> };
 const readers = new Set<Reader>();
+if (typeof window !== "undefined") window.addEventListener?.("storage", event => {
+  if (event.key !== "foxray.topology.changed") return;
+  for (const reader of readers) {
+    if (["/api/state", "/api/monitoring/topology", "/api/monitoring/modules"].includes(reader.path)) void reader.refresh();
+  }
+});
 export function registerConfigReader(path: string, refresh: () => Promise<boolean | void>) {
   const reader = { path, refresh };
   readers.add(reader);

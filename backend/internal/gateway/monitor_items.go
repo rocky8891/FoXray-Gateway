@@ -1,15 +1,12 @@
 package gateway
 
-import (
-	"errors"
-	"path/filepath"
-)
+import "errors"
 
 var monitorItems = map[string][]string{
 	"host":      {"load", "cpu", "memory", "network", "disk", "connections"},
 	"xray":      {"traffic", "latency", "connections", "connection_details"},
-	"warp":      {"traffic", "latency", "connections"},
-	"wireguard": {"traffic", "latency", "connections"},
+	"warp":      {"traffic", "latency", "connections", "connection_details"},
+	"wireguard": {"traffic", "latency", "connections", "connection_details"},
 }
 
 func defaultMonitorItems() M {
@@ -17,7 +14,7 @@ func defaultMonitorItems() M {
 	for module, keys := range monitorItems {
 		item := M{}
 		for _, key := range keys {
-			item[key] = true
+			item[key] = key != "connection_details"
 		}
 		if module == "host" {
 			item["root"] = true
@@ -39,6 +36,9 @@ func (a *App) monitorEnabled(module, item string) bool {
 		return false
 	}
 	value, exists := obj(a.monitoringItems[module])[item].(bool)
+	if item == "connection_details" {
+		return exists && value && obj(a.monitoringItems[module])["connections"] != false
+	}
 	return !exists || value
 }
 
@@ -56,26 +56,35 @@ func (a *App) monitorModules() M {
 		value, exists := obj(a.monitoringItems["_modules"])[module].(bool)
 		values[module] = !exists || value
 	}
+	values["live_topology"] = obj(a.monitoringItems["_modules"])["live_topology"] != false
 	return values
 }
 func (a *App) saveMonitorModules(input M) error {
-	if len(input) != len(monitorItems) {
-		return errors.New("请提交服务器、Xray、WARP、WireGuard四个监控总开关")
-	}
+	a.monitorWriteMu.Lock()
+	defer a.monitorWriteMu.Unlock()
+	next := a.monitorItemsSnapshot()
+	modules := obj(next["_modules"])
+	wasEnabled := modules["live_topology"] != false
 	for module := range monitorItems {
 		if _, ok := input[module].(bool); !ok {
 			return errors.New("监控总开关必须是开关值")
 		}
 	}
-	a.monitorMu.Lock()
-	defer a.monitorMu.Unlock()
-	next := clone(a.monitoringItems)
-	next["_modules"] = clone(input)
-	if err := writeJSON(filepath.Join(a.base, "monitoring-items.json"), next); err != nil {
-		return err
+	// A legacy client submits just the four original modules.
+	for key, value := range input {
+		if key == "_expected_live_topology" {
+			if value != wasEnabled {
+				return errTopologyConflict
+			}
+			continue
+		}
+		if _, ok := value.(bool); !ok || (key != "live_topology" && monitorItems[key] == nil) {
+			return errors.New("监控总开关无效")
+		}
+		modules[key] = value
 	}
-	a.monitoringItems = next
-	return nil
+	next["_modules"] = modules
+	return a.commitMonitorSettings(next, true)
 }
 
 // Accept an old client's retired partition field without restoring it.
@@ -94,22 +103,25 @@ func canonicalHostMonitorItems(input M) M {
 	return out
 }
 func (a *App) saveMonitorItems(module string, input M) error {
+	a.monitorWriteMu.Lock()
+	defer a.monitorWriteMu.Unlock()
+	next := a.monitorItemsSnapshot()
+	keys, ok := monitorItems[module]
+	if !ok {
+		return errors.New("监控模块无效")
+	}
 	if module == "host" {
 		input = canonicalHostMonitorItems(input)
 		if input["root"] == nil {
 			input["root"] = a.monitorEnabled("host", "root")
 		}
 	}
-	if module == "xray" && input["connection_details"] == nil {
+	if module != "host" {
 		input = clone(input)
-		a.monitorMu.RLock()
-		value, exists := obj(a.monitoringItems[module])["connection_details"].(bool)
-		a.monitorMu.RUnlock()
-		input["connection_details"] = !exists || value
-	}
-	keys, ok := monitorItems[module]
-	if !ok {
-		return errors.New("监控模块无效")
+		if _, exists := input["connection_details"]; !exists {
+			input["connection_details"] = yes(obj(next[module])["connection_details"])
+		}
+		completeDetailOrder(input, keys)
 	}
 	expected := len(keys)
 	if module == "host" {
@@ -144,17 +156,16 @@ func (a *App) saveMonitorItems(module string, input M) error {
 			return errors.New("监控项必须是开关值：" + key)
 		}
 	}
-	a.monitorMu.Lock()
-	defer a.monitorMu.Unlock()
-	next := clone(a.monitoringItems)
 	saved := clone(input)
-	if module == "host" && saved["runtime_order"] == nil && obj(a.monitoringItems[module])["runtime_order"] != nil {
-		saved["runtime_order"] = clone(obj(a.monitoringItems[module])["runtime_order"])
+	if module == "host" && saved["runtime_order"] == nil && obj(next[module])["runtime_order"] != nil {
+		saved["runtime_order"] = clone(obj(next[module])["runtime_order"])
 	}
 	next[module] = saved
-	if err := writeJSON(filepath.Join(a.base, "monitoring-items.json"), next); err != nil {
-		return err
+	return a.commitMonitorSettings(next, true)
+}
+
+func completeDetailOrder(item M, keys []string) {
+	if item["order"] != nil && validOrder(item["order"], keys[:len(keys)-1], true) {
+		item["order"] = append(arr(item["order"]), "connection_details")
 	}
-	a.monitoringItems = next
-	return nil
 }

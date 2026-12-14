@@ -617,6 +617,8 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	a.mu.RLock()
 	c, native := clone(a.cfg), clone(a.native)
 	oldApplied, oldActive := a.applied, a.active
+	oldConfig, oldIssue, oldSwitch := a.cfg, a.recoveryIssue, a.lastSwitch
+	oldPaused, hadPaused := a.settings["proxy_paused"]
 	a.mu.RUnlock()
 	if prepared != nil {
 		c = clone(prepared)
@@ -686,6 +688,41 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	a.lastSwitch = now()
 	e := a.persist()
 	a.mu.Unlock()
+	if e == nil {
+		e = a.syncDNSPolicy()
+	}
+	if e != nil && a.dnsControl != nil {
+		// The core and nft rules were activated before the DNS commit. A
+		// failed commit must not leave the manager reporting the new policy.
+		var rollbackErr error
+		if oldApplied {
+			rollbackErr = a.startEngine(oldConfig, native, oldActive)
+			if rollbackErr == nil {
+				rollbackErr = a.attachConfig(oldConfig, native)
+			}
+		} else if yes(c["enabled"]) {
+			_, rollbackErr = a.command(4, "", "nft", "delete", "table", "inet", "vpm")
+		}
+		a.mu.Lock()
+		a.cfg, a.active, a.lastSwitch = oldConfig, oldActive, oldSwitch
+		a.applied, a.recoveryIssue = oldApplied, oldIssue
+		if rollbackErr != nil {
+			a.applied = false
+			a.recoveryIssue = "代理与 DNS 切换失败，原接管状态未能确认"
+		}
+		if hadPaused {
+			a.settings["proxy_paused"] = oldPaused
+		} else {
+			delete(a.settings, "proxy_paused")
+		}
+		rollbackErr = errors.Join(rollbackErr, a.persist(), writeJSON(filepath.Join(a.base, "manager-settings.json"), a.settings))
+		a.mu.Unlock()
+		if err := a.syncDNSPolicy(); err != nil || rollbackErr != nil {
+			a.markDNSDirty()
+			return errors.Join(e, errors.New("原代理和 DNS 策略恢复未确认，请检查服务状态"))
+		}
+		return e
+	}
 	if e == nil {
 		a.lanDNS.invalidate()
 		if !yes(c["enabled"]) || (!yes(c["capture_lan"]) && !yes(c["capture_host"])) || !yes(c["lan_dns_intercept"]) {
