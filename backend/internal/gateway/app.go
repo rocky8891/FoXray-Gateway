@@ -402,7 +402,7 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 			if rows.Scan(&identity, &t, &level, &action, &status, &message, &details) == nil {
 				d := M{}
 				_ = json.Unmarshal([]byte(details), &d)
-				items = append(items, M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d})
+				items = append(items, M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action)})
 			}
 		}
 	}
@@ -421,7 +421,7 @@ func (a *App) operation(identity string) M {
 	}
 	d := M{}
 	_ = json.Unmarshal([]byte(details), &d)
-	return M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d}
+	return M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action)}
 }
 func (a *App) maintenance() {
 	timer := time.NewTicker(time.Hour)

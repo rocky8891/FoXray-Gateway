@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,13 @@ var logTypes = []string{"operations", "probes", "switches", "diagnostics"}
 
 func defaultLogRetention() M {
 	return M{"days_enabled": true, "retention_days": 30, "rows_enabled": false, "max_rows": 10000, "size_enabled": false, "max_bytes": 1000000000, "size_unit": "GB"}
+}
+
+// Operation logs are an audit trail. Detection, switching and diagnostic
+// results keep their explicit read acknowledgement.
+func operationLogAutoRead(action string) bool {
+	action = strings.ToLower(action)
+	return !strings.HasPrefix(action, "probe.") && !strings.HasPrefix(action, "switch.") && !strings.HasPrefix(action, "diagnostic.")
 }
 func logScope(kind string) string {
 	switch kind {

@@ -615,7 +615,7 @@ export function Operations({
   ];
   const widthKey = `logs-${kind || "operations"}`;
   const logScope = () => kind === "probe" ? "probes" : "operations";
-  const isLogRead = (row: Operation) => isWithinReadState(logScope(), row.time, logReadKeys(row));
+  const isLogRead = (row: Operation) => kind !== "probe" || row.read === true || isWithinReadState(logScope(), row.time, logReadKeys(row));
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const status = (row: Operation) => row.status === "partial" ? "部分成功" : row.status === "error" ? "失败" : "成功";
   const table = useLogTable(rows, { time: row => row.time, message: diagnosticDisplayMessage, read, status }, "time");
@@ -623,11 +623,13 @@ export function Operations({
     <Panel className="log-table-panel">
       <PageHeader
         title={title}
-        description="UI操作日志自动标为已读；其他日志查看详情后标为已读。阅读状态保存在当前浏览器，日志仍按服务器保留周期清理。"
+        description={kind === "probe"
+          ? "检测日志查看详情或点击全部标为已读后更新阅读状态。已读标记保存在当前浏览器，同一访问地址刷新和升级会保留；更换地址、端口、HTTP/HTTPS 或清理浏览器数据后不会共享。"
+          : "操作日志统一自动标为已读，仅用于记录和追溯；成功、失败与部分成功结果均保留，按服务器日志保留策略清理。"}
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
           {table.tools(widthKey, title, [["时间", row => timestamp(row.time)], ["类型", row => row.action], ["操作内容", row => row.message], ["阅读状态", read], ["结果", status]])}
-          <MarkAllReadButton disabled={!rows.some(r => !isLogRead(r))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />
+          {kind === "probe" && <MarkAllReadButton disabled={!rows.some(r => !isLogRead(r))} onClick={() => markAllLogsRead(rows, logScope, r => r.time, logReadKeys)} />}
         </>}
       />
       <ErrorLine error={error || failure} />
@@ -694,7 +696,7 @@ export function Operations({
                 ariaLabel="查看日志"
                 onClick={() => {
                   void api<Dict>("/api/operations/" + encodeURIComponent(r.id))
-                    .then((data) => { setDetail(data); markRead(logReadKeys(r)); })
+                    .then((data) => { setDetail(data); if (kind === "probe") markRead(logReadKeys(r)); })
                     .catch((e) => setFailure(errorMessage(e)));
                 }}
               >

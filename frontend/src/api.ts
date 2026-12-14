@@ -133,6 +133,7 @@ export interface Task {
   details: string[];
 }
 export interface Operation {
+  read?: boolean;
   id: string;
   time: number;
   level: string;
