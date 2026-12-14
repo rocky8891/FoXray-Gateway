@@ -1,3 +1,4 @@
+import { LogReadFeedback } from "./read_state";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { ProxyPage } from "./proxy_page";
 import { ManagementGate, ManagementUserMenu } from "./management_security";
@@ -786,7 +787,7 @@ function App() {
                       <ErrorLine error={error} />
                     </Panel>
                   ) : (
-                    <><ErrorLine error={syncWarning} />{content}</>
+                    <><ErrorLine error={syncWarning} /><LogReadFeedback />{content}</>
                   )}
                   {state && page === "overview" && (
                     <OverviewFooter

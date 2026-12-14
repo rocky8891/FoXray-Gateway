@@ -205,7 +205,7 @@ export async function api<T>(
   const upload = body instanceof Blob;
   const timeout = upload ? 310000 : body !== undefined ? 45000 : firewallInventory ? 32000 : 12000;
   const timer = setTimeout(abort, timeout);
-  const uiAction = body === undefined ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const uiAction = body === undefined || path === "/api/logs/read-state" ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
   if (uiAction) markResultsRead(["ui:" + uiAction]);
   try {
     const response = await fetch(path, {

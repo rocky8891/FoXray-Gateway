@@ -126,7 +126,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err := a.postAPI(r, d)
-		a.display.invalidate()
+		if r.URL.Path != "/api/logs/read-state" {
+			a.display.invalidate()
+		}
 		if errors.Is(err, errTopologyConflict) {
 			writeResponse(w, http.StatusConflict, M{"error": err.Error()})
 			return
@@ -253,6 +255,13 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, M{"tasks": items})
 	case path == "/api/tasks/history":
 		writeResponse(w, 200, a.taskCenterHistory(q.Get("before")))
+	case path == "/api/logs/read-state":
+		state, err := a.logReadState(r.Context())
+		if err != nil {
+			writeResponse(w, 503, M{"error": err.Error()})
+		} else {
+			writeResponse(w, 200, state)
+		}
 	case path == "/api/operations" || path == "/api/detection-logs":
 		kind := ""
 		if path == "/api/detection-logs" {
@@ -518,6 +527,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		}
 	}
 	switch r.URL.Path {
+	case "/api/logs/read-state":
+		return a.saveLogReadState(r.Context(), d)
 	case "/api/network/dns/policy":
 		for key := range d {
 			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_private_upstreams" && key != "dns_upstream_transport" {

@@ -1,7 +1,92 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Operation, Task } from "./api";
-import { Button } from "./ui";
-import { loadReadCutoffs, loadReadState, markLogsRead, markResultsRead, readEventName, type LogReadScope } from "./read_store";
+import { api, errorMessage, type Operation, type Task } from "./api";
+import { Button, ErrorLine } from "./ui";
+import { acceptReadCutoffs, loadReadCutoffs, loadReadState, markLogsRead, markResultsRead, readEventName, type LogReadScope } from "./read_store";
+
+type Groups = Partial<Record<LogReadScope, number>>;
+type ReadState = { groups: Groups };
+const readPath = "/api/logs/read-state";
+const migrationKey = "foxray.logs.read-migrated.v1";
+let syncPromise: Promise<void> | undefined;
+let migrated = false;
+let failure = "";
+let saving = false;
+const pendingKeys = new Set<string>();
+let pendingGroups: Groups = {};
+const confirmed = new Set<string>();
+const notify = () => window.dispatchEvent(new Event(readEventName));
+
+function syncServerReadState() {
+  if (syncPromise) return syncPromise;
+  syncPromise = (async () => {
+    const server = await api<ReadState>(readPath);
+    acceptReadCutoffs(server.groups);
+    if (!migrated) {
+      let imported = false;
+      try { imported = localStorage.getItem(migrationKey) === "done"; } catch { /* Retry safely next session. */ }
+      if (!imported) {
+        const keys = [...loadReadState()];
+        const groups = loadReadCutoffs();
+        if (keys.length || Object.keys(groups).length) {
+          const result = await api<ReadState>(readPath, { keys, groups });
+          acceptReadCutoffs(result.groups);
+        }
+        try { localStorage.setItem(migrationKey, "done"); } catch { /* Imports are idempotent. */ }
+      }
+      migrated = true;
+    }
+  })().finally(() => { syncPromise = undefined; });
+  return syncPromise;
+}
+
+async function flushReadState() {
+  if (saving || (!pendingKeys.size && !Object.keys(pendingGroups).length)) return;
+  saving = true;
+  failure = "";
+  notify();
+  try {
+    await syncServerReadState();
+    while (pendingKeys.size || Object.keys(pendingGroups).length) {
+      const keys = [...pendingKeys].slice(0, 10000);
+      const groups = { ...pendingGroups };
+      const result = await api<ReadState>(readPath, { groups, keys: keys.filter(key => key.startsWith("log:")) });
+      keys.forEach(key => { pendingKeys.delete(key); confirmed.add(key); });
+      for (const scope of Object.keys(groups) as LogReadScope[]) {
+        if ((pendingGroups[scope] || 0) <= (groups[scope] || 0)) delete pendingGroups[scope];
+      }
+      acceptReadCutoffs(result.groups);
+      markLogsRead(result.groups, keys);
+      notify();
+    }
+  } catch (error) {
+    failure = "日志已读状态未保存到服务器：" + errorMessage(error);
+  } finally {
+    saving = false;
+    notify();
+  }
+}
+
+function saveReadState(keys: string[], groups: Groups = {}) {
+  // Task/UI acknowledgements without a completed log remain browser-local.
+  const logs = keys.filter(key => key.startsWith("log:"));
+  if (!logs.length && !Object.keys(groups).length) {
+    markResultsRead(keys);
+    return;
+  }
+  if (keys.every(key => confirmed.has(key)) && !Object.keys(groups).length) return;
+  keys.forEach(key => pendingKeys.add(key));
+  for (const scope of Object.keys(groups) as LogReadScope[]) pendingGroups[scope] = Math.max(pendingGroups[scope] || 0, groups[scope] || 0);
+  void flushReadState();
+}
+
+export function LogReadFeedback() {
+  const { readError, saving } = useReadState();
+  if (!readError) return null;
+  return <div className="log-read-feedback"><ErrorLine error={readError} /><Button disabled={saving} onClick={() => {
+    if (pendingKeys.size || Object.keys(pendingGroups).length) void flushReadState();
+    else void syncServerReadState().then(() => { failure = ""; notify(); }).catch(error => { failure = "日志已读状态同步失败：" + errorMessage(error); notify(); });
+  }}>重试</Button></div>;
+}
 
 export function ReadAllIcon() {
   return <svg width="18" height="18" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" data-icon="ReadAllIcon">
@@ -15,8 +100,8 @@ export function MarkAllReadButton({ disabled, onClick }: { disabled: boolean; on
   </Button>;
 }
 
-export const switchReadKeys = (row: { time?: unknown; target?: unknown; ui_action?: unknown }) =>
-  ["switch:" + String(row.time) + ":" + String(row.target), ...(row.ui_action ? ["ui:" + String(row.ui_action)] : [])];
+export const switchReadKeys = (row: { id?: unknown; time?: unknown; target?: unknown; ui_action?: unknown }) =>
+  [...(row.id ? ["log:" + String(row.id)] : []), "switch:" + String(row.time) + ":" + String(row.target), ...(row.ui_action ? ["ui:" + String(row.ui_action)] : [])];
 
 export const taskReadKeys = (task: Pick<Task, "id" | "log_id" | "ui_action">) =>
   ["task:" + task.id, ...(task.log_id ? ["log:" + task.log_id] : []), ...(task.ui_action ? ["ui:" + task.ui_action] : [])];
@@ -25,19 +110,21 @@ export const logReadKeys = (row: Pick<Operation, "id" | "details">) =>
 export function useReadState() {
   const [read, setRead] = useState(loadReadState);
   const [cutoffs, setCutoffs] = useState(loadReadCutoffs);
+  const [status, setStatus] = useState({ readError: failure, saving });
   useEffect(() => {
     const sync = () => {
       setRead(loadReadState());
       setCutoffs(loadReadCutoffs());
+      setStatus({ readError: failure, saving });
     };
+    void syncServerReadState().catch(error => { failure = "日志已读状态同步失败：" + errorMessage(error); notify(); });
     window.addEventListener(readEventName, sync);
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener(readEventName, sync); window.removeEventListener("storage", sync); };
   }, []);
   const markRead = useCallback((keys: string[]) => {
     if (!keys.length) return;
-    markResultsRead(keys);
-    setRead(loadReadState());
+    saveReadState(keys);
   }, []);
   const markAllLogsRead = <T,>(rows: readonly T[], scopeOf: (row: T) => LogReadScope, timeOf: (row: T) => unknown, keysOf: (row: T) => string[]) => {
     const groups: Partial<Record<LogReadScope, number>> = {};
@@ -46,12 +133,12 @@ export function useReadState() {
       const time = Number(timeOf(row));
       if (Number.isFinite(time) && time > (groups[scope] || 0)) groups[scope] = time;
     }
-    markLogsRead(groups, rows.flatMap(keysOf));
+    saveReadState(rows.flatMap(keysOf), groups);
   };
   const isRead = (keys: string[]) => keys.some(key => read.has(key));
   const isLogRead = (scope: LogReadScope, time: unknown, keys: string[]) =>
     (Number(time) > 0 && Number(time) <= (cutoffs[scope] || 0)) || isRead(keys);
-  return { isRead, isLogRead, markRead, markAllLogsRead };
+  return { isRead, isLogRead, markRead, markAllLogsRead, ...status };
 }
 export function ReadBadge({ read }: { read: boolean }) {
   return <span className={"read-badge " + (read ? "is-read" : "is-unread")}>

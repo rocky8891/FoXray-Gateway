@@ -215,6 +215,9 @@ func New(base, ui string, readonly bool) (*App, error) {
 	if e != nil {
 		return nil, e
 	}
+	if e = a.installLogReadState(); e != nil {
+		return nil, e
+	}
 	a.loadLogRetention()
 	if a.recoveryIssue != "" && !readonly {
 		a.audit("proxy.startup", "接管恢复失败："+a.recoveryIssue+"；已保存的接管配置保留", false, nil)
@@ -368,7 +371,7 @@ func (a *App) audit(action, message string, ok bool, details M, uiAction ...stri
 	return nil
 }
 func (a *App) operations(before, kind string, diagnosticKind ...string) M {
-	q := "SELECT id,t,level,action,status,message,details FROM operations WHERE 1=1"
+	q := "SELECT id,t,level,action,status,message,details," + logReadSQL + " FROM operations WHERE 1=1"
 	args := []any{}
 	if kind == "" {
 		q += " AND (" + logScope("operations") + ")"
@@ -399,10 +402,11 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 		for rows.Next() {
 			var identity, level, action, status, message, details string
 			var t float64
-			if rows.Scan(&identity, &t, &level, &action, &status, &message, &details) == nil {
+			var read bool
+			if rows.Scan(&identity, &t, &level, &action, &status, &message, &details, &read) == nil {
 				d := M{}
 				_ = json.Unmarshal([]byte(details), &d)
-				items = append(items, M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action)})
+				items = append(items, M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read})
 			}
 		}
 	}
@@ -415,13 +419,14 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 func (a *App) operation(identity string) M {
 	var t float64
 	var level, action, status, message, details string
-	e := a.logdb.QueryRow("SELECT t,level,action,status,message,details FROM operations WHERE id=?", identity).Scan(&t, &level, &action, &status, &message, &details)
+	var read bool
+	e := a.logdb.QueryRow("SELECT t,level,action,status,message,details,"+logReadSQL+" FROM operations WHERE id=?", identity).Scan(&t, &level, &action, &status, &message, &details, &read)
 	if e != nil {
 		return nil
 	}
 	d := M{}
 	_ = json.Unmarshal([]byte(details), &d)
-	return M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action)}
+	return M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read}
 }
 func (a *App) maintenance() {
 	timer := time.NewTicker(time.Hour)

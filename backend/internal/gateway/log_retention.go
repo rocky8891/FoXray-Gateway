@@ -139,18 +139,20 @@ func (a *App) pruneLogs(force bool) error {
 }
 func (a *App) switchLogs() M {
 	result := []M{}
-	rows, err := a.logdb.Query("SELECT t,status,message,details FROM operations WHERE action='switch.result' ORDER BY t DESC LIMIT 1000")
+	rows, err := a.logdb.Query("SELECT id,t,status,message,details," + logReadSQL + " FROM operations WHERE action='switch.result' ORDER BY t DESC LIMIT 1000")
 	if err != nil {
 		return M{"items": result, "error": "切换日志读取失败"}
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var stamp float64
-		var status, message, raw string
-		if rows.Scan(&stamp, &status, &message, &raw) == nil {
+		var identity, status, message, raw string
+		var read bool
+		if rows.Scan(&identity, &stamp, &status, &message, &raw, &read) == nil {
 			row := M{}
 			_ = json.Unmarshal([]byte(raw), &row)
 			row["time"], row["status"], row["error"] = stamp, status, message
+			row["id"], row["read"] = identity, read
 			result = append(result, row)
 		}
 	}

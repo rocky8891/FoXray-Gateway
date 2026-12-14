@@ -14,7 +14,7 @@ export function registerConfigReader(path: string, refresh: () => Promise<boolea
 }
 export function isConfigurationWrite(path: string) {
   const route = path.split("?")[0];
-  return route.startsWith("/api/") && !/(?:^|[/-])(?:preview|test|diagnostics?|targets|check|view|address|keys|export|home-monitor|login|logout|cancel)(?:[/-]|$)/.test(route) && !["/api/probe", "/api/speed", "/api/network/plan"].includes(route);
+  return route.startsWith("/api/") && !/(?:^|[/-])(?:preview|test|diagnostics?|targets|check|view|address|keys|export|home-monitor|login|logout|cancel)(?:[/-]|$)/.test(route) && !["/api/probe", "/api/speed", "/api/network/plan", "/api/logs/read-state"].includes(route);
 }
 let revision = 0;
 export async function refreshConfiguration() {

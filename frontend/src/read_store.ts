@@ -1,11 +1,24 @@
 export type LogReadScope = "operations" | "probes" | "switches" | "diagnostics-firewall" | "diagnostics-path" | "diagnostics-dns";
 const cutoffKey = "foxray.logs.read-through.v1";
 let cutoffs: Partial<Record<LogReadScope, number>> = {};
+const scopes: LogReadScope[] = ["operations", "probes", "switches", "diagnostics-firewall", "diagnostics-path", "diagnostics-dns"];
+
+function mergeReadCutoffs(groups: Partial<Record<LogReadScope, number>>) {
+  for (const scope of scopes) {
+    const value = groups[scope];
+    if (typeof value === "number" && Number.isFinite(value) && value > (cutoffs[scope] || 0)) cutoffs[scope] = value;
+  }
+}
+
+export function acceptReadCutoffs(groups: Partial<Record<LogReadScope, number>>) {
+  mergeReadCutoffs(groups);
+  window.dispatchEvent(new Event(readEventName));
+}
 
 export function loadReadCutoffs() {
   try {
     const saved = JSON.parse(localStorage.getItem(cutoffKey) || "{}");
-    if (saved && typeof saved === "object") cutoffs = { ...cutoffs, ...saved };
+    if (saved && typeof saved === "object") mergeReadCutoffs(saved);
   } catch { /* Keep the in-memory state when storage is unavailable. */ }
   return { ...cutoffs };
 }
