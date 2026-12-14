@@ -222,13 +222,3 @@
   #root .save-all-footer { grid-template-columns: minmax(0, 1fr); }
   #root .save-all-footer > .actions { grid-area: auto; max-width: 100%; }
 }
-
-/* Empty Bypass actions belong to the section header, outside the hint card. */
-#root .capture-rules-empty-section {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--group-gap);
-}
-#root .capture-rules-empty-section > .settings-section-title { grid-area: 1 / 1; }
-#root .capture-rules-empty-section > .capture-rules-empty-actions { grid-area: 1 / 2; }
-#root .capture-rules-empty-section > .capture-rules-empty { grid-column: 1 / -1; }
