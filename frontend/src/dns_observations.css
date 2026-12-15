@@ -8,6 +8,14 @@
 .dns-live-topology { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:38px; position:relative; min-width:0; padding-block:8px; }
 .dns-live-stage { min-width:0; display:flex; flex-direction:column; gap:10px; z-index:1; }
 .dns-live-stage>.small { text-align:center; }
+.dns-live-stage > select {
+  text-align: center;
+  text-align-last: center;
+  padding-inline: calc(var(--select-chevron-size) + var(--select-chevron-inset));
+}
+@media (min-width:701px) and (max-width:900px) {
+  .dns-live-stage > select { --select-chevron-inset:6px; font-size:12px; }
+}
 .dns-live-nodes { display:grid; grid-auto-rows:64px; gap:12px; padding-top:calc(var(--topology-offset,0)*76px); height:calc(var(--topology-slots,1)*76px - 12px); box-sizing:border-box; align-content:start; }
 #root .dns-live-node { box-sizing:border-box; width:100%; min-width:0; min-height:64px; padding:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:1px solid var(--line); border-radius:var(--radius); color:var(--text); font:inherit; font-size:12px; line-height:18px; background:var(--status-card-bg,var(--card)); cursor:pointer; }
 .dns-live-node:hover { border-color:var(--accent); }

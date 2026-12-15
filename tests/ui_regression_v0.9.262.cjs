@@ -1,0 +1,470 @@
+// FoXray Gateway v0.9.262 — production bundle, synthetic API, no live server.
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const {chromium}=require("playwright");
+const dist=path.resolve("frontend/dist");
+assert(fs.existsSync(path.join(dist,"index.html")),"Build the production frontend first");
+fs.mkdirSync("output/playwright",{recursive:true});
+const state={version:'0.9.262',backend:'Go',frontend:'React',read_only:true,config:{enabled:false,mode:'manual',selected:'',interval:60,timeout:3,failures:3,hold:60,improvement:10,confirmations:2,route_profile:'gfw',capture_host:false,capture_lan:false,score_metrics:[],score_weights:{},bypass_ips:[],endpoints:[],rule_sets:[],custom_rules:[],default_dns:[],private_dns:[]},nodes:[],native:{nodes:[],subscriptions:[]},scores:[],state:{active:'',applied:false,last_switch:0,history:{}},components:{xray:true,warp:false,wireguard:false,komari:false},manager_settings:{status_refresh_seconds:3600,live_refresh_seconds:3600,presentation:{module_width_percent:100}},icmp_policy:{},proxy:{enabled:false}};
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.wasm':'application/wasm'};
+const out='output/playwright/ui262-';
+let now=Math.floor(Date.now()/1000);
+Object.assign(state,{version:'0.9.262',read_only:false,components:{xray:true,warp:true,wireguard:true,komari:false},monitoring_items:{_topology:{dns:{refresh_seconds:5},proxy:{refresh_seconds:5}}}});
+Object.assign(state.config,{score_metrics:['latency'],score_weights:{latency:100},route_profile:'gfw',rule_sets:[{id:'default',name:'默认规则集',rules:[]}],active_rule_set:'default'});
+const logs=(type,start,count)=>Array.from({length:count},(_,k)=>({id:type+'-'+(start+k),time:now-60*(start+k),level:'info',action:type==='probe'?'probe.latency':'config.update',message:(type==='probe'?'节点检测':'更新管理设置')+(k===1?'失败':'成功')+' · '+(k+start+1),status:k===1?'error':'success',details:{},read:type!=='probe'}));
+const stages=['source','entry','rule','upstream','exit'];
+const laneData=(dns,n=12)=>{
+ let rows=Array.from({length:n},(_,i)=>({id:'row-'+i,time:now-2*i,source:'192.0.2.'+(10+i),entry:'本机入口 '+(i%6+1),domain:'client-'+i+'.example.org',type:'A',protocol:'tcp',destination:'198.51.100.'+(10+i)+':443',rule:'规则 '+(i%5+1),rule_id:'r'+i%5,policy_version:'v1',upstream:'上游 '+(i%3+1),outbound:'出口 '+(i%3+1),exit:'ens18',expected_exit:'ens18',final_action:'direct',result:dns?'NOERROR':'selected',basis:'模拟数据',answer_ips:['203.0.113.'+(i+1)],duration_ms:12.3}));
+ const nodes=new Map(),edges=new Map();
+ for(let r of rows){
+ let last='';[r.source,r.entry,r.rule,dns?r.upstream:r.outbound,r.exit].forEach((label,j)=>{
+ const kind=stages[j],id=kind+':'+(j===2?'v1|'+r.rule_id+(dns?'|'+label:''):label);
+ if(!nodes.has(id))nodes.set(id,{id,kind,label,count:0});nodes.get(id).count++;
+ if(last)edges.set(last+'>'+id,{from:last,to:id,count:1,expected:j===4});last=id;
+ })}return {nodes:[...nodes.values()],edges:[...edges.values()],items:rows,total:rows.length,retained:rows.length,page:1,page_size:20,updated:now,coverage:'模拟保留窗口',collection:{state:'ready'}}
+};
+const fixture=(u,req)=>{
+ const p=u.pathname;
+ if(p==='/api/management/session')return {authenticated:true,initial:false,username:'demo',mode:'account'};
+ if(p==='/api/management/users')return {users:['demo'],current:'demo',mode:'account'};
+ if(p==='/api/state')return state;
+ if(p==='/api/logs/read-state')return {groups:{}};
+ if(p==='/api/monitoring/topology')return {enabled:true,...Object.fromEntries(['dns','proxy'].map(k=>[k,{enabled:true,refresh_seconds:5,capacity:2000,retention_minutes:10}]))};
+ if(p.includes('/observations')){let d=laneData(p.includes('/dns/'));return p.endsWith('/observations')?d:d.items[0]}
+ if(p==='/api/network/dns/upstreams')return {system_policy:{ready:true},dnsmasq_active:true,dnsmasq_enabled:true};
+ if(p==='/api/operations'||p==='/api/detection-logs'){let old=u.searchParams.has('before');return {items:logs(p.includes('detection')?'probe':'op',old?5:0,old?3:5),next:old?'':'older'}}
+ if(p.startsWith('/api/operations/'))return logs(p.includes('probe')?'probe':'op',0,1)[0];
+ if(p==='/api/warp/host-mode')return {active:false};
+ if(p==='/api/bypass')return {manual:[],targets:[]};
+ if(p==='/api/wireguard/monitor-policy')return {interval:30,size:56,count:3,timeout:2,enabled:true};
+ if(p==='/api/connections')return {total:0,items:[],totals:{},filter_options:{},complete:true};
+ if(p==='/api/system')return {current:{time:now,cpu_percent:24.6,cores:2,uptime_seconds:14880,memory_used:2147483648,mounts:[{path:'/',percent:33,total:64424509440,used:21260088115}],memory_total:4294967296,memory_available:2147483648,memory_percent:50,load1:0.36,load5:0.21,load15:0.19,interfaces:[],disks:[],uptime:14880},policy:{}};
+ if(p==='/api/system/history')return {complete:true,items:Array.from({length:61},(_,i)=>({time:now-60*(60-i),load1:0.36+0.1*Math.sin(i),memory_percent:50+Math.sin(i/10),cpu_percent:30+12*Math.sin(i),disks:[],interfaces:[]})),start:now-3600,end:now,bucket_seconds:60};
+ return {items:[],tasks:[],services:{},modules:[],updates:[],pending:[],plans:[],interfaces:[],routes:[],profiles:[],rules:[],nodes:[],zones:[],targets:[],manual:[],entries:[],available:true,complete:true};
+};
+const tabKeys={proxy:'proxy.tab',logs:'logs.tab.v301',network:'network.tab',monitoring:'monitor.module.v322',settings:'global-settings.tab',xray:'xray.tab',warp:'warp.tab',wireguard:'wireguard.tab'};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const shot=(page,n)=>page.screenshot({path:out+n+'.png',animations:'disabled'});
+(async()=>{const browser=await chromium.launch({headless:true});
+const open=async(mod,tab,width=1440,height=900,override=null,more={})=>{
+const c=await browser.newContext({locale:'zh-CN',timezoneId:'Asia/Shanghai',viewport:{width,height},deviceScaleFactor:1});
+const page=await c.newPage();page.setDefaultTimeout(2300);
+let errors=[],calls=[];
+page.on('pageerror',e=>errors.push(e.stack?.slice(0,280)));
+await page.addInitScript(({mod,tab,key,width,more})=>{
+ localStorage.setItem('foxray.page',mod);if(tab)localStorage.setItem('foxray.'+key,tab);
+ localStorage.setItem('vpm.theme',width===390?'light':'dark');for(let [k,v] of Object.entries(more))localStorage.setItem('foxray.'+k,v);
+},{mod,tab,key:tabKeys[mod],width,more});
+await page.route('**/*',async route=>{
+const req=route.request(),u=new URL(req.url()),p=u.pathname;if(u.host!=='foxray.test')return route.abort();
+if(p.startsWith('/api/')){
+ calls.push([req.method(),p+u.search]);let result=override?await override(u,req):undefined;
+ if(result===undefined)result=fixture(u,req);
+ return route.fulfill({contentType:'application/json',status:result?.httpStatus||200,body:JSON.stringify(result)}).catch(()=>{});
+}
+const f=path.join(dist,p==='/'?'index.html':p.slice(1));
+if(!fs.existsSync(f)||!f.startsWith(dist))return route.abort();
+return route.fulfill({contentType:mime[path.extname(f)]||'application/octet-stream',body:fs.readFileSync(f)}).catch(()=>{});
+});
+await page.goto('http://foxray.test/');await page.waitForTimeout(350);
+return {c,page,errors,calls,tab:n=>page.getByRole('tab',{name:n,exact:true}),button:n=>page.getByRole('button',{name:n,exact:true}),nav:n=>page.locator('nav[aria-label="功能模块"]').getByRole('button',{name:n,exact:true})};
+};
+
+for(const width of [1440,390]){
+ let plans=[1,2].map(i=>({id:'pending-'+i,summary:'网络变更 '+i,expires:now+3600+180,status:'awaiting_confirmation'}));
+ const {page,c,nav,tab,errors,calls}=await open('proxy','advanced',width,900,u=>{
+  if(u.pathname==='/api/network/plans')return {plans,server_time:Math.floor(Date.now()/1000)+3600};
+ });
+ const banner=page.locator('.network-pending-banner');
+ for(let i=1;i<=2;i++){
+   await page.locator('dialog').getByText('网络变更 '+i,{exact:true}).waitFor();
+   await page.keyboard.press('Escape');
+ }
+ await banner.waitFor();
+ const countdown=async()=>parseInt(await banner.getByRole("timer").first().innerText());
+ const start=await countdown();
+ assert(start>0&&start<=180);
+ const before=calls.filter(c=>c[1]==='/api/network/plans').length;
+ async function check(){
+   assert.equal(await banner.getByRole('timer').count(),2);
+   assert.equal(await page.locator('dialog:visible').count(),0);
+   const [gap,overflow]=await page.evaluate(()=>{
+     const b=document.querySelector('.network-pending-banner'),m=document.querySelector('.page-scroll[data-scroll-page]')||document.querySelector('main');
+     return [m.getBoundingClientRect().top-b.getBoundingClientRect().bottom,b.scrollWidth-b.clientWidth];
+   });
+   assert(gap>=-1&&overflow<=1,'pending layout '+[gap,overflow]);
+ }
+ for(const name of ['DNS分流','代理分流','DNS诊断','转发路径诊断','自动切换','分流配置','高级设置']){
+   await tab(name).click(); await check();
+   if(name==='DNS分流'){await wait(2130);await check();assert(await countdown()<start);assert(calls.filter(c=>c[1]==='/api/network/plans').length>before)}
+ }
+ await nav('日志').click();await check();
+ await page.locator('nav[aria-label="功能模块"] button').first().click();await wait(120);await check();
+ await nav('代理').click();await check();
+ await shot(page,'pending-'+width);
+ plans=[{...plans[0],expires:now}];
+ await banner.getByText(/确认期限已到/).waitFor({timeout:3200});
+ assert(await banner.getByRole('button',{name:'确认保留'}).isDisabled());
+ assert(await banner.getByRole('button',{name:'立即回退'}).isEnabled());
+ plans=[];await banner.waitFor({state:'detached',timeout:3200});
+ assert.deepEqual(errors,[]);
+ console.log('PASS plans',width,'7 proxy tabs, log, home, expiry, removal');
+ await c.close();
+}
+
+{
+ let plan=true, outage=false, posts=[];
+ const {page,c,tab,button,errors}=await open('proxy','advanced',1440,900,async(u,req)=>{
+   if(u.pathname==='/api/network/plans')return outage?{httpStatus:503,error:"模拟核对失败"}:{plans:plan?[{id:'one',summary:'单项变更',expires:now+900,status:'awaiting_confirmation'}]:[]};
+   if(u.pathname==='/api/network/rollback'){posts.push(req.postDataJSON().id);outage=false;plan=false;return {ok:true}}
+ });
+ await page.keyboard.press('Escape');await tab('DNS分流').click();
+ await page.locator('.network-pending-banner').waitFor();
+ assert.equal(await page.getByRole('timer').count(),1);
+ outage=true;await page.locator('.network-pending-banner').getByText(/模拟核对失败/).waitFor({timeout:3200});
+ assert(await button('确认保留').isDisabled());
+ await button('立即回退').click();
+ await page.locator('.network-pending-banner').waitFor({state:'detached',timeout:3500});
+ assert.deepEqual(posts,['one']);assert.deepEqual(errors,[]);
+ console.log('PASS single plan, polling failure, confirm guard, rollback');await c.close();
+}
+{
+ let delay=false,fail=true,fresh=false;
+ const {c,page,tab,button,calls,errors}=await open('logs','probes',1440,900,async u=>{
+   if(u.pathname.startsWith('/api/operations/')&&delay)await wait(550);
+   if(!['/api/detection-logs','/api/operations'].includes(u.pathname))return;
+   const k=u.pathname.includes('detection')?'probe':'op',cursor=u.searchParams.get("before");
+   if(cursor&&delay)await wait(600);
+   if(cursor&&fail){fail=false;return {httpStatus:503,error:'模拟加载失败'}}
+   if(cursor)return {items:logs(k,50,15),next:''};
+   return {items:logs(k,fresh?-1:0,50),next:k+"-49"};
+ });
+ const csv=async(k,n)=>{
+    const [dl]=await Promise.all([page.waitForEvent("download"),button("导出").click()]);
+    const lines=fs.readFileSync(await dl.path(),"utf8").trim().split(/\r?\n/).slice(1);
+    assert.equal(lines.length,n,'CSV '+k+' row count');
+    assert(lines.every(l=>l.includes(k==='op'?'config.update':'probe.latency')));
+    assert.equal(new Set(lines).size,n);
+ };
+ const search=page.getByRole('textbox',{name:'搜索日志'});
+ for(const k of ['probe','op','probe']){
+   const path=k==='probe'?'/api/detection-logs':'/api/operations';
+   assert.equal(calls.filter(x=>x[1].startsWith(path)).at(-1)[1],path);
+   assert.equal(await search.inputValue(),'');
+   await csv(k,50);
+   if(k==='probe'){
+      await button("查看日志").first().click();
+      await page.locator('dialog').getByText('检测日志详情',{exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+   }
+   if(fail){await button('加载更早记录').click();await wait(140);await csv(k,50)}
+   await button('加载更早记录').click();await wait(160);
+   assert.equal(calls.filter(x=>x[1].startsWith(path+'?')).at(-1)[1],path+'?before='+k+'-49');
+   await csv(k,65);
+   fresh=true;await button('刷新').first().click();await wait(180);
+   assert.equal(calls.filter(x=>x[1].startsWith(path)).at(-1)[1],path);
+   await csv(k,66);await search.fill('失败');await csv(k,2);fresh=false;
+   await tab(k==='probe'?'操作日志':'检测日志').click();await wait(170);
+ }
+ delay=true;
+ await button("加载更早记录").click();await tab('检测日志').click();await wait(150);
+ const posts=()=>calls.filter(x=>x[0]==='POST'&&x[1].includes('read-state')).length;
+ const writes=posts();
+ await button('查看日志').last().click();await tab('操作日志').click();await wait(700);
+ await csv('op',50);assert.equal(posts(),writes);assert.equal(await page.locator('dialog:visible').count(),0);
+ await shot(page,'logs');assert.deepEqual(errors,[]);console.log('PASS logs, both directions, error, retry, 50+15+1, filters, CSV, slow detail + history');
+ await c.close();
+}
+for(const kind of ['dns','proxy']){
+ let fail=true;
+ const {c,page,button,calls,errors}=await open('proxy',kind+'-live',1440,900,async u=>{
+    if(!u.pathname.endsWith('/observations'))return;
+    const q=u.searchParams.get('q');
+    if(q==='slow')await wait(700);
+    if(q==='fail'&&fail){await wait(100);return {httpStatus:503,error:"模拟查询失败"}}
+    let value=laneData(kind==='dns',!q?12:q==='empty'?0:q==='slow'?4:1);
+    for(let r of value.items)r.domain=(q||'base')+'.example.org';
+    return value;
+ });
+ const lane=page.locator('.proxy-live-page:visible'),search=lane.locator('input[aria-label$=记录搜索]'),count=lane.locator('.proxy-search-count');
+ const nodes=lane.locator('[data-dns-node^="source:"]'),rows=lane.locator('.proxy-records-table tbody tr');
+ assert.equal(await nodes.count(),7);
+ assert((await lane.locator('.dns-live-stage select').first().innerText()).includes('其他 5 项'));
+ await lane.locator('.dns-live-stage select').first().selectOption({index:1});await wait(170);
+ assert.equal(await nodes.count(),7);assert.equal(await lane.locator('[data-dns-node][aria-pressed=true]').count(),1);
+ await lane.locator('[data-dns-node][aria-pressed=true]').click();await wait(160);
+ await shot(page,kind+'-7');
+ await search.fill('slow');await wait(370);
+ assert((await count.innerText()).includes('查询中'));assert.equal(await nodes.count(),0);assert.equal(await rows.count(),0);
+ await search.fill('new');await wait(760);
+ assert.equal(await rows.count(),1);assert((await rows.first().innerText()).includes('new.example.org'));
+ await search.fill('fail');await lane.locator('.proxy-records-layout [role=alert]').first().waitFor();
+ assert((await count.innerText()).includes('失败'));assert.equal(await rows.count(),0);assert.equal(await nodes.count(),0);
+ assert(await button('暂停显示').isDisabled());
+ await shot(page,kind+'-error');
+ fail=false;await button('重试').click();await wait(140);assert.equal(await rows.count(),1);assert((await rows.first().innerText()).includes('fail.example.org'));
+ await button('暂停显示').click();assert.equal(await rows.count(),1);await button('恢复显示').click();
+ await search.fill('empty');await wait(470);assert.equal(await count.innerText(),'0 条符合条件');
+ await search.fill('');await wait(470);assert.equal(await rows.count(),12);
+ assert.deepEqual(errors,[]);console.log('PASS',kind,'7+5, selected path, slow, out of order, 503, retry, pause/resume, empty');
+ await c.close();
+}
+for(const kind of ['dns','proxy']){
+ let fail=true;
+ const {page,c,errors,button}=await open('proxy',kind+'-live',390,850,u=>{
+   if(u.pathname.endsWith('/observations')&&u.searchParams.get('q'))return fail?{httpStatus:503,error:"模拟查询失败"}:laneData(kind==='dns',1);
+ });
+ const lane=page.locator('.proxy-live-page:visible');
+ await lane.getByRole('button',{name:'展开搜索'}).click();
+ const search=page.locator('input[aria-label$=记录搜索]:visible');
+ await search.fill('mobile');
+ await lane.locator('.proxy-records-layout [role=alert]').first().waitFor();
+ assert.equal(await lane.locator('.proxy-records-table tbody tr').count(),0);
+ assert(await lane.locator('.proxy-records-layout [role=alert]').first().evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.search-popover:not([hidden])').getBoundingClientRect().top));
+ await shot(page,'mobile-'+kind+'-error');
+ fail=false;await button('重试').click();
+ await lane.locator('.proxy-records-table tbody tr').first().waitFor();
+ assert.equal(await lane.locator('.proxy-records-table tbody tr').count(),1);
+ assert.deepEqual(errors,[]);console.log('PASS',kind,'390 mobile retry');await c.close();
+}
+{
+let fail=true;
+const {page,c,button,calls,errors,nav}=await open('logs','settings',1440,900,(u,r)=>{
+ if(u.pathname==='/api/logs/retention' && r.method()==='POST'){
+   if(u.search.includes("kind=probes") && fail){fail=false;return {httpStatus:503,error:"模拟部分失败"}}
+   return {ok:true};
+ }
+});
+const save=button("全部保存并应用"), list=page.locator('.log-retention-card');
+const writes=()=>calls.filter(x=>x[0]==="POST"&&x[1].includes("retention")).map(x=>x[1].split("=")[1]);
+assert(await save.isDisabled());
+for(let i=0;i<3;i++)await list.nth(i).locator('input[type=number]').first().fill(String(34-i));
+await save.click();await wait(280);assert.deepEqual(writes(),["operations","probes"]);
+console.log('partial',await page.locator('.save-panel-feedback').innerText());
+await shot(page,'batch');
+await button("重试未保存项").click();await wait(300);assert.deepEqual(writes(),["operations","probes","probes","switches"]);
+assert(await save.isDisabled());assert.equal(calls.filter(x=>x[1]==='/api/logs/retention').length,3);
+await list.nth(2).locator('input[type=number]').first().fill('36');
+await save.click();await wait(220);assert.equal(writes().length,5);
+assert.deepEqual(errors,[]);console.log('PASS save, partial retry, single write, shared refresh');await c.close()
+}
+{
+ const {page,c,errors,tab,nav}=await open("proxy","config");
+ const mode=page.locator('select[aria-label="接管模式"]');await mode.selectOption("xray",{force:true});
+ await tab("高级设置").click();await page.goBack();await wait(250);
+ assert.equal(await mode.inputValue(),"xray");
+ page.once("dialog",d=>d.dismiss());await nav("日志").click();assert.equal(await page.locator('main').getAttribute("data-module-page"),"proxy");
+ page.once("dialog",d=>d.accept());await nav("日志").click();await wait(150);assert.equal(await page.locator('main').getAttribute("data-module-page"),"logs");
+ await page.goBack();await wait(240);assert.equal(await page.locator('main').getAttribute("data-module-page"),"proxy");
+ console.log('PASS guard + back',page.url(),errors);await c.close();
+}
+for(const w of [360,390,430,768]){
+ const {page,c,tab,button,errors,nav}=await open('settings','wireguard',w,845,u=>u.pathname==='/api/network/wireguard'?{items:[{name:'wg-test',peers:Array.from({length:24},(_,n)=>({public_key:'fixture-'+n}))}]}:undefined);
+ const check=async()=>{
+  const metrics=await page.evaluate(()=>{
+   const main=document.querySelector('main');
+   return [main.scrollWidth-main.clientWidth,...['.module-tabs [aria-selected=true]','nav[aria-label="功能模块"] [aria-current=page]','.wg-probe-target-table [aria-label="重置所有筛选"]'].map(sel=>{
+     const el=document.querySelector(sel);if(!el)return true;
+     const a=el.getBoundingClientRect();return a.left>=-1&&a.right<=innerWidth+1;
+   })];
+  });
+  assert.deepEqual(metrics,[0,true,true,true],w+' '+page.url()+' '+metrics);
+ };
+ await check();
+ assert(await page.locator('header .header-tools').evaluate(el=>new Set([...el.children].map(c=>Math.round(c.getBoundingClientRect().top))).size===1));
+ if(w===390){
+   const box=page.locator('.wg-probe-target-table input[aria-label="全选"]');await box.check();
+   let selected=page.locator('.selection-info');assert((await selected.innerText()).includes('24 项'));
+   await button("只选本页").click();await wait(100);assert(!(await selected.innerText()).includes('24 项'));
+   await shot(page,"peer-selection");await button("清空选择").click();
+ }
+ await nav('WireGuard').click();await tab('设置').click();await wait(180);await check();
+ await nav("代理").click();await tab("转发路径诊断").click();await wait(180);await check();
+ assert.deepEqual(errors,[]);console.log("PASS navigation, WG, settings",w);await c.close();
+}
+{
+const hist=(query)=>query.filter(x=>x[1].includes('/system/history')).length;
+let bad=false;
+const {page,c,errors,calls,button}=await open('monitoring','host',1440,920,(u,r)=>{
+ if(u.pathname==='/api/system'){
+   const d=fixture(u,r);d.current.interfaces=[{name:"en7",physical:true,upload_bps:3,download_bps:0}];return d;
+ }
+ if(u.pathname==='/api/system/history'){
+   if(bad)return {httpStatus:503,error:"模拟历史服务错误"};
+   if(u.searchParams.get('view')==='network')return {complete:true,bucket_seconds:30,start:now-90,end:now,items:[
+     {time:now-90,id:"en7",upload_bps:0,upload_peak_bps:0,download_bps:30,download_peak_bps:70,seconds:15},
+     {time:now-30,id:"en7",upload_bps:14,upload_peak_bps:28,download_bps:10,download_peak_bps:16,seconds:30}
+   ],link_events:[{time:now-60,name:"en7",state:"down"}]};
+   return {complete:true,start:now-90,end:now,bucket_seconds:60,items:[{time:now-60,cpu_percent:32,valid_samples:4,cpu_percent_peak:89,peak_basis:"sample",coverage_seconds:60}]}
+ }
+});
+const download=async()=>{
+ const [dl]=await Promise.all([page.waitForEvent('download'),button('导出 CSV').click()]);
+ return fs.readFileSync(await dl.path(),'utf8').replaceAll('"','').split('\n');
+};
+let lines=await download();
+console.log('export sample',lines.slice(1,4));
+assert(lines.some(l=>l.includes('physical')&&l.includes(',30,0,70,0,50,')));
+await page.locator('select[aria-label="选择网卡"]').selectOption('en7',{force:true});await wait(160);
+lines=await download();assert(lines.some(l=>l.includes('en7')&&l.includes('断链')&&!l.includes(',0,')));
+const chart=page.locator('.host-chart .recharts-surface').last();
+await chart.scrollIntoViewIfNeeded();await wait(140);const b=await chart.boundingBox();
+await page.mouse.move(b.x+95,b.y+b.height*.45);await page.mouse.down();await page.mouse.move(b.x+b.width*.76,b.y+b.height*.45,{steps:14});await wait(120);await page.mouse.up();await wait(250);
+assert(calls.some(x=>x[1].includes('device=en7&start=')),'zoom query');
+assert((await download()).some(l=>l.includes('en7')&&l.includes(',10,14,16,28,100,')));
+await button('恢复时间范围').click();await wait(220);
+const range=page.locator('select[aria-label="时间范围"]').first();
+await range.selectOption("6",{force:true});await wait(180);
+const n=hist(calls);await range.selectOption("custom",{force:true});
+const s=page.locator('input[aria-label=开始时间]').first(),e=page.locator('input[aria-label=结束时间]').first();
+await s.fill('2026-12-13T22:00');await e.fill('2026-12-13T20:00');
+await button("查询").first().click();await wait(130);
+assert.equal(hist(calls),n);assert(await e.evaluate(x=>document.activeElement===x));
+await button('取消').first().click();assert.equal(await range.inputValue(),'6');
+await range.selectOption("custom",{force:true});
+await s.fill('2026-12-13T12:00');await e.fill('2026-12-13T20:00');bad=true;
+await button("查询").first().click();await wait(220);
+assert.deepEqual(await download(),lines);assert((await page.locator('main').innerText()).includes('尚未生效'));
+bad=false;await page.locator('.host-runtime-panel').getByRole("button",{name:"刷新",exact:true}).click();await wait(300);
+assert(!(await page.locator('main').innerText()).includes('尚未生效'));
+assert.deepEqual(errors,[]);await shot(page,'host');console.log('PASS CSV, gaps, zero, custom, failed and successful refresh');await c.close();
+}
+{
+ let posted=[];
+ const {page,c,tab,button,errors}=await open('logs','probes',1440,840,(u,r)=>{
+  if(u.pathname==='/api/logs/read-state'&&r.method()==='POST'){posted.push(r.postDataJSON());return {groups:{}}}
+ });
+ const input=page.getByRole('textbox',{name:"搜索日志"});
+ const when=await page.locator('.log-display-time').first().innerText();assert(when);
+ await input.fill('probe.latency');assert.equal(await page.locator("tbody tr").count(),5);
+ if(when){await input.fill(when.trim());assert.equal(await page.locator("tbody tr").count(),1)}
+ await input.fill("失败");await button('标记筛选结果已读（1）').click();await wait(220);
+ assert.deepEqual(posted[0],{groups:{},keys:["log:probe-1"]});
+ await input.clear();const rowBtn=button("查看日志").first();
+ await rowBtn.focus(); await page.keyboard.press('Enter');await page.locator('dialog').waitFor();await page.keyboard.press('Escape');await wait(150);
+ assert(await rowBtn.evaluate(el=>el===document.activeElement),'restore focus');
+ page.once('dialog',d=>d.accept());await button("标记该分类全部已读").click();await wait(150);assert(posted.at(-1).groups.probes);
+ await tab("检测日志").focus();await page.keyboard.press("Home");await wait(150);
+ assert.equal(await tab("操作日志").getAttribute("aria-selected"),"true");
+ assert.equal(await button("标记该分类全部已读").count(),0);assert.deepEqual(errors,[]);
+ await tab("操作日志").focus();await page.keyboard.press("ArrowRight");await wait(120);assert.equal(await tab("检测日志").getAttribute("aria-selected"),"true");
+ console.log("PASS filter read keys, cutoff, visible fields, focus and keyboard tabs",!!when);await c.close();
+}
+{
+ const {page,c,button,errors,tab}=await open("proxy","advanced",390,844);
+ await button('配置实时拓扑').click();
+ const toggle=page.locator('dialog input[type=checkbox]').first();
+ await toggle.scrollIntoViewIfNeeded();
+ const rect=await toggle.boundingBox(),initial=await toggle.isChecked();
+ await page.mouse.click(rect.x-4,rect.y+7);assert.notEqual(await toggle.isChecked(),initial);
+ await page.mouse.click(rect.x+60,rect.y+7);assert.notEqual(await toggle.isChecked(),initial);
+ await toggle.click();
+ const input=page.locator('dialog input[type=number]').first();await input.fill("3601");
+ assert.equal(await input.getAttribute('aria-invalid'),'true');
+ assert(await page.locator('dialog').getByRole('button',{name:'保存并应用'}).isDisabled());
+ await button("定位第一个错误").click();assert(await input.evaluate(el=>el===document.activeElement));
+ await shot(page,'form');await input.fill('5');assert(!await page.locator('dialog').getByRole('button',{name:'保存并应用'}).isDisabled());
+ await page.keyboard.press('Escape');await tab('DNS诊断').click();const sel=page.locator('select[aria-label=DNS诊断来源]');
+ await sel.selectOption("lan",{force:true});assert(await button('开始诊断').isDisabled());await sel.selectOption('host',{force:true});assert(!await button('开始诊断').isDisabled());
+ assert.deepEqual(errors,[]);console.log("PASS validation, jump, reenable");await c.close();
+}
+for(const counts of [[1,0],[0,1],[1,1],[0,0]]){
+ const entries=counts.flatMap((v,i)=>v?[{id:'t'+i,log_id:'op-'+i,title:i?'测试失败':'正在执行',group:"test",source:"manual",message:'fixture',status:i?'error':'running',started:now-12,finished:i?now-5:0,details:[]}]:[]);
+ const {page,c,button,errors}=await open('logs','events',1440,860,u=>u.pathname==='/api/tasks'?{tasks:entries}:undefined);
+ await page.locator('.task-center-trigger').click();
+ await wait(150);
+ const panel=page.locator('.task-center-panel');const h=await panel.locator('[aria-selected=true]').innerText();
+ assert(h.includes(counts[0]?"当前任务":"任务结果"),h);assert((await panel.innerText()).includes("失败待看 "+counts[1]));
+ if(counts[1]){
+  await panel.getByRole("tab",{name:/任务结果/}).click();
+  await panel.locator('.task-center-row').first().click();await button("查看关联日志").click();await wait(130);
+  assert((await page.locator(".task-linked-log").innerText()).includes("config.update"));
+ }
+ assert.deepEqual(errors,[]);console.log("PASS task center",counts);await c.close();
+}
+{
+ const {page,c,errors,button,tab}=await open("settings","global");
+ const jump=page.locator(".section-shortcuts");
+ await jump.getByText("监控总开关",{exact:true}).click();await wait(310);
+ await page.locator(".monitor-master-settings input").first().click();
+ await jump.getByText("账号与登录",{exact:true}).click();await wait(380);
+ await page.locator('.account-login-card input[type=number]').fill("8");
+ assert((await jump.innerText()).includes('已改 2 处'));assert((await page.locator('.save-panel-feedback').last().innerText()).includes('独立保存'));
+ await page.goBack();await wait(250);assert(page.url().endsWith('/monitor'),page.url());
+ assert.equal(await page.locator('.account-login-card input[type=number]').inputValue(),"8");
+ await page.locator(".save-all-footer").getByRole("button",{name:"放弃保存",exact:true}).click();await wait(150);
+ assert((await jump.innerText()).includes("已改 1 处"));assert.deepEqual(errors,[]);
+ console.log("PASS independent scope, anchors, discard");await c.close();
+}
+for (const kind of ['dns','proxy']) {
+ const {page,c,button,calls,errors}=await open('proxy',kind+'-live',390,848);
+ const lane=page.locator('.proxy-live-page:visible');
+ assert((await button('暂停显示').boundingBox()).y<700);
+ const query=()=>calls.filter(x=>/observations\?/.test(x[1]));
+ await button("查看记录").click();await lane.getByRole('button',{name:'展开搜索'}).click();
+ const input=page.locator('input[aria-label$=记录搜索]:visible');
+ const before=query().length;
+ await input.fill('a');await input.fill('abc');await input.fill('abc.example');await wait(480);
+ assert.equal(query().length,before+1);assert(query().at(-1)[1].includes('abc.example'));
+ await button("暂停显示").click();const after=query().length;
+ await lane.locator('.proxy-records-table tbody tr').first().getByRole('button',{name:'详情'}).click();
+ await page.locator('dialog').waitFor();await page.keyboard.press('Escape');
+ await wait(5250);assert.equal(query().length,after,JSON.stringify(query()));
+ await button("恢复显示").click();await wait(300);assert(query().length>after);assert(query().at(-1)[1].includes("abc.example"));
+ assert.deepEqual(errors,[]);console.log('PASS',kind,'debounce, pause > refresh, details, resume');await c.close();
+}
+{
+ const {page,c,calls,errors,tab}=await open('monitoring','xray',1440,900,null,{'monitor.view':'connections'});
+ const request=()=>new URL(calls.filter(x=>x[1].startsWith('/api/connections?')).at(-1)[1],'http://foxray.test').searchParams;
+ const field=page.locator('input[aria-label="查询连接"]');
+ await field.fill('www.example.org');await wait(470);assert.equal(request().get('query'),'www.example.org');
+ await tab('WARP').click();await wait(350);assert.equal(await field.inputValue(),'');assert.equal(request().get('module'),'warp');assert.equal(request().get('query'),'');
+ await field.fill('warp.example.org');await wait(440);
+ await page.locator('.monitor-search-row [aria-label="重置所有筛选"]').click();await wait(410);
+ assert.equal(await field.inputValue(),'');assert.equal(request().get('query'),'');
+ assert.deepEqual(errors,[]);console.log("PASS connection search, module switch and reset");await c.close();
+}
+{
+ const {page,c,errors,button}=await open('proxy','path-diagnostic',390,844);
+ const scope=page.locator('select[aria-label="路径判断范围"]'),start=button('开始探测');
+ await scope.selectOption('lan',{force:true});
+ await page.locator('input[aria-label="LAN 客户端来源 IP"]').fill("not-an-ip");assert(await start.isDisabled());
+ await scope.selectOption('host',{force:true});assert(await start.isEnabled());
+ await page.locator('input[aria-label="目标端口"]').fill('70000');assert(await start.isDisabled());
+ await page.locator('select[aria-label="路径探测协议"]').selectOption("icmp",{force:true});assert(await start.isEnabled());
+ assert.deepEqual(errors,[]);console.log('PASS path diagnostic scope, protocol and validation');await c.close();
+}
+for (const [kind,width] of [['dns',1440],['proxy',1440],['dns',390],['proxy',390],['dns',701],['proxy',768],['dns',901]]) {
+ const {page,c,errors}=await open('proxy',kind+'-live',width,900,u=>{
+   if(!u.pathname.endsWith('/observations'))return;
+   const data=laneData(kind==='dns',12);
+   for(const [index,hidden] of [[0,368],[1,8],[2,6]]){
+     const stage=stages[index];
+     for(let i=data.nodes.filter(n=>n.kind===stage).length;i<hidden+7;i++)
+       data.nodes.push({id:stage+':extra-'+i,kind:stage,label:'选项 '+i,count:1});
+   }
+   return data;
+ });
+ const lane=page.locator('.proxy-live-page:visible'),boxes=lane.locator('.dns-live-stage > select');
+ await boxes.first().waitFor();
+ const metrics=await boxes.evaluateAll(items=>items.map(el=>{
+   const css=getComputedStyle(el),ctx=document.createElement('canvas').getContext('2d');
+   ctx.font=css.font;
+   const label=el.selectedOptions[0].textContent;
+   return {label,space:Math.floor(el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)-ctx.measureText(label).width),
+     symmetric:css.paddingLeft===css.paddingRight,align:css.textAlign,last:css.textAlignLast,
+     arrow:css.backgroundImage!=='none',count:el.parentElement.querySelectorAll('.dns-live-node').length,
+     aligned:Math.abs(el.getBoundingClientRect().left+el.offsetWidth/2-(el.parentElement.getBoundingClientRect().left+el.parentElement.offsetWidth/2))<1};
+ }));
+ console.log('topology',kind,width,metrics.map(m=>m.space));
+ assert.deepEqual(metrics.map(m=>m.label),['其他 368 项','其他 8 项','其他 6 项']);
+ for(const m of metrics)assert(m.symmetric&&m.arrow&&m.align==='center'&&m.last==='center'&&m.aligned&&m.space>=0&&m.count===7,JSON.stringify(m));
+ if([1440,390].includes(width)){
+    const bar=width===390?boxes.first():lane.locator('.dns-live-topology');
+    await bar.screenshot({path:out+kind+'-center-'+width+'.png',animations:'disabled'});
+ }
+ await boxes.nth(2).selectOption({index:1});await wait(170);
+ assert.equal(await lane.locator('[data-dns-node][aria-pressed=true]').count(),1);
+ assert.deepEqual(errors,[]);await c.close();
+}
+console.log('PASS DNS and proxy centered overflow labels, 7 slots, path selection');
+await browser.close()})().catch(e=>{console.error(e);process.exit(1)});
