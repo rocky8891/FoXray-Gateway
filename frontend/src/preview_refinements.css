@@ -1570,6 +1570,10 @@ main:has(> .overview-page) {
   flex-wrap: nowrap;
   min-width: max-content;
 }
+.resource-pagination .page-jump {
+  gap: 2px;
+  margin-inline-start: 4px;
+}
 .resource-pagination nav {
   flex: 1 0 auto;
 }
@@ -1580,11 +1584,19 @@ main:has(> .overview-page) {
   flex: 0 0 auto;
 }
 .resource-pagination .page-jump input {
-  width: 44px;
+  width: 64px;
+  margin-left: 0;
+  padding: 0 8px;
+  text-align: center;
   flex: 0 0 auto;
 }
 .resource-pagination .page-jump label {
+  gap: 6px;
   flex: 0 0 auto;
+}
+.resource-pagination .page-jump > .button.ghost {
+  padding: 0 4px !important;
+  min-width: 24px;
 }
 @media (max-width: 720px) {
   .save-all-footer {
