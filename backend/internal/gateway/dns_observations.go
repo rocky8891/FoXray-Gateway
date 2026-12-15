@@ -27,6 +27,7 @@ type dnsQueryAttempt struct {
 	DurationMS float64 `json:"duration_ms"`
 	Result     string  `json:"result"`
 	Error      string  `json:"error,omitempty"`
+	LocalAddr  string  `json:"local_addr,omitempty"`
 }
 type dnsQueryObservation struct {
 	ID            string            `json:"id"`
@@ -106,11 +107,14 @@ func dnsObserveDecision(ctx context.Context, c M, rule M, action string, fallbac
 	return action, fallback
 }
 func dnsObserveAttempt(ctx context.Context, action, server, transport string, started time.Time, response []byte, err error, valid bool) {
+	dnsObserveAttemptWithLocal(ctx, action, server, transport, "", started, response, err, valid)
+}
+func dnsObserveAttemptWithLocal(ctx context.Context, action, server, transport, localAddr string, started time.Time, response []byte, err error, valid bool) {
 	row := dnsQueryObservationFrom(ctx)
 	if row == nil || len(row.Attempts) >= 64 {
 		return
 	}
-	attempt := dnsQueryAttempt{Action: action, Server: net.JoinHostPort(server, "53"), Transport: transport, DurationMS: float64(time.Since(started).Microseconds()) / 1000, Result: "INVALID"}
+	attempt := dnsQueryAttempt{Action: action, Server: net.JoinHostPort(server, "53"), Transport: transport, DurationMS: float64(time.Since(started).Microseconds()) / 1000, Result: "INVALID", LocalAddr: localAddr}
 	if err != nil {
 		attempt.Result = "ERROR"
 		attempt.Error = "连接或传输失败"

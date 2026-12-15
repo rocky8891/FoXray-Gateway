@@ -391,7 +391,11 @@ func (m *ConnectionMonitor) collect() {
 	for key, tag := range webhookHints {
 		actualRoutes[key] = tag
 	}
-	a.observeProxyConnections(rows, summaries)
+	var warpAttr *warpAttributionContext
+	if yes(components["warp"]) {
+		warpAttr = m.collectWarpAttribution(ctx, socketsForMetadata, hostCT)
+	}
+	a.observeProxyConnectionsWithAttribution(rows, summaries, warpAttr)
 	rows, routingSummary = filterXrayBusiness(rows, engine, actualRoutes)
 	for _, row := range rows {
 		key := socketMetadataKey(str(row["protocol"]), str(row["source"]), str(row["destination"]))

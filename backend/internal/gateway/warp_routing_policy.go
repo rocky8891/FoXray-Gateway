@@ -144,9 +144,28 @@ func (p *warpRoutingPolicy) packetAction(cache M, target, network string, port i
 	}
 	return p.fallback
 }
+func warpRuleVerdictWithObs(action, proto string, ruleCode uint32, recordObs bool) string {
+	if action == "block" {
+		return "counter drop"
+	}
+	if action == "direct" {
+		return "counter return"
+	}
+	if recordObs && (proto == "tcp" || proto == "udp") {
+		return fmt.Sprintf("counter meta mark set 0x40000000 ct mark set 0x40000000 add @obs_rule_%s { ct original ip saddr . ct original proto-src . ct original ip daddr . ct original proto-dst : 0x%08x } return", proto, ruleCode)
+	}
+	return "counter meta mark set 0x40000000 ct mark set 0x40000000 return"
+}
+
 func (p *warpRoutingPolicy) nftDefinitions() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, " chain policy_version_%s { }\n", p.version)
+	b.WriteString(" map obs_rule_tcp { type ipv4_addr . inet_service . ipv4_addr . inet_service : mark; flags dynamic,timeout; timeout 10m; size 4096; }\n")
+	b.WriteString(" map obs_rule_udp { type ipv4_addr . inet_service . ipv4_addr . inet_service : mark; flags dynamic,timeout; timeout 10m; size 4096; }\n")
+	b.WriteString(" map obs_snat_host_tcp { type ipv4_addr . inet_service . ipv4_addr . inet_service : ipv4_addr . inet_service; flags dynamic,timeout; timeout 10m; size 4096; }\n")
+	b.WriteString(" map obs_snat_host_udp { type ipv4_addr . inet_service . ipv4_addr . inet_service : ipv4_addr . inet_service; flags dynamic,timeout; timeout 10m; size 4096; }\n")
+	b.WriteString(" map obs_snat_lan_tcp { type ipv4_addr . inet_service . ipv4_addr . inet_service : ipv4_addr . inet_service; flags dynamic,timeout; timeout 10m; size 4096; }\n")
+	b.WriteString(" map obs_snat_lan_udp { type ipv4_addr . inet_service . ipv4_addr . inet_service : ipv4_addr . inet_service; flags dynamic,timeout; timeout 10m; size 4096; }\n")
 	for i, v := range p.rules {
 		r := obj(v)
 		if r["type"] == "domain" {
@@ -181,13 +200,43 @@ func (p *warpRoutingPolicy) nftDefinitions() string {
 		default:
 			continue
 		}
-		fmt.Fprintf(&b, "  %smeta l4proto %s ", selector, warpRuleNetwork(r))
+		action := str(r["action"])
+		netSpec := warpRuleNetwork(r)
+		portClause := ""
 		if port := str(r["port"]); port != "" {
-			fmt.Fprintf(&b, "th dport { %s } ", port)
+			portClause = fmt.Sprintf("th dport { %s } ", port)
 		}
-		fmt.Fprintf(&b, "%s comment \"rule-%d\"\n", warpRuleVerdict(str(r["action"])), i+1)
+		if action != "direct" && action != "block" && (netSpec == "{ tcp, udp, icmp }" || netSpec == "{ tcp, udp }") {
+			fmt.Fprintf(&b, "  %smeta l4proto tcp %s%s comment \"rule-%d\"\n", selector, portClause, warpRuleVerdictWithObs(action, "tcp", uint32(i+1), true), i+1)
+			fmt.Fprintf(&b, "  %smeta l4proto udp %s%s comment \"rule-%d\"\n", selector, portClause, warpRuleVerdictWithObs(action, "udp", uint32(i+1), true), i+1)
+			if netSpec == "{ tcp, udp, icmp }" {
+				fmt.Fprintf(&b, "  %smeta l4proto icmp %s comment \"rule-%d\"\n", selector, warpRuleVerdictWithObs(action, "icmp", uint32(i+1), false), i+1)
+			}
+			continue
+		}
+		recordObs := action != "direct" && action != "block" && (netSpec == "tcp" || netSpec == "udp")
+		fmt.Fprintf(&b, "  %smeta l4proto %s %s%s comment \"rule-%d\"\n", selector, netSpec, portClause, warpRuleVerdictWithObs(action, netSpec, uint32(i+1), recordObs), i+1)
 	}
-	fmt.Fprintf(&b, "  meta l4proto { tcp, udp, icmp } %s comment \"default-%s\"\n }\n", warpRuleVerdict(p.fallback), p.fallback)
+	if p.fallback != "direct" && p.fallback != "block" {
+		fmt.Fprintf(&b, "  meta l4proto tcp %s comment \"default-%s\"\n", warpRuleVerdictWithObs(p.fallback, "tcp", warpRuleDefaultCode, true), p.fallback)
+		fmt.Fprintf(&b, "  meta l4proto udp %s comment \"default-%s\"\n", warpRuleVerdictWithObs(p.fallback, "udp", warpRuleDefaultCode, true), p.fallback)
+		fmt.Fprintf(&b, "  meta l4proto icmp %s comment \"default-%s\"\n }\n", warpRuleVerdictWithObs(p.fallback, "icmp", warpRuleDefaultCode, false), p.fallback)
+	} else {
+		fmt.Fprintf(&b, "  meta l4proto { tcp, udp, icmp } %s comment \"default-%s\"\n }\n", warpRuleVerdict(p.fallback), p.fallback)
+	}
+	return b.String()
+}
+
+func warpPostObsChain(topology Topology, lan bool) string {
+	var b strings.Builder
+	b.WriteString(" chain postobs {\n  type filter hook postrouting priority 150; policy accept;\n")
+	for _, proto := range []string{"tcp", "udp"} {
+		if lan && topology.Interface != "" {
+			fmt.Fprintf(&b, "  oifname \"CloudflareWARP\" meta mark 0x40000000 meta l4proto %s iifname %q update @obs_snat_lan_%s { ct reply ip daddr . ct reply proto-dst . ct original ip daddr . ct original proto-dst : ct original ip saddr . ct original proto-src } return\n", proto, topology.Interface, proto)
+		}
+		fmt.Fprintf(&b, "  oifname \"CloudflareWARP\" meta mark 0x40000000 meta l4proto %s update @obs_snat_host_%s { ct reply ip daddr . ct reply proto-dst . ct original ip daddr . ct original proto-dst : ct original ip saddr . ct original proto-src }\n", proto, proto)
+	}
+	b.WriteString(" }\n")
 	return b.String()
 }
 
@@ -201,6 +250,7 @@ func (a *App) warpRoutingRules(c M, topology Topology, dnsMode string, lan bool)
 		rules = warpHostRulesForLAN(topology, dnsMode)
 	}
 	rules = strings.Replace(rules, "table ip foxray_warp_host {\n", "table ip foxray_warp_host {\n"+p.nftDefinitions(), 1)
+	rules = strings.TrimSuffix(rules, "}\n") + warpPostObsChain(topology, lan) + "}\n"
 	host := captureExclusionReturns(c, "host")
 	local := captureExclusionReturns(c, "lan")
 	for _, v := range arr(customVPNExclusions(c)["interfaces"]) {

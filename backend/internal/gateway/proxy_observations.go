@@ -28,16 +28,19 @@ type proxyObservation struct {
 	Outbound      string             `json:"outbound"`
 	OutboundTag   string             `json:"outbound_tag"`
 	Exit          string             `json:"exit"`
-	ExitExpected  bool               `json:"exit_expected"`
-	Result        string             `json:"result"`
-	Basis         string             `json:"basis"`
+	ExitExpected    bool               `json:"exit_expected"`
+	Result          string             `json:"result"`
+	Basis           string             `json:"basis"`
+	linkedKernelKey string
+	pendingXrayKey  string
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
 type proxyObservationStore struct {
 	observationWindow[proxyObservation]
-	kernelSeen map[string]bool
-	engineMu   sync.Mutex
-	engine     proxyEngineSnapshot
+	kernelSeen   map[string]bool
+	warpDNSFlows map[string]float64
+	engineMu     sync.Mutex
+	engine       proxyEngineSnapshot
 }
 type proxyEngineSnapshot struct {
 	engineStamp   time.Time
@@ -206,11 +209,171 @@ func (a *App) observeProxyRoute(e routeEvent) {
 			basis += "未取得对应版本的规则快照，不使用当前规则补算。"
 		}
 	}
-	s.addLocked(proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: eventTarget(e), Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}, time.Now())
+	target := eventTarget(e)
+	row := proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
+	if e.Outbound == "out-warp" && s.upgradePendingXrayWarpLocked(row, time.Now()) {
+		return
+	}
+	s.addLocked(row, time.Now())
+}
+
+func (s *proxyObservationStore) recordWarpDNSFlow(proto, localAddr, remoteAddr string, at float64) {
+	local := normalizeAddrHostPort(localAddr)
+	remote := normalizeAddrHostPort(remoteAddr)
+	proto = strings.ToLower(strings.TrimSpace(proto))
+	if local == "" || remote == "" || (proto != "tcp" && proto != "udp") {
+		return
+	}
+	key := socketMetadataKey(proto, local, remote)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disabled {
+		return
+	}
+	if s.warpDNSFlows == nil {
+		s.warpDNSFlows = map[string]float64{}
+	}
+	cutoff := at - 600
+	if len(s.warpDNSFlows) >= 4096 {
+		for k, ts := range s.warpDNSFlows {
+			if ts < cutoff {
+				delete(s.warpDNSFlows, k)
+			}
+		}
+	}
+	s.warpDNSFlows[key] = at
+}
+
+func (s *proxyObservationStore) isWarpDNSFlowLocked(proto, src, dst string, stamp float64) bool {
+	if len(s.warpDNSFlows) == 0 {
+		return false
+	}
+	local := normalizeAddrHostPort(src)
+	remote := normalizeAddrHostPort(dst)
+	if local == "" || remote == "" {
+		return false
+	}
+	ts, ok := s.warpDNSFlows[socketMetadataKey(proto, local, remote)]
+	return ok && stamp-ts <= 600
+}
+
+func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservation, at time.Time) bool {
+	s.pruneLocked(at)
+	bestIdx := -1
+	bestDiff := 16.0
+	for i := 0; i < s.count; i++ {
+		idx := (s.head + i) % len(s.rows)
+		existing := &s.rows[idx]
+		if existing.pendingXrayKey == "" || existing.Protocol != core.Protocol || existing.Destination != core.Destination {
+			continue
+		}
+		diff := core.Time - existing.Time
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= 15 && diff < bestDiff {
+			bestDiff = diff
+			bestIdx = idx
+		}
+	}
+	if bestIdx < 0 {
+		return false
+	}
+	existing := &s.rows[bestIdx]
+	tunnelKey := existing.pendingXrayKey
+	tunnelSrc := existing.Source
+	tunnelExit := existing.Exit
+	existing.Time = core.Time
+	existing.Source = core.Source
+	existing.Domain = core.Domain
+	existing.Entry = core.Entry
+	existing.Rule = core.Rule
+	existing.RuleID = core.RuleID
+	existing.PolicyVersion = core.PolicyVersion
+	existing.RuleSnapshot = core.RuleSnapshot
+	existing.Outbound = core.Outbound
+	existing.OutboundTag = core.OutboundTag
+	existing.Exit = tunnelExit
+	existing.ExitExpected = tunnelExit == "未确认"
+	existing.Result = "observed"
+	existing.Basis = core.Basis + "已关联 WARP 隧道实测连接（" + tunnelSrc + " → " + core.Destination + "，出口 " + tunnelExit + "）。"
+	existing.linkedKernelKey = tunnelKey
+	existing.pendingXrayKey = ""
+	s.invalidateLocked()
+	return true
+}
+
+func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, iface string, firstSeen, lastPacket float64, at time.Time) (upgraded bool, matched *proxyObservation, conflict bool) {
+	s.pruneLocked(at)
+	lo, hi := firstSeen-30, lastPacket+15
+	if firstSeen <= 0 || lastPacket <= 0 {
+		stamp := now()
+		lo, hi = stamp-600, stamp+15
+	}
+	bestUnlinked := -1
+	bestDiff := 1e18
+	for i := 0; i < s.count; i++ {
+		idx := (s.head + i) % len(s.rows)
+		row := &s.rows[idx]
+		if row.OutboundTag != "out-warp" || row.Entry != "Xray / tun" || row.Protocol != proto || row.Destination != dst || row.linkedKernelKey != "" {
+			continue
+		}
+		if row.Time < lo || row.Time > hi {
+			continue
+		}
+		ref := firstSeen
+		if ref <= 0 {
+			ref = row.Time
+		}
+		diff := row.Time - ref
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < bestDiff {
+			bestDiff = diff
+			bestUnlinked = idx
+		}
+	}
+	if bestUnlinked >= 0 {
+		row := &s.rows[bestUnlinked]
+		row.Exit = iface
+		row.ExitExpected = iface == "未确认"
+		row.Result = "observed"
+		row.linkedKernelKey = key
+		row.Basis += "已关联 WARP 隧道实测连接（" + src + " → " + dst + "，出口 " + iface + "）。"
+		s.invalidateLocked()
+		return true, nil, false
+	}
+	// Check already-linked Xray out-warp rows for concurrent/multiplexed sockets to the exact same (proto, dst).
+	var candidate *proxyObservation
+	ruleKey := ""
+	for i := 0; i < s.count; i++ {
+		idx := (s.head + i) % len(s.rows)
+		row := &s.rows[idx]
+		if row.OutboundTag != "out-warp" || row.Entry != "Xray / tun" || row.Protocol != proto || row.Destination != dst {
+			continue
+		}
+		if row.Time < lo-30 || row.Time > hi {
+			continue
+		}
+		rk := row.PolicyVersion + "|" + row.RuleID + "|" + row.Rule
+		if candidate == nil {
+			copyRow := *row
+			candidate = &copyRow
+			ruleKey = rk
+		} else if rk != ruleKey {
+			return false, nil, true
+		}
+	}
+	return false, candidate, false
 }
 
 // Feed from the existing kernel connection collector; no second polling loop.
 func (a *App) observeProxyConnections(rows []M, summaries M) {
+	a.observeProxyConnectionsWithAttribution(rows, summaries, nil)
+}
+
+func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr *warpAttributionContext) {
 	s := &a.proxyObservations
 	warp, wg := a.monitorEnabled("warp", "connections"), a.monitorEnabled("wireguard", "connections")
 	s.mu.Lock()
@@ -218,6 +381,8 @@ func (a *App) observeProxyConnections(rows []M, summaries M) {
 	if s.disabled {
 		return
 	}
+	at := time.Now()
+	stamp := now()
 	seen := map[string]bool{}
 	for _, r := range rows {
 		module := str(r["module"])
@@ -233,7 +398,122 @@ func (a *App) observeProxyConnections(rows []M, summaries M) {
 			continue
 		}
 		iface := firstNonempty(str(r["interface"]), str(r["device"]), "未确认")
-		s.addLocked(proxyObservation{Time: now(), Source: str(r["source"]), Destination: str(r["destination"]), Protocol: str(r["protocol"]), Entry: "未确认", Rule: "未采集", Outbound: map[string]string{"warp": "WARP", "wireguard": "WireGuard"}[module], Exit: iface, ExitExpected: iface == "未确认", Result: "observed", Basis: "已有内核连接采集器观测到的隧道业务连接；没有核心规则、入口或业务应答证据，不与 DNS 按域名合并。"}, time.Now())
+		src := str(r["source"])
+		dst := str(r["destination"])
+		proto := strings.ToLower(str(r["protocol"]))
+		obs := proxyObservation{
+			Time:         stamp,
+			Source:       src,
+			Destination:  dst,
+			Protocol:     proto,
+			Entry:        "未确认",
+			Rule:         "未采集",
+			Outbound:     map[string]string{"warp": "WARP", "wireguard": "WireGuard"}[module],
+			Exit:         iface,
+			ExitExpected: iface == "未确认",
+			Result:       "observed",
+			Basis:        "已有内核连接采集器观测到的隧道业务连接；没有核心规则、入口或业务应答证据，不与 DNS 按域名合并。",
+		}
+		if module == "warp" {
+			// 1. Tunnel-internal traffic (probes, NTP, daemon health checks inside foxray-warp).
+			if attr != nil && len(attr.warpLocalIPs) > 0 {
+				srcIP, dstIP := extractAddrIP(src), extractAddrIP(dst)
+				if attr.warpLocalIPs[srcIP] || attr.warpLocalIPs[dstIP] {
+					obs.Entry = warpInternalEntry
+					obs.Rule = warpInternalRule
+					obs.OutboundTag = "out-warp"
+					obs.Basis = "源地址或本端目标地址属于 foxray-warp 网络空间接口地址，属于隧道内部自发的探测、校时或守护进程连接，接管规则不适用。"
+					s.addLocked(obs, at)
+					continue
+				}
+			}
+			// 2. Exclude FoXray's own DNS worker upstream queries over CloudflareWARP (tracked in DNS topology).
+			if s.isWarpDNSFlowLocked(proto, src, dst, stamp) {
+				continue
+			}
+			// 3. WARP direct takeover (foxray_warp_host obs_snat + obs_rule, or conntrack 0x40000000 fallback).
+			flowKey := socketMetadataKey(proto, normalizeAddrHostPort(src), normalizeAddrHostPort(dst))
+			if attr != nil && attr.warpHostActive {
+				if snatRec, ok := attr.warpHostSNAT[flowKey]; ok {
+					obs.Source = snatRec.origSrc
+					obs.OutboundTag = "out-warp"
+					if snatRec.entryCode == warpEntryLANCode {
+						if snatRec.lanIface != "" {
+							obs.Entry = "WARP / LAN (" + snatRec.lanIface + ")"
+						} else {
+							obs.Entry = "WARP / LAN 接管"
+						}
+					} else {
+						obs.Entry = "WARP / 本机接管"
+					}
+					origKey := socketMetadataKey(proto, snatRec.origSrc, snatRec.origDst)
+					if code, hasRule := attr.warpHostRules[origKey]; hasRule {
+						ruleID := "rule-" + strconv.FormatUint(uint64(code), 10)
+						if code == warpRuleDefaultCode {
+							ruleID = "default-proxy"
+						}
+						obs.RuleID = ruleID
+						obs.PolicyVersion = attr.warpHostVersion
+						if snap := attr.warpRuleSnapshots[attr.warpHostVersion+"/"+ruleID]; snap != nil {
+							obs.RuleSnapshot = snap
+							obs.Rule = snap.Name
+							obs.Basis = "已通过 foxray_warp_host 逐连接记录还原原始客户端来源、接管入口与命中规则（策略版本 " + attr.warpHostVersion + "）。"
+						} else {
+							obs.Rule = "WARP 规则 " + ruleID
+							obs.Basis = "已通过 foxray_warp_host 逐连接记录还原原始来源、入口与规则标识（策略版本 " + firstNonempty(attr.warpHostVersion, "未确认") + "）；未匹配到同版本规则快照，不使用当前配置补算。"
+						}
+					} else if snatRec.fromConntrack {
+						obs.Basis = "已通过主机 conntrack（mark 0x40000000）还原原始来源与接管入口；当前 foxray_warp_host 表尚未启用逐连接规则记录，不使用当前配置推测规则。"
+					} else {
+						obs.Basis = "已通过 foxray_warp_host 还原原始来源与接管入口；未在内核规则集合中匹配到逐连接规则记录，不使用当前配置推测规则。"
+					}
+					s.addLocked(obs, at)
+					continue
+				}
+			}
+			// 4. Traffic forwarded by Xray (out-warp) via host CloudflareWARP veth.
+			srcIP := extractAddrIP(src)
+			xrayOwned := attr != nil && attr.xraySockets[flowKey]
+			fromWarpHostVeth := attr != nil && attr.warpHostIPs[srcIP]
+			if xrayOwned || (fromWarpHostVeth && (attr == nil || !attr.warpHostActive)) {
+				firstSeen := num(r["first_seen"])
+				lastPacket := num(r["last_packet"])
+				upgraded, matched, conflict := s.correlateXrayWarpLocked(key, proto, src, dst, iface, firstSeen, lastPacket, at)
+				if upgraded {
+					continue
+				}
+				if matched != nil {
+					obs.Entry = matched.Entry
+					obs.Rule = matched.Rule
+					obs.RuleID = matched.RuleID
+					obs.PolicyVersion = matched.PolicyVersion
+					obs.RuleSnapshot = matched.RuleSnapshot
+					obs.Domain = matched.Domain
+					obs.OutboundTag = "out-warp"
+					obs.Basis = "经 Xray 转给 WARP 的隧道连接；已按 (协议, 目标地址) 关联到同规则核心事件（多连接复用或并发）。"
+					s.addLocked(obs, at)
+					continue
+				}
+				if conflict && xrayOwned {
+					obs.Entry = "Xray / tun"
+					obs.Rule = "未采集（同目标并发命中多条核心规则，无法唯一归因）"
+					obs.OutboundTag = "out-warp"
+					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但同目标在观测窗口内并发命中了多条不同核心规则，无法单条唯一关联。"
+					s.addLocked(obs, at)
+					continue
+				}
+				if xrayOwned {
+					obs.Entry = "Xray 出站套接字"
+					obs.Rule = "未采集（未匹配到对应核心规则事件）"
+					obs.OutboundTag = "out-warp"
+					obs.pendingXrayKey = key
+					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但观测窗口内未匹配到对应的核心规则回调事件，不使用当前配置推测规则。"
+					s.addLocked(obs, at)
+					continue
+				}
+			}
+		}
+		s.addLocked(obs, at)
 	}
 	s.kernelSeen = seen
 }
@@ -298,7 +578,8 @@ func (s *proxyObservationStore) view(q url.Values) M {
 				}
 				nodes[n.ID].Count++
 				if i > 0 {
-					expected := i == 1 && row.Entry == "未确认" || i == 2 || i == 3 && row.Rule == "未采集" || i == 4 && row.ExitExpected
+					ruleUnknown := row.Rule == "未采集" || strings.HasPrefix(row.Rule, "未采集")
+					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && row.ExitExpected
 					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
 					if edges[key] == nil {
 						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: expected}

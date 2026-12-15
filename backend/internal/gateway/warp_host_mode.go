@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 )
@@ -366,20 +367,91 @@ func (n *Network) planWarpHost(p *NetworkPlan, data M) error {
 	return nil
 }
 
-// Runtime counters and expiring DNS elements are not configuration changes.
+// Runtime counters, expiring DNS elements and passive observation structures
+// (obs_* maps/sets, postobs chain, @obs_* updates) are not forwarding changes.
 func (a *App) warpRulesSignature() (string, error) {
 	raw, err := a.command(4, "", "nft", "-j", "list", "table", "ip", warpHostTable)
 	if err != nil {
 		return "", err
 	}
+	return warpRulesSignatureFromJSON(raw)
+}
+
+func warpRulesSignatureFromJSON(raw string) (string, error) {
 	var value M
 	if err := json.Unmarshal([]byte(raw), &value); err != nil {
 		return "", err
 	}
+	extractL4Protos := func(expr M) ([]string, bool) {
+		match := obj(expr["match"])
+		if len(match) == 0 || str(obj(obj(match["left"])["meta"])["key"]) != "l4proto" {
+			return nil, false
+		}
+		if s := str(match["right"]); s != "" {
+			return []string{s}, true
+		}
+		if list := arr(obj(match["right"])["set"]); len(list) > 0 {
+			out := make([]string, 0, len(list))
+			for _, v := range list {
+				if s := str(v); s != "" {
+					out = append(out, s)
+				}
+			}
+			sort.Strings(out)
+			return out, len(out) > 0
+		}
+		return nil, false
+	}
 	rows := []any{}
+	var pendingClassify M
+	var pendingBaseKey string
+	var pendingProtos []string
+	var pendingProtoIdx int
+	flushPending := func() {
+		if pendingClassify == nil {
+			return
+		}
+		exprs := arr(pendingClassify["expr"])
+		if pendingProtoIdx >= 0 && pendingProtoIdx < len(exprs) && len(pendingProtos) > 0 {
+			sort.Strings(pendingProtos)
+			uniqProtos := pendingProtos[:0]
+			for _, p := range pendingProtos {
+				if len(uniqProtos) == 0 || uniqProtos[len(uniqProtos)-1] != p {
+					uniqProtos = append(uniqProtos, p)
+				}
+			}
+			match := obj(obj(exprs[pendingProtoIdx])["match"])
+			if len(uniqProtos) == 1 {
+				match["right"] = uniqProtos[0]
+			} else {
+				vals := make([]any, len(uniqProtos))
+				for i, p := range uniqProtos {
+					vals[i] = p
+				}
+				match["right"] = M{"set": vals}
+			}
+		}
+		rows = append(rows, M{"rule": pendingClassify})
+		pendingClassify = nil
+		pendingBaseKey = ""
+		pendingProtos = nil
+		pendingProtoIdx = -1
+	}
 	for _, v := range arr(value["nftables"]) {
 		row := obj(v)
 		if row["metainfo"] != nil {
+			continue
+		}
+		if s := obj(row["set"]); len(s) > 0 && strings.HasPrefix(str(s["name"]), "obs_") {
+			continue
+		}
+		if m := obj(row["map"]); len(m) > 0 && strings.HasPrefix(str(m["name"]), "obs_") {
+			continue
+		}
+		if ch := obj(row["chain"]); len(ch) > 0 && str(ch["name"]) == "postobs" {
+			continue
+		}
+		if r := obj(row["rule"]); len(r) > 0 && str(r["chain"]) == "postobs" {
 			continue
 		}
 		for _, v := range row {
@@ -392,14 +464,56 @@ func (a *App) warpRulesSignature() (string, error) {
 					}
 				}
 			}
-			for _, expr := range arr(item["expr"]) {
-				if counter := obj(obj(expr)["counter"]); len(counter) > 0 {
-					delete(counter, "packets")
-					delete(counter, "bytes")
+			if exprList := arr(item["expr"]); len(exprList) > 0 {
+				filtered := make([]any, 0, len(exprList))
+				for _, expr := range exprList {
+					em := obj(expr)
+					if setOp := obj(em["set"]); len(setOp) > 0 && strings.HasPrefix(str(setOp["set"]), "@obs_") {
+						continue
+					}
+					if mapOp := obj(em["map"]); len(mapOp) > 0 && (strings.HasPrefix(str(mapOp["set"]), "@obs_") || strings.HasPrefix(str(mapOp["map"]), "@obs_")) {
+						continue
+					}
+					if counter := obj(em["counter"]); len(counter) > 0 {
+						delete(counter, "packets")
+						delete(counter, "bytes")
+					}
+					filtered = append(filtered, expr)
 				}
+				item["expr"] = filtered
 			}
 		}
+		if r := obj(row["rule"]); len(r) > 0 && str(r["chain"]) == "classify" && str(r["comment"]) != "" {
+			exprs := arr(r["expr"])
+			protoIdx := -1
+			var protos []string
+			for idx, expr := range exprs {
+				if p, ok := extractL4Protos(obj(expr)); ok {
+					protoIdx = idx
+					protos = p
+					break
+				}
+			}
+			if protoIdx >= 0 {
+				baseClone := clone(r)
+				baseExprs := arr(baseClone["expr"])
+				obj(obj(baseExprs[protoIdx])["match"])["right"] = "__L4PROTO__"
+				baseKey := fingerprint(baseClone)
+				if pendingClassify != nil && pendingBaseKey == baseKey {
+					pendingProtos = append(pendingProtos, protos...)
+					continue
+				}
+				flushPending()
+				pendingClassify = r
+				pendingBaseKey = baseKey
+				pendingProtos = append([]string{}, protos...)
+				pendingProtoIdx = protoIdx
+				continue
+			}
+		}
+		flushPending()
 		rows = append(rows, row)
 	}
+	flushPending()
 	return fingerprint(M{"rules": rows}), nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -200,6 +201,7 @@ func (a *App) configureObservationStores(items M, generation uint64) {
 	p.configureLocked(pc, pg)
 	if !pc.enabled {
 		p.kernelSeen = nil
+		p.warpDNSFlows = nil
 		p.engine = proxyEngineSnapshot{}
 	}
 	p.mu.Unlock()
@@ -218,15 +220,27 @@ func (a *App) receiveDNSObservation(row *dnsQueryObservation, generation uint64)
 	}
 	s := &a.dnsObservations
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.disabled || s.generation != generation {
+		s.mu.Unlock()
 		return
 	}
 	completed := time.UnixMilli(int64(row.Completed*1000 + 0.5))
 	if completed.Before(time.Now().Add(-s.policyLocked().ttl())) {
+		s.mu.Unlock()
 		return
 	}
 	s.addLocked(row, completed)
+	s.mu.Unlock()
+	for _, att := range row.Attempts {
+		if att.LocalAddr == "" || (att.Action != "warp" && att.Action != "proxy") {
+			continue
+		}
+		proto := "udp"
+		if strings.HasPrefix(att.Transport, "tcp") {
+			proto = "tcp"
+		}
+		a.proxyObservations.recordWarpDNSFlow(proto, att.LocalAddr, att.Server, row.Completed)
+	}
 }
 
 func (p topologyLane) ttl() time.Duration { return time.Duration(p.minutes) * time.Minute }

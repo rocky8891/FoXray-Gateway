@@ -42,8 +42,9 @@ func exchangeDNSAddressWithMode(ctx context.Context, dialer *net.Dialer, server,
 	if mode == "tcp_prefer" || mode == "tcp_only" {
 		transport = "tcp"
 	}
+	lastLocalAddr := ""
 	defer func() {
-		dnsObserveAttempt(ctx, str(ctx.Value(dnsDiagnosticActionKey{})), server, transport, started, result, issue, validDNSReply(query, result))
+		dnsObserveAttemptWithLocal(ctx, str(ctx.Value(dnsDiagnosticActionKey{})), server, transport, lastLocalAddr, started, result, issue, validDNSReply(query, result))
 	}()
 	udpNet, tcpNet := "udp4", "tcp4"
 	if net.ParseIP(server).To4() == nil {
@@ -55,6 +56,9 @@ func exchangeDNSAddressWithMode(ctx context.Context, dialer *net.Dialer, server,
 			return nil, err
 		}
 		defer conn.Close()
+		if conn.LocalAddr() != nil {
+			lastLocalAddr = conn.LocalAddr().String()
+		}
 		if trace, ok := callCtx.Value(dnsDiagnosticTraceKey{}).(*dnsDiagnosticTrace); ok {
 			flow := M{"action": callCtx.Value(dnsDiagnosticActionKey{}), "network": network[:3], "source": conn.LocalAddr().String(), "target": net.JoinHostPort(server, "53")}
 			trace.expect(network[:3], str(flow["source"]), str(flow["target"]))
