@@ -95,7 +95,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  const total=data?.total||0,currentPage=data?.page||1;
  const change=()=>{setPage(1);setSelectedId(null)};
  const changeFilter=(id:string)=>{if(paused)return;setFilter(id);change()};
- const changeFilters=(f:ObservationFilters)=>{if(paused)return;setFilters(f);change()};
+ const changeFilters=(f:ObservationFilters|((old:ObservationFilters)=>ObservationFilters))=>{if(paused)return;setFilters(f);change()};
  const reset=()=>{setSettled("");setSearch("");setFilter("");setFilters({});setSort({key:"time",direction:-1});change()};
  const collectionName=isDNS?(current.error?"读取失败":!data?"读取中":current.upstreamError?"状态读取失败":!current.upstreams?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
  ({disabled:"采集已关闭",waiting:"等待首次采集",unavailable:"采集不可用",ready:"采集运行中"}[String(collection?.state)]||"状态未确认");

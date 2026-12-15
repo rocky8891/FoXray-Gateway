@@ -5,7 +5,7 @@ import { remainingPlanSeconds } from "./network_display";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { ExportButton, useRowSelection } from "./resource_controls";
-import { ListFilter, SortHeading } from "./list_controls";
+import { FilterInput, ListFilter, SortHeading } from "./list_controls";
 import { SelectionActions } from "./selection_actions";
 import { NetworkBatchDialog } from "./network_batch_dialog";
 import { SettingInfo } from "./ui";
@@ -566,7 +566,7 @@ export function NetworkPage({
                   return <ListFilter label={c.key==="state"?"接口状态筛选":c.label+"筛选"} column active={(c.key==="state"&&filterState!=="all")||keys.some(key=>!!columnFilters[key])}>
                     {c.key==="state"&&interfaceStateControl}
                     {kind==="wireguard"&&c.key==="state"&&selectFilter("role","接口角色",[["server","服务端"],["client","客户端"],["unset","未设置角色"]])}
-                    {c.key==="autostart"?selectFilter("autostart","开机自启",[["on","已开启"],["off","已关闭"]]):c.key!=="state"&&<Field label={c.label}><input aria-label={c.label+"筛选内容"} placeholder={c.key==="peers"?"输入对端地址或状态文字":"输入关键词"} value={columnFilters[c.key]||""} onChange={event=>setColumnFilter(c.key,event.target.value)}/></Field>}
+                    {c.key==="autostart"?selectFilter("autostart","开机自启",[["on","已开启"],["off","已关闭"]]):c.key!=="state"&&<Field label={c.label}><FilterInput aria-label={c.label+"筛选内容"} placeholder={c.key==="peers"?"输入对端地址或状态文字":"输入关键词（回车或点完成）"} value={columnFilters[c.key]||""} onCommit={v=>setColumnFilter(c.key,v)}/></Field>}
                     {c.key==="name"&&selectFilter("protection","接口保护",[["on","受保护"],["off","未保护"]])}
                     {c.key==="peers"&&selectFilter("peerPresence","Peer 配置",[["present","有 Peer"],["empty","无 Peer"]])}
                     <Button onClick={()=>{if(c.key==="state")setFilterState("all");setColumnFilters(previous=>{const next={...previous};keys.forEach(key=>delete next[key]);return next;});}}>重置</Button>

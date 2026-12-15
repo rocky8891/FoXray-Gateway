@@ -439,12 +439,12 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 					obs.OutboundTag = "out-warp"
 					if snatRec.entryCode == warpEntryLANCode {
 						if snatRec.lanIface != "" {
-							obs.Entry = "WARP / LAN (" + snatRec.lanIface + ")"
+							obs.Entry = "WARP / " + snatRec.lanIface
 						} else {
-							obs.Entry = "WARP / LAN 接管"
+							obs.Entry = "WARP / LAN"
 						}
 					} else {
-						obs.Entry = "WARP / 本机接管"
+						obs.Entry = "WARP / 本机"
 					}
 					origKey := socketMetadataKey(proto, snatRec.origSrc, snatRec.origDst)
 					if code, hasRule := attr.warpHostRules[origKey]; hasRule {
@@ -496,15 +496,15 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 				}
 				if conflict && xrayOwned {
 					obs.Entry = "Xray / tun"
-					obs.Rule = "未采集（同目标并发命中多条核心规则，无法唯一归因）"
+					obs.Rule = "多规则冲突"
 					obs.OutboundTag = "out-warp"
 					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但同目标在观测窗口内并发命中了多条不同核心规则，无法单条唯一关联。"
 					s.addLocked(obs, at)
 					continue
 				}
 				if xrayOwned {
-					obs.Entry = "Xray 出站套接字"
-					obs.Rule = "未采集（未匹配到对应核心规则事件）"
+					obs.Entry = "Xray / 出站"
+					obs.Rule = "未采集"
 					obs.OutboundTag = "out-warp"
 					obs.pendingXrayKey = key
 					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但观测窗口内未匹配到对应的核心规则回调事件，不使用当前配置推测规则。"

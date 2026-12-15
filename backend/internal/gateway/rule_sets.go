@@ -58,6 +58,63 @@ func orderedRoutingRules(rules []any) []any {
 	return ordered
 }
 
+func activeRuleSetObj(c M) M {
+	activeID := str(c["active_rule_set"])
+	if activeID == "" {
+		return nil
+	}
+	for _, v := range arr(c["rule_sets"]) {
+		s := obj(v)
+		if str(s["id"]) == activeID {
+			return s
+		}
+	}
+	return nil
+}
+
+func rulesHavePrivateDomainBuiltin(rules []any) bool {
+	for _, v := range rules {
+		r := obj(v)
+		if str(r["layer"]) != "builtin" {
+			continue
+		}
+		name := str(r["name"])
+		if name == "绕过局域网域名" || name == "私有域名直连" {
+			return true
+		}
+		if str(r["type"]) == "geosite" {
+			targets := arr(r["targets"])
+			if len(targets) == 1 && str(targets[0]) == "private" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func ruleSetShowsPrivateDomainRow(c M) bool {
+	if set := activeRuleSetObj(c); set != nil {
+		if set["private_domain_bypass"] != false {
+			return true
+		}
+		if _, ok := set["private_domain_targets"].([]any); ok {
+			return true
+		}
+		if str(set["profile"]) == "global" && !rulesHavePrivateDomainBuiltin(arr(set["rules"])) {
+			return true
+		}
+		return false
+	}
+	return c["_private_domain_bypass"] != false
+}
+
+func ruleSetFirstRulePriority(c M) int {
+	if ruleSetShowsPrivateDomainRow(c) {
+		return 3
+	}
+	return 2
+}
+
 func activeRules(c M) []any {
 	for _, v := range arr(c["rule_sets"]) {
 		r := obj(v)

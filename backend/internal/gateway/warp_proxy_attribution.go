@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	warpInternalEntry   = "WARP 隧道内部"
-	warpInternalRule    = "隧道内部连接，接管规则不适用"
+	warpInternalEntry   = "WARP / 内部"
+	warpInternalRule    = "不适用"
 	warpRuleDefaultCode = uint32(0xffff)
 	warpEntryHostCode   = uint32(1)
 	warpEntryLANCode    = uint32(2)
@@ -408,6 +408,9 @@ func warpPolicyRuleSnapshots(p *warpRoutingPolicy) map[string]*proxyRuleSnapshot
 		if customName := strings.TrimSpace(str(r["name"])); customName != "" {
 			name = customName + " · 第 " + strconv.Itoa(i+1) + " 条"
 		}
+		if i < len(p.priorities) && p.priorities[i] != "" {
+			name = p.priorities[i] + " · " + name
+		}
 		ruleID := "rule-" + strconv.Itoa(i+1)
 		out[p.version+"/"+ruleID] = &proxyRuleSnapshot{
 			Name:        name,
@@ -420,7 +423,7 @@ func warpPolicyRuleSnapshots(p *warpRoutingPolicy) map[string]*proxyRuleSnapshot
 	}
 	if p.fallback != "direct" && p.fallback != "block" {
 		out[p.version+"/default-proxy"] = &proxyRuleSnapshot{
-			Name:        "默认WARP · 兜底规则",
+			Name:        "default · 默认WARP",
 			Explanation: "foxray_warp_host 默认兜底规则：前面所有规则均未命中时，标记 0x40000000 走 WARP 出口。",
 			Position:    len(p.rules) + 1,
 			Action:      "WARP",

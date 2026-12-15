@@ -1,9 +1,16 @@
 import {
   Children,
+  cloneElement,
+  createContext,
   isValidElement,
+  type InputHTMLAttributes,
+  type MouseEvent,
   type ReactElement,
+  useContext,
+  useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -104,6 +111,68 @@ export function SortHeading({
     </button>
   );
 }
+type ListFilterContextValue = {
+  register: (commit: () => void, reset: () => void) => () => void;
+  commitAndClose: (focus?: boolean) => void;
+};
+const ListFilterContext = createContext<ListFilterContextValue | null>(null);
+
+export function FilterInput({
+  value,
+  onCommit,
+  onKeyDown,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & {
+  value: string;
+  onCommit: (next: string) => void;
+}) {
+  const ctx = useContext(ListFilterContext);
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  useEffect(() => {
+    if (!ctx) return;
+    return ctx.register(
+      () => {
+        if (draftRef.current !== valueRef.current) {
+          onCommitRef.current(draftRef.current);
+        }
+      },
+      () => {
+        draftRef.current = "";
+        setDraft("");
+      },
+    );
+  }, [ctx]);
+  return (
+    <input
+      {...rest}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (e.defaultPrevented) return;
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (ctx) {
+            ctx.commitAndClose(true);
+          } else if (draftRef.current !== valueRef.current) {
+            onCommitRef.current(draftRef.current);
+          }
+        }
+      }}
+    />
+  );
+}
+
 export function ListFilter({
   label,
   children,
@@ -121,26 +190,47 @@ export function ListFilter({
     [position, setPosition] = useState({ top: 0, left: 0 });
   const anchor = useRef<HTMLButtonElement>(null),
     popup = useRef<HTMLDivElement>(null),
+    committers = useRef(new Set<() => void>()),
+    resetters = useRef(new Set<() => void>()),
     id = useId();
   const parts = Children.toArray(children);
   const isAction = (child: ReactNode) =>
     isValidElement(child) &&
     typeof (child as ReactElement<{ onClick?: unknown }>).props.onClick ===
       "function";
-  const close = (focus = false) => {
+  const close = (focus = false, commit = true) => {
+    if (commit) {
+      for (const fn of committers.current) fn();
+    }
     setOpen(false);
     if (focus) anchor.current?.focus();
   };
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const filterCtx = useMemo<ListFilterContextValue>(
+    () => ({
+      register: (commit, reset) => {
+        committers.current.add(commit);
+        resetters.current.add(reset);
+        return () => {
+          committers.current.delete(commit);
+          resetters.current.delete(reset);
+        };
+      },
+      commitAndClose: (focus = true) => closeRef.current(focus, true),
+    }),
+    [],
+  );
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
       const a = anchor.current?.getBoundingClientRect(),
         p = popup.current;
       if (!a || !p) return;
-      if (a.bottom < 0 || a.top > innerHeight) {
-        close();
-        return;
-      }
+        if (a.bottom < 0 || a.top > innerHeight) {
+          closeRef.current(false, true);
+          return;
+        }
       setPosition({
         left: Math.max(
           8,
@@ -165,7 +255,7 @@ export function ListFilter({
         !popup.current?.contains(e.target as Node) &&
         !anchor.current?.contains(e.target as Node)
       )
-        close();
+        closeRef.current(false, true);
     };
     addEventListener("resize", place);
     addEventListener("scroll", place, true);
@@ -195,49 +285,62 @@ export function ListFilter({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? close(false, true) : setOpen(true))}
       >
         {icon || <Funnel size={column ? 13 : 16} />}
       </button>
       {open &&
         createPortal(
-          <div
-            ref={popup}
-            id={id}
-            role="dialog"
-            aria-label={label}
-            className="list-filter-popup"
-            style={position}
-            onBlur={(e) => {
-              if (
-                e.relatedTarget &&
-                !e.currentTarget.contains(e.relatedTarget as Node) &&
-                e.relatedTarget !== anchor.current
-              )
-                close();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                close(true);
-              }
-            }}
-          >
-            <div className="filter-fields">
-              {parts.filter((child) => !isAction(child))}
+          <ListFilterContext.Provider value={filterCtx}>
+            <div
+              ref={popup}
+              id={id}
+              role="dialog"
+              aria-label={label}
+              className="list-filter-popup"
+              style={position}
+              onBlur={(e) => {
+                if (
+                  e.relatedTarget &&
+                  !e.currentTarget.contains(e.relatedTarget as Node) &&
+                  e.relatedTarget !== anchor.current
+                )
+                  close(false, true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  close(true, false);
+                }
+              }}
+            >
+              <div className="filter-fields">
+                {parts.filter((child) => !isAction(child))}
+              </div>
+              <div className="filter-actions">
+                {parts.filter(isAction).map((child) => {
+                  const el = child as ReactElement<{
+                    onClick?: (e: MouseEvent) => void;
+                  }>;
+                  const orig = el.props.onClick;
+                  return cloneElement(el, {
+                    onClick: (e: MouseEvent) => {
+                      for (const fn of resetters.current) fn();
+                      orig?.(e);
+                    },
+                  });
+                })}
+                <button
+                  type="button"
+                  className="button secondary filter-done"
+                  onClick={() => close(true, true)}
+                >
+                  <DoneIcon size={18} /> 完成
+                </button>
+              </div>
             </div>
-            <div className="filter-actions">
-              {parts.filter(isAction)}
-              <button
-                type="button"
-                className="button secondary filter-done"
-                onClick={() => close(true)}
-              >
-                <DoneIcon size={18} /> 完成
-              </button>
-            </div>
-          </div>,
+          </ListFilterContext.Provider>,
           anchor.current?.closest("dialog") || document.body,
         )}
     </span>

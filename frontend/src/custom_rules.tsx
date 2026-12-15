@@ -19,7 +19,7 @@ import {
   useResource,
 } from "./ui";
 import { api, errorMessage, list, record, timestamp, type Dict, type Node } from "./api";
-import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import { FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import directExceptions from "./gfwlist_direct_exceptions.json";
 
 const directExceptionSource = "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt";
@@ -486,7 +486,7 @@ export function CustomRulesEditor({
           return { ...column, sortDirection: direction === 1 ? "ascending" : direction === -1 ? "descending" : "none", heading: <span className="table-heading-tools">
             <SortHeading label={column.label} direction={direction} onClick={() => setSort({ key, direction: direction === 1 ? -1 : 1 })} />
             <ListFilter column label={column.label + "筛选"} active={!!filter}>
-              <Field label={column.label}><input aria-label={column.label + "筛选值"} value={filter} onChange={event => setColumnFilters(old => ({ ...old, [key]: event.target.value }))} /></Field>
+              <Field label={column.label}><FilterInput aria-label={column.label + "筛选值"} placeholder="包含关键词（回车或点完成）" value={filter} onCommit={v => setColumnFilters(old => ({ ...old, [key]: v }))} /></Field>
               <Button onClick={() => setColumnFilters(old => ({ ...old, [key]: "" }))}>清除此列筛选</Button>
             </ListFilter>
           </span> };

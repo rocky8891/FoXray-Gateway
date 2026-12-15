@@ -211,7 +211,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		if routingDefaultAction(c) == "proxy" {
 			tag = "out-" + selected
 		}
-		fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag}
+		fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag, "ruleTag": "default"}
 		if activeGeoStrategy(c) == "IPIfNonMatch" {
 			// A domain-only connection must reach Xray's second pass before the fallback can match.
 			fallback["ip"] = []string{"0.0.0.0/0", "::/0"}
@@ -247,20 +247,20 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 				rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": tag})
 			}
 		}
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct"})
+		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct", "ruleTag": "default"})
 	} else {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-" + selected})
+		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-" + selected, "ruleTag": "default"})
 	}
 	resolved, err := a.resolveGeoRules(c, activeRules(c))
 	if err != nil {
 		return nil, err
 	}
-	custom := renderEngineRules(resolved, selected, enabledRuleNodes(c))
+	custom := renderEngineRulesWithPriority(resolved, selected, enabledRuleNodes(c), ruleSetFirstRulePriority(c))
 	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
 		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
 	}
 	if privateDomainBypass(c) {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": effectivePrivateDomains(c), "outboundTag": "out-direct"}}, custom...)
+		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": effectivePrivateDomains(c), "outboundTag": "out-direct", "ruleTag": "P2"}}, custom...)
 	}
 	if len(custom) > 0 {
 		rules = append(custom, rules...)

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Search } from "lucide-react";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ActionMenu } from "./action_menu";
-import { CompactFilters, ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import { CompactFilters, FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { ExportButton, useRowSelection } from "./resource_controls";
 import { Button, Field, Modal, SettingInfo, Table, type Column } from "./ui";
 import { api, errorMessage, record, type Dict } from "./api";
@@ -70,7 +70,7 @@ export function WireGuardProbeTargets({ items, policy, onChange, onRefresh }: {
     const field=fields.find(field=>field.key===key)!;
     return <Field label={field.label}>{["mode","status"].includes(key)
       ? <select aria-label={field.label+"筛选条件"} value={filters[key]||""} onChange={e=>setFilter(key,e.target.value)}><option value="">全部</option>{[...new Set(all.map(field.value))].map(value=><option key={value}>{value}</option>)}</select>
-      : <input aria-label={field.label+"筛选条件"} placeholder="输入关键字" value={filters[key]||""} onChange={e=>setFilter(key,e.target.value)}/>}</Field>;
+      : <FilterInput aria-label={field.label+"筛选条件"} placeholder="输入关键字（回车或点完成）" value={filters[key]||""} onCommit={v=>setFilter(key,v)}/>}</Field>;
   };
   const column=(value:Column<TargetRow>):Column<TargetRow>=>({...value,
     sortDirection:sort.key===value.key?(sort.direction===1?"ascending":"descending"):undefined,

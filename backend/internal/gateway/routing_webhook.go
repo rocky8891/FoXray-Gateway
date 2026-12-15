@@ -372,13 +372,16 @@ func (a *App) attachRoutingWebhooks(engine M) {
 		return
 	}
 	// An unconditional rule would prevent the IPIfNonMatch DNS retry.
-	fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"]}
+	fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"], "ruleTag": "default"}
 	last := M{}
 	if len(rules) > 0 {
 		last = clone(obj(rules[len(rules)-1]))
 		delete(last, "webhook")
+		delete(last, "ruleTag")
 	}
-	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" && fingerprint(last) != fingerprint(fallback) {
+	fallbackKey := clone(fallback)
+	delete(fallbackKey, "ruleTag")
+	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" && fingerprint(last) != fingerprint(fallbackKey) {
 		rules = append(rules, fallback)
 	}
 	obj(engine["routing"])["rules"] = rules

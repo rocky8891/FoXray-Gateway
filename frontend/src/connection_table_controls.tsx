@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { type Dict } from "./api";
 import { AdaptiveSearch } from "./adaptive_search";
-import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import { FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { Button, Field, type Column } from "./ui";
 
 export type Filter = { text?: string; min?: string; max?: string; rate?: boolean };
@@ -68,13 +68,13 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
       }))} />
       <ListFilter label={c.label + "筛选"} column active={!!(f.text || f.min || f.max || f.rate)}>
         {history && ["first_seen", "last_packet"].includes(c.key) ? <>
-          <Field label="从"><input type="datetime-local" value={f.min || ""} onChange={e => set({ min: e.target.value })} /></Field>
-          <Field label="至"><input type="datetime-local" value={f.max || ""} onChange={e => set({ max: e.target.value })} /></Field>
+          <Field label="从"><FilterInput type="datetime-local" value={f.min || ""} onCommit={v => set({ min: v })} /></Field>
+          <Field label="至"><FilterInput type="datetime-local" value={f.max || ""} onCommit={v => set({ max: v })} /></Field>
         </> : numeric.has(c.key) ? <>
           {["upload", "download"].includes(c.key) && <Field label="数值依据"><select aria-label={c.label + "数值依据"} value={f.rate ? "rate" : "bytes"} onChange={e => set({rate:e.target.value === "rate"})}><option value="bytes">累计字节</option><option value="rate">每秒速率（B/s）</option></select></Field>}
-          <Field label={c.key === "destination_port" ? "最小端口" : c.key === "age" ? "最小时长（秒）" : f.rate ? "最小速率（B/s）" : "最小字节数"}><input type="number" min="0" aria-label={c.label + "最小值"} value={f.min || ""} onChange={e => set({min:e.target.value})} /></Field>
-          <Field label={c.key === "destination_port" ? "最大端口" : "最大值（相同单位）"}><input type="number" min="0" aria-label={c.label + "最大值"} value={f.max || ""} onChange={e => set({max:e.target.value})} /></Field>
-        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(history ? (c.key === "protocol" ? ["TCP", "UDP", "ICMP", "ICMPv6", f.text] : c.key === "application_protocol" ? ["HTTP", "TLS", "QUIC", "BitTorrent", "未识别", f.text] : c.key === "state" ? ["Active", "ESTABLISHED", "Closed", "未知", f.text] : ["代理", "未确认", f.text]).filter(Boolean) as string[] : rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <input aria-label={c.label + "筛选值"} placeholder="包含关键词" value={f.text || ""} onChange={e => set({text:e.target.value})} />}</Field>}
+          <Field label={c.key === "destination_port" ? "最小端口" : c.key === "age" ? "最小时长（秒）" : f.rate ? "最小速率（B/s）" : "最小字节数"}><FilterInput type="number" min="0" aria-label={c.label + "最小值"} value={f.min || ""} onCommit={v => set({min:v})} /></Field>
+          <Field label={c.key === "destination_port" ? "最大端口" : "最大值（相同单位）"}><FilterInput type="number" min="0" aria-label={c.label + "最大值"} value={f.max || ""} onCommit={v => set({max:v})} /></Field>
+        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(history ? (c.key === "protocol" ? ["TCP", "UDP", "ICMP", "ICMPv6", f.text] : c.key === "application_protocol" ? ["HTTP", "TLS", "QUIC", "BitTorrent", "未识别", f.text] : c.key === "state" ? ["Active", "ESTABLISHED", "Closed", "未知", f.text] : ["代理", "未确认", f.text]).filter(Boolean) as string[] : rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <FilterInput aria-label={c.label + "筛选值"} placeholder="包含关键词（回车或点完成）" value={f.text || ""} onCommit={v => set({text:v})} />}</Field>}
         <Button onClick={() => setFilters(old => {const next={...old};delete next[c.key];return next})}>清除此列筛选</Button>
       </ListFilter>
     </span> };

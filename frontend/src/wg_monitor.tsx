@@ -10,7 +10,7 @@ import { ModuleHeading } from "./hubs";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import { Search } from "lucide-react";
 import { AdaptiveSearch } from "./adaptive_search";
-import { CompactFilters, ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import { CompactFilters, FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { useRowSelection } from "./resource_controls";
 import {
   Button,
@@ -129,7 +129,7 @@ function PeerICMPTargets({ interfaces, policy, onChange, onRefresh }: {
                   <option value="">全部</option>
                   {field.options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
                 </select>
-              : <input aria-label={`${label}筛选条件`} value={filters[key] || ""} onChange={e => setFilter(key, e.target.value)} />}
+              : <FilterInput aria-label={`${label}筛选条件`} placeholder="包含关键词（回车或点完成）" value={filters[key] || ""} onCommit={v => setFilter(key, v)} />}
           </Field>
           <Button onClick={() => setFilter(key, "")}>重置</Button>
         </ListFilter>

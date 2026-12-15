@@ -129,8 +129,11 @@ func enabledRuleNodes(c M) map[string]bool {
 	return nodes
 }
 func renderEngineRules(rows []any, selected string, available map[string]bool) []any {
+	return renderEngineRulesWithPriority(rows, selected, available, 0)
+}
+func renderEngineRulesWithPriority(rows []any, selected string, available map[string]bool, firstPriority int) []any {
 	out := []any{}
-	for _, v := range rows {
+	for idx, v := range rows {
 		r := obj(v)
 		if !yes(r["enabled"]) {
 			continue
@@ -153,6 +156,11 @@ func renderEngineRules(rows []any, selected string, available map[string]bool) [
 			tag = "out-warp"
 		}
 		rule := M{"type": "field", "inboundTag": []string{"tun"}, "network": r["network"], "outboundTag": tag}
+		if str(r["layer"]) == "fallback" {
+			rule["ruleTag"] = "default"
+		} else if firstPriority > 0 {
+			rule["ruleTag"] = "P" + strconv.Itoa(firstPriority+idx)
+		}
 		if r["network"] == "all" {
 			rule["network"] = "tcp,udp"
 		}

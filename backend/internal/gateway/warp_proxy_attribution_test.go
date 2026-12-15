@@ -117,7 +117,7 @@ tcp ESTAB 0 0 10.254.253.1%CloudflareWARP:50390 198.51.100.9:443 users:(("xray",
 	if yt == nil || yt.Source != "192.168.1.50:54321" || yt.Entry != "Xray / tun" || yt.Rule != "域名WARP · 第 1 条" || yt.Exit != "CloudflareWARP" || yt.ExitExpected || yt.Result != "observed" || yt.RuleSnapshot == nil {
 		t.Fatalf("Xray->WARP correlation failed: %+v", yt)
 	}
-	if rev == nil || rev.Entry != "Xray 出站套接字" || !strings.HasPrefix(rev.Rule, "未采集") {
+	if rev == nil || rev.Entry != "Xray / 出站" || !strings.HasPrefix(rev.Rule, "未采集") {
 		t.Fatalf("pending Xray socket attribution failed: %+v", rev)
 	}
 
@@ -220,14 +220,17 @@ func TestWarpAttributionDirectTakeoverNFTAndConntrackFallback(t *testing.T) {
 	for _, r := range got {
 		byDst[r.Destination] = r
 	}
-	wantName := "google · 第 " + strconv.Itoa(googleIdx) + " 条"
+	wantName := policy.priorities[googleIdx-1] + " · google · 第 " + strconv.Itoa(googleIdx) + " 条"
+	if policy.priorities[googleIdx-1] == "" {
+		t.Fatalf("expected non-empty UI priority for google rule, got %+v", policy.priorities)
+	}
 	wantRuleID := "rule-" + strconv.Itoa(googleIdx)
 	h1 := byDst["142.251.153.119:443"]
-	if h1.Source != "172.20.18.96:51234" || h1.Entry != "WARP / 本机接管" || h1.Rule != wantName || h1.RuleID != wantRuleID || h1.PolicyVersion != policy.version || h1.RuleSnapshot == nil {
+	if h1.Source != "172.20.18.96:51234" || h1.Entry != "WARP / 本机" || h1.Rule != wantName || h1.RuleID != wantRuleID || h1.PolicyVersion != policy.version || h1.RuleSnapshot == nil {
 		t.Fatalf("host direct takeover mismatch: %+v", h1)
 	}
 	l1 := byDst["142.251.157.119:443"]
-	if l1.Source != "172.20.1.50:60123" || l1.Entry != "WARP / LAN (enp1s0)" || l1.Rule != wantName || l1.RuleSnapshot == nil {
+	if l1.Source != "172.20.1.50:60123" || l1.Entry != "WARP / enp1s0" || l1.Rule != wantName || l1.RuleSnapshot == nil {
 		t.Fatalf("LAN direct takeover mismatch: %+v", l1)
 	}
 
@@ -249,7 +252,7 @@ func TestWarpAttributionDirectTakeoverNFTAndConntrackFallback(t *testing.T) {
 			leg = &copyR
 		}
 	}
-	if leg == nil || leg.Source != "172.20.1.99:55555" || leg.Entry != "WARP / LAN (enp1s0)" || leg.Rule != "未采集" || leg.RuleSnapshot != nil {
+	if leg == nil || leg.Source != "172.20.1.99:55555" || leg.Entry != "WARP / enp1s0" || leg.Rule != "未采集" || leg.RuleSnapshot != nil {
 		t.Fatalf("legacy conntrack fallback mismatch: %+v", leg)
 	}
 }
