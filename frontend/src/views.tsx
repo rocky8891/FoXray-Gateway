@@ -1,4 +1,6 @@
-import { remember } from "./navigation";
+import { GLOBAL_SETTINGS_ANCHORS, remember } from "./navigation";
+import { PageBackgroundIcon } from "./page_background";
+import { HomeClockIcon, PageDisplayRangeIcon } from "./requirement_icons";
 import { useDrafts,locate } from "./drafts";
 import { useDraftGuard } from "./drafts";
 import { ProxyLive } from "./proxy_live";
@@ -64,6 +66,10 @@ import {
   Radio,
   CircleCheck,
   CircleMinus,
+  Users,
+  Globe,
+  Shield,
+  ChevronDown,
 } from "lucide-react";
 import {
   api,
@@ -2474,24 +2480,165 @@ function ManagerServicePanel({ state, act }: { state: State; act: Act }) {
   );
 }
 
-function SettingLinks(){
-  const drafts=useDrafts();
-  const links=[["monitor","监控总开关",".monitor-master-settings"],["display","显示范围",".page-width-settings"],["account","账号与登录",".account-login-card"],["https","HTTPS",".https-settings"]];
-  const go=(id:string,selector:string)=>{
-    const node=document.querySelector<HTMLElement>(selector);
-    if(!node)return;
-    remember("settings","global",undefined,id);
-    locate(node);
+type SettingShortcut = {
+  id: string;
+  label: string;
+  selector: string;
+  icon: React.ReactNode;
+};
+
+const GLOBAL_SETTING_LINKS: SettingShortcut[] = [
+  { id: "service", label: "服务管理", selector: GLOBAL_SETTINGS_ANCHORS.service, icon: labelIcon("服务管理", 14) },
+  { id: "modules", label: "功能模块", selector: GLOBAL_SETTINGS_ANCHORS.modules, icon: labelIcon("功能模块", 14) },
+  { id: "monitor", label: "监控总开关", selector: GLOBAL_SETTINGS_ANCHORS.monitor, icon: labelIcon("监控总开关", 14) },
+  { id: "display", label: "显示范围", selector: GLOBAL_SETTINGS_ANCHORS.display, icon: <PageDisplayRangeIcon size={14} /> },
+  { id: "background", label: "页面背景", selector: GLOBAL_SETTINGS_ANCHORS.background, icon: <PageBackgroundIcon size={14} /> },
+  { id: "clock", label: "主页时钟", selector: GLOBAL_SETTINGS_ANCHORS.clock, icon: <HomeClockIcon size={14} /> },
+  { id: "refresh", label: "读取与刷新", selector: GLOBAL_SETTINGS_ANCHORS.refresh, icon: labelIcon("刷新", 14) },
+  { id: "data", label: "数据默认", selector: GLOBAL_SETTINGS_ANCHORS.data, icon: labelIcon("数据", 14) },
+  { id: "account", label: "账号与登录", selector: GLOBAL_SETTINGS_ANCHORS.account, icon: <Users size={14} aria-hidden="true" /> },
+  { id: "ddns", label: "DDNS", selector: GLOBAL_SETTINGS_ANCHORS.ddns, icon: <Globe size={14} aria-hidden="true" /> },
+  { id: "https", label: "HTTPS", selector: GLOBAL_SETTINGS_ANCHORS.https, icon: <Shield size={14} aria-hidden="true" /> },
+  { id: "backup", label: "配置备份", selector: GLOBAL_SETTINGS_ANCHORS.backup, icon: labelIcon("备份", 14) },
+];
+
+function SettingLinks() {
+  const drafts = useDrafts();
+  const [active, setActive] = useState<string>("service");
+  const navRef = useRef<HTMLElement | null>(null);
+  const draftsRef = useRef<HTMLDetailsElement | null>(null);
+  const lockUntil = useRef<number>(0);
+
+  const go = (id: string, selector: string) => {
+    const node = document.querySelector<HTMLElement>(selector);
+    if (!node) return;
+    lockUntil.current = Date.now() + 700;
+    setActive(id);
+    remember("settings", "global", undefined, id);
+    const scroller = document.querySelector<HTMLElement>(".page-scroll[data-scroll-page]");
+    const navHeight = navRef.current ? navRef.current.getBoundingClientRect().height : 50;
+    if (scroller) {
+      const targetTop =
+        scroller.scrollTop +
+        node.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        navHeight -
+        20;
+      scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    } else {
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
-  return <nav className="section-shortcuts" aria-label="设置快速定位">
-    {links.map(([id,label,selector])=><button type="button" key={id} className="link-button" onClick={()=>go(id,selector)}>{label}</button>)}
-    {!!drafts.length && <details><summary>已改 {drafts.length} 处</summary>
-      {drafts.map((item,i)=><button className="link-button" type="button" key={i} onClick={()=>{
-        if(item.node)locate(item.node);
-        else {const link=links.find(([,title])=>title===item.title);if(link)go(link[0],link[2])}
-      }}>{item.title}{item.separate?" · 独立保存":""}</button>)}
-    </details>}
-  </nav>;
+
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>(".page-scroll[data-scroll-page]");
+    const target: EventTarget = scroller || window;
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      if (Date.now() < lockUntil.current) return;
+      const baseTop = scroller ? scroller.getBoundingClientRect().top : 0;
+      const navHeight = navRef.current ? navRef.current.getBoundingClientRect().height : 50;
+      const threshold = baseTop + navHeight + 36;
+      let current = GLOBAL_SETTING_LINKS[0].id;
+      for (const item of GLOBAL_SETTING_LINKS) {
+        const el = document.querySelector<HTMLElement>(item.selector);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= threshold) current = item.id;
+      }
+      if (scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 24) {
+        for (let i = GLOBAL_SETTING_LINKS.length - 1; i >= 0; i--) {
+          if (document.querySelector(GLOBAL_SETTING_LINKS[i].selector)) {
+            current = GLOBAL_SETTING_LINKS[i].id;
+            break;
+          }
+        }
+      }
+      setActive((old) => (old === current ? old : current));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    sync();
+    target.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      target.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  useEffect(() => {
+    const listEl = navRef.current?.querySelector<HTMLElement>(".section-shortcuts-list");
+    const btn = listEl?.querySelector<HTMLElement>(`.section-shortcut-pill[data-anchor="${active}"]`);
+    if (listEl && btn && listEl.scrollWidth > listEl.clientWidth) {
+      const targetLeft = btn.offsetLeft - (listEl.clientWidth - btn.offsetWidth) / 2;
+      listEl.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+    }
+  }, [active]);
+
+  useEffect(() => {
+    const onPointer = (event: MouseEvent) => {
+      if (draftsRef.current?.open && event.target instanceof globalThis.Node && !draftsRef.current.contains(event.target)) {
+        draftsRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("mousedown", onPointer);
+  }, []);
+
+  return (
+    <nav ref={navRef} className="section-shortcuts" aria-label="设置快速定位">
+      <div className="section-shortcuts-list">
+        {GLOBAL_SETTING_LINKS.map((item) => {
+          const isActive = active === item.id;
+          return (
+            <button
+              type="button"
+              key={item.id}
+              data-anchor={item.id}
+              className={"section-shortcut-pill" + (isActive ? " is-active" : "")}
+              aria-current={isActive ? "location" : undefined}
+              onClick={() => go(item.id, item.selector)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {!!drafts.length && (
+        <details ref={draftsRef} className="section-shortcuts-drafts">
+          <summary>
+            <i aria-hidden="true" />
+            <span>已改 {drafts.length} 处</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </summary>
+          <div className="section-shortcuts-draft-menu">
+            {drafts.map((item, i) => (
+              <button
+                className="link-button"
+                type="button"
+                key={i}
+                onClick={() => {
+                  if (draftsRef.current) draftsRef.current.open = false;
+                  if (item.node) locate(item.node);
+                  else {
+                    const link = GLOBAL_SETTING_LINKS.find((entry) => entry.label === item.title || item.title.includes(entry.label));
+                    if (link) go(link.id, link.selector);
+                  }
+                }}
+              >
+                {item.title}
+                {item.separate ? " · 独立保存" : ""}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </nav>
+  );
 }
 export function Settings({ state, act }: { state: State; act: Act }) {
   return (

@@ -104,7 +104,7 @@ export function ClockSettings({ act }: { act: Act }) {
   const p = { ...r.data, ...d };
   const invalidServer = !validClockServer(String(p.clock_server || ""));
   return (
-    <Panel>
+    <Panel className="presentation-settings clock-settings">
       <PageHeader
         title="主页时钟"
         icon={<HomeClockIcon size={20} />}

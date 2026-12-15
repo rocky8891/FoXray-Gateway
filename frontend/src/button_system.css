@@ -194,3 +194,42 @@ header .header-tools .task-center-trigger {
     --control-height: var(--button-height-regular) !important;
   }
 }
+
+/* Shared inline text-action link button used across tables, notices, modals and diagnostics. */
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  line-height: inherit;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+  border-radius: var(--radius-xs);
+  transition: opacity 0.15s, color 0.15s;
+}
+.link-button:hover:not(:disabled) {
+  opacity: 0.85;
+}
+.link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.link-button:disabled {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+  opacity: 0.6;
+}
+.link-button[aria-pressed="true"] {
+  font-weight: 700;
+}
+.link-button:has(+ .button) {
+  margin-inline-end: 12px;
+}

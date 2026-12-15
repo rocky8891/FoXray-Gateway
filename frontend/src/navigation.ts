@@ -21,6 +21,21 @@ export function rememberTab(tab:string,group?:string){
   const page=document.querySelector<HTMLElement>("main")?.dataset.modulePage;
   if(page && !(current()?.anchor && current()?.page===page && current()?.tab===tab))remember(page,tab,group);
 }
+export const GLOBAL_SETTINGS_ANCHORS: Record<string, string> = {
+  service: ".manager-service-panel",
+  modules: ".module-settings",
+  monitor: ".monitor-master-settings",
+  display: ".page-width-settings",
+  background: ".page-background-settings",
+  clock: ".clock-settings",
+  refresh: ".compact-settings-card",
+  data: ".data-policy-card",
+  account: ".account-login-card",
+  ddns: ".management-ddns-settings",
+  https: ".https-settings",
+  backup: ".config-backup-settings",
+};
+
 export function restoreRoute(event:PopStateEvent, active:string, go:(r:Route)=>void){
   const route:Route|undefined=event.state?.foxrayRoute;
   if(!route || !valid(route.page))return;
@@ -37,8 +52,8 @@ export function restoreRoute(event:PopStateEvent, active:string, go:(r:Route)=>v
   if(sameProxy&&route.tab)window.dispatchEvent(new CustomEvent("foxray:proxy-tab",{detail:route.tab}));
   else if(!anchorOnly)go(route);
   requestAnimationFrame(()=>{
-    const anchors:Record<string,string>={monitor:".monitor-master-settings",display:".page-width-settings",account:".account-login-card",https:".https-settings"};
-    if(route.anchor&&anchors[route.anchor])document.querySelector(anchors[route.anchor])?.scrollIntoView({block:"center"});
+    const selector = route.anchor ? GLOBAL_SETTINGS_ANCHORS[route.anchor] : undefined;
+    if(selector)document.querySelector(selector)?.scrollIntoView({block:"start"});
     else document.querySelector(".page-scroll")?.scrollTo({top:0});
   });
 }
