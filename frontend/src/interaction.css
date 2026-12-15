@@ -22,7 +22,7 @@
 
 .section-shortcuts{
   position:sticky;
-  top:8px;
+  top:0;
   z-index:20;
   display:flex;
   align-items:center;
@@ -36,6 +36,13 @@
   border:1px solid var(--line);
   border-radius:var(--surface-radius,var(--radius));
   box-shadow:var(--shadow);
+  transition:border-radius .15s,border-color .15s,box-shadow .15s;
+}
+.section-shortcuts.is-stuck{
+  border-top-left-radius:0;
+  border-top-right-radius:0;
+  border-top-color:transparent;
+  box-shadow:0 8px 20px #0003;
 }
 .section-shortcuts-list{
   display:flex;
@@ -56,7 +63,7 @@
   min-height:32px;
   padding:0 11px;
   border:1px solid transparent;
-  border-radius:var(--radius);
+  border-radius:var(--radius-xs);
   background:transparent;
   color:var(--muted);
   font-family:inherit;
@@ -91,7 +98,7 @@
   height:32px;
   padding:0 10px;
   border:1px solid color-mix(in srgb,var(--metric-orange) 45%,var(--line));
-  border-radius:var(--radius);
+  border-radius:var(--radius-xs);
   background:color-mix(in srgb,var(--metric-orange) 12%,var(--card));
   color:var(--metric-orange);
   font-size:12px;
@@ -136,9 +143,9 @@
   background:var(--button);
   text-decoration:underline;
 }
-.module-page:has(>.section-shortcuts)>.panel{scroll-margin-top:76px}
+.module-page:has(>.section-shortcuts)>.panel{scroll-margin-top:66px}
 @media(max-width:800px){
-  .section-shortcuts{top:6px;padding:6px 8px;gap:6px}
+  .section-shortcuts{top:0;padding:6px 8px;gap:6px}
   .section-shortcut-pill{padding:0 9px;font-size:12px}
 }
 .path-summary{gap:8px 16px;overflow-wrap:anywhere}

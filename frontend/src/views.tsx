@@ -2505,6 +2505,7 @@ const GLOBAL_SETTING_LINKS: SettingShortcut[] = [
 function SettingLinks() {
   const drafts = useDrafts();
   const [active, setActive] = useState<string>("service");
+  const [stuck, setStuck] = useState<boolean>(false);
   const navRef = useRef<HTMLElement | null>(null);
   const draftsRef = useRef<HTMLDetailsElement | null>(null);
   const lockUntil = useRef<number>(0);
@@ -2523,7 +2524,7 @@ function SettingLinks() {
         node.getBoundingClientRect().top -
         scroller.getBoundingClientRect().top -
         navHeight -
-        20;
+        12;
       scroller.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
     } else {
       node.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2536,10 +2537,14 @@ function SettingLinks() {
     let raf = 0;
     const sync = () => {
       raf = 0;
-      if (Date.now() < lockUntil.current) return;
       const baseTop = scroller ? scroller.getBoundingClientRect().top : 0;
-      const navHeight = navRef.current ? navRef.current.getBoundingClientRect().height : 50;
-      const threshold = baseTop + navHeight + 36;
+      const navRect = navRef.current?.getBoundingClientRect();
+      const navHeight = navRect ? navRect.height : 50;
+      const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      const isStuck = Boolean(navRect && scrollTop > 1 && navRect.top <= baseTop + 1);
+      setStuck((old) => (old === isStuck ? old : isStuck));
+      if (Date.now() < lockUntil.current) return;
+      const threshold = baseTop + navHeight + 28;
       let current = GLOBAL_SETTING_LINKS[0].id;
       for (const item of GLOBAL_SETTING_LINKS) {
         const el = document.querySelector<HTMLElement>(item.selector);
@@ -2589,7 +2594,7 @@ function SettingLinks() {
   }, []);
 
   return (
-    <nav ref={navRef} className="section-shortcuts" aria-label="设置快速定位">
+    <nav ref={navRef} className={"section-shortcuts" + (stuck ? " is-stuck" : "")} aria-label="设置快速定位">
       <div className="section-shortcuts-list">
         {GLOBAL_SETTING_LINKS.map((item) => {
           const isActive = active === item.id;
