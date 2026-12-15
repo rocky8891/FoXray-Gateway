@@ -41,7 +41,8 @@
 .section-shortcuts.is-stuck{
   border-top-left-radius:0;
   border-top-right-radius:0;
-  border-top-color:transparent;
+  border-top-width:0;
+  padding-top:9px;
   box-shadow:0 8px 20px #0003;
 }
 .section-shortcuts-list{
@@ -146,6 +147,7 @@
 .module-page:has(>.section-shortcuts)>.panel{scroll-margin-top:66px}
 @media(max-width:800px){
   .section-shortcuts{top:0;padding:6px 8px;gap:6px}
+  .section-shortcuts.is-stuck{padding-top:7px}
   .section-shortcut-pill{padding:0 9px;font-size:12px}
 }
 .path-summary{gap:8px 16px;overflow-wrap:anywhere}
