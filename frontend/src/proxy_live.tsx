@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pause, Play, RefreshCw, Search } from "lucide-react";
 import { type Dict, type State, list, record } from "./api";
-import { Button, ErrorLine, Modal, PageHeader, Panel, Table, type Column, useResource } from "./ui";
+import { Button, ErrorLine, Modal, PageHeader, Panel, Table, type Column, useResource, useStickyState } from "./ui";
 import { CopyButton, Pagination } from "./resource_controls";
 import { DNSTopology, DNSObservationDetail, formatDNSAnswers, type DNSRow, type DNSView } from "./dns_observations";
 import "./dns_observations.css";
@@ -78,6 +78,8 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  // Hold the space above the search field while waiting, without showing the previous graph.
  const records=useRef<HTMLDivElement>(null);
  const graph=useRef<HTMLDivElement>(null),graphHeight=useRef(0);
+ const actionsRef=useRef<HTMLDivElement>(null);
+ const actionsStuck=useStickyState(actionsRef,active);
  useLayoutEffect(()=>{
    const element=graph.current;
    if(!active||!element||!data)return;
@@ -142,7 +144,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  const activeFilters=!!search||!!filter||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
  const emptyText=current.error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
- <div className="lane-actions" role="group" aria-label={name+"分流操作"}>
+ <div ref={actionsRef} className={"lane-actions"+(actionsStuck?" is-stuck":"")} role="group" aria-label={name+"分流操作"}>
    <Button disabled={!paused&&!data} onClick={togglePause}>{paused?<Play/>:<Pause/>}{paused?"恢复显示":"暂停显示"}</Button>
    <Button onClick={()=>records.current?.closest(".proxy-records-panel")?.scrollIntoView({block:"start"})}>查看记录</Button>
    {paused&&<span className="small" role="status">显示已暂停，后台仍在采集</span>}

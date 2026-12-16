@@ -12,7 +12,7 @@ import { labelIcon } from "./ui_icons";
 import { useTimeRange } from "./time_range";
 import { WireGuardMonitor, WireGuardSettings } from "./wg_monitor";
 import { WarpSettings } from "./warp";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   History,
   DiagnosticLog,
@@ -30,7 +30,7 @@ import {
   MonitoringSettings,
   monitoringSettingsTabs,
 } from "./monitoring_settings";
-import { SecondaryNav, Panel, Empty } from "./ui";
+import { SecondaryNav, Panel, Empty, useStickyState } from "./ui";
 import { scopedState, record, type State } from "./api";
 function useTab(key: string, initial: string, override?: string) {
   const [tab, setTab] = useState(
@@ -169,8 +169,10 @@ export function MonitoringHub({
       enabled: monitorEnabled(state, active, "connections"),
     },
   ];
+  const viewNavRef = useRef<HTMLElement | null>(null);
+  const viewNavStuck = useStickyState(viewNavRef, `${active}:${view}`);
   const viewNav = (
-    <nav className="section-shortcuts" aria-label="监控视图目录">
+    <nav ref={viewNavRef} className={"section-shortcuts" + (viewNavStuck ? " is-stuck" : "")} aria-label="监控视图目录">
       <div className="section-shortcuts-list" role="tablist" aria-label="监控视图">
         {viewTabs.map((item) => {
           const isActive = view === item.value;

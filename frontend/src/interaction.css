@@ -1,6 +1,6 @@
 .scope-label{margin-inline-end:auto;align-self:center}
 .lane-actions,.selection-info,.path-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.lane-actions{position:sticky;top:0;z-index:9;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px}
+.lane-actions{position:sticky;top:0;z-index:9;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;transition:border-radius .15s,border-color .15s,box-shadow .15s}
 .proxy-records-panel{scroll-margin-top:84px}
 .selection-info{margin-block:var(--group-gap);color:var(--muted)}
 .selection-info button{min-height:32px}
@@ -35,9 +35,8 @@
   border-radius:var(--radius);
   transition:border-radius .15s,border-color .15s,box-shadow .15s;
 }
-.section-shortcuts.is-stuck{
-  border-top-left-radius:0;
-  border-top-right-radius:0;
+:is(.section-shortcuts,.lane-actions).is-stuck{
+  border-radius:0;
   border-top-width:0;
   padding-top:9px;
   box-shadow:0 8px 20px #0003;
@@ -178,7 +177,7 @@
 .geo-tag-empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-soft,var(--card))}
 @media(max-width:800px){
   .section-shortcuts{top:0;padding:6px 8px;gap:6px}
-  .section-shortcuts.is-stuck{padding-top:7px}
+  :is(.section-shortcuts,.lane-actions).is-stuck{padding-top:7px}
   .section-shortcut-pill{height:36px;min-height:36px;padding:0 10px;font-size:12px}
   .section-shortcuts-drafts>summary{height:36px;padding:0 10px;font-size:12px}
 }

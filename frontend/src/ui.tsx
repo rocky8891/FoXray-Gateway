@@ -23,6 +23,7 @@ import {
   createContext,
   useContext,
   type ReactNode,
+  type RefObject,
   type FormEvent,
   type InputHTMLAttributes,
   type HTMLAttributes,
@@ -1470,4 +1471,48 @@ export function NumberInput({
       }}
     />
   );
+}
+
+export function useStickyState(
+  ref: RefObject<HTMLElement | null>,
+  key?: unknown,
+): boolean {
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    const scroller =
+      el?.closest<HTMLElement>(".page-scroll[data-scroll-page]") ||
+      document.querySelector<HTMLElement>(".page-scroll[data-scroll-page]");
+    const target: EventTarget = scroller || window;
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      const node = ref.current;
+      if (!node) {
+        setStuck((old) => (old ? false : old));
+        return;
+      }
+      const rect = node.getBoundingClientRect();
+      if (!rect.height && !rect.width) {
+        setStuck((old) => (old ? false : old));
+        return;
+      }
+      const baseTop = scroller ? scroller.getBoundingClientRect().top : 0;
+      const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      const isStuck = scrollTop > 1 && rect.top <= baseTop + 1;
+      setStuck((old) => (old === isStuck ? old : isStuck));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    sync();
+    target.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      target.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [ref, key]);
+  return stuck;
 }
