@@ -41,6 +41,7 @@ flowchart LR
 | --- | --- | --- |
 | 系统 DNS 1057 | 依据主机路由和接管状态转至对应解析器，未接管时使用私有或系统直连上游 | [system_dns.go](../backend/internal/gateway/system_dns.go) |
 | 智能 DNS 1053 | 域名指定上游优先。私有域名和有效的显式规则先于强制代理。通用 GeoIP 不参与域名判断，针对原 DNS 地址的 IP 规则须限定 53。指定节点通过本机探测入口连接，失效时拒绝请求。默认直连可使用代理组备用 | [lan_dns.go](../backend/internal/gateway/lan_dns.go)、[策略投影](../backend/internal/gateway/dns_runtime_policy.go) |
+| WARP 局域网 | 原始端口 53 按智能或强制模式重定向到 1055 或 1056，直接访问内部监听会被丢弃 | [warp_host_mode.go](../backend/internal/gateway/warp_host_mode.go) |
 | 仅 WARP 1054 | 使用活动策略和 DNS 应答维护的地址集。端口条件与 ICMP 专用规则不选择 DNS 上游。仅 WARP 无法指定 Xray 节点或识别应用协议 | [warp_host_dns.go](../backend/internal/gateway/warp_host_dns.go)、[内核策略](../backend/internal/gateway/warp_routing_policy.go) |
 | Xray 业务 | 按实际网络、端口、协议和目标匹配。代理 QUIC 阻断与覆盖 UDP 443 的普通规则分别受原匹配条件和顺序约束 | [custom_rules.go](../backend/internal/gateway/custom_rules.go) |
 
