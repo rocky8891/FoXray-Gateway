@@ -365,31 +365,8 @@ func (a *App) startRoutingWebhook() {
 	go func() { <-a.ctx.Done(); server.Close() }()
 	go server.Serve(listener)
 }
-func (a *App) attachRoutingWebhooks(engine M) {
-	rules := arr(obj(engine["routing"])["rules"])
-	outs := arr(engine["outbounds"])
-	if len(outs) == 0 {
-		return
-	}
-	// An unconditional rule would prevent the IPIfNonMatch DNS retry.
-	fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": obj(outs[0])["tag"], "ruleTag": "default"}
-	last := M{}
-	if len(rules) > 0 {
-		last = clone(obj(rules[len(rules)-1]))
-		delete(last, "webhook")
-		delete(last, "ruleTag")
-	}
-	fallbackKey := clone(fallback)
-	delete(fallbackKey, "ruleTag")
-	if obj(engine["routing"])["domainStrategy"] != "IPIfNonMatch" && fingerprint(last) != fingerprint(fallbackKey) {
-		rules = append(rules, fallback)
-	}
-	obj(engine["routing"])["rules"] = rules
-	a.attachExistingRoutingWebhooks(engine)
-}
-
 // Upgrade telemetry only: preserve the exact rule order, selectors and outbounds.
-func (a *App) attachExistingRoutingWebhooks(engine M) {
+func (a *App) attachRoutingWebhooks(engine M) {
 	rules := arr(obj(engine["routing"])["rules"])
 	clean := clone(engine)
 	for _, value := range arr(obj(clean["routing"])["rules"]) {
@@ -417,7 +394,7 @@ func PrepareRoutingTelemetry(base, destination string) (M, error) {
 		return nil, errors.New("cannot read existing core configuration")
 	}
 	a := &App{base: base}
-	a.attachExistingRoutingWebhooks(engine)
+	a.attachRoutingWebhooks(engine)
 	raw, err = json.MarshalIndent(engine, "", "  ")
 	if err != nil {
 		return nil, errors.New("cannot encode core telemetry candidate")

@@ -127,10 +127,18 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		if priorityTag == "" && legacyRuleTags != nil {
 			priorityTag = legacyRuleTags[i]
 		}
+		derived := strings.HasSuffix(priorityTag, ".quic")
+		priorityTag = strings.TrimSuffix(priorityTag, ".quic")
+		if strings.HasPrefix(priorityTag, "legacy.default.") {
+			priorityTag = "default"
+		}
 		if priorityTag == "" && kind == "默认" && (isSingleTunInbound(rule) || rule["inboundTag"] == nil) {
 			priorityTag = "default"
 		}
 		baseName := kind + action + " · 第 " + strconv.Itoa(i+1) + " 条"
+		if derived {
+			baseName = "QUIC 阻断 · " + baseName
+		}
 		if priorityTag != "" {
 			snapshot.Name = priorityTag + " · " + baseName
 		} else {

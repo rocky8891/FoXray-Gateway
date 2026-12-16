@@ -87,7 +87,7 @@ func TestRealCoreReportsMatchedRuleAndVersion(t *testing.T) {
 	a.engineTelemetry(engine)
 	// Keep the statistics integration fixture independent of production ports.
 	obj(engine["metrics"])["listen"] = "127.0.0.1:0"
-	a.attachExistingRoutingWebhooks(engine)
+	a.attachRoutingWebhooks(engine)
 	path := filepath.Join(a.base, "engine.json")
 	if err := writeJSON(path, engine); err != nil {
 		t.Fatal(err)

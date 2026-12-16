@@ -384,8 +384,14 @@ function App() {
     if(history.state?.foxrayRoute?.page!==page)remember(page);
     if(page==="diagnostics")remember(page,diagnosticTab);
   },[page,diagnosticTab]);
-  const navigate = (next: Page, keepHeaderHidden = false) => {
-    if (next !== page && !allowLeave()) return;
+  const navigate = (next: Page, keepHeaderHidden = false, tab?: "global" | "events") => {
+    const tabKey = next === "settings" ? "foxray.global-settings.tab" : "foxray.logs.tab.v301";
+    const changeTab = tab && localStorage.getItem(tabKey) !== tab;
+    if ((next !== page || changeTab) && !allowLeave()) return;
+    if (tab) {
+      localStorage.setItem(tabKey, tab);
+      if (next === page && changeTab) setRouteRevision(v => v + 1);
+    }
     if (collapseInNav && next !== page) animateHeaderNavigation.current = true;
     const url = new URL(location.href);
     if (next !== "firewall" && url.searchParams.has("firewallRule")) {
@@ -395,7 +401,7 @@ function App() {
     setMonitorHeaderHidden(keepHeaderHidden);
     sessionStorage.setItem("foxray.monitor.header-hidden", String(keepHeaderHidden));
     setOverviewEditor(undefined);
-    if (next!==page) remember(next);
+    if (next !== page || tab) remember(next, tab);
     setPage(next);
     localStorage.setItem("foxray.page", next);
     pageScroll.current?.scrollTo({ top: 0 });
@@ -759,7 +765,7 @@ function App() {
                 <SettingsIcon size={20} />
                 <UpdateBadge />
               </Button>
-              <ManagementUserMenu />
+              <ManagementUserMenu go={target => navigate(target, false, target === "settings" ? "global" : "events")} />
             </div>
           </div>
         </header>

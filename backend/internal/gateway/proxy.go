@@ -328,6 +328,9 @@ func blockProxiedQUIC(rules, outbounds []any) ([]any, bool) {
 			(network == "" || slices.Contains(strings.Split(network, ","), "udp")) &&
 			(len(protocols) == 0 || slices.Contains(protocols, "quic")) && str(row["port"]) != "53" {
 			block := clone(row)
+			if id := str(row["ruleTag"]); id != "" {
+				block["ruleTag"] = id + ".quic"
+			}
 			block["network"], block["protocol"], block["outboundTag"] = "udp", []string{"quic"}, "out-block"
 			result = append(result, block)
 			added = true
@@ -384,6 +387,16 @@ func (a *App) nativeBypass() error {
 	return e
 }
 func (a *App) startEngine(c, native M, target string) error {
+	return a.startEngineForCapture(c, native, target, false)
+}
+
+func (a *App) startEngineForCapture(c, native M, target string, prepareListener bool) error {
+	startDNS := func() error {
+		if prepareListener && yes(c["lan_dns_intercept"]) && (yes(c["capture_lan"]) || yes(c["capture_host"])) && !a.readonly {
+			return a.lanDNS.start()
+		}
+		return nil
+	}
 	desired, e := a.buildEngine(c, native, target)
 	if e != nil {
 		return e
@@ -391,12 +404,18 @@ func (a *App) startEngine(c, native M, target string) error {
 	path := filepath.Join(a.base, "engine.json")
 	old := M{}
 	_ = readJSON(path, &old)
-	b, _ := json.Marshal(desired)
+	b, e := json.Marshal(desired)
+	if e != nil {
+		return errors.New("无法生成核心配置")
+	}
 	ob, _ := json.Marshal(old)
 	if string(b) == string(ob) && str(a.service("foxray-engine")["state"]) == "active" {
+		if e = startDNS(); e != nil {
+			return e
+		}
 		return a.verifyStartedCaptureTUN(desired)
 	}
-	if e = a.nativeBypass(); e != nil {
+	if e = validateGeneratedRouting(desired); e != nil {
 		return e
 	}
 	candidate := filepath.Join(a.base, "private", "engine-candidate.json")
@@ -407,16 +426,22 @@ func (a *App) startEngine(c, native M, target string) error {
 		gid, _ := strconv.Atoi(group.Gid)
 		_ = os.Chown(candidate, 0, gid)
 	}
-	if _, e = a.command(12, "", filepath.Join(a.base, "xray"), "run", "-test", "-c", candidate); e != nil {
-		return errors.New("核心配置校验失败，原配置保持")
+	if output, err := a.command(12, "", filepath.Join(a.base, "xray"), "run", "-test", "-c", candidate); err != nil {
+		return routingPreflightError(output, err)
 	}
-	oldBytes, _ := os.ReadFile(path)
-	if e = atomicFile(path, b, 0640); e != nil {
+	oldBytes, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return errors.New("无法读取原核心配置")
+	}
+	wasRunning := str(a.service("foxray-engine")["state"]) == "active"
+	if wasRunning && len(oldBytes) == 0 {
+		return errors.New("原核心配置不可用，已取消切换")
+	}
+	if e = startDNS(); e != nil {
 		return e
 	}
-	if group, e := user.LookupGroup("vpm-engine"); e == nil {
-		gid, _ := strconv.Atoi(group.Gid)
-		_ = os.Chown(path, 0, gid)
+	if e = a.nativeBypass(); e != nil {
+		return e
 	}
 	if !a.readonly {
 		exe, err := os.Executable()
@@ -427,9 +452,49 @@ func (a *App) startEngine(c, native M, target string) error {
 			return errors.New("TUN 生命周期助手安装失败")
 		}
 	}
-	if _, e = a.command(20, "", "systemctl", "restart", "foxray-engine"); e != nil {
-		_ = atomicFile(path, oldBytes, 0640)
-		return e
+	writeCore := func(raw []byte) error {
+		if err := atomicFile(path, raw, 0640); err != nil {
+			return err
+		}
+		if group, err := user.LookupGroup("vpm-engine"); err == nil {
+			gid, err := strconv.Atoi(group.Gid)
+			if err != nil {
+				return err
+			}
+			return os.Chown(path, 0, gid)
+		}
+		return nil
+	}
+	restore := func(reason error) error {
+		var err error
+		if !wasRunning {
+			_, err = a.command(20, "", "systemctl", "stop", "foxray-engine")
+		}
+		if len(oldBytes) > 0 {
+			err = errors.Join(err, writeCore(oldBytes))
+		} else {
+			err = errors.Join(err, os.Remove(path))
+		}
+		if err == nil && wasRunning {
+			err = a.restartAndCheckEngine(old)
+		}
+		if err != nil {
+			return errors.Join(reason, errors.New("原核心恢复未确认，请检查服务状态"))
+		}
+		return reason
+	}
+	if e = writeCore(b); e != nil {
+		return restore(e)
+	}
+	if e = a.restartAndCheckEngine(desired); e != nil {
+		return restore(e)
+	}
+	return nil
+}
+
+func (a *App) restartAndCheckEngine(desired M) error {
+	if _, err := a.command(20, "", "systemctl", "restart", "foxray-engine"); err != nil {
+		return err
 	}
 	for i := 0; i < 30; i++ {
 		if _, e := os.Stat("/sys/class/net/vpm-tun"); e == nil {
@@ -652,12 +717,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 		if !valid {
 			return errors.New("目标节点不存在或已停用")
 		}
-		if yes(c["lan_dns_intercept"]) && (yes(c["capture_lan"]) || yes(c["capture_host"])) && !a.readonly {
-			if err := a.lanDNS.start(); err != nil {
-				return err
-			}
-		}
-		if e := a.startEngine(c, native, target); e != nil {
+		if e := a.startEngineForCapture(c, native, target, true); e != nil {
 			return e
 		}
 		if e := a.attach(c); e != nil {
@@ -665,8 +725,12 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 			oldCfg, oldNative := clone(a.cfg), clone(a.native)
 			a.mu.RUnlock()
 			if oldApplied {
-				_ = a.startEngine(oldCfg, oldNative, oldActive)
-				_ = a.attach(oldCfg)
+				if err := a.startEngine(oldCfg, oldNative, oldActive); err != nil {
+					return errors.Join(e, errors.New("原核心恢复未确认"), err)
+				}
+				if err := a.attach(oldCfg); err != nil {
+					return errors.Join(e, errors.New("原接管恢复未确认"), err)
+				}
 			}
 			return e
 		}
@@ -691,7 +755,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	if e == nil {
 		e = a.syncDNSPolicy()
 	}
-	if e != nil && a.dnsControl != nil {
+	if e != nil {
 		// The core and nft rules were activated before the DNS commit. A
 		// failed commit must not leave the manager reporting the new policy.
 		var rollbackErr error

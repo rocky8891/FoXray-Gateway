@@ -158,7 +158,7 @@ func dnsCompileConfig(cfg M) M {
 			continue
 		}
 		selected := M{}
-		for _, k := range []string{"id", "rules", "explicit_rules", "private_domain_bypass", "private_domain_targets", "default_action"} {
+		for _, k := range []string{"id", "profile", "rules", "explicit_rules", "private_domain_bypass", "private_domain_targets", "default_action"} {
 			if value, ok := set[k]; ok {
 				selected[k] = value
 			}

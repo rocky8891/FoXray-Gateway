@@ -56,7 +56,7 @@ func TestWarpAttributionXrayCoreCorrelationAndDNSExclusion(t *testing.T) {
 			},
 		},
 	}
-	a.attachExistingRoutingWebhooks(engine)
+	a.attachRoutingWebhooks(engine)
 	raw, _ := json.Marshal(engine)
 	enginePath := filepath.Join(a.base, "engine.json")
 	if err := os.WriteFile(enginePath, raw, 0600); err != nil {

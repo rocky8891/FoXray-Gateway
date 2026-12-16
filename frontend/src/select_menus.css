@@ -267,3 +267,46 @@ main[data-module-page] .xray-capture-exclusions > .xray-capture-exclusions-group
 main[data-module-page] .xray-proxy-panel > :is(.xray-observation-policy, .xray-capture-exclusions) > :is(.settings-section-title, .xray-capture-exclusions-groups, .xray-dns-switches, .form-grid) {
   min-width: 0;
 }
+
+/* The account menu is portalled to the shared popup layer. */
+.action-menu-popup:has(> .account-menu-heading) {
+  width: min(236px, calc(100vw - 16px));
+  padding: 6px;
+  overscroll-behavior: contain;
+}
+.account-menu-heading {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px 12px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.account-menu-heading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 24px;
+}
+.action-menu-popup .account-menu-heading ~ .action-menu-item {
+  position: relative;
+  min-height: 42px;
+  padding-inline: 12px;
+  gap: 10px;
+  font-size: 14px;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+.account-menu-heading ~ a.action-menu-item { color: var(--muted); }
+.account-menu-heading ~ a.action-menu-item:is(:hover,:focus-visible) { color: var(--text); }
+.action-menu-popup .account-menu-heading ~ a.action-menu-item > .external-mark { flex: none; }
+.account-menu-heading ~ .menu-divider { margin-top: 11px; }
+.account-menu-heading ~ .menu-divider::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0 auto;
+  border-top: 1px solid var(--line);
+}

@@ -18,7 +18,7 @@ func TestProxyRuleSnapshotsAreExactImmutableAndPublic(t *testing.T) {
 	}}}
 	write := func() {
 		t.Helper()
-		a.attachExistingRoutingWebhooks(engine)
+		a.attachRoutingWebhooks(engine)
 		raw, _ := json.Marshal(engine)
 		if err := os.WriteFile(filepath.Join(a.base, "engine.json"), raw, 0600); err != nil {
 			t.Fatal(err)
@@ -78,7 +78,7 @@ func TestProxyRuleSnapshotBoundsAndCallbackValidation(t *testing.T) {
 		domains[i] = "domain:example.com"
 	}
 	engine := M{"routing": M{"rules": []any{M{"type": "field", "domain": domains, "outboundTag": "out-direct"}}}}
-	a.attachExistingRoutingWebhooks(engine)
+	a.attachRoutingWebhooks(engine)
 	snapshots := a.proxyRuleSnapshots(engine, map[string]proxyOutboundSnapshot{"out-direct": {class: "direct"}})
 	for _, snapshot := range snapshots {
 		if snapshot.Conditions[0].Total != 250 || len(snapshot.Conditions[0].Values) != 200 {
@@ -189,7 +189,7 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	}
 	// private_domain_bypass=false -> P1=私网IP排除, P2=youtube, P3=disabled-rule(skipped), P4=google, default=默认直连.
 	// Note: #1=smartdns-direct, #2=smartdns-proxy (not tun, must NOT get "default" tag).
-	// #3=P2 QUIC block, #4=P2 WARP, #5=P4 QUIC block, #6=P4 proxy, #7=probe-n1, #8=DNS, #9=default direct, #10=trailing fallback.
+	// #3=P2 QUIC block, #4=P2 WARP, #5=P4 QUIC block, #6=P4 proxy, #7=probe-n1, #8=DNS, #9=default direct. Telemetry never adds a fallback.
 	if byPos[2] == nil || strings.HasPrefix(byPos[2].Name, "default") {
 		t.Fatalf("smartdns-proxy rule must not get default tag: %+v", byPos[2])
 	}
@@ -199,7 +199,7 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	if byPos[6] == nil || byPos[6].Name != "P4 · 域名代理 · 第 6 条" {
 		t.Fatalf("unexpected P4 snapshot: %+v", byPos[6])
 	}
-	if byPos[9] == nil || byPos[9].Name != "default · 默认直连 · 第 9 条" {
+	if len(byPos) != 9 || byPos[9] == nil || byPos[9].Name != "default · 默认直连 · 第 9 条" {
 		t.Fatalf("unexpected default snapshot: %+v", byPos[9])
 	}
 
@@ -209,7 +209,7 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 		delete(obj(v), "ruleTag")
 		delete(obj(v), "webhook")
 	}
-	a.attachExistingRoutingWebhooks(legacyEngine)
+	a.attachRoutingWebhooks(legacyEngine)
 	legacySnaps := a.proxyRuleSnapshots(legacyEngine, outbounds)
 	legacyByPos := map[int]*proxyRuleSnapshot{}
 	for _, s := range legacySnaps {

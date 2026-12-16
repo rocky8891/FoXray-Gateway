@@ -157,7 +157,8 @@ func renderEngineRulesWithPriority(rows []any, selected string, available map[st
 		}
 		rule := M{"type": "field", "inboundTag": []string{"tun"}, "network": r["network"], "outboundTag": tag}
 		if str(r["layer"]) == "fallback" {
-			rule["ruleTag"] = "default"
+			// A legacy IPv4 selector can precede the final all-family fallback.
+			rule["ruleTag"] = "legacy.default." + strconv.Itoa(idx+1)
 		} else if firstPriority > 0 {
 			rule["ruleTag"] = "P" + strconv.Itoa(firstPriority+idx)
 		}

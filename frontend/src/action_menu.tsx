@@ -16,6 +16,9 @@ export type MenuAction = {
   disabled?: boolean;
   title?: string;
   icon?: ReactNode;
+  href?: string;
+  danger?: boolean;
+  divider?: boolean;
 };
 
 function MenuLayer({
@@ -23,6 +26,7 @@ function MenuLayer({
   anchor,
   rootId,
   label,
+  heading,
   submenu = false,
   close,
   back,
@@ -31,12 +35,13 @@ function MenuLayer({
   anchor: HTMLElement;
   rootId: string;
   label: string;
+  heading?: ReactNode;
   submenu?: boolean;
   close: (focus?: boolean) => void;
   back?: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null),
-    buttons = useRef<(HTMLButtonElement | null)[]>([]);
+    buttons = useRef<(HTMLElement | null)[]>([]);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const [child, setChild] = useState<number | null>(null);
   const hoverBlocked = useRef<number | null>(null);
@@ -75,7 +80,7 @@ function MenuLayer({
     const resizeObserver = new ResizeObserver(place);
     if (menu.current) resizeObserver.observe(menu.current);
     menu.current
-      ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
       ?.focus();
     addEventListener("resize", place);
     addEventListener("scroll", place, true);
@@ -114,10 +119,10 @@ function MenuLayer({
               e.preventDefault();
               e.stopPropagation();
               const list = buttons.current.filter(
-                (b): b is HTMLButtonElement => !!b && !b.disabled,
+                (b): b is HTMLElement => !!b && !b.matches(":disabled"),
               );
               const index = list.indexOf(
-                document.activeElement as HTMLButtonElement,
+                document.activeElement as HTMLElement,
               );
               const next =
                 e.key === "Home"
@@ -130,7 +135,18 @@ function MenuLayer({
             }
           }}
         >
-          {actions.map((action, index) => (
+          {heading}
+          {actions.map((action, index) => action.href && !action.disabled ? (
+            <a key={action.label + index} role="menuitem"
+              className={"action-menu-item" + (action.divider ? " menu-divider" : "")}
+              href={action.href} target="_blank" rel="noopener noreferrer"
+              ref={node => { buttons.current[index] = node; }}
+              onMouseEnter={() => setChild(null)} onFocus={() => setChild(null)}
+              onKeyDown={e => { if (e.key === " ") { e.preventDefault(); e.currentTarget.click(); } }}
+              onClick={() => close(true)}>
+              {action.icon}<span>{action.label}</span><span aria-hidden="true" className="external-mark">↗</span>
+            </a>
+          ) : (
             <button
               key={action.label + index}
               ref={(node) => {
@@ -140,7 +156,8 @@ function MenuLayer({
               type="button"
               className={
                 "action-menu-item" +
-                (/删除/.test(action.label) ? " danger" : "")
+                (action.danger || /删除/.test(action.label) ? " danger" : "") +
+                (action.divider ? " menu-divider" : "")
               }
               title={action.title}
               disabled={action.disabled}
@@ -233,6 +250,7 @@ export function ActionMenu({
   triggerLabel = "操作",
   showLabel = false,
   triggerIcon,
+  heading,
 }: {
   label: string;
   primary?: MenuAction;
@@ -240,6 +258,7 @@ export function ActionMenu({
   triggerLabel?: string;
   showLabel?: boolean;
   triggerIcon?: ReactNode;
+  heading?: ReactNode;
 }) {
   const actions = primary ? [primary, ...items] : items;
   const [open, setOpen] = useState(false),
@@ -303,7 +322,8 @@ export function ActionMenu({
           actions={actions}
           anchor={anchor.current}
           rootId={id}
-          label={label + "操作"}
+          label={heading ? triggerLabel : label + "操作"}
+          heading={heading}
           close={close}
         />
       )}

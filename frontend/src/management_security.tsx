@@ -5,7 +5,7 @@ import type { DDNSItem } from "./management_ddns";
 import { createPortal } from "react-dom";
 import { ActionMenu } from "./action_menu";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Eye, EyeOff, LockKeyhole, LogOut, Shield, UserCircle, Users } from "lucide-react";
+import { BookOpen, Globe, Eye, EyeOff, LockKeyhole, LogOut, Shield, UserCircle, Users } from "lucide-react";
 import { HomeMonitorScreen } from "./home_monitor_screen";
 import { Button, ErrorLine, Field, Modal, PageHeader, Panel, SettingsSection, useResource } from "./ui";
 
@@ -171,7 +171,9 @@ export function ManagementUserSettings() {
   </form>;
 }
 
-export function ManagementUserMenu() {
+const projectURL = "https://github.com/rocky8891/FoXray-Gateway";
+
+export function ManagementUserMenu({ go }: { go: (page: "settings" | "logs") => void }) {
   const session = useResource<Session>("/api/management/session", 15000);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -188,11 +190,20 @@ export function ManagementUserMenu() {
     catch (failure) { setError(failure instanceof Error ? failure.message : "修改密码失败"); }
     finally { setBusy(false); }
   }
-  if (session.data?.mode === "off") return null;
+  if (!session.data?.authenticated || session.data.mode === "off") return null;
   return <div className="management-user-menu">
-    <ActionMenu label="" triggerLabel="用户菜单" triggerIcon={<UserCircle size={20} />} items={[
+    <ActionMenu label="" triggerLabel="用户菜单" triggerIcon={<UserCircle size={20} />}
+      heading={<div className="account-menu-heading" role="presentation">
+        <strong dir="auto" title={username}>{username || "管理账户"}</strong>
+        <span>{session.data.mode === "password" ? "仅密码登录" : "管理员账户"}</span>
+      </div>}
+      items={[
+      {label: "全局设置", icon: <Users size={16} />, onClick: () => go("settings")},
       {label: "修改密码", icon: <LockKeyhole size={16} />, disabled: !username, onClick: () => {setError(""); setOpen(true);}},
-      {label: "退出登录", icon: <LogOut size={16} />, onClick: () => void managementRequest("/api/management/logout", {}).then(signedOut).catch(() => {setError("退出登录失败，请重试"); setOpen(true);})},
+      {label: "操作日志", icon: <Shield size={16} />, onClick: () => go("logs")},
+      {label: "反馈 / 提问题", icon: <BookOpen size={16} />, href: projectURL + "/issues", divider: true},
+      {label: "GitHub 项目主页", icon: <Globe size={16} />, href: projectURL},
+      {label: "退出登录", danger: true, divider: true, icon: <LogOut size={16} />, onClick: () => void managementRequest("/api/management/logout", {}).then(signedOut).catch(() => {setError("退出登录失败，请重试"); setOpen(true);})},
     ]} />
     {open && createPortal(<Modal className="management-password-dialog" title="修改密码" onClose={() => {if (!busy) setOpen(false);}}>
       <form onSubmit={change}>

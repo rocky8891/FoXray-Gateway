@@ -259,7 +259,7 @@ func warpDNSDecisionIndexed(c M, domain string) (string, M, int, error) {
 		r := obj(v)
 		// Ports describe the eventual connection, not the DNS transport.
 		// A port-scoped rule cannot choose a universal upstream for a name.
-		if str(r["port"]) != "" {
+		if str(r["network"]) == "icmp" || str(r["port"]) != "" {
 			continue
 		}
 		matched := r["type"] == "any"

@@ -9,7 +9,6 @@ import {
   TrafficWindowControl,
   useTrafficWindow,
 } from "./traffic_window";
-import { TrafficHistorySettings } from "./traffic_history_settings";
 import { HostChart, formatRate, formatCapacity } from "./host";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { FilterBar, filterNodes, filterDefaults, type Filters } from "./nodes";
@@ -33,7 +32,6 @@ import {
   Field,
   PageHeader,
   Panel,
-  Modal,
   Table,
   useResource,
   type Column,
@@ -81,7 +79,6 @@ export function TrafficPage({
   range?: TimeRange;
   viewControl?: React.ReactNode;
 }) {
-  const [historySettings, setHistorySettings] = useState(false);
   const [statisticsQuery, setStatisticsQuery] = useState("");
   const [statisticsProtocol, setStatisticsProtocol] = useState("all");
   const [aggregation, setAggregation] = useState("auto");
@@ -379,11 +376,6 @@ export function TrafficPage({
   ];
   return (
     <div className="traffic-page">
-      {historySettings && (
-        <Modal title="流量记录设置" onClose={() => setHistorySettings(false)}>
-          <TrafficHistorySettings act={act} module={module} />
-        </Modal>
-      )}
       <Panel className="traffic-filters">
         <PageHeader
           actions={layout.control}
@@ -572,10 +564,7 @@ export function TrafficPage({
                   </div>
                 </div>
               }
-              actions={<>
-                {zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}
-                <Button onClick={() => setHistorySettings(true)}>记录间隔设置</Button>
-              </>}
+              actions={zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}
               icon={<ChartNoAxesCombined size={20} />}
               description={flowChartDescription(bucket)}
             />

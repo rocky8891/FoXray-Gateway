@@ -14,20 +14,20 @@ import (
 
 // Only public metadata is retained. No outbound configuration or credentials enter the store.
 type proxyObservation struct {
-	ID            string             `json:"id"`
-	Time          float64            `json:"time"`
-	Source        string             `json:"source"`
-	Destination   string             `json:"destination"`
-	Domain        string             `json:"domain"`
-	Protocol      string             `json:"protocol"`
-	Entry         string             `json:"entry"`
-	Rule          string             `json:"rule"`
-	RuleID        string             `json:"rule_id"`
-	PolicyVersion string             `json:"policy_version"`
-	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
-	Outbound      string             `json:"outbound"`
-	OutboundTag   string             `json:"outbound_tag"`
-	Exit          string             `json:"exit"`
+	ID              string             `json:"id"`
+	Time            float64            `json:"time"`
+	Source          string             `json:"source"`
+	Destination     string             `json:"destination"`
+	Domain          string             `json:"domain"`
+	Protocol        string             `json:"protocol"`
+	Entry           string             `json:"entry"`
+	Rule            string             `json:"rule"`
+	RuleID          string             `json:"rule_id"`
+	PolicyVersion   string             `json:"policy_version"`
+	RuleSnapshot    *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
+	Outbound        string             `json:"outbound"`
+	OutboundTag     string             `json:"outbound_tag"`
+	Exit            string             `json:"exit"`
 	ExitExpected    bool               `json:"exit_expected"`
 	Result          string             `json:"result"`
 	Basis           string             `json:"basis"`
@@ -260,7 +260,7 @@ func (s *proxyObservationStore) isWarpDNSFlowLocked(proto, src, dst string, stam
 func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservation, at time.Time) bool {
 	s.pruneLocked(at)
 	bestIdx := -1
-	bestDiff := 16.0
+
 	for i := 0; i < s.count; i++ {
 		idx := (s.head + i) % len(s.rows)
 		existing := &s.rows[idx]
@@ -271,8 +271,10 @@ func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservati
 		if diff < 0 {
 			diff = -diff
 		}
-		if diff <= 15 && diff < bestDiff {
-			bestDiff = diff
+		if diff <= 15 {
+			if bestIdx >= 0 {
+				return false
+			}
 			bestIdx = idx
 		}
 	}
@@ -311,7 +313,7 @@ func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, if
 		lo, hi = stamp-600, stamp+15
 	}
 	bestUnlinked := -1
-	bestDiff := 1e18
+
 	for i := 0; i < s.count; i++ {
 		idx := (s.head + i) % len(s.rows)
 		row := &s.rows[idx]
@@ -321,18 +323,11 @@ func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, if
 		if row.Time < lo || row.Time > hi {
 			continue
 		}
-		ref := firstSeen
-		if ref <= 0 {
-			ref = row.Time
+		// A destination and a timestamp cannot distinguish concurrent clients.
+		if bestUnlinked >= 0 {
+			return false, nil, true
 		}
-		diff := row.Time - ref
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff < bestDiff {
-			bestDiff = diff
-			bestUnlinked = idx
-		}
+		bestUnlinked = idx
 	}
 	if bestUnlinked >= 0 {
 		row := &s.rows[bestUnlinked]
@@ -494,11 +489,13 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 					s.addLocked(obs, at)
 					continue
 				}
-				if conflict && xrayOwned {
-					obs.Entry = "Xray / tun"
+				if conflict {
+					if xrayOwned {
+						obs.Entry = "Xray / 出站"
+						obs.OutboundTag = "out-warp"
+					}
 					obs.Rule = "多规则冲突"
-					obs.OutboundTag = "out-warp"
-					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但同目标在观测窗口内并发命中了多条不同核心规则，无法单条唯一关联。"
+					obs.Basis = "同目标在观测窗口内有多个候选连接，无法唯一关联入口和规则。"
 					s.addLocked(obs, at)
 					continue
 				}

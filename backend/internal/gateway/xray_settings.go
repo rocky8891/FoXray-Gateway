@@ -87,7 +87,8 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		networkConfig[key] = oldConfig[key]
 	}
 	routingChanged := fingerprint(routingComparable(networkConfig)) != fingerprint(routingComparable(oldConfig))
-	if routingChanged && (yes(next["enabled"]) || wasApplied) {
+	appliedByProxy := routingChanged && (yes(next["enabled"]) || wasApplied)
+	if appliedByProxy {
 		if err := a.proxyControlConfigLocked(next, next, uiAction...); err != nil {
 			if icmpChanged {
 				_ = writeJSON(filepath.Join(a.base, "icmp-policy.json"), oldICMP)
@@ -106,10 +107,14 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		}
 	}
 	a.mu.Lock()
-	a.cfg, a.icmp = next, newICMP
-	err = a.persist()
+	a.icmp = newICMP
+	// The proxy path already persisted the normalized configuration and committed DNS.
+	if !appliedByProxy {
+		a.cfg = next
+		err = a.persist()
+	}
 	a.mu.Unlock()
-	if err == nil {
+	if err == nil && !appliedByProxy {
 		err = a.syncDNSPolicy()
 	}
 	if err != nil {
@@ -126,10 +131,7 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		a.markDNSDirty()
 	}
 	if err != nil {
-		if routingChanged && (wasApplied || yes(next["enabled"])) {
-			_ = a.proxyControlConfigLocked(oldConfig, oldConfig, uiAction...)
-		}
-		_ = writeJSON(filepath.Join(a.base, "config.json"), oldConfig)
+		err = errors.Join(err, writeJSON(filepath.Join(a.base, "config.json"), oldConfig))
 		if icmpChanged {
 			_ = writeJSON(filepath.Join(a.base, "icmp-policy.json"), oldICMP)
 		}
