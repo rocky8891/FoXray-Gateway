@@ -26,3 +26,7 @@
 - [连接归因](../backend/internal/gateway/proxy_observations.go)优先核对 DNS 流、原始 NAT 记录与套接字。发现曾经将已匹配回调复用到另一个同目标连接。现在只允许未关联事件参与，缺失时间戳不扩大搜索范围。隧道地址只作为地址证据。缺少进程、原始元组或回调仍可能无法确认入口。
 - [草稿推演](../backend/internal/gateway/routing_simulation.go)只处理分流字段，不读取节点密钥，不调用系统维护。冲突检查覆盖相同选择条件和当前输入的优先级遮蔽，不穷举正则、不同网段交集或连接复用。
 - [专项回归](../backend/internal/gateway/routing_policy_unified_test.go)覆盖排除域名、上下游优先级、回退、冷却、重复归因、草稿推演、只读与普通 HTTP 入口。两环境的实际 Xray 对 72 组合成配置分别通过校验。复验可用 TestCheckRouteMatrix 和 FOXRAY_XRAY_BINARY。未把合成配置应用到现场。
+
+## 2026-12-17 · v0.9.275 升级与 DNS 入口
+
+[部署验收](DEPLOYMENT_v0.9.275.md)核实了两个环境实际监听、进程和两类客户端请求。检查 VPN 客户端问题时，先确认入接口及其是否命中 lanDNSCaptureRules。没有命中接管时，需分开验证 dnsmasq 监听、TCP 握手、TCP DNS 应答、UDP DNS 应答。目标网关回环测试通过不能验证跨接口路径。隔离复现使用两个临时网络命名空间和静态测试域名，结论只适用于现场版本和所测拓扑。
