@@ -219,6 +219,23 @@ func (a *App) receiveDNSObservation(row *dnsQueryObservation, generation uint64)
 		return
 	}
 	s := &a.dnsObservations
+	if row.RuleSnapshot == nil && row.PolicyVersion != "" && row.RuleID != "" {
+		s.mu.Lock()
+		snap := s.lookupRuleSnapshotLocked(row.PolicyVersion, row.RuleID)
+		hasVersion := s.ruleVersions != nil && s.ruleVersions[row.PolicyVersion] != nil
+		s.mu.Unlock()
+		if snap == nil && !hasVersion && a.base != "" {
+			if stored, err := loadDNSPolicy(a.base); err == nil {
+				a.registerDNSRuntimeSnapshots(stored)
+			}
+			s.mu.Lock()
+			snap = s.lookupRuleSnapshotLocked(row.PolicyVersion, row.RuleID)
+			s.mu.Unlock()
+		}
+		if snap != nil {
+			row.RuleSnapshot = snap
+		}
+	}
 	s.mu.Lock()
 	if s.disabled || s.generation != generation {
 		s.mu.Unlock()

@@ -364,7 +364,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/system/history":
 		writeHistoryResponse(w, r, a.host.historyContext(r.Context(), q))
 	case path == "/api/rulesets/geo":
-		writeResponse(w, 200, a.geoView(q.Get("kind"), q.Get("tag")))
+		writeResponse(w, 200, a.geoViewQuery(q))
 	case path == "/api/rulesets/geo-download-status":
 		writeResponse(w, 200, a.geoDownloadStatus(q.Get("kind"), q.Get("id")))
 	case path == "/api/rulesets/system-targets":

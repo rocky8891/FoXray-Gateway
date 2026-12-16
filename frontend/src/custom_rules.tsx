@@ -1,6 +1,6 @@
 import type { OperationNotice } from "./task_center";
 import ngPresets from "./v2rayng_presets.json";
-import { GeoLibraryDialog, GeoTagPicker } from "./geo_library";
+import { GeoLibraryDialog, GeoTagPicker, GeoTagTargetsModal } from "./geo_library";
 import { SettingInfo } from "./ui";
 import { AlertCircle, CheckCircle2, Download, Globe, LoaderCircle, Search, X } from "lucide-react";
 import { ActionMenu } from "./action_menu";
@@ -113,6 +113,7 @@ export function CustomRulesEditor({
   profile = "",
   onImport,
   warpOnly = false,
+  onOpenGeoLibrary,
 }: {
   value: Dict[];
   onChange: (v: Dict[], systemEnabled?: { ip?: boolean; domain?: boolean }) => void;
@@ -124,6 +125,7 @@ export function CustomRulesEditor({
   warpOnly?: boolean;
   editSystemRow?: (row: Dict) => void;
   toggleSystemRow?: (row: Dict, enabled: boolean) => void;
+  onOpenGeoLibrary?: (kind: "geoip" | "geosite") => void;
 }) {
   const displayRows = [...systemRows.filter(row => row.system !== "default"), ...value, ...systemRows.filter(row => row.system === "default")];
   const priorities = new Map(displayRows.map((row, index) => [row, index + 1]));
@@ -137,6 +139,8 @@ export function CustomRulesEditor({
       targets: string[];
       index: number;
       systemRow?: Dict;
+      geoKind?: "geoip" | "geosite";
+      ruleName?: string;
       edit?: boolean;
       text?: string;
     } | null>(null);
@@ -408,6 +412,8 @@ export function CustomRulesEditor({
                       targets: await loadTargets(r),
                       index: filteredRows[i].index,
                       systemRow: r.system === "ip" || r.system === "domain" ? r : undefined,
+                      geoKind: r.type === "geoip" || r.type === "geosite" ? r.type : undefined,
+                      ruleName: ruleDisplayName(r),
                     });
                     setTargetError("");
                   } catch (error) {
@@ -523,7 +529,33 @@ export function CustomRulesEditor({
           </Button></div>
         </Modal>
       )}
-      {targetsView && (
+      {targetsView && targetsView.geoKind && (
+        <GeoTagTargetsModal
+          kind={targetsView.geoKind}
+          tags={targetsView.targets}
+          ruleName={targetsView.ruleName}
+          readOnly={readOnly}
+          canEdit={targetsView.index >= 0}
+          onOpenGeoLibrary={onOpenGeoLibrary}
+          onClose={() => setTargetsView(null)}
+          onSaveTags={(nextTags) => {
+            const original = value[targetsView.index];
+            if (!original) {
+              setTargetError("规则已变更，请重新打开");
+              return;
+            }
+            const { targets_ref, targets_count, ...row } = original;
+            onChange(
+              value.map((r, i) =>
+                i === targetsView.index ? { ...row, targets: nextTags } : r,
+              ),
+            );
+            setTargetsView({ ...targetsView, targets: nextTags });
+            setTargetError("");
+          }}
+        />
+      )}
+      {targetsView && !targetsView.geoKind && (
         <Modal
           title={`IP & 域名 · 共 ${targetsView.targets.length} 个`}
           onClose={() => setTargetsView(null)}
@@ -1097,6 +1129,10 @@ export function RuleSetsEditor({
               change(chosen.id, "private_ip_bypass", ipTogglePolicy(chosen.private_ip_bypass, enabled));
             }}
             editSystemRow={row => setSystemEdit(row.system === "ip" ? "ip" : row.system === "domain" ? "domain" : "default")}
+            onOpenGeoLibrary={(kind) => {
+              sessionStorage.setItem("foxray:geo-kind", kind);
+              setGeoLibraryOpen(true);
+            }}
             readOnly={readOnly || updatePending}
           />
         </Modal>

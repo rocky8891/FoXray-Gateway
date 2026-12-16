@@ -14,6 +14,9 @@ import (
 // field, a subscription, or the original (extensible) rule maps here.
 type dnsRuleWire struct {
 	ID, Type, Action, Network, Protocol, Port, Layer, Node string
+	Name                                                   string   `json:",omitempty"`
+	Priority                                               string   `json:",omitempty"`
+	GeoTags                                                []string `json:",omitempty"`
 	Enabled                                                bool
 	Targets                                                []string
 }
@@ -60,11 +63,19 @@ func dnsAnyStrings(v []string) []any {
 	}
 	return out
 }
-func dnsWireRules(rows []any, warp bool) []dnsRuleWire {
+func dnsWireRules(rows []any, warp bool, priorities []string, geoTags [][]string) []dnsRuleWire {
 	out := make([]dnsRuleWire, len(rows))
 	for i, v := range rows {
 		r := obj(v)
-		out[i] = dnsRuleWire{ID: str(r["id"]), Type: str(r["type"]), Action: str(r["action"]), Network: str(r["network"]), Protocol: str(r["protocol"]), Port: str(r["port"]), Layer: str(r["layer"]), Node: str(r["node_id"]), Enabled: yes(r["enabled"])}
+		prio := str(r["_priority"])
+		if prio == "" && i < len(priorities) {
+			prio = priorities[i]
+		}
+		tags := dnsOnlyStrings(r["_geo_tags"])
+		if len(tags) == 0 && i < len(geoTags) {
+			tags = dnsOnlyStrings(geoTags[i])
+		}
+		out[i] = dnsRuleWire{ID: str(r["id"]), Name: firstNonempty(str(r["name"]), str(r["remark"])), Priority: prio, GeoTags: tags, Type: str(r["type"]), Action: str(r["action"]), Network: str(r["network"]), Protocol: str(r["protocol"]), Port: str(r["port"]), Layer: str(r["layer"]), Node: str(r["node_id"]), Enabled: yes(r["enabled"])}
 		// Keep WARP row indexes stable, including non-DNS selectors.
 		if !warp || r["type"] == "domain" {
 			out[i].Targets = dnsOnlyStrings(r["targets"])
@@ -75,7 +86,17 @@ func dnsWireRules(rows []any, warp bool) []dnsRuleWire {
 func dnsReadRules(rows []dnsRuleWire) []any {
 	out := make([]any, len(rows))
 	for i, r := range rows {
-		out[i] = M{"id": r.ID, "type": r.Type, "action": r.Action, "network": r.Network, "protocol": r.Protocol, "port": r.Port, "layer": r.Layer, "node_id": r.Node, "enabled": r.Enabled, "targets": dnsAnyStrings(r.Targets)}
+		m := M{"id": r.ID, "type": r.Type, "action": r.Action, "network": r.Network, "protocol": r.Protocol, "port": r.Port, "layer": r.Layer, "node_id": r.Node, "enabled": r.Enabled, "targets": dnsAnyStrings(r.Targets)}
+		if r.Name != "" {
+			m["name"] = r.Name
+		}
+		if r.Priority != "" {
+			m["_priority"] = r.Priority
+		}
+		if len(r.GeoTags) > 0 {
+			m["_geo_tags"] = dnsAnyStrings(r.GeoTags)
+		}
+		out[i] = m
 	}
 	return out
 }
@@ -102,7 +123,7 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 	if err = validateDNSPrivateUpstreams(cfg); err != nil {
 		return nil, err
 	}
-	p := &dnsPolicyWire{Schema: 1, LAN: applied && (yes(cfg["capture_lan"]) || yes(cfg["capture_host"])) && yes(cfg["lan_dns_intercept"]), Direct: direct, Proxy: proxy, Transport: dnsUpstreamTransport(cfg), Profile: str(x["route_profile"]), DefaultAction: str(x["_default_action"]), ForceProxy: yes(x["dns_force_proxy"]), Explicit: yes(x["_explicit_rules"]), PrivateBypass: privateDomainBypass(cfg), PrivateTargets: effectivePrivateDomains(cfg), DirectDomains: dnsOnlyStrings(x["_direct_domains"]), ProxyDomains: dnsOnlyStrings(x["_proxy_domains"]), Rules: dnsWireRules(arr(x["custom_rules"]), false), Ports: map[string]int{}}
+	p := &dnsPolicyWire{Schema: 1, LAN: applied && (yes(cfg["capture_lan"]) || yes(cfg["capture_host"])) && yes(cfg["lan_dns_intercept"]), Direct: direct, Proxy: proxy, Transport: dnsUpstreamTransport(cfg), Profile: str(x["route_profile"]), DefaultAction: str(x["_default_action"]), ForceProxy: yes(x["dns_force_proxy"]), Explicit: yes(x["_explicit_rules"]), PrivateBypass: privateDomainBypass(cfg), PrivateTargets: effectivePrivateDomains(cfg), DirectDomains: dnsOnlyStrings(x["_direct_domains"]), ProxyDomains: dnsOnlyStrings(x["_proxy_domains"]), Rules: dnsWireRules(arr(x["custom_rules"]), false, nil, nil), Ports: map[string]int{}}
 	for _, v := range arr(cfg["dns_private_upstreams"]) {
 		r := obj(v)
 		p.Private = append(p.Private, dnsPrivateWire{str(r["suffix"]), dnsOnlyStrings(r["servers"])})
@@ -115,7 +136,7 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 		return nil, err
 	}
 	if err == nil {
-		p.Warp = dnsWireRules(w.rules, true)
+		p.Warp = dnsWireRules(w.rules, true, w.priorities, w.geoTags)
 		p.WarpVersion = w.version
 		p.WarpFallback = w.fallback
 	}
@@ -198,7 +219,15 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 				return nil, errors.New("无效的 WARP 策略代次")
 			}
 		}
-		w["_warp_policy"] = &warpRoutingPolicy{version: p.WarpVersion, rules: dnsReadRules(p.Warp), fallback: p.WarpFallback}
+		warpPriorities := make([]string, len(p.Warp))
+		warpGeoTags := make([][]string, len(p.Warp))
+		for i, wr := range p.Warp {
+			warpPriorities[i] = wr.Priority
+			if len(wr.GeoTags) > 0 {
+				warpGeoTags[i] = slices.Clone(wr.GeoTags)
+			}
+		}
+		w["_warp_policy"] = &warpRoutingPolicy{version: p.WarpVersion, rules: dnsReadRules(p.Warp), priorities: warpPriorities, geoTags: warpGeoTags, fallback: p.WarpFallback}
 		w["_warp_policy_version"] = p.WarpVersion
 		w["_dns_policy_version"] = p.WarpVersion
 	} else {

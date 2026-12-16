@@ -31,6 +31,8 @@ type App struct {
 	measurementMu                           sync.Mutex
 	publicRulesMu                           sync.Mutex
 	publicRules                             M
+	geoCacheMu                              sync.Mutex
+	geoCache                                map[string]geoCacheEntry
 	logPolicyMu                             sync.RWMutex
 	logPruneMu                              sync.Mutex
 	logPolicies                             M

@@ -33,6 +33,11 @@ func validateDNSPrivateUpstreams(c M) error {
 }
 
 func dnsPrivateServers(c M, name string) []string {
+	_, servers := dnsPrivateMatch(c, name)
+	return servers
+}
+
+func dnsPrivateMatch(c M, name string) (string, []string) {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	longest := ""
 	var selected []string
@@ -47,7 +52,7 @@ func dnsPrivateServers(c M, name string) []string {
 			}
 		}
 	}
-	return selected
+	return longest, selected
 }
 
 func validDNSSuffix(value string) bool {

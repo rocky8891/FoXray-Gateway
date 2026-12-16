@@ -149,48 +149,49 @@ export function MonitoringHub({
     : ["traffic", "latency", "connections"].find((key) =>
         monitorEnabled(state, active, key),
       ) || "";
-  const viewControl = (
-    <div className="monitor-view-picker">
-      <IconSelect
-        label="监控视图"
-        value={view}
-        onChange={setView}
-        options={[
-          {
-            value: "traffic",
-            label: "流量监控",
-            icon: <ChartNoAxesCombined size={20} />,
-            tone: "green",
-            disabled: !monitorEnabled(state, active, "traffic"),
-          },
-          {
-            value: "latency",
-            label: "延迟监控",
-            icon: <Activity size={20} />,
-            tone: "blue",
-            disabled: !monitorEnabled(state, active, "latency"),
-          },
-          {
-            value: "connections",
-            label: "活动连接",
-            icon: <ConnectionIcon size={20} />,
-            tone: "purple",
-            disabled: !monitorEnabled(state, active, "connections"),
-          },
-          ...(!view
-            ? [
-                {
-                  value: "",
-                  label: "监控已关闭",
-                  icon: <ConnectionIcon size={20} />,
-                  tone: "muted",
-                  disabled: true,
-                },
-              ]
-            : []),
-        ]}
-      />
-    </div>
+  const viewTabs = [
+    {
+      value: "traffic",
+      label: "流量监控",
+      icon: <ChartNoAxesCombined size={18} />,
+      enabled: monitorEnabled(state, active, "traffic"),
+    },
+    {
+      value: "latency",
+      label: "延迟监控",
+      icon: <Activity size={18} />,
+      enabled: monitorEnabled(state, active, "latency"),
+    },
+    {
+      value: "connections",
+      label: "活动连接",
+      icon: <ConnectionIcon size={18} />,
+      enabled: monitorEnabled(state, active, "connections"),
+    },
+  ];
+  const viewNav = (
+    <nav className="section-shortcuts" aria-label="监控视图目录">
+      <div className="section-shortcuts-list" role="tablist" aria-label="监控视图">
+        {viewTabs.map((item) => {
+          const isActive = view === item.value;
+          return (
+            <button
+              key={item.value}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              disabled={!item.enabled}
+              title={!item.enabled ? "该监控项已在监控设置中关闭" : undefined}
+              className={"section-shortcut-pill" + (isActive ? " is-active" : "")}
+              onClick={() => setView(item.value)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
   );
   return (
     <div className="module-page monitoring-module-page">
@@ -204,9 +205,9 @@ export function MonitoringHub({
       />
       {active === "xray" || active === "warp" || active === "wireguard" ? (
         <>
+          {viewNav}
           {!view ? (
             <Panel>
-              {viewControl}
               <Empty>本模块监控项均已关闭，可在监控设置中开启。</Empty>
             </Panel>
           ) : view === "connections" ? (
@@ -215,14 +216,12 @@ export function MonitoringHub({
               act={act}
               module={active}
               range={range}
-              viewControl={viewControl}
             />
           ) : active === "wireguard" ? (
             <WireGuardMonitor
               state={state}
               act={act}
               view={view}
-              viewControl={viewControl}
               range={range}
             />
           ) : view === "traffic" ? (
@@ -230,7 +229,6 @@ export function MonitoringHub({
               key={active}
               state={scopedState(state, active)}
               act={act}
-              viewControl={viewControl}
               range={range}
               module={active}
             />
@@ -239,7 +237,6 @@ export function MonitoringHub({
               act={act}
               key={active}
               state={scopedState(state, active)}
-              viewControl={viewControl}
               range={range}
               module={active}
             />

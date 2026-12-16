@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -132,6 +134,13 @@ func parseGeo(kind string, b []byte) (map[string][]string, error) {
 	return groups, err
 }
 
+type geoCacheEntry struct {
+	hash   string
+	size   int64
+	modAt  int64
+	groups map[string][]string
+}
+
 func (a *App) geoPath(hash string) string {
 	return filepath.Join(a.base, "private", "geo-library", hash+".dat")
 }
@@ -140,11 +149,33 @@ func (a *App) geoRead(kind string, entry M) (map[string][]string, error) {
 	if !geoDigest.MatchString(hash) {
 		return nil, errors.New("请先安装共享 " + kind + " 规则库")
 	}
-	b, e := os.ReadFile(a.geoPath(hash))
+	path := a.geoPath(hash)
+	info, statErr := os.Stat(path)
+	if statErr != nil || info.Size() > 64<<20 {
+		return nil, errors.New("共享规则库文件不可用或校验失败")
+	}
+	a.geoCacheMu.Lock()
+	if cached, ok := a.geoCache[kind]; ok && cached.hash == hash && cached.size == info.Size() && cached.modAt == info.ModTime().UnixNano() {
+		groups := cached.groups
+		a.geoCacheMu.Unlock()
+		return groups, nil
+	}
+	a.geoCacheMu.Unlock()
+	b, e := os.ReadFile(path)
 	if e != nil || len(b) > 64<<20 || fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
 		return nil, errors.New("共享规则库文件不可用或校验失败")
 	}
-	return parseGeo(kind, b)
+	groups, err := parseGeo(kind, b)
+	if err != nil {
+		return nil, err
+	}
+	a.geoCacheMu.Lock()
+	if a.geoCache == nil {
+		a.geoCache = map[string]geoCacheEntry{}
+	}
+	a.geoCache[kind] = geoCacheEntry{hash: hash, size: info.Size(), modAt: info.ModTime().UnixNano(), groups: groups}
+	a.geoCacheMu.Unlock()
+	return groups, nil
 }
 func geoKind(r M) string {
 	k := str(r["type"])
@@ -233,11 +264,33 @@ func (a *App) geoLibrary() M {
 	return clone(obj(a.cfg["geo_library"]))
 }
 func (a *App) geoView(kind, tag string) M {
+	q := url.Values{}
+	q.Set("kind", kind)
+	if tag != "" {
+		q.Set("tag", tag)
+	}
+	return a.geoViewQuery(q)
+}
+func (a *App) geoViewQuery(q url.Values) M {
+	kind := q.Get("kind")
+	tag := strings.ToLower(strings.TrimSpace(q.Get("tag")))
+	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	page, _ := strconv.Atoi(q.Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(q.Get("page_size"))
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	if pageSize > 500 {
+		pageSize = 500
+	}
 	lib := a.geoLibrary()
 	a.mu.RLock()
 	strategy, shared := configuredGeoStrategy(a.cfg), str(a.cfg["geo_strategy"]) != ""
 	a.mu.RUnlock()
-	result := M{"library": lib, "sources": geoSources, "geo_strategy": strategy, "geo_strategy_shared": shared}
+	result := M{"library": lib, "sources": geoSources, "geo_strategy": strategy, "geo_strategy_shared": shared, "installed": false}
 	if kind != "geoip" && kind != "geosite" {
 		return result
 	}
@@ -245,15 +298,42 @@ func (a *App) geoView(kind, tag string) M {
 	if e != nil {
 		return result
 	}
+	result["installed"] = true
 	tags := make([]string, 0, len(groups))
 	for k := range groups {
 		tags = append(tags, k)
 	}
 	sort.Strings(tags)
 	result["tags"] = tags
-	if rows := groups[tag]; len(rows) > 0 {
-		result["count"] = len(rows)
-		result["items"] = rows[:min(50, len(rows))]
+	if tag != "" {
+		rows := groups[tag]
+		result["tag"] = tag
+		result["tag_found"] = len(rows) > 0
+		result["total_count"] = len(rows)
+		filtered := rows
+		if search != "" && len(rows) > 0 {
+			filtered = make([]string, 0, min(len(rows), 256))
+			for _, item := range rows {
+				if strings.Contains(strings.ToLower(item), search) {
+					filtered = append(filtered, item)
+				}
+			}
+		}
+		total := len(filtered)
+		pages := max(1, (total+pageSize-1)/pageSize)
+		if page > pages {
+			page = pages
+		}
+		start := min((page-1)*pageSize, total)
+		end := min(start+pageSize, total)
+		items := []string{}
+		if end > start {
+			items = append(items, filtered[start:end]...)
+		}
+		result["count"] = total
+		result["page"] = page
+		result["page_size"] = pageSize
+		result["items"] = items
 	}
 	return result
 }

@@ -16,19 +16,23 @@ type warpRoutingPolicy struct {
 	version    string
 	rules      []any
 	priorities []string
+	geoTags    [][]string
 	fallback   string
 }
 
 func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 	rows := []any{}
 	priorities := []string{}
+	geoTags := [][]string{}
 	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
 		rows = append(rows, M{"enabled": true, "type": "domain", "targets": domains, "network": "all", "action": "direct"})
 		priorities = append(priorities, "")
+		geoTags = append(geoTags, nil)
 	}
 	if privateDomainBypass(c) {
 		rows = append(rows, M{"enabled": true, "type": "domain", "targets": effectivePrivateDomains(c), "network": "all", "action": "direct"})
 		priorities = append(priorities, "P2")
+		geoTags = append(geoTags, nil)
 	}
 	firstPriority := ruleSetFirstRulePriority(c)
 	for idx, v := range activeRules(c) {
@@ -39,6 +43,11 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 				tag = "default"
 			}
 			priorities = append(priorities, tag)
+			if geoKind(obj(v)) != "" {
+				geoTags = append(geoTags, dnsOnlyStrings(obj(v)["targets"]))
+			} else {
+				geoTags = append(geoTags, nil)
+			}
 		}
 	}
 	resolved, err := a.resolveGeoRules(c, rows)
@@ -56,6 +65,7 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 			if len(arr(domains[action])) > 0 {
 				resolved = append(resolved, M{"enabled": true, "type": "domain", "network": "all", "action": action, "targets": domains[action]})
 				priorities = append(priorities, "")
+				geoTags = append(geoTags, nil)
 			}
 		}
 	}
@@ -72,7 +82,7 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 			return nil, errors.New("仅 WARP 接管不能使用指定 Xray 节点，请改为 WARP 或使用 Xray 接管")
 		}
 	}
-	p := &warpRoutingPolicy{rules: resolved, priorities: priorities, fallback: fallback}
+	p := &warpRoutingPolicy{rules: resolved, priorities: priorities, geoTags: geoTags, fallback: fallback}
 	p.version = fingerprint(M{"rules": resolved, "fallback": fallback, "exclusions": c["capture_exclusions"], "bypass": c["bypass_ips"]})[:16]
 	return p, nil
 }

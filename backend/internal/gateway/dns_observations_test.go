@@ -36,14 +36,89 @@ func TestDNSObservationRecordsDecisionAndNXDOMAIN(t *testing.T) {
 		t.Fatal("query not recorded exactly once", len(rows))
 	}
 	r := rows[0]
-	if reply[3]&15 != 3 || r.Result != "NXDOMAIN" || r.RuleID != "test-rule" || r.Rule != "域名直连" || r.Source != "192.0.2.10" || r.Upstream != "192.0.2.1:53" || r.Type != "AAAA" || r.PolicyVersion == "" || len(r.Attempts) != 1 {
+	if reply[3]&15 != 3 || r.Result != "NXDOMAIN" || r.RuleID != "test-rule" || r.Rule != "P3 · 域名直连" || r.Source != "192.0.2.10" || r.Upstream != "192.0.2.1:53" || r.Type != "AAAA" || r.PolicyVersion == "" || len(r.Attempts) != 1 || r.RuleSnapshot == nil || r.RuleSnapshot.Position != 3 {
 		t.Fatalf("incorrect evidence: %+v", r)
 	}
 	old := r.PolicyVersion
 	d.app.cfg["custom_rules"] = nil
 	d.invalidate()
-	if d.app.dnsObservations.detail(r.ID).Rule != "域名直连" || r.PolicyVersion != old {
+	detail := d.app.dnsObservations.detail(r.ID)
+	if detail.Rule != "P3 · 域名直连" || r.PolicyVersion != old || detail.RuleSnapshot == nil || detail.RuleSnapshot.Name != "P3 · 域名直连" {
 		t.Fatal("historical decision mutated")
+	}
+}
+
+func TestDNSObservationPrioritySnapshotAndWireRoundTrip(t *testing.T) {
+	a, _ := fixture(t)
+	a.applied = true
+	a.cfg["capture_lan"] = true
+	a.cfg["lan_dns_intercept"] = true
+	a.cfg["dns_direct_servers"] = []any{"192.0.2.1"}
+	a.cfg["dns_proxy_servers"] = []any{"198.51.100.1"}
+	a.cfg["dns_private_upstreams"] = []any{M{"suffix": "corp.internal", "servers": []any{"10.0.0.53"}}}
+	a.cfg["active_rule_set"] = "rs1"
+	a.cfg["rule_sets"] = []any{M{
+		"id":                    "rs1",
+		"name":                  "测试规则集",
+		"explicit_rules":        true,
+		"private_domain_bypass": true,
+		"default_action":        "direct",
+		"rules": []any{
+			M{"id": "r-ip", "name": "直连IP", "enabled": true, "type": "ip", "targets": []any{"198.51.100.0/24"}, "network": "tcp,udp", "action": "direct"},
+			M{"id": "r-google", "name": "代理Google", "enabled": true, "type": "domain", "targets": []any{"domain:google.com"}, "network": "tcp,udp", "action": "proxy"},
+		},
+	}}
+
+	wire, err := a.dnsWireSnapshot(false)
+	if err != nil {
+		t.Fatalf("dnsWireSnapshot failed: %v", err)
+	}
+	a.registerDNSWireSnapshots(wire)
+	rt, err := wire.compile()
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+
+	// Simulate worker resolving google.com using compiled wire policy (no snapshot attached on worker side)
+	d := a.lanDNS
+	d.exchange = func(_ context.Context, _, _ string, raw []byte) ([]byte, error) {
+		return dnsErrorReply(raw, 0, false), nil
+	}
+	baseCtx := context.WithValue(a.ctx, dnsPolicyKey{}, rt)
+	d.resolve(baseCtx, testDNSQuery("www.google.com", 1), "1.1.1.1", "udp")
+	d.resolve(baseCtx, testDNSQuery("app.corp.internal", 1), "1.1.1.1", "udp")
+	d.resolve(baseCtx, testDNSQuery("unknown.example.org", 1), "1.1.1.1", "udp")
+
+	rows := a.dnsObservations.snapshot(time.Now())
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 observations, got %d", len(rows))
+	}
+	byDomain := map[string]*dnsQueryObservation{}
+	for _, r := range rows {
+		byDomain[r.Domain] = r
+	}
+	g := byDomain["www.google.com"]
+	if g == nil || g.Rule != "P4 · 代理Google" || g.RuleID != "r-google" || g.RuleSnapshot == nil || g.RuleSnapshot.Position != 4 {
+		t.Fatalf("google rule/priority/snapshot mismatch: %+v snap=%+v", g, g.RuleSnapshot)
+	}
+	corp := byDomain["app.corp.internal"]
+	if corp == nil || corp.Rule != "DNS例外 · 域名指定上游" || corp.RuleID != "dns-private-upstream:corp.internal" || corp.RuleSnapshot == nil {
+		t.Fatalf("private upstream rule/snapshot mismatch: %+v snap=%+v", corp, corp.RuleSnapshot)
+	}
+	def := byDomain["unknown.example.org"]
+	if def == nil || def.Rule != "default · 默认直连" || def.RuleID != "dns-default-direct" || def.RuleSnapshot == nil {
+		t.Fatalf("default rule/snapshot mismatch: %+v snap=%+v", def, def.RuleSnapshot)
+	}
+
+	// Mutate config and recompile: old observations must retain original immutable snapshot
+	a.cfg["rule_sets"] = []any{M{"id": "rs1", "name": "测试规则集", "explicit_rules": true, "private_domain_bypass": false, "default_action": "proxy", "rules": []any{}}}
+	wire2, err := a.dnsWireSnapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.registerDNSWireSnapshots(wire2)
+	if got := a.dnsObservations.detail(g.ID); got == nil || got.RuleSnapshot == nil || got.RuleSnapshot.Name != "P4 · 代理Google" {
+		t.Fatalf("historical snapshot mutated after policy update: %+v", got)
 	}
 }
 

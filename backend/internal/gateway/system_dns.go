@@ -67,13 +67,13 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 		return d.app.lanDNS.resolve(ctx, raw, upstream, network)
 	}
 	c := d.requestPolicy(ctx)
-	servers := dnsPrivateServers(c, name)
-	action, reason := "private", "域名指定上游"
+	privateSuffix, servers := dnsPrivateMatch(c, name)
+	action, ruleID, ruleName, reason := "private", "dns-private-upstream:"+privateSuffix, "DNS例外 · 域名指定上游", "域名指定上游"
 	if len(servers) == 0 {
-		action, reason = "direct", "系统直连上游"
+		action, ruleID, ruleName, reason = "direct", "dns-system-direct", "default · 系统直连上游", "系统直连上游"
 	}
 	if len(servers) == 0 && warpPrivateName(c, name) {
-		action, reason = "private", "系统本地域名上游"
+		action, ruleID, ruleName, reason = "private", "dns-system-private", "DNS例外 · 系统本地域名上游", "系统本地域名上游"
 		ip := net.ParseIP(upstream)
 		if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() {
 			return dnsErrorReply(raw, 2, false)
@@ -83,7 +83,7 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 	if len(servers) == 0 {
 		servers, _ = directDNSServers(c)
 	}
-	dnsObserveDecision(ctx, c, nil, action, false, reason)
+	dnsObserveDecisionWithMeta(ctx, c, ruleID, ruleName, action, false, reason)
 	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
 	if reply := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), originalDNSDialer(), servers, raw); reply != nil {
 		return reply

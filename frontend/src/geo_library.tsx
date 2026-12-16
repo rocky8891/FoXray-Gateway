@@ -1,10 +1,253 @@
 import { useEffect, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { api, errorMessage, record, timestamp, type Dict } from "./api";
 import { Button, ErrorLine, Field, Modal, useResource } from "./ui";
+import { Pagination } from "./resource_controls";
 
 type Kind = "geoip" | "geosite";
 const captions = { geoip: "GeoIP", geosite: "GeoSite" };
 const strings = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
+const geoEntryLabel = (kind: Kind) => kind === "geosite" ? "域名规则" : "IP / CIDR 网段";
+
+function GeoTagEntries({
+  kind,
+  tag,
+  showLibraryMeta = false,
+  onOpenGeoLibrary,
+}: {
+  kind: Kind;
+  tag: string;
+  showLibraryMeta?: boolean;
+  onOpenGeoLibrary?: (kind: Kind) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [settled, setSettled] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(100);
+  useEffect(() => {
+    setSearch("");
+    setSettled("");
+    setPage(1);
+  }, [kind, tag]);
+  useEffect(() => {
+    if (search === settled) return;
+    const timer = setTimeout(() => {
+      setSettled(search);
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [search, settled]);
+  const params = new URLSearchParams({
+    kind,
+    tag,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  if (settled.trim()) params.set("q", settled.trim());
+  const path = `/api/rulesets/geo?${params.toString()}`;
+  const r = useResource<Dict>(path, 0, Boolean(tag));
+  const data = r.dataPath === path ? r.data : null;
+  const current = record(record(data?.library)[kind]);
+  const installed = data ? data.installed === true : Boolean(current.sha256);
+  const tagFound = data ? data.tag_found === true : false;
+  const items = strings(data?.items);
+  const count = Number(data?.count || 0);
+  const totalCount = Number(data?.total_count || 0);
+  const currentPage = Number(data?.page || page);
+  const currentSize = Number(data?.page_size || pageSize);
+  const pageCount = Math.max(1, Math.ceil(count / currentSize));
+  const start = count ? (currentPage - 1) * currentSize : 0;
+  const end = Math.min(currentPage * currentSize, count);
+  return (
+    <div className="geo-tag-entries">
+      {showLibraryMeta && data && (
+        <div className="geo-tag-meta small muted" role="status">
+          {installed ? (
+            <>
+              <span>共享 {captions[kind]} 规则库版本 {String(current.sha256 || "").slice(0, 12)}</span>
+              {Boolean(current.updated) && <span> · 更新于 {timestamp(current.updated)}</span>}
+              {tagFound && <span> · 当前标签共 {totalCount} 条{geoEntryLabel(kind)}</span>}
+            </>
+          ) : (
+            <span>尚未安装共享 {captions[kind]} 规则库，无法展开实际{geoEntryLabel(kind)}。</span>
+          )}
+        </div>
+      )}
+      <ErrorLine error={r.error} />
+      {data && !installed ? (
+        <div className="geo-tag-empty">
+          <p className="muted">请先在「共享规则库」下载或上传 {kind}.dat，安装后即可在此分页和搜索查看 {kind}:{tag} 对应的全部{geoEntryLabel(kind)}。</p>
+          {onOpenGeoLibrary && (
+            <Button onClick={() => onOpenGeoLibrary(kind)}>打开共享规则库</Button>
+          )}
+        </div>
+      ) : data && !tagFound ? (
+        <div className="geo-tag-empty">
+          <p className="muted">当前已安装的共享 {captions[kind]} 规则库中不包含标签 <code>{kind}:{tag}</code>。</p>
+          {onOpenGeoLibrary && (
+            <Button onClick={() => onOpenGeoLibrary(kind)}>管理共享规则库</Button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="geo-tag-toolbar">
+            <label className="search geo-tag-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={`搜索 ${kind}:${tag} 展开条目`}
+                placeholder={kind === "geosite" ? "搜索实际域名（如 google.com、full:、regexp:）" : "搜索 IP / CIDR（如 1.1.1.0/24）"}
+                value={search}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    setSettled(search);
+                    setPage(1);
+                  }
+                }}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <span className="small muted geo-tag-count" role="status">
+              {!data ? "正在读取…" : settled.trim() ? `匹配 ${count} / 共 ${totalCount} 条` : `共 ${totalCount} 条`}
+            </span>
+          </div>
+          {!data ? (
+            <p className="muted">正在从共享规则库读取 {kind}:{tag}…</p>
+          ) : items.length ? (
+            <>
+              <pre className="rule-target-full">{items.join("\n")}</pre>
+              <Pagination
+                value={{
+                  automatic: false,
+                  autoPageSize: undefined,
+                  items,
+                  page: currentPage,
+                  pageSize: currentSize,
+                  pageCount,
+                  start,
+                  end,
+                  count,
+                  setPage,
+                  setPageSize: (v) => {
+                    setPageSize(v || 100);
+                    setPage(1);
+                  },
+                }}
+              />
+            </>
+          ) : (
+            <p className="muted">没有匹配 “{settled.trim()}” 的{geoEntryLabel(kind)}。</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function GeoTagTargetsModal({
+  kind,
+  tags,
+  ruleName,
+  readOnly,
+  canEdit,
+  onSaveTags,
+  onOpenGeoLibrary,
+  onClose,
+}: {
+  kind: Kind;
+  tags: string[];
+  ruleName?: string;
+  readOnly: boolean;
+  canEdit: boolean;
+  onSaveTags: (nextTags: string[]) => void;
+  onOpenGeoLibrary?: (kind: Kind) => void;
+  onClose: () => void;
+}) {
+  const normalized = tags.map((t) => t.trim().toLowerCase()).filter(Boolean);
+  const [activeTag, setActiveTag] = useState(normalized[0] || "");
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(normalized.join("\n"));
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!normalized.includes(activeTag)) {
+      setActiveTag(normalized[0] || "");
+    }
+  }, [normalized.join("\n"), activeTag]);
+  const title = `${captions[kind]} 标签${ruleName ? ` · ${ruleName}` : ""} · 共 ${normalized.length} 个标签`;
+  return (
+    <Modal title={title} onClose={onClose} wide>
+      {editing ? (
+        <>
+          <Field label={`${captions[kind]} 标签（每行一个）`}>
+            <GeoTagPicker kind={kind} value={text} onChange={setText} />
+          </Field>
+          <ErrorLine error={error} />
+          <div className="modal-actions">
+            <Button onClick={() => { setEditing(false); setError(""); }}>取消编辑</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                const next = [...new Set(text.split(/\s+/).map((v) => v.trim().toLowerCase()).filter(Boolean))];
+                if (!next.length || next.length > 500) {
+                  setError("每条规则须包含 1～500 个标签");
+                  return;
+                }
+                onSaveTags(next);
+                setActiveTag(next[0]);
+                setEditing(false);
+                setError("");
+              }}
+            >
+              保存到草稿
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="geo-tag-switcher" role="tablist" aria-label={`已绑定 ${captions[kind]} 标签`}>
+            {normalized.map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={activeTag === item}
+                className={"section-shortcut-pill geo-tag-pill" + (activeTag === item ? " is-active" : "")}
+                onClick={() => setActiveTag(item)}
+              >
+                {kind}:{item}
+              </button>
+            ))}
+          </div>
+          {activeTag ? (
+            <GeoTagEntries
+              kind={kind}
+              tag={activeTag}
+              showLibraryMeta
+              onOpenGeoLibrary={onOpenGeoLibrary ? (k) => { onClose(); onOpenGeoLibrary(k); } : undefined}
+            />
+          ) : (
+            <p className="muted">当前规则未绑定 {captions[kind]} 标签。</p>
+          )}
+          <div className="modal-actions">
+            {onOpenGeoLibrary && (
+              <Button onClick={() => { onClose(); onOpenGeoLibrary(kind); }}>共享规则库</Button>
+            )}
+            <Button
+              disabled={readOnly || !canEdit}
+              onClick={() => {
+                setText(normalized.join("\n"));
+                setError("");
+                setEditing(true);
+              }}
+            >
+              编辑 {captions[kind]} 标签
+            </Button>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
 export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: string; onChange: (value: string) => void }) {
   const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
   const tags = strings(r.data?.tags);
@@ -59,9 +302,6 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   const tags = strings(r.data?.tags);
   const matchedTag = tag.trim().toLowerCase();
   const exactMatch = tags.includes(matchedTag);
-  const previewPath = `/api/rulesets/geo?kind=${kind}&tag=${encodeURIComponent(exactMatch ? matchedTag : "")}`;
-  const tagPreview = useResource<Dict>(previewPath, 0, exactMatch);
-  const tagContent = exactMatch && tagPreview.dataPath === previewPath ? tagPreview.data : null;
   const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
     defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source === "local-upload" ? defaultSource : current.source || defaultSource);
   async function saveStrategy() {
@@ -128,11 +368,11 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
     {preview && record(preview.entry).source === "local-upload" && <p className="small muted">上传文件：{String(record(preview.entry).filename)}</p>}
     {preview && <p className="small">待应用：{String(record(preview.entry).sha256).slice(0, 12)} · 新增 {String(preview.added)} 个标签 · 移除 {String(preview.removed)} 个标签</p>}
     {strings(preview?.affected).length > 0 && <p className="small">引用此库的规则集：{strings(preview?.affected).join("、")}</p>}
-    <ErrorLine error={error || r.error || (exactMatch ? tagPreview.error : "") || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
+    <ErrorLine error={error || r.error || (strings(preview?.missing).length ? `新版缺少已引用标签：${strings(preview?.missing).join("、")}` : "")} />
     {Boolean(current.sha256) && <>
       <Field label="选择标签"><input aria-label="预览标签" list="geo-library-tags" placeholder="例如 private 或 cn" value={tag} onChange={e => setTag(e.target.value)} /></Field>
       <datalist id="geo-library-tags">{tags.map(t => <option key={t} value={t} />)}</datalist>
-      {Boolean(tagContent?.count) && <><p className="small muted">共 {String(tagContent?.count)} 项，最多预览 50 项</p><pre className="rule-target-full">{strings(tagContent?.items).join("\n")}</pre></>}
+      {exactMatch && <GeoTagEntries kind={kind} tag={matchedTag} />}
     </>}
     <div className="modal-actions geo-library-actions">
       {kind === "geoip" && <div className="geo-strategy-actions"><Button disabled={readOnly || busy || !r.data || (r.data.geo_strategy_shared === true && (strategyDraft ?? strategy) === strategy)} onClick={() => void saveStrategy()}>保存匹配策略</Button></div>}

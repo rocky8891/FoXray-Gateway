@@ -26,16 +26,13 @@
   z-index:20;
   display:flex;
   align-items:center;
-  gap:10px;
+  gap:8px;
   min-width:0;
   padding:8px 12px;
   margin-bottom:var(--group-gap);
-  background:color-mix(in srgb,var(--card) 96%,transparent);
-  backdrop-filter:blur(18px);
-  -webkit-backdrop-filter:blur(18px);
+  background:var(--card);
   border:1px solid var(--line);
-  border-radius:var(--surface-radius,var(--radius));
-  box-shadow:var(--shadow);
+  border-radius:var(--radius);
   transition:border-radius .15s,border-color .15s,box-shadow .15s;
 }
 .section-shortcuts.is-stuck{
@@ -48,7 +45,7 @@
 .section-shortcuts-list{
   display:flex;
   align-items:center;
-  gap:6px;
+  gap:8px;
   flex:1 1 auto;
   min-width:0;
   overflow-x:auto;
@@ -59,36 +56,43 @@
   flex:none;
   display:inline-flex;
   align-items:center;
-  gap:6px;
-  height:32px;
-  min-height:32px;
-  padding:0 11px;
-  border:1px solid transparent;
-  border-radius:var(--radius-xs);
-  background:transparent;
-  color:var(--muted);
+  justify-content:center;
+  box-sizing:border-box;
+  gap:var(--button-gap,6px);
+  height:var(--button-height-regular,42px);
+  min-height:var(--button-height-regular,42px);
+  padding:0 12px;
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  background:var(--button);
+  color:var(--text);
   font-family:inherit;
-  font-size:13px;
-  font-weight:600;
-  line-height:20px;
+  font-size:var(--button-text-size,13px);
+  font-weight:var(--button-text-weight,650);
+  line-height:var(--button-line-height,20px);
   white-space:nowrap;
   cursor:pointer;
-  transition:background-color .15s,border-color .15s,color .15s;
+  transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s;
 }
-.section-shortcut-pill>svg{width:14px;height:14px;flex:none;opacity:.85}
+.section-shortcut-pill>svg{width:var(--button-icon-size,18px);height:var(--button-icon-size,18px);flex:none;opacity:1}
 .section-shortcut-pill>svg :is(path,circle,rect,polygon,line,polyline)[fill]:not([fill="none"]){fill:currentColor}
-.section-shortcut-pill:hover{
-  background:var(--button);
+.section-shortcut-pill:hover:not(:disabled){
+  background:color-mix(in srgb,var(--card) 75%,var(--button));
   border-color:var(--line);
   color:var(--text);
 }
-.section-shortcut-pill:hover>svg{opacity:1}
 .section-shortcut-pill.is-active{
   background:var(--accent-bg);
   border-color:color-mix(in srgb,var(--accent) 52%,var(--line));
   color:var(--accent);
 }
+.section-shortcut-pill.is-active:hover:not(:disabled){
+  background:color-mix(in srgb,var(--accent) 18%,var(--card));
+  border-color:color-mix(in srgb,var(--accent) 62%,var(--line));
+  color:var(--accent);
+}
 .section-shortcut-pill.is-active>svg{opacity:1;color:var(--accent)}
+.section-shortcut-pill:disabled{opacity:.4;cursor:default}
 .section-shortcut-pill:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .section-shortcuts-drafts{flex:none;margin-inline-start:auto;position:relative}
 .section-shortcuts-drafts>summary{
@@ -96,15 +100,15 @@
   display:inline-flex;
   align-items:center;
   gap:6px;
-  height:32px;
-  padding:0 10px;
+  height:var(--button-height-regular,42px);
+  padding:0 12px;
   border:1px solid color-mix(in srgb,var(--metric-orange) 45%,var(--line));
-  border-radius:var(--radius-xs);
+  border-radius:var(--radius);
   background:color-mix(in srgb,var(--metric-orange) 12%,var(--card));
   color:var(--metric-orange);
-  font-size:12px;
+  font-size:13px;
   font-weight:650;
-  line-height:18px;
+  line-height:20px;
   white-space:nowrap;
   cursor:pointer;
   user-select:none;
@@ -144,11 +148,20 @@
   background:var(--button);
   text-decoration:underline;
 }
-.module-page:has(>.section-shortcuts)>.panel{scroll-margin-top:66px}
+.module-page:has(>.section-shortcuts)>.panel{scroll-margin-top:76px}
+.geo-tag-switcher{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.geo-tag-pill{height:var(--button-height-compact,32px);min-height:var(--button-height-compact,32px);padding:0 10px;font-size:12px}
+.geo-tag-entries{display:flex;flex-direction:column;gap:8px}
+.geo-tag-meta{line-height:1.5}
+.geo-tag-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.geo-tag-search{flex:1 1 260px;min-width:0}
+.geo-tag-count{white-space:nowrap}
+.geo-tag-empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface-soft,var(--card))}
 @media(max-width:800px){
   .section-shortcuts{top:0;padding:6px 8px;gap:6px}
   .section-shortcuts.is-stuck{padding-top:7px}
-  .section-shortcut-pill{padding:0 9px;font-size:12px}
+  .section-shortcut-pill{height:36px;min-height:36px;padding:0 10px;font-size:12px}
+  .section-shortcuts-drafts>summary{height:36px;padding:0 10px;font-size:12px}
 }
 .path-summary{gap:8px 16px;overflow-wrap:anywhere}
 .path-summary i{display:inline-block;width:24px;margin-right:6px;vertical-align:middle;border-top:2px solid currentColor}

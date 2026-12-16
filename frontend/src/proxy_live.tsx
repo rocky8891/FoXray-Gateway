@@ -123,7 +123,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  {key:"answers",label:"解析 IP",render:(r:LaneRow)=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
  ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
  {key:"entry",label:"入口",render:r=>r.entry},
- {key:"rule",label:"命中规则",render:r=>!isDNS&&r.rule_id?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
+ {key:"rule",label:"命中规则",render:r=>r.rule_id&&r.rule_id!=="unknown"?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
  ...(isDNS?[
  {key:"upstream",label:"应答上游",render:(r:LaneRow)=>r.upstream||"未获有效应答"},
  {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},
@@ -170,6 +170,6 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  <div className="proxy-records-pagination" inert={paused}><Pagination value={{automatic:false,autoPageSize:undefined,items:data?.items||[],page:currentPage,pageSize:size,pageCount:Math.max(1,Math.ceil(total/size)),start:total?(currentPage-1)*size:0,end:Math.min(currentPage*size,total),count:total,setPage:p=>{setPage(p);setSelectedId(null)},setPageSize:v=>{setSize(v||20);change()}}}/></div>
  </>}
  </div></Panel>
- {active&&detail&&(isDNS?<DNSObservationDetail row={detail as DNSRow} onClose={()=>setDetail(null)}/>:<ProxyDetail key={detail.id+String(ruleOnly)} row={detail as ProxyRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>)}
+ {active&&detail&&(isDNS?<DNSObservationDetail key={detail.id+String(ruleOnly)} row={detail as DNSRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>:<ProxyDetail key={detail.id+String(ruleOnly)} row={detail as ProxyRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>)}
  </div>;
 }

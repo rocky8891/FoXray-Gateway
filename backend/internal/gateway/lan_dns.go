@@ -95,11 +95,23 @@ func (d *LANResolver) policySnapshot() M {
 		}
 	}
 	c["_dns_node_ports"] = ports
+	firstPriority := ruleSetFirstRulePriority(fullConfig)
 	var dnsRules []any
-	for _, row := range arr(c["custom_rules"]) {
-		if geoKind(obj(row)) != "geoip" {
-			dnsRules = append(dnsRules, row)
+	for idx, row := range arr(c["custom_rules"]) {
+		r := obj(row)
+		if geoKind(r) == "geoip" {
+			continue
 		}
+		item := clone(r)
+		tag := "P" + strconv.Itoa(firstPriority+idx)
+		if str(r["layer"]) == "fallback" {
+			tag = "default"
+		}
+		item["_priority"] = tag
+		if geoKind(r) == "geosite" {
+			item["_geo_tags"] = dnsAnyStrings(dnsOnlyStrings(r["targets"]))
+		}
+		dnsRules = append(dnsRules, item)
 	}
 	c["geo_library"] = library
 	if rows, err := d.app.resolveGeoRules(c, dnsRules); err == nil {
@@ -118,9 +130,20 @@ func (d *LANResolver) policySnapshot() M {
 		d.mu.Unlock()
 		return d.policySnapshot()
 	}
-	c["_dns_policy_version"] = dnsPolicyFingerprint(c)
+	if d.warpHost {
+		if v := str(c["_warp_policy_version"]); v != "" {
+			c["_dns_policy_version"] = v
+		} else {
+			c["_dns_policy_version"] = dnsPolicyFingerprint(c)
+		}
+	} else {
+		c["_dns_policy_version"] = dnsPolicyFingerprint(c)
+	}
 	d.policy = c
 	d.mu.Unlock()
+	if d.app != nil {
+		d.app.dnsObservations.registerRuleSnapshots(str(c["_dns_policy_version"]), buildDNSRuleSnapshots(c, d.warpHost))
+	}
 	return c
 }
 func (d *LANResolver) status() M {
@@ -336,11 +359,11 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	d.queries++
 	d.mu.Unlock()
 	action, fallbackProxy := d.app.lanDNSDecisionContext(ctx, c, question.name, original, network)
-	privateServers := dnsPrivateServers(c, question.name)
+	privateSuffix, privateServers := dnsPrivateMatch(c, question.name)
 	if len(privateServers) > 0 {
 		action = "private"
 		fallbackProxy = false
-		dnsObserveDecision(ctx, c, nil, action, false, "域名指定上游")
+		dnsObserveDecisionWithMeta(ctx, c, "dns-private-upstream:"+privateSuffix, "DNS例外 · 域名指定上游", action, false, "域名指定上游")
 	}
 	if yes(c["geo_error"]) && len(privateServers) == 0 {
 		return dnsErrorReply(raw, 2, false)
@@ -442,7 +465,7 @@ func (a *App) lanDNSDecision(c M, domain, original, network string) (string, boo
 }
 func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, network string) (string, bool) {
 	if privateDomainBypass(c) && matchConfiguredPrivateDomain(domain, effectivePrivateDomains(c)) {
-		return dnsObserveDecision(ctx, c, nil, "direct", false, "本地域名直连")
+		return dnsObserveDecisionWithMeta(ctx, c, "dns-private-domain", "P2 · 本地域名直连", "direct", false, "本地域名直连")
 	}
 	for index, v := range activeRules(c) {
 		r := obj(v)
@@ -472,41 +495,46 @@ func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, 
 		}
 		if matched {
 			reason := fmt.Sprintf("分流规则 %d", index+1)
+			prio := dnsPriorityPrefix(r, "")
+			pos := dnsPriorityNumber(prio, index+1)
+			ruleID := dnsRuleSnapshotID(r, "dns-rule-", index+1)
 			if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
 				if port := int(num(obj(c["_dns_node_ports"])[node])); port >= 16100 && port <= 65535 {
-					return dnsObserveDecision(ctx, c, r, "proxy-node:"+strconv.Itoa(port), false, reason)
+					act := "proxy-node:" + strconv.Itoa(port)
+					return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, act, prio, pos, ""), act, false, reason)
 				}
-				return dnsObserveDecision(ctx, c, r, "block", false, reason+" · 指定节点不可用")
+				return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, "block", prio, pos, "指定节点不可用"), "block", false, reason+" · 指定节点不可用")
 			}
 			if r["action"] == "warp" {
-				return dnsObserveDecision(ctx, c, r, "warp", false, reason)
+				return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, "warp", prio, pos, ""), "warp", false, reason)
 			}
-			return dnsObserveDecision(ctx, c, r, str(r["action"]), false, reason)
+			act := str(r["action"])
+			return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, act, prio, pos, ""), act, false, reason)
 		}
 	}
 	if yes(c["dns_force_proxy"]) {
-		return dnsObserveDecision(ctx, c, nil, "proxy", false, "强制代理 DNS")
+		return dnsObserveDecisionWithMeta(ctx, c, "dns-force-proxy", "DNS例外 · 强制代理 DNS", "proxy", false, "强制代理 DNS")
 	}
 	if yes(c["_explicit_rules"]) {
 		if c["_default_action"] == "proxy" {
-			return dnsObserveDecision(ctx, c, nil, "proxy", false, "规则集默认代理")
+			return dnsObserveDecisionWithMeta(ctx, c, "dns-default-proxy", "default · 默认代理", "proxy", false, "规则集默认代理")
 		}
-		return dnsObserveDecision(ctx, c, nil, "direct", true, "规则集默认直连")
+		return dnsObserveDecisionWithMeta(ctx, c, "dns-default-direct", "default · 默认直连", "direct", true, "规则集默认直连")
 	}
 	if strings.HasSuffix(domain, ".cn") || domain == "cn" {
-		return dnsObserveDecision(ctx, c, nil, "direct", true, ".cn 域名直连")
+		return dnsObserveDecisionWithMeta(ctx, c, "dns-cn-direct", "内置 · .cn 域名直连", "direct", true, ".cn 域名直连")
 	}
 	for _, v := range arr(c["_direct_domains"]) {
 		if dnsDomainMatches(domain, str(v)) {
-			return dnsObserveDecision(ctx, c, nil, "direct", true, "直连域名清单")
+			return dnsObserveDecisionWithMeta(ctx, c, "dns-list-direct", "内置 · 直连域名清单", "direct", true, "直连域名清单")
 		}
 	}
 	for _, v := range arr(c["_proxy_domains"]) {
 		if dnsDomainMatches(domain, str(v)) {
-			return dnsObserveDecision(ctx, c, nil, "proxy", false, "代理域名清单")
+			return dnsObserveDecisionWithMeta(ctx, c, "dns-list-proxy", "内置 · 代理域名清单", "proxy", false, "代理域名清单")
 		}
 	}
-	return dnsObserveDecision(ctx, c, nil, "direct", true, "默认直连")
+	return dnsObserveDecisionWithMeta(ctx, c, "dns-fallback-direct", "default · 默认直连", "direct", true, "默认直连")
 }
 func dnsRulePort(value string) bool {
 	if value == "" {

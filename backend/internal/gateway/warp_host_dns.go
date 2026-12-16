@@ -148,12 +148,12 @@ func warpPrivateName(config M, name string) bool {
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
 	c := d.requestPolicy(ctx)
 	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
-	privateServers := dnsPrivateServers(c, name)
+	privateSuffix, privateServers := dnsPrivateMatch(c, name)
 	private := warpPrivateName(c, name)
 	servers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())
 	direct, _ := directDNSServers(c)
 	if len(privateServers) > 0 {
-		dnsObserveDecision(ctx, c, nil, "private", false, "域名指定上游")
+		dnsObserveDecisionWithMeta(ctx, c, "dns-private-upstream:"+privateSuffix, "DNS例外 · 域名指定上游", "private", false, "域名指定上游")
 		if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, "private"), originalDNSDialer(), privateServers, raw); response != nil {
 			response = capWarpDNSTTL(response)
 			if err := d.app.rememberWarpDNS(c, response); err != nil {
@@ -184,7 +184,7 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	dialer := warpDialer()
 	action := "warp"
 	if private {
-		dnsObserveDecision(ctx, c, nil, "private", false, "WARP 本地域名 · 系统路由")
+		dnsObserveDecisionWithMeta(ctx, c, "dns-warp-private-domain", "P2 · WARP 本地域名直连", "private", false, "WARP 本地域名 · 系统路由")
 		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
 		}
@@ -205,12 +205,26 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	}
 	if !private {
 		var rule M
+		var ruleIdx int
 		var err error
-		action, rule, err = warpDNSDecision(c, name)
+		action, rule, ruleIdx, err = warpDNSDecisionIndexed(c, name)
 		if err != nil {
 			return dnsErrorReply(raw, 2, false)
 		}
-		dnsObserveDecision(ctx, c, rule, action, false, "WARP 活动分流规则")
+		if rule != nil {
+			prio := ""
+			if p, ok := c["_warp_policy"].(*warpRoutingPolicy); ok && p != nil && ruleIdx >= 0 && ruleIdx < len(p.priorities) {
+				prio = p.priorities[ruleIdx]
+			}
+			prio = dnsPriorityPrefix(rule, prio)
+			pos := dnsPriorityNumber(prio, ruleIdx+1)
+			ruleID := dnsRuleSnapshotID(rule, "warp-dns-rule-", ruleIdx+1)
+			dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(rule, action, prio, pos, ""), action, false, "WARP 活动分流规则")
+		} else if action == "direct" {
+			dnsObserveDecisionWithMeta(ctx, c, "warp-dns-default-direct", "default · 默认直连", action, false, "WARP 活动分流规则")
+		} else {
+			dnsObserveDecisionWithMeta(ctx, c, "warp-dns-default-warp", "default · 默认WARP", action, false, "WARP 活动分流规则")
+		}
 		if action == "block" {
 			return dnsErrorReply(raw, 5, false)
 		}
@@ -232,11 +246,16 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 }
 
 func warpDNSDecision(c M, domain string) (string, M, error) {
+	action, rule, _, err := warpDNSDecisionIndexed(c, domain)
+	return action, rule, err
+}
+
+func warpDNSDecisionIndexed(c M, domain string) (string, M, int, error) {
 	p, ok := c["_warp_policy"].(*warpRoutingPolicy)
 	if !ok || yes(c["geo_error"]) {
-		return "", nil, errors.New("WARP 分流策略不可用")
+		return "", nil, -1, errors.New("WARP 分流策略不可用")
 	}
-	for _, v := range p.rules {
+	for i, v := range p.rules {
 		r := obj(v)
 		// Ports describe the eventual connection, not the DNS transport.
 		// A port-scoped rule cannot choose a universal upstream for a name.
@@ -257,14 +276,14 @@ func warpDNSDecision(c M, domain string) (string, M, error) {
 			if action == "proxy" {
 				action = "warp"
 			}
-			return action, r, nil
+			return action, r, i, nil
 		}
 	}
 	action := p.fallback
 	if action == "proxy" {
 		action = "warp"
 	}
-	return action, nil, nil
+	return action, nil, -1, nil
 }
 
 // Keep client/cache lifetimes no longer than dynamic routing entries. Lowering

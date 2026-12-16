@@ -40,9 +40,10 @@ type dnsQueryObservation struct {
 	Type          string            `json:"type"`
 	Transport     string            `json:"transport"`
 	Entry         string            `json:"entry"`
-	RuleID        string            `json:"rule_id"`
-	Rule          string            `json:"rule"`
-	PolicyVersion string            `json:"policy_version"`
+	RuleID        string             `json:"rule_id"`
+	Rule          string             `json:"rule"`
+	PolicyVersion string             `json:"policy_version"`
+	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
 	InitialAction string            `json:"initial_action"`
 	FinalAction   string            `json:"final_action"`
 	Upstream      string            `json:"upstream"`
@@ -61,6 +62,8 @@ type dnsQueryObservation struct {
 }
 type dnsObservationStore struct {
 	observationWindow[*dnsQueryObservation]
+	ruleVersions map[string]map[string]*proxyRuleSnapshot
+	versionOrder []string
 }
 
 func (r *dnsQueryObservation) observationTimestamp() float64 { return r.Completed }
@@ -94,11 +97,16 @@ func dnsPolicyFingerprint(c M) string {
 	return fmt.Sprintf("%x", hash[:8])
 }
 func dnsObserveDecision(ctx context.Context, c M, rule M, action string, fallback bool, reason string) (string, bool) {
+	ruleID := firstNonempty(str(rule["id"]), reason)
+	ruleName := firstNonempty(str(rule["name"]), str(rule["remark"]), reason)
+	return dnsObserveDecisionWithMeta(ctx, c, ruleID, ruleName, action, fallback, reason)
+}
+func dnsObserveDecisionWithMeta(ctx context.Context, c M, ruleID, ruleName, action string, fallback bool, reason string) (string, bool) {
 	if row := dnsQueryObservationFrom(ctx); row != nil {
 		row.InitialAction = action
 		row.FinalAction = action
-		row.RuleID = firstNonempty(str(rule["id"]), reason)
-		row.Rule = firstNonempty(str(rule["name"]), str(rule["remark"]), reason)
+		row.RuleID = firstNonempty(ruleID, reason)
+		row.Rule = firstNonempty(ruleName, reason)
 		row.PolicyVersion = str(c["_dns_policy_version"])
 		if row.PolicyVersion == "" {
 			row.PolicyVersion = dnsPolicyFingerprint(M{"direct": c["dns_direct_servers"], "proxy": c["dns_proxy_servers"], "private": c["dns_private_upstreams"], "mode": reason})

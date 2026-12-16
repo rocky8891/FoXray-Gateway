@@ -85,6 +85,7 @@ func (a *App) syncDNSPolicy() error {
 	if status.Status == nil || status.Status.Policy != digest || !yes(status.Status.Listeners[1057]["ready"]) || p.LAN && !yes(status.Status.Listeners[1053]["ready"]) || warp && !yes(status.Status.Listeners[1054]["ready"]) {
 		return errors.New("独立 DNS 服务监听核验失败")
 	}
+	a.registerDNSWireSnapshots(p)
 	m.status.Store(status.Status)
 	return nil
 }
