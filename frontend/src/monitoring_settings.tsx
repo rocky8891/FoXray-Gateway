@@ -7,9 +7,11 @@ import { ProbeIntervalField } from "./probe_interval_settings";
 import { PresentationSettings } from "./presentation_settings";
 import { DataPolicyCard } from "./data_policy";
 import { MonitorItemsSettings } from "./monitor_items";
-import { NumberInput } from "./ui";
+import { allowLeave } from "./drafts";
+import { labelIcon } from "./ui_icons";
+import { NumberInput, useStickyState } from "./ui";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { record, type Dict, type State } from "./api";
 import { HostSettings } from "./host";
 import { ErrorLine, Field, PageHeader, Panel, useResource } from "./ui";
@@ -216,11 +218,13 @@ export function MonitoringSettings({
   act,
   initialOverviewView,
   module = "overview",
+  onModuleChange,
 }: {
   state: State;
   act: Act;
   initialOverviewView?: OverviewView;
   module?: string;
+  onModuleChange?: (value: string) => void;
 }) {
   const [overviewView, setOverviewView] = useState<OverviewView | undefined>(() => {
     const saved = localStorage.getItem("foxray.monitor.settings.overview-view");
@@ -232,8 +236,39 @@ export function MonitoringSettings({
   }, [overviewView]);
   const tabs = monitoringSettingsTabs(state);
   const active = tabs.some(([id]) => id === module) ? module : "overview";
+  const navRef = useRef<HTMLElement | null>(null);
+  const stuck = useStickyState(navRef, active);
   return (
     <>
+      <nav
+        ref={navRef}
+        className={"section-shortcuts" + (stuck ? " is-stuck" : "")}
+        aria-label="监控设置目录"
+      >
+        <div className="section-shortcuts-list" role="tablist" aria-label="监控设置">
+          {tabs.map(([id, label]) => {
+            const isActive = active === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                data-tab={id}
+                aria-selected={isActive}
+                className={"section-shortcut-pill" + (isActive ? " is-active" : "")}
+                onClick={() => {
+                  if (id === active) return;
+                  if (!allowLeave()) return;
+                  onModuleChange?.(id);
+                }}
+              >
+                {labelIcon(label, 18)}
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
       <SettingsSaveProvider
         key={active}
         expected={active === "overview" ? 2 : 4}

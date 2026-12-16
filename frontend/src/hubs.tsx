@@ -4,7 +4,6 @@ import { SettingsIcon } from "./requirement_icons";
 import type { OverviewView } from "./overview_policy";
 import { ConnectionIcon } from "./monitor_icons";
 import { monitorEnabled } from "./monitor_items";
-import { IconSelect } from "./icon_select";
 import { Activity, ChartNoAxesCombined } from "lucide-react";
 import { ConnectionsPage } from "./connections";
 import { UpdateBadge } from "./version_panel";
@@ -52,49 +51,22 @@ export function ModuleHeading({
   tabs,
   value,
   onChange,
-  dropdown,
+  subTab,
 }: {
   title: string;
   description: string;
   tabs: string[][];
   value: string;
   onChange: (v: string) => void;
-  dropdown?: {
-    id: string;
-    value: string;
-    options: string[][];
-    onChange: (value: string) => void;
-  };
+  subTab?: string;
 }) {
   useLayoutEffect(()=>{
-    rememberTab(value,dropdown?.id===value?dropdown.value:undefined);
-  },[value,dropdown?.id,dropdown?.value]);
+    rememberTab(value,subTab);
+  },[value,subTab]);
   return (
     <SecondaryNav label={title}>
       <div className="module-tabs" role="tablist">
-        {tabs.map(([id, label]) => dropdown?.id === id ? (
-          <div className="module-tab-dropdown" data-active={value === id} key={id}>
-            <IconSelect
-              label={title + " · " + label + "切换"}
-              value={dropdown.value}
-              triggerIcon={labelIcon(label, 14)}
-              triggerText={value === id
-                ? label + " · " + (dropdown.options.find(([key]) => key === dropdown.value)?.[1] || "主页")
-                : label}
-              options={dropdown.options.map(([key, caption]) => ({
-                value: key,
-                label: caption,
-                icon: labelIcon(caption, 14),
-                tone: "green",
-              }))}
-              onChange={(next) => {
-                if ((next !== dropdown.value || id !== value) && !allowLeave()) return;
-                dropdown.onChange(next);
-                onChange(id);
-              }}
-            />
-          </div>
-        ) : (
+        {tabs.map(([id, label]) => (
           <button
             key={id}
             role="tab" data-tab={id}
@@ -203,7 +175,7 @@ export function MonitoringHub({
         tabs={tabs}
         value={active}
         onChange={setTab}
-        dropdown={{id: "settings", value: settingsTarget, options: settingsOptions, onChange: setSettingsModule}}
+        subTab={active === "settings" ? settingsTarget : undefined}
       />
       {active === "xray" || active === "warp" || active === "wireguard" ? (
         <>
@@ -250,6 +222,7 @@ export function MonitoringHub({
           act={act}
           initialOverviewView={initialOverviewView}
           module={settingsTarget}
+          onModuleChange={setSettingsModule}
         />
       ) : record(record(state.monitoring_items)._modules).host === false ? (
         <Panel>
@@ -354,7 +327,7 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
         tabs={tabs}
         value={active}
         onChange={setTab}
-        dropdown={{id: "monitoring", value: settingsTarget, options: settingsOptions, onChange: setSettingsModule}}
+        subTab={active === "monitoring" ? settingsTarget : undefined}
       />
       {active === "wireguard" ? (
         <WireGuardSettings act={act} />
@@ -363,7 +336,7 @@ export function GlobalSettingsHub({ state, act }: { state: State; act: Act }) {
       ) : active === "warp" ? (
         <WarpSettings act={act} />
       ) : active === "monitoring" ? (
-        <MonitoringSettings state={state} act={act} module={settingsTarget} />
+        <MonitoringSettings state={state} act={act} module={settingsTarget} onModuleChange={setSettingsModule} />
       ) : active === "logs" ? (
         <LogSettings state={state} act={act} />
       ) : (
