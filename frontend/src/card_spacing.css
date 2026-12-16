@@ -207,18 +207,39 @@
   line-height: var(--card-title-line-height);
 }
 #root .save-all-footer > .actions {
-  grid-area: 1 / 2;
+  grid-area: 1 / -2;
   margin: 0 !important;
   gap: 12px;
   justify-self: end;
   flex-wrap: wrap;
+}
+#root .save-all-footer:has(> .save-panel-hint) {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+}
+#root .save-all-footer > .save-panel-hint {
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #root .save-all-footer > .save-panel-feedback {
   grid-column: 1 / -1;
   margin: 0;
 }
 #root .save-all-footer > .save-panel-feedback:empty { display: none; }
+/* At reduced module widths the three buttons can otherwise consume the entire hint column. */
+@media (width > 760px) {
+  .xray-savebar { container: proxy-save / inline-size; }
+  @container proxy-save (width < 640px) {
+    #root .xray-savebar > .actions { gap: 6px; }
+    #root .xray-savebar > .actions > .button { padding-inline: 6px !important; }
+  }
+}
 @media (max-width: 760px) {
   #root .save-all-footer { grid-template-columns: minmax(0, 1fr); }
   #root .save-all-footer > .actions { grid-area: auto; max-width: 100%; }
+  #root .save-all-footer:has(> .save-panel-hint) { grid-template-columns: max-content minmax(0, 1fr); }
+  #root .save-all-footer > .save-panel-hint + .actions { grid-column: 1 / -1; }
 }

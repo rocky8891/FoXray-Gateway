@@ -66,6 +66,7 @@ func TestCheckRouteMatrix(t *testing.T) {
 						cfg["geo_library"] = M{"geoip": M{"sha256": hash}}
 						cfg["geo_strategy"] = strategy
 						cfg["block_proxy_quic"] = quic
+						cfg["vpn_exclusions"] = M{"mode": "custom", "domains": []any{"full:isolated.test"}}
 						cfg["active_rule_set"] = "a"
 						cfg["endpoints"] = []any{M{"id": "n1", "enabled": true, "kind": "socks", "port": 1080}, M{"id": "n2", "enabled": true, "kind": "socks", "port": 1081}}
 						cfg["rule_sets"] = []any{M{"id": "a", "profile": profile, "explicit_rules": true, "private_domain_bypass": false, "default_action": action, "rules": []any{

@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -262,9 +261,11 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 	}
 	outs := arr(engine["outbounds"])
 	available := enabledRuleNodes(cfg)
-	firstPriority := ruleSetFirstRulePriority(cfg)
 	for _, selected := range candidates {
-		expected := a.buildExpectedTunRules(cfg, resolved, dnsServers, selected, available, outs, firstPriority)
+		expected, err := a.compileTunRules(compileRoutingPlan(cfg), cfg, resolved, dnsServers, selected, available, outs, nil)
+		if err != nil {
+			return nil
+		}
 		if len(expected) == 0 {
 			continue
 		}
@@ -292,60 +293,4 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 		}
 	}
 	return nil
-}
-
-func (a *App) buildExpectedTunRules(c M, resolved []any, dnsServers []string, selected string, available map[string]bool, outs []any, firstPriority int) []any {
-	rules := []any{}
-	if yes(c["dns_force_proxy"]) {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "port": "53", "network": "tcp,udp", "outboundTag": "out-" + selected})
-	}
-	if len(dnsServers) > 0 && !yes(c["dns_force_proxy"]) {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "ip": dnsServers, "port": "53", "network": "tcp,udp", "outboundTag": "out-direct"})
-	}
-	if explicitRuleSet(c) {
-		tag := "out-direct"
-		if routingDefaultAction(c) == "proxy" {
-			tag = "out-" + selected
-		}
-		fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag, "ruleTag": "default"}
-		if activeGeoStrategy(c) == "IPIfNonMatch" {
-			fallback["ip"] = []string{"0.0.0.0/0", "::/0"}
-		}
-		rules = append(rules, fallback)
-	} else if str(c["route_profile"]) == "gfwlist" {
-		data := M{}
-		if readJSON(filepath.Join(a.base, "rules", "gfwlist_domains.json"), &data) != nil {
-			return nil
-		}
-		for _, k := range []string{"direct", "proxy"} {
-			domains := []string{}
-			for _, d := range arr(data[k]) {
-				domains = append(domains, "domain:"+str(d))
-			}
-			if len(domains) > 0 {
-				tag := "out-" + selected
-				if k == "direct" {
-					tag = "out-direct"
-				}
-				rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": tag})
-			}
-		}
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct", "ruleTag": "default"})
-	} else {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-" + selected, "ruleTag": "default"})
-	}
-	custom := renderEngineRulesWithPriority(resolved, selected, available, firstPriority)
-	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
-	}
-	if privateDomainBypass(c) {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": effectivePrivateDomains(c), "outboundTag": "out-direct", "ruleTag": "P2"}}, custom...)
-	}
-	if len(custom) > 0 {
-		rules = append(custom, rules...)
-	}
-	if yes(c["block_proxy_quic"]) {
-		rules, _ = blockProxiedQUIC(rules, outs)
-	}
-	return rules
 }

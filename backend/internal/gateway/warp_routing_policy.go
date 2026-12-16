@@ -24,24 +24,21 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 	rows := []any{}
 	priorities := []string{}
 	geoTags := [][]string{}
-	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
+	plan := compileRoutingPlan(c)
+	if domains := plan.excluded; len(domains) > 0 {
 		rows = append(rows, M{"enabled": true, "type": "domain", "targets": domains, "network": "all", "action": "direct"})
 		priorities = append(priorities, "")
 		geoTags = append(geoTags, nil)
 	}
-	if privateDomainBypass(c) {
-		rows = append(rows, M{"enabled": true, "type": "domain", "targets": effectivePrivateDomains(c), "network": "all", "action": "direct"})
+	if len(plan.private) > 0 {
+		rows = append(rows, M{"enabled": true, "type": "domain", "targets": plan.private, "network": "all", "action": "direct"})
 		priorities = append(priorities, "P2")
 		geoTags = append(geoTags, nil)
 	}
-	firstPriority := ruleSetFirstRulePriority(c)
-	for idx, v := range activeRules(c) {
+	for idx, v := range plan.rows {
 		if yes(obj(v)["enabled"]) {
 			rows = append(rows, v)
-			tag := "P" + strconv.Itoa(firstPriority+idx)
-			if str(obj(v)["layer"]) == "fallback" {
-				tag = "default"
-			}
+			tag := rulePriority(obj(v), idx, plan.first)
 			priorities = append(priorities, tag)
 			if geoKind(obj(v)) != "" {
 				geoTags = append(geoTags, dnsOnlyStrings(obj(v)["targets"]))
@@ -69,17 +66,14 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 			}
 		}
 	}
-	fallback := routingDefaultAction(c)
-	if !explicitRuleSet(c) && c["route_profile"] == "global" {
-		fallback = "proxy"
-	}
-	for _, v := range resolved {
+	fallback := plan.fallback
+	for i, v := range resolved {
 		r := obj(v)
 		if str(r["protocol"]) != "" {
-			return nil, errors.New("仅 WARP 接管不能识别 HTTP/TLS/QUIC 等应用协议，请移除此条件或使用 Xray 接管")
+			return nil, ruleContext(priorities[i], r, errors.New("仅 WARP 接管不能识别 HTTP/TLS/QUIC 等应用协议，请移除此条件或使用 Xray 接管"))
 		}
 		if str(r["node_id"]) != "" {
-			return nil, errors.New("仅 WARP 接管不能使用指定 Xray 节点，请改为 WARP 或使用 Xray 接管")
+			return nil, ruleContext(priorities[i], r, errors.New("仅 WARP 接管不能使用指定 Xray 节点，请改为 WARP 或使用 Xray 接管"))
 		}
 	}
 	p := &warpRoutingPolicy{rules: resolved, priorities: priorities, geoTags: geoTags, fallback: fallback}
@@ -111,7 +105,11 @@ func warpRuleVerdict(action string) string {
 // Prediction for diagnostics uses the same ordered selectors and live DNS cache.
 // It never turns this prediction into an observation of an actual packet.
 func (p *warpRoutingPolicy) packetAction(cache M, target, network string, port int) string {
-	for _, v := range p.rules {
+	act, _ := p.packetDecision(cache, target, network, port)
+	return act
+}
+func (p *warpRoutingPolicy) packetDecision(cache M, target, network string, port int) (string, int) {
+	for idx, v := range p.rules {
 		r := obj(v)
 		n := warpRuleNetwork(r)
 		if !strings.Contains(n, network) {
@@ -160,10 +158,10 @@ func (p *warpRoutingPolicy) packetAction(cache M, target, network string, port i
 			}
 		}
 		if matched {
-			return str(r["action"])
+			return str(r["action"]), idx
 		}
 	}
-	return p.fallback
+	return p.fallback, -1
 }
 func warpRuleVerdictWithObs(action, proto string, ruleCode uint32, recordObs bool) string {
 	if action == "block" {
@@ -491,7 +489,9 @@ func (a *App) invalidateDNSPolicies() {
 func (a *App) restoreWarpRoutingPolicy() {
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
-	if captureMaintenanceActive(a.base) { return }
+	if captureMaintenanceActive(a.base) {
+		return
+	}
 	a.mu.RLock()
 	c := clone(a.cfg)
 	a.mu.RUnlock()

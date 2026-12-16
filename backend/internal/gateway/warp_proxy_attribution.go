@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	warpInternalEntry   = "WARP / 内部"
-	warpInternalRule    = "不适用"
+	warpInternalEntry   = "WARP / 隧道地址"
+	warpInternalRule    = "未确认"
 	warpRuleDefaultCode = uint32(0xffff)
 	warpEntryHostCode   = uint32(1)
 	warpEntryLANCode    = uint32(2)
@@ -454,8 +454,12 @@ func (m *ConnectionMonitor) collectWarpAttribution(ctx context.Context, xraySock
 	if raw, err := m.command(ctx, "nft", "-j", "list", "table", "ip", warpHostTable); err == nil {
 		attr.warpHostActive = true
 		attr.warpHostVersion, attr.warpHostLANIface, attr.warpHostSNAT, attr.warpHostRules = parseWarpHostNFTAttribution(raw)
-		if len(attr.warpHostSNAT) == 0 && hostCT != "" {
-			attr.warpHostSNAT = parseWarpHostConntrackFallback(hostCT, attr.warpHostIPs, hostLocalIPs, attr.warpHostLANIface)
+		if hostCT != "" {
+			for key, rec := range parseWarpHostConntrackFallback(hostCT, attr.warpHostIPs, hostLocalIPs, attr.warpHostLANIface) {
+				if _, ok := attr.warpHostSNAT[key]; !ok {
+					attr.warpHostSNAT[key] = rec
+				}
+			}
 		}
 		if attr.warpHostVersion != "" {
 			m.app.mu.RLock()

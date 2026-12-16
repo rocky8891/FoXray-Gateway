@@ -27,9 +27,10 @@ const Registry = createContext<
   ((key: string, entry: Entry | null) => void) | null
 >(null);
 export function SettingsSavePanel({
-  children, feedback, className = "", label = "配置与同步",
+  children, hint, feedback, className = "", label = "配置与同步",
 }: {
   children: ReactNode;
+  hint?: string;
   feedback?: ReactNode;
   className?: string;
   label?: string;
@@ -39,9 +40,10 @@ export function SettingsSavePanel({
       <h2 className="metric-heading tone-green">
         <SlidersHorizontal size={20} />
         配置与同步
-        <SettingInfo label="配置与同步" text="在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。" />
+        <SettingInfo label="配置与同步" text={"在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。" + (hint ?? "")} />
       </h2>
     </div>
+    {hint && <span className="save-panel-hint" role="status" title={hint}>{hint}</span>}
     <div className="actions">{children}</div>
     {feedback && <div className="save-panel-feedback">{feedback}</div>}
   </div>;

@@ -160,7 +160,7 @@ func renderEngineRulesWithPriority(rows []any, selected string, available map[st
 			// A legacy IPv4 selector can precede the final all-family fallback.
 			rule["ruleTag"] = "legacy.default." + strconv.Itoa(idx+1)
 		} else if firstPriority > 0 {
-			rule["ruleTag"] = "P" + strconv.Itoa(firstPriority+idx)
+			rule["ruleTag"] = rulePriority(r, idx, firstPriority)
 		}
 		if r["network"] == "all" {
 			rule["network"] = "tcp,udp"

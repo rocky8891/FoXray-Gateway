@@ -289,6 +289,9 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 		return snaps
 	}
 
+	if domains := dnsOnlyStrings(c["_vpn_domains"]); len(domains) > 0 {
+		snaps["dns-vpn-excluded"] = &proxyRuleSnapshot{Name: "VPN 排除域名直连", Explanation: "命中 VPN 排除，直接使用直连 DNS 上游，失败不跨组。", Action: dnsActionLabel("direct"), OutboundTag: "direct", Conditions: []proxyRuleCondition{{Field: "domain", Label: "排除域名", Values: domains[:min(200, len(domains))], Total: len(domains)}}}
+	}
 	rules := activeRules(c)
 	for i, v := range rules {
 		r := obj(v)
@@ -352,7 +355,7 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 	}
 	snaps["dns-default-direct"] = &proxyRuleSnapshot{
 		Name:        "default · 默认直连",
-		Explanation: "规则集内显式规则均未命中时，按当前规则集默认动作走直连 DNS 上游（失败时可跨组回退）。",
+		Explanation: "规则集内显式规则均未命中时，按当前规则集默认动作走直连 DNS 上游，是否跨组回退取决于 DNS 回退设置。",
 		Position:    fallbackPos,
 		Action:      dnsActionLabel("direct"),
 		OutboundTag: "direct",

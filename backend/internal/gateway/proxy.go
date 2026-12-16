@@ -190,11 +190,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	if yes(c["dns_force_proxy"]) {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "port": "53", "network": "tcp,udp", "outboundTag": "out-" + selected})
-	}
 	if len(dnsServers) > 0 && !yes(c["dns_force_proxy"]) {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "ip": dnsServers, "port": "53", "network": "tcp,udp", "outboundTag": "out-direct"})
 		if selected != "direct" {
 			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(false)}})
 		}
@@ -211,10 +207,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		if routingDefaultAction(c) == "proxy" {
 			tag = "out-" + selected
 		}
-		fallback := M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": tag, "ruleTag": "default"}
 		if activeGeoStrategy(c) == "IPIfNonMatch" {
-			// A domain-only connection must reach Xray's second pass before the fallback can match.
-			fallback["ip"] = []string{"0.0.0.0/0", "::/0"}
 			// If DNS yields no address, Xray uses its first outbound.
 			for i, outbound := range outs {
 				if obj(outbound)["tag"] == tag {
@@ -224,52 +217,24 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 				}
 			}
 		}
-		rules = append(rules, fallback)
 	} else if str(c["route_profile"]) == "gfwlist" {
-		data := M{}
-		if e := readJSON(filepath.Join(a.base, "rules", "gfwlist_domains.json"), &data); e != nil {
-			return nil, errors.New("GFWList 规则不存在")
-		}
 		obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
 		if (len(dnsServers) == 0 || yes(c["dns_force_proxy"])) && selected != "direct" {
 			outs = append(outs, M{"tag": "out-direct", "protocol": "freedom", "settings": M{"domainStrategy": "UseIPv4"}, "streamSettings": M{"sockopt": outboundSocket(true)}})
 		}
-		for _, k := range []string{"direct", "proxy"} {
-			domains := []string{}
-			for _, d := range arr(data[k]) {
-				domains = append(domains, "domain:"+str(d))
-			}
-			if len(domains) > 0 {
-				tag := "out-" + selected
-				if k == "direct" {
-					tag = "out-direct"
-				}
-				rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": tag})
-			}
-		}
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-direct", "ruleTag": "default"})
-	} else {
-		rules = append(rules, M{"type": "field", "inboundTag": []string{"tun"}, "outboundTag": "out-" + selected, "ruleTag": "default"})
 	}
-	resolved, err := a.resolveGeoRules(c, activeRules(c))
+	plan := compileRoutingPlan(c)
+	resolved, err := a.resolveGeoRules(c, plan.rows)
 	if err != nil {
 		return nil, err
 	}
-	custom := renderEngineRulesWithPriority(resolved, selected, enabledRuleNodes(c), ruleSetFirstRulePriority(c))
-	if domains := arr(customVPNExclusions(c)["domains"]); len(domains) > 0 {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": domains, "outboundTag": "out-direct"}}, custom...)
-	}
-	if privateDomainBypass(c) {
-		custom = append([]any{M{"type": "field", "inboundTag": []string{"tun"}, "domain": effectivePrivateDomains(c), "outboundTag": "out-direct", "ruleTag": "P2"}}, custom...)
-	}
-	if len(custom) > 0 {
-		rules = append(custom, rules...)
+	if len(plan.rows) > 0 || len(plan.private) > 0 || len(plan.excluded) > 0 {
 		tags := map[string]bool{}
 		for _, v := range outs {
 			tags[str(obj(v)["tag"])] = true
 		}
-		for _, rule := range custom {
-			if obj(rule)["outboundTag"] == "out-warp" && !tags["out-warp"] {
+		for _, rule := range resolved {
+			if yes(obj(rule)["enabled"]) && obj(rule)["action"] == "warp" && !tags["out-warp"] {
 				outs = append(outs, warpEngineOutbound())
 				break
 			}
@@ -282,10 +247,17 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 		}
 		obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
 	}
+	tunRules, err := a.compileTunRules(plan, c, resolved, dnsServers, selected, enabledRuleNodes(c), outs, rules)
+	if err != nil {
+		return nil, err
+	}
+	rules = tunRules
 	if yes(c["block_proxy_quic"]) {
-		var added bool
-		rules, added = blockProxiedQUIC(rules, outs)
-		if added {
+		for _, rule := range tunRules {
+			if obj(rule)["outboundTag"] != "out-block" {
+				continue
+			}
+
 			found := false
 			for _, v := range outs {
 				if obj(v)["tag"] == "out-block" {
@@ -297,6 +269,7 @@ func (a *App) buildEngine(c, native M, selected string) (M, error) {
 				outs = append(outs, M{"tag": "out-block", "protocol": "blackhole", "settings": M{}})
 			}
 			obj(ins[0])["sniffing"] = M{"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true}
+			break
 		}
 	}
 	if yes(c["domain_identification"]) {

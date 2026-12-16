@@ -1230,6 +1230,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     dns_upstream_transport: "udp_prefer",
     domain_identification: false,
     dns_force_proxy: false,
+    dns_direct_fallback: true,
     block_proxy_quic: false,
     lan_dns_intercept: true,
     dns_proxy_servers: DEFAULT_PROXY_DNS,
@@ -1783,7 +1784,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         </Panel>}
         {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
         {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
-          feedback={<>{(dirty||canSaveWarp)&&<span role="status">代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。</span>}<ErrorLine error={warpModeError}/></>}>
+          hint={dirty || canSaveWarp ? "代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。" : undefined}
+          feedback={<ErrorLine error={warpModeError}/>}>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃保存</Button>
             <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
@@ -1866,6 +1868,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                         "dns_private_upstreams",
                         "domain_identification",
                         "dns_force_proxy",
+                        "dns_direct_fallback",
                         "block_proxy_quic",
                         "lan_dns_intercept",
                         "dns_proxy_servers",

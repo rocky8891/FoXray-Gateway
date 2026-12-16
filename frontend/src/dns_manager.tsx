@@ -1,3 +1,4 @@
+import { RouteSimulation } from "./route_simulation";
 import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
@@ -19,7 +20,7 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onOpen
   const extraRules=list(r.data?.groups).filter(row=>row.source!=="/etc/dnsmasq.d/80-foxray-managed.conf");
   return <>
     {!advanced && <Panel className="dns-panel dns-path-panel">
-      <PageHeader title="DNS 分流" description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随分流配置与高级设置共同保存。</p><XrayDNSPolicyInfo /></>} />
+      <PageHeader title="DNS 分流" actions={<RouteSimulation value={value} warp={capture.data?.active===true}/>} description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随分流配置与高级设置共同保存。</p><XrayDNSPolicyInfo /></>} />
       <div className="dns-policy-section" ref={policySection} tabIndex={-1} aria-label="DNS 分流配置">
       {state.components.xray && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="dns" />}
       <div className="dns-server-grid">

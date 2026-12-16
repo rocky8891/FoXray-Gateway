@@ -64,10 +64,10 @@ func validateObservationPolicy(c M) error {
 			return errors.New("DNS 上游传输协议无效")
 		}
 	}
-	for _, key := range []string{"block_proxy_quic", "domain_identification", "dns_force_proxy", "lan_dns_intercept"} {
+	for _, key := range []string{"block_proxy_quic", "domain_identification", "dns_force_proxy", "dns_direct_fallback", "lan_dns_intercept"} {
 		if v, exists := c[key]; exists {
 			if _, ok := v.(bool); !ok {
-				return errors.New("Xray 识别与流量控制开关必须为布尔值")
+				return errors.New("配置项 " + key + " 必须为布尔值")
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -197,7 +198,14 @@ func validateRuleSets(c M) error {
 			}
 		}
 		if e := validateRuleSetRules(r); e != nil {
-			return e
+			for i, raw := range orderedRoutingRules(arr(r["rules"])) {
+				row := obj(raw)
+				if issue := validateCustomRules(M{"custom_rules": []any{row}}); issue != nil {
+					scope := M{"active_rule_set": id, "rule_sets": []any{r}}
+					return fmt.Errorf("规则集「%s」%w", str(r["name"]), ruleContext(rulePriority(row, i, ruleSetFirstRulePriority(scope)), row, issue))
+				}
+			}
+			return fmt.Errorf("规则集「%s」%w", str(r["name"]), e)
 		}
 		if _, e := integer(first(r["interval_hours"], 24), 1, 168); e != nil {
 			return e

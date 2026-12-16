@@ -19,3 +19,10 @@
 ## 2026-12-17 · v0.9.274 双环境入口复核
 
 [仅 WARP 接管规则](../backend/internal/gateway/warp_host_mode.go)把局域网原目标端口 53 的请求重定向到智能模式 1055 或强制模式 1056，拒绝其他直接访问。检查[独立 DNS 监听](../backend/internal/gateway/dns_worker.go)后，按实际模式选取回环探测入口。局域网从受管客户端查询 53 验证。环境 2 观察到接近 3 秒的应答，短超时测试和服务失败要分别记录。详细结果见[部署验收](DEPLOYMENT_v0.9.274.md)。
+
+## 2026-12-17 · v0.9.275 分流编译、DNS 与 WARP
+
+- [共用规则](../backend/internal/gateway/routing_plan.go)向核心、历史推断、DNS 和 WARP 输出同一活动规则顺序。旧版 IPv4 兜底不再当作任意 DNS 域名。私有上游最长后缀优先。DNS 进程收到排除域名和禁止跨组回退标志。省略新字段的旧版策略仍可加载。
+- [连接归因](../backend/internal/gateway/proxy_observations.go)优先核对 DNS 流、原始 NAT 记录与套接字。发现曾经将已匹配回调复用到另一个同目标连接。现在只允许未关联事件参与，缺失时间戳不扩大搜索范围。隧道地址只作为地址证据。缺少进程、原始元组或回调仍可能无法确认入口。
+- [草稿推演](../backend/internal/gateway/routing_simulation.go)只处理分流字段，不读取节点密钥，不调用系统维护。冲突检查覆盖相同选择条件和当前输入的优先级遮蔽，不穷举正则、不同网段交集或连接复用。
+- [专项回归](../backend/internal/gateway/routing_policy_unified_test.go)覆盖排除域名、上下游优先级、回退、冷却、重复归因、草稿推演、只读与普通 HTTP 入口。两环境的实际 Xray 对 72 组合成配置分别通过校验。复验可用 TestCheckRouteMatrix 和 FOXRAY_XRAY_BINARY。未把合成配置应用到现场。

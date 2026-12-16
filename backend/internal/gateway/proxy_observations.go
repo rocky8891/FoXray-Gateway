@@ -307,10 +307,9 @@ func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservati
 
 func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, iface string, firstSeen, lastPacket float64, at time.Time) (upgraded bool, matched *proxyObservation, conflict bool) {
 	s.pruneLocked(at)
-	lo, hi := firstSeen-30, lastPacket+15
+	lo, hi := firstSeen-15, firstSeen+15
 	if firstSeen <= 0 || lastPacket <= 0 {
-		stamp := now()
-		lo, hi = stamp-600, stamp+15
+		return false, nil, false
 	}
 	bestUnlinked := -1
 
@@ -339,28 +338,8 @@ func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, if
 		s.invalidateLocked()
 		return true, nil, false
 	}
-	// Check already-linked Xray out-warp rows for concurrent/multiplexed sockets to the exact same (proto, dst).
-	var candidate *proxyObservation
-	ruleKey := ""
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % len(s.rows)
-		row := &s.rows[idx]
-		if row.OutboundTag != "out-warp" || row.Entry != "Xray / tun" || row.Protocol != proto || row.Destination != dst {
-			continue
-		}
-		if row.Time < lo-30 || row.Time > hi {
-			continue
-		}
-		rk := row.PolicyVersion + "|" + row.RuleID + "|" + row.Rule
-		if candidate == nil {
-			copyRow := *row
-			candidate = &copyRow
-			ruleKey = rk
-		} else if rk != ruleKey {
-			return false, nil, true
-		}
-	}
-	return false, candidate, false
+	// A core decision can corroborate only one kernel connection.
+	return false, nil, false
 }
 
 // Feed from the existing kernel connection collector; no second polling loop.
@@ -410,23 +389,11 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 			Basis:        "已有内核连接采集器观测到的隧道业务连接；没有核心规则、入口或业务应答证据，不与 DNS 按域名合并。",
 		}
 		if module == "warp" {
-			// 1. Tunnel-internal traffic (probes, NTP, daemon health checks inside foxray-warp).
-			if attr != nil && len(attr.warpLocalIPs) > 0 {
-				srcIP, dstIP := extractAddrIP(src), extractAddrIP(dst)
-				if attr.warpLocalIPs[srcIP] || attr.warpLocalIPs[dstIP] {
-					obs.Entry = warpInternalEntry
-					obs.Rule = warpInternalRule
-					obs.OutboundTag = "out-warp"
-					obs.Basis = "源地址或本端目标地址属于 foxray-warp 网络空间接口地址，属于隧道内部自发的探测、校时或守护进程连接，接管规则不适用。"
-					s.addLocked(obs, at)
-					continue
-				}
-			}
-			// 2. Exclude FoXray's own DNS worker upstream queries over CloudflareWARP (tracked in DNS topology).
+			// Exclude FoXray's own DNS worker upstream queries over CloudflareWARP (tracked in DNS topology).
 			if s.isWarpDNSFlowLocked(proto, src, dst, stamp) {
 				continue
 			}
-			// 3. WARP direct takeover (foxray_warp_host obs_snat + obs_rule, or conntrack 0x40000000 fallback).
+			// WARP direct takeover (foxray_warp_host obs_snat + obs_rule, or conntrack 0x40000000 fallback).
 			flowKey := socketMetadataKey(proto, normalizeAddrHostPort(src), normalizeAddrHostPort(dst))
 			if attr != nil && attr.warpHostActive {
 				if snatRec, ok := attr.warpHostSNAT[flowKey]; ok {
@@ -466,45 +433,31 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 					continue
 				}
 			}
-			// 4. Traffic forwarded by Xray (out-warp) via host CloudflareWARP veth.
-			srcIP := extractAddrIP(src)
+			// Traffic forwarded by Xray (out-warp) via host CloudflareWARP veth.
 			xrayOwned := attr != nil && attr.xraySockets[flowKey]
-			fromWarpHostVeth := attr != nil && attr.warpHostIPs[srcIP]
-			if xrayOwned || (fromWarpHostVeth && (attr == nil || !attr.warpHostActive)) {
+			if xrayOwned {
 				firstSeen := num(r["first_seen"])
 				lastPacket := num(r["last_packet"])
-				upgraded, matched, conflict := s.correlateXrayWarpLocked(key, proto, src, dst, iface, firstSeen, lastPacket, at)
+				upgraded, _, conflict := s.correlateXrayWarpLocked(key, proto, src, dst, iface, firstSeen, lastPacket, at)
 				if upgraded {
 					continue
 				}
-				if matched != nil {
-					obs.Entry = matched.Entry
-					obs.Rule = matched.Rule
-					obs.RuleID = matched.RuleID
-					obs.PolicyVersion = matched.PolicyVersion
-					obs.RuleSnapshot = matched.RuleSnapshot
-					obs.Domain = matched.Domain
-					obs.OutboundTag = "out-warp"
-					obs.Basis = "经 Xray 转给 WARP 的隧道连接；已按 (协议, 目标地址) 关联到同规则核心事件（多连接复用或并发）。"
-					s.addLocked(obs, at)
-					continue
-				}
+				obs.Entry = "Xray / 出站"
+				obs.OutboundTag = "out-warp"
 				if conflict {
-					if xrayOwned {
-						obs.Entry = "Xray / 出站"
-						obs.OutboundTag = "out-warp"
-					}
-					obs.Rule = "多规则冲突"
+					obs.Rule = "多个候选，未确认"
 					obs.Basis = "同目标在观测窗口内有多个候选连接，无法唯一关联入口和规则。"
-					s.addLocked(obs, at)
-					continue
-				}
-				if xrayOwned {
-					obs.Entry = "Xray / 出站"
-					obs.Rule = "未采集"
-					obs.OutboundTag = "out-warp"
+				} else {
 					obs.pendingXrayKey = key
-					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，但观测窗口内未匹配到对应的核心规则回调事件，不使用当前配置推测规则。"
+					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，尚未取得唯一对应的核心规则回调。"
+				}
+			} else if attr != nil && len(attr.warpLocalIPs) > 0 {
+				srcIP, dstIP := extractAddrIP(src), extractAddrIP(dst)
+				if attr.warpLocalIPs[srcIP] || attr.warpLocalIPs[dstIP] {
+					obs.Entry = warpInternalEntry
+					obs.Rule = warpInternalRule
+					obs.OutboundTag = "out-warp"
+					obs.Basis = "观测到 WARP 网络空间本地地址。仅凭地址不能确认原始客户端、具体进程或接管规则。"
 					s.addLocked(obs, at)
 					continue
 				}
