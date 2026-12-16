@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pause, Play, RefreshCw, Search } from "lucide-react";
 import { type Dict, type State, list, record } from "./api";
 import { Button, ErrorLine, Modal, PageHeader, Panel, Table, type Column, useResource, useStickyState } from "./ui";
+import { type Draft } from "./drafts";
+import { ToolbarDrafts } from "./toolbar_drafts";
 import { CopyButton, Pagination } from "./resource_controls";
 import { DNSTopology, DNSObservationDetail, formatDNSAnswers, type DNSRow, type DNSView } from "./dns_observations";
 import "./dns_observations.css";
@@ -34,7 +36,7 @@ function ProxyDetail({row,onClose,ruleOnly=false}:{row:ProxyRow;onClose:()=>void
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}<CopyButton text={text}/></div></Modal>;
 }
-export function ProxyLive({ state, active }: { state: State; active: string }) {
+export function ProxyLive({ state, active, onLocateDraft }: { state: State; active: string; onLocateDraft?: (item: Draft) => void }) {
  const settings = liveTopology(state), epochs = record(state.monitoring_items?._topology_epochs);
  return <>{(["dns", "proxy"] as const).map(kind => {
    const lane = settings[kind], visible = active === kind + "-live";
@@ -45,10 +47,10 @@ export function ProxyLive({ state, active }: { state: State; active: string }) {
        <p className="muted" role="status">{settings.enabled ? name + "实时拓扑已关闭" : "DNS & 代理实时拓扑总开关已关闭"}，已停止采集并清空内存记录。可在代理的高级设置中重新开启。</p>
      </Panel>
    ) : null;
-   return <LiveLane key={kind + "-" + lane.retention_minutes + "-" + lane.capacity + "-" + String(epochs[kind])} kind={kind} state={state} active={visible}/>;
+   return <LiveLane key={kind + "-" + lane.retention_minutes + "-" + lane.capacity + "-" + String(epochs[kind])} kind={kind} state={state} active={visible} onLocateDraft={onLocateDraft}/>;
  })}</>;
 }
-function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boolean}) {
+function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:State;active:boolean;onLocateDraft?:(item:Draft)=>void}) {
  const lane = liveTopology(state)[kind];
  const interval=lane.refresh_seconds*1000,isDNS=kind==="dns",name=isDNS?"DNS":"代理",widthKey=kind+"-live-records";
  const [paused,setPaused]=useState(false),[search,setSearch]=useState(""),[filter,setFilter]=useState("");
@@ -148,6 +150,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
    <Button disabled={!paused&&!data} onClick={togglePause}>{paused?<Play/>:<Pause/>}{paused?"恢复显示":"暂停显示"}</Button>
    <Button onClick={()=>records.current?.closest(".proxy-records-panel")?.scrollIntoView({block:"start"})}>查看记录</Button>
    {paused&&<span className="small" role="status">显示已暂停，后台仍在采集</span>}
+   <ToolbarDrafts onLocateFallback={onLocateDraft} />
  </div>
  <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={visibleState.state.recovery_issue?"接管恢复失败："+visibleState.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
  <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">{paused?"已暂停显示，后台采集继续":"每 "+lane.refresh_seconds+" 秒自动刷新"} · {current.error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description="实线为已观测路径，虚线为推演路径；缺少依据的环节显示未确认。选择出站不等于访问成功。"/><ErrorLine error={current.error}/>

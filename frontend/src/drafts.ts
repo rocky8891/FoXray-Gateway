@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useSyncExternalStore } from "react";
 
-type Draft = { title: string; separate: boolean; node?: HTMLElement | null };
+export type Draft = { title: string; separate: boolean; node?: HTMLElement | null };
 const drafts = new Map<string, Draft>();
 const listeners = new Set<() => void>();
 let snapshot: Draft[] = [];

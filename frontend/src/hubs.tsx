@@ -1,5 +1,6 @@
 import { rememberTab } from "./navigation";
 import { allowLeave } from "./drafts";
+import { ToolbarDrafts } from "./toolbar_drafts";
 import { SettingsIcon } from "./requirement_icons";
 import type { OverviewView } from "./overview_policy";
 import { ConnectionIcon } from "./monitor_icons";
@@ -165,6 +166,7 @@ export function MonitoringHub({
           );
         })}
       </div>
+      <ToolbarDrafts />
     </nav>
   );
   return (

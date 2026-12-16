@@ -1,7 +1,7 @@
 import { GLOBAL_SETTINGS_ANCHORS, remember } from "./navigation";
 import { PageBackgroundIcon } from "./page_background";
 import { HomeClockIcon, PageDisplayRangeIcon } from "./requirement_icons";
-import { useDrafts,locate } from "./drafts";
+import { ToolbarDrafts } from "./toolbar_drafts";
 import { useDraftGuard } from "./drafts";
 import { ProxyLive } from "./proxy_live";
 import { LiveTopologySettings } from "./live_topology";
@@ -69,7 +69,6 @@ import {
   Users,
   Globe,
   Shield,
-  ChevronDown,
 } from "lucide-react";
 import {
   api,
@@ -1110,6 +1109,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
   const automatic=network && proxyTab==="auto-switch";
+  const lastProxyConfigTab = useRef<string>("config");
+  if (basic || advanced || automatic) lastProxyConfigTab.current = proxyTab;
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 5000, state.components.warp && (basic || advanced || automatic));
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
@@ -1302,7 +1303,13 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
       {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
-      {network && <ProxyLive state={state} active={proxyTab} />}
+      {network && <ProxyLive state={state} active={proxyTab} onLocateDraft={() => {
+        const targetTab = lastProxyConfigTab.current || "config";
+        setDNSFocus(0);
+        setProxyTab(targetTab);
+        localStorage.setItem("foxray.proxy.tab", targetTab);
+        localStorage.removeItem("foxray.proxy.config.tab");
+      }} />}
       {advanced && <LiveTopologySettings state={state} />}
       {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
       {warpPlan && <Confirm title={warpPlan.summary} message={<>
@@ -2503,11 +2510,9 @@ const GLOBAL_SETTING_LINKS: SettingShortcut[] = [
 ];
 
 function SettingLinks() {
-  const drafts = useDrafts();
   const [active, setActive] = useState<string>("service");
   const [stuck, setStuck] = useState<boolean>(false);
   const navRef = useRef<HTMLElement | null>(null);
-  const draftsRef = useRef<HTMLDetailsElement | null>(null);
   const lockUntil = useRef<number>(0);
 
   const go = (id: string, selector: string) => {
@@ -2583,16 +2588,6 @@ function SettingLinks() {
     }
   }, [active]);
 
-  useEffect(() => {
-    const onPointer = (event: MouseEvent) => {
-      if (draftsRef.current?.open && event.target instanceof globalThis.Node && !draftsRef.current.contains(event.target)) {
-        draftsRef.current.open = false;
-      }
-    };
-    document.addEventListener("mousedown", onPointer);
-    return () => document.removeEventListener("mousedown", onPointer);
-  }, []);
-
   return (
     <nav ref={navRef} className={"section-shortcuts" + (stuck ? " is-stuck" : "")} aria-label="设置快速定位">
       <div className="section-shortcuts-list">
@@ -2613,35 +2608,14 @@ function SettingLinks() {
           );
         })}
       </div>
-      {!!drafts.length && (
-        <details ref={draftsRef} className="section-shortcuts-drafts">
-          <summary>
-            <i aria-hidden="true" />
-            <span>已改 {drafts.length} 处</span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </summary>
-          <div className="section-shortcuts-draft-menu">
-            {drafts.map((item, i) => (
-              <button
-                className="link-button"
-                type="button"
-                key={i}
-                onClick={() => {
-                  if (draftsRef.current) draftsRef.current.open = false;
-                  if (item.node) locate(item.node);
-                  else {
-                    const link = GLOBAL_SETTING_LINKS.find((entry) => entry.label === item.title || item.title.includes(entry.label));
-                    if (link) go(link.id, link.selector);
-                  }
-                }}
-              >
-                {item.title}
-                {item.separate ? " · 独立保存" : ""}
-              </button>
-            ))}
-          </div>
-        </details>
-      )}
+      <ToolbarDrafts
+        onLocateFallback={(item) => {
+          const link = GLOBAL_SETTING_LINKS.find(
+            (entry) => entry.label === item.title || item.title.includes(entry.label),
+          );
+          if (link) go(link.id, link.selector);
+        }}
+      />
     </nav>
   );
 }

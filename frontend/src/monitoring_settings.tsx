@@ -8,6 +8,7 @@ import { PresentationSettings } from "./presentation_settings";
 import { DataPolicyCard } from "./data_policy";
 import { MonitorItemsSettings } from "./monitor_items";
 import { allowLeave } from "./drafts";
+import { ToolbarDrafts } from "./toolbar_drafts";
 import { labelIcon } from "./ui_icons";
 import { NumberInput, useStickyState } from "./ui";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
@@ -268,6 +269,7 @@ export function MonitoringSettings({
             );
           })}
         </div>
+        <ToolbarDrafts />
       </nav>
       <SettingsSaveProvider
         key={active}
