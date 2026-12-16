@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { api, errorMessage, record, timestamp, type Dict } from "./api";
 import { Button, ErrorLine, Field, Modal, useResource } from "./ui";
 import { Pagination } from "./resource_controls";
@@ -24,6 +24,7 @@ function GeoTagEntries({
   const [settled, setSettled] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     setSearch("");
     setSettled("");
@@ -37,6 +38,16 @@ function GeoTagEntries({
     }, 220);
     return () => clearTimeout(timer);
   }, [search, settled]);
+  const submitSearch = () => {
+    setSettled(search);
+    setPage(1);
+  };
+  const clearSearch = () => {
+    setSearch("");
+    setSettled("");
+    setPage(1);
+    inputRef.current?.focus();
+  };
   const params = new URLSearchParams({
     kind,
     tag,
@@ -91,25 +102,47 @@ function GeoTagEntries({
       ) : (
         <>
           <div className="geo-tag-toolbar">
-            <label className="search geo-tag-search">
+            <label className="adaptive-search-field search geo-tag-search">
               <Search size={16} aria-hidden="true" />
               <input
-                type="search"
+                ref={inputRef}
+                type="text"
                 aria-label={`搜索 ${kind}:${tag} 展开条目`}
                 placeholder={kind === "geosite" ? "搜索实际域名（如 google.com、full:、regexp:）" : "搜索 IP / CIDR（如 1.1.1.0/24）"}
                 value={search}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    setSettled(search);
-                    setPage(1);
+                    e.preventDefault();
+                    submitSearch();
+                  } else if (e.key === "Escape" && search) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    clearSearch();
                   }
                 }}
                 onChange={(e) => setSearch(e.target.value)}
               />
+              {search && (
+                <button
+                  type="button"
+                  className="geo-tag-search-clear"
+                  aria-label="清空搜索"
+                  title="清空搜索"
+                  onClick={clearSearch}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+              {(!data || settled.trim() || !showLibraryMeta) && (
+                <span className="proxy-search-count geo-tag-count" role="status">
+                  {!data ? "正在读取…" : settled.trim() ? `匹配 ${count} / 共 ${totalCount} 条` : `共 ${totalCount} 条`}
+                </span>
+              )}
             </label>
-            <span className="small muted geo-tag-count" role="status">
-              {!data ? "正在读取…" : settled.trim() ? `匹配 ${count} / 共 ${totalCount} 条` : `共 ${totalCount} 条`}
-            </span>
+            <Button onClick={submitSearch}>
+              <Search size={16} aria-hidden="true" />
+              <span>搜索</span>
+            </Button>
           </div>
           {!data ? (
             <p className="muted">正在从共享规则库读取 {kind}:{tag}…</p>
