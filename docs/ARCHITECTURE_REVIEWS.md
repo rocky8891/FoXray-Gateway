@@ -118,3 +118,8 @@
 - connections_business.go 为 WireGuard 添加原始方向 input 证据。connections.go 在拓扑锁外调用 confirmWireGuardInputs，复用 warp_proxy_attribution.go 的主机地址或按需读取。在 tunnel_observations.go 中判定本机访问，proxy_observations.go 沿用原有记录和拓扑路径，proxy_live.tsx 增加筛选与说明。
 - 隔离测试发现仅比较完整连接状态与 dnat 仍可能纳入重定向报文。按位检查 DNAT 后，TestKernelBusinessMetersCountRealTCPUDPBothDirections 在两个网络命名空间验证 IPv4、IPv6 的 TCP、UDP 收发与 UDP 端口重定向，均符合预期。
 - TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology 覆盖地址单独出现、广播、组播、转发与出站冲突、迟到证据补全和筛选缓存。正式构建在 1440 和 390 px 验证拓扑、列表、筛选和详情。只有采集到新证据的连接可判定，无法追补已过期记录。
+
+## 2026-12-17 · v0.9.282 上线复验
+
+- 核验 connections_business.go 安装的 inet foxray_business_v1 集合，与 routing_webhook.go 通过 routing.sock 提供的 rule_snapshots.flow_classes 比对。两机各有 4 个 input 集合。环境 1 走 GoHome 请求管理页时，input 元组与「访问本机」均由 1 增至 2。环境 2 未观察到 WireGuard 业务报文。集合按超时淘汰，拓扑按展示保留窗口统计，两者不保证数量一致。
+- 复验监控写入时，按迁移记录核验时间选择新桶，查询 business_quality 对应服务无维度合计及 traffic_samples。主机与三项服务均有新样本。图表采用 flow_chart.tsx、views.tsx、host.tsx 共享的趋势边距与样式，实际汇总粒度随查询结果显示在标题 ⓘ。实测视口、样本和限制见[验证记录](VERIFICATION_v0.9.282.md)。
