@@ -134,7 +134,7 @@ export function WireGuardProbeTargets({ items, policy, onChange, onRefresh }: {
         </div>}
       </Field>
       {testResult && <p role="status" className={testResult.ok ? "accent" : "poor"}>{testResult.message}</p>}
-      <div className="actions">
+      <div className="modal-actions">
         <Button disabled={testing || !editedRow?.active || !testTarget} title={editedRow?.active ? "测试当前探测目标" : "接口运行后可测试"} onClick={() => void testProbe()}>{testing ? "测试中…" : "测试"}</Button>
         <Button disabled={testing} onClick={() => changeEditing(null)}>取消</Button>
         <Button variant="primary" disabled={testing || !editedRow} onClick={() => { apply([editing]); changeEditing(null); }}>应用到待保存配置</Button>

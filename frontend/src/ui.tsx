@@ -545,9 +545,14 @@ const DetailsCopyContext = createContext(false);
 const ModalTableContext = createContext(false);
 let modalOrder = 0;
 
+export function ModalNote({ children, id }: { children: ReactNode; id?: string }) {
+  return <p className="modal-note feedback-message" id={id}>{children}</p>;
+}
+
 export function Modal({
   title,
   description,
+  intro,
   children,
   onClose,
   wide = false,
@@ -563,11 +568,13 @@ export function Modal({
   feedback?: ReactNode;
   title: string;
   description?: ReactNode;
+  intro?: ReactNode;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
   titleControl?: ReactNode;
 }) {
+  const introId = useId();
   const ref = useRef<HTMLDialogElement>(null),
     close = useRef(onClose);
   close.current = onClose;
@@ -612,6 +619,7 @@ export function Modal({
     <dialog
       ref={ref}
       aria-label={title}
+      aria-describedby={intro ? introId : undefined}
       className={"modal " + (wide ? "wide " : "") + className}
     >
       <div className="modal-heading">
@@ -625,6 +633,7 @@ export function Modal({
       </div>
       {feedback}
       <div className="modal-body">
+        {intro && <ModalNote id={introId}>{intro}</ModalNote>}
         {copyText !== undefined && !inlineCopy && (
           <div className="modal-detail-tools">
             <CopyButton text={copyText} />
@@ -643,6 +652,7 @@ export function Confirm({
   onConfirm,
   onClose,
   danger = false,
+  confirmLabel = "确认执行",
   ack,
 }: {
   title: string;
@@ -650,6 +660,7 @@ export function Confirm({
   onConfirm: () => void;
   onClose: () => void;
   danger?: boolean;
+  confirmLabel?: string;
   ack?: string;
 }) {
   const [checked, setChecked] = useState(false);
@@ -673,7 +684,7 @@ export function Confirm({
           disabled={!!ack && !checked}
           onClick={onConfirm}
         >
-          确认执行
+          {confirmLabel}
         </Button>
       </div>
     </Modal>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, record, type State } from "./api";
-import { Button, ErrorLine, Field, Modal, NumberInput, PageHeader, Panel, SettingsSection, useResource } from "./ui";
+import { ModalNote, Button, ErrorLine, Field, Modal, NumberInput, PageHeader, Panel, SettingsSection, useResource } from "./ui";
 
 const initial = { enabled: true, refresh_seconds: 5, retention_minutes: 10, capacity: 2000 };
 const defaults = { enabled: true, dns: { ...initial }, proxy: { ...initial } };
@@ -98,7 +98,7 @@ function TopologyDialog({ close }: { close: () => void }) {
             onChange={e => setDraft({ ...value, enabled: e.target.checked })} />
           DNS &amp; 代理实时拓扑总开关
         </label>
-        <p className="small muted">时间或条数先达到上限时淘汰最早记录。关闭任一拓扑会清空该类记录。总开关关闭时保留下方设置，重新开启后生效。</p>
+        <ModalNote>时间或条数先达到上限时淘汰最早记录。关闭任一拓扑会清空该类记录。总开关关闭时保留下方设置，重新开启后生效。</ModalNote>
         {lanes.map(([id, label]) => (
           <SettingsSection key={id}>
             <label className="check">

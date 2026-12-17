@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage, type Dict, type Plan } from "./api";
-import { Button, ErrorLine, Modal } from "./ui";
+import { ModalNote, Button, ErrorLine, Modal } from "./ui";
 import { CopyButton } from "./resource_controls";
 import type { Act } from "./nodes";
 
@@ -165,12 +165,12 @@ export function NetworkBatchDialog({
           )}
         </section>
       ))}
-      <p className="small muted">
+      <ModalNote>
         {aggregate
           ? "所选对象合并为一份变更与回退计划。"
           : "每个接口独立预览和回退。"}
         提交后请在 120 秒内确认网络正常；未确认的变更自动回退。
-      </p>
+      </ModalNote>
       <div className="modal-actions">
         <CopyButton
           text={entries

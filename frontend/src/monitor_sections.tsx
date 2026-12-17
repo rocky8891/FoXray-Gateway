@@ -172,7 +172,7 @@ export function useMonitorSections(
                 </ScaledMonitorPreview>
               </div>
             )}
-            <div className="actions">
+            <div className="modal-actions">
               <Button
                 disabled={saving}
                 onClick={() => {

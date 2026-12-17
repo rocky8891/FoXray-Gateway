@@ -617,18 +617,6 @@ body .overview-footer > .data-freshness {
 .version-panel > .version-check-policy {
   margin-bottom: 0;
 }
-.modal > .modal-body {
-  padding-block: 16px 20px;
-}
-.modal-body > .form-grid {
-  margin-top: 0;
-  margin-bottom: 16px;
-}
-.modal-body > .modal-actions {
-  margin-top: 16px;
-  margin-bottom: 0;
-  gap: 8px;
-}
 .resource-pagination nav {
   flex: 1;
   justify-content: flex-end;
@@ -671,9 +659,6 @@ body .overview-footer > .data-freshness {
   }
   .filter-summary {
     max-width: 100px;
-  }
-  .modal > .modal-body {
-    padding-block: 12px 16px;
   }
 }
 @media (max-width: 1000px) {
@@ -1127,24 +1112,6 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
   inset: 0;
   border-radius: var(--radius-xs) 0 0 var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 35%, var(--line));
-}
-.modal > .modal-body:has(> :is(.modal-top-actions, .modal-detail-tools):first-child) {
-  padding-block-start: var(--group-gap);
-}
-.modal .modal-top-actions,
-.modal-detail-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 0;
-}
-.modal > .modal-body > :is(.modal-top-actions, .modal-detail-tools) {
-  margin-block-end: var(--group-gap);
-}
-.modal-detail-tools > .copy-details {
-  position: static;
 }
 .version-facts > span {
   padding: 14px;
@@ -1894,13 +1861,6 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   font-size: var(--button-text-size, 13px);
   line-height: 1.4;
 }
-.modal-body :is(.modal-actions, .save-card-footer) {
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-.modal-body :is(.modal-actions, .save-card-footer) > .button { flex: 0 0 auto; }
 .modal .table-wrap > table.content-width-table:not(.adaptive-columns) { width: 100%; table-layout: auto; }
 .modal .table-wrap > table :is(th, td):last-child:is([data-column="actions"], [data-label="操作"], [data-label="动作"]) {
   width: 1%;
@@ -2019,10 +1979,6 @@ table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> in
   border-top: 0;
 }
 
-.modal:not(:has(.overview-layout-settings)) > .modal-body {
-  padding-inline-start: var(--modal-content-inset);
-  padding-inline-end: max(0px, calc(var(--modal-content-inset) - var(--modal-scrollbar-width, 0px)));
-}
 .confirm-message > ul {
   list-style: none;
   padding: 0;

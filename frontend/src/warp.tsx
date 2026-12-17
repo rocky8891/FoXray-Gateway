@@ -428,8 +428,8 @@ export function WarpPage({ act }: { act: Act }) {
               key={id}
               role="tab"
               aria-selected={tab === id}
-              onClick={() => {
-                if(id!==tab&&!allowLeave())return;
+              onClick={async () => {
+                if(id!==tab&&!(await allowLeave()))return;
                 setTab(id);
                 localStorage.setItem("foxray.warp.tab", id);
               }}

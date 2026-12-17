@@ -65,9 +65,9 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onDiag
       <Field label="新上游" hint="IP 或 IP#端口；保留原域名条件"><input aria-label="dnsmasq 新上游" value={fresh} onChange={e => setFresh(e.target.value)} /></Field>
       <label className="check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />确认变更；未确认将自动回退</label>
       <ErrorLine error={error} />
-      <div className="actions"><Button disabled={!ack || state.read_only || fresh===editing.upstream} onClick={async()=>{try{setPlan(await api<Plan>("/api/network/plan",{kind:"dns",operation:"replace",allow_protected:ack,item:{scope:"dnsmasq",id:editing.id,upstream:fresh}}));setEditing(null);setError("");}catch(e){setError(errorMessage(e));}}}>生成变更预览</Button></div>
+      <div className="modal-actions"><Button disabled={!ack || state.read_only || fresh===editing.upstream} onClick={async()=>{try{setPlan(await api<Plan>("/api/network/plan",{kind:"dns",operation:"replace",allow_protected:ack,item:{scope:"dnsmasq",id:editing.id,upstream:fresh}}));setEditing(null);setError("");}catch(e){setError(errorMessage(e));}}}>生成变更预览</Button></div>
     </Modal>}
-    {plan && <Modal title="DNS 上游变更预览" onClose={() => setPlan(null)}><p>{plan.summary}</p>{plan.warnings.map((v,i)=><p className="hint" key={i}>{v}</p>)}<pre className="command-preview">{plan.preview.join("\n")}</pre><div className="actions"><Button onClick={async()=>{if(await act("/api/network/apply",{id:plan.id})){setPlan(null);void r.refresh();}}}>应用并等待网络确认</Button></div></Modal>}
+    {plan && <Modal title="DNS 上游变更预览" onClose={() => setPlan(null)}><p>{plan.summary}</p>{plan.warnings.map((v,i)=><p className="hint" key={i}>{v}</p>)}<pre className="command-preview">{plan.preview.join("\n")}</pre><div className="modal-actions"><Button onClick={async()=>{if(await act("/api/network/apply",{id:plan.id})){setPlan(null);void r.refresh();}}}>应用并等待网络确认</Button></div></Modal>}
   </>;
 }
 

@@ -13,9 +13,6 @@
  #root .wg-probe-target-table .management-toolbar,#root .wg-probe-target-table .management-query-tools{display:flex!important;flex-wrap:wrap!important;gap:8px;width:100%;min-width:0}
  #root .wg-probe-target-table .management-query-tools{flex:1 1 215px!important}
  #root .wg-probe-target-table .adaptive-search:not(.is-collapsed){min-width:0!important;flex:1 1 110px!important}
- .modal .modal-body>.modal-actions:last-child{position:sticky;bottom:0;z-index:3;background:var(--card);padding-block:8px;flex-wrap:wrap}
- .modal .modal-body{scroll-padding-bottom:105px}
- .modal .field-title{flex-wrap:wrap}
  .scope-label{flex-basis:100%}
  .lane-actions{padding:6px 8px}
 }

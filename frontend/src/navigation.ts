@@ -36,12 +36,12 @@ export const GLOBAL_SETTINGS_ANCHORS: Record<string, string> = {
   backup: ".config-backup-settings",
 };
 
-export function restoreRoute(event:PopStateEvent, active:string, go:(r:Route)=>void){
+export async function restoreRoute(event:PopStateEvent, active:string, go:(r:Route)=>void){
   const route:Route|undefined=event.state?.foxrayRoute;
   if(!route || !valid(route.page))return;
   const sameProxy=active==="proxy"&&route.page===active;
   const anchorOnly=active==="settings"&&route.page===active&&route.tab==="global"&&localStorage.getItem("foxray.global-settings.tab")==="global";
-  if(!sameProxy&&!anchorOnly&&!allowLeave()){
+  if(!sameProxy&&!anchorOnly&&!(await allowLeave())){
     const tab=document.querySelector<HTMLElement>('.secondary-nav [aria-selected=true]')?.dataset.tab;
     remember(active,tab);
     return;

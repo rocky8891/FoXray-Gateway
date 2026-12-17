@@ -1,0 +1,117 @@
+/* One spacing owner for all application dialogs, including dialogs rendered in portals. */
+.modal {
+  --modal-content-inset: 16px;
+  --modal-gap: var(--group-gap);
+  --modal-control-gap: 8px;
+  width: min(600px, calc(var(--layout-width,100vw) - 32px));
+  max-width: 900px;
+  max-height: 85dvh;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  padding: 0;
+  border-radius: var(--radius-modal);
+  box-shadow: 0 22px 80px #0006;
+}
+.modal.wide {
+  width: min(900px, calc(var(--layout-width,100vw) - 32px));
+}
+.modal::backdrop {
+  background: #0006;
+  backdrop-filter: blur(4px);
+}
+.confirm-message {
+  line-height: 1.8;
+  font-size: 13px;
+}
+.modal[open] { display: flex; flex-direction: column; }
+.modal[open] > .modal-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--modal-gap);
+  margin: 0 var(--modal-content-inset);
+  padding-block: var(--modal-gap);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+.modal[open] > .modal-heading > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.modal > .modal-heading > .button { flex: none; }
+.modal > .modal-save-feedback { margin: var(--modal-gap) var(--modal-content-inset) 0; }
+.modal > .modal-body {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-block: var(--modal-gap) var(--modal-content-inset);
+  padding-inline: var(--modal-content-inset) max(0px, calc(var(--modal-content-inset) - var(--modal-scrollbar-width, 0px)));
+}
+/* A single column keeps intrinsic table widths and long strings inside the scroll area. */
+.modal > .modal-body,
+.modal > .modal-body > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  row-gap: var(--modal-gap);
+  overflow-wrap: anywhere;
+}
+.modal[open] > .modal-body > :where(:not(dialog)),
+.modal[open] > .modal-body > form > :where(:not(dialog)) {
+  min-width: 0;
+  margin-block: 0;
+}
+.modal > .modal-body > .button { justify-self: end; }
+.modal[open] .modal-body .form-grid {
+  gap: var(--modal-gap);
+  align-items: start;
+}
+.modal[open] .modal-body .form-grid > .field { margin: 0; }
+.modal[open] :is(.modal-body, .form-grid, form) > .field { width: 100%; }
+.modal[open] :is(.modal-body, .form-grid, form) > .field > select {
+  field-sizing: fixed;
+  min-width: 0;
+  width: 100%;
+}
+.modal .field { gap: var(--modal-control-gap); }
+.modal .modal-note {
+  margin: 0;
+  font-size: var(--feedback-font-size);
+  line-height: var(--feedback-line-height);
+  color: var(--feedback-info);
+  overflow-wrap: anywhere;
+}
+.modal .confirm-message > :first-child { margin-block-start: 0; }
+.modal .confirm-message > :last-child { margin-block-end: 0; }
+.modal .modal-body :is(.modal-actions, .save-card-footer),
+.modal > .modal-body > .actions:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--modal-control-gap);
+}
+.modal .modal-actions > .button { flex: 0 0 auto; }
+.modal .field-title { flex-wrap: wrap; }
+.modal .modal-body > .modal-actions:empty { display: none; }
+.modal .modal-top-actions,
+.modal-detail-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--modal-control-gap);
+  margin: 0;
+}
+.modal-detail-tools > .copy-details {
+  position: static;
+}

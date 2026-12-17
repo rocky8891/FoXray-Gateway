@@ -1,5 +1,5 @@
 import { record,list,type Dict,type Plan } from "./api";
-import { Field,NumberInput,SettingInfo } from "./ui";
+import { ModalNote, Field,NumberInput,SettingInfo } from "./ui";
 import { firewallTargetLabel } from "./firewall_view_state";
 import { FirewallServiceSelect } from "./firewall_service_select";
 
@@ -43,7 +43,7 @@ export function FirewallAuditFields({value,onChange}:{value:Dict;onChange:(key:s
 
 export function RichRuleEditor({value,onChange,services}:{value:Dict;onChange:(k:string,v:unknown)=>void;services:string[]}){
  const match=String(value.rich_match||"port");
- return <><p className="small muted">高级规则使用firewalld Rich Rules；按表单生成，支持端口、服务或所选来源的全部流量。无法无损解析的现有规则继续只读。</p><div className="form-grid">
+ return <><ModalNote>高级规则使用firewalld Rich Rules；按表单生成，支持端口、服务或所选来源的全部流量。无法无损解析的现有规则继续只读。</ModalNote><div className="form-grid">
  <Field label="备注名称"><input aria-label="高级规则名称" value={String(value.name||"")} onChange={e=>onChange("name",e.target.value)}/></Field>
  <Field label="匹配类型"><select aria-label="高级规则匹配类型" value={match} onChange={e=>onChange("rich_match",e.target.value)}><option value="port">协议／端口</option><option value="service">预定义服务</option><option value="all">全部流量</option></select></Field>
  <Field label="源 IP" info="留空表示当前区域内所有来源，并非整个系统所有流量。"><input aria-label="高级规则来源" value={String(value.source||"")} placeholder="192.168.1.0/24" onChange={e=>onChange("source",e.target.value)}/></Field>

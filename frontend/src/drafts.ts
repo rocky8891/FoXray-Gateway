@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
 
 export type Draft = { title: string; separate: boolean; node?: HTMLElement | null };
 const drafts = new Map<string, Draft>();
@@ -25,8 +25,33 @@ export function useDraftGuard(title: string, dirty: boolean, separate = false, r
     return () => { drafts.delete(id); update(); };
   }, [id, title, dirty, separate, ref]);
 }
+type LeavePrompt = { message: string; finish: (leave: boolean) => void };
+let askLeave: ((message: string) => Promise<boolean>) | undefined;
+
+// Navigation and history share one prompt. Never discard drafts on unmount.
+export function useLeavePrompt() {
+  const [prompt, setPrompt] = useState<LeavePrompt>();
+  useLayoutEffect(() => {
+    let pending: LeavePrompt | undefined;
+    askLeave = message => new Promise(resolve => {
+      if (pending) { resolve(false); return; }
+      const request: LeavePrompt = {message, finish(leave) {
+        if (pending !== request) return;
+        pending = undefined;
+        setPrompt(undefined);
+        resolve(leave);
+      }};
+      pending = request;
+      setPrompt(request);
+    });
+    return () => { askLeave = undefined; pending?.finish(false); };
+  }, []);
+  return prompt;
+}
 export function allowLeave() {
-  return !snapshot.length || window.confirm("以下区域尚未保存："+snapshot.map(item => item.title).join("、")+"。确定放弃修改并离开？取消可继续编辑。");
+  if (!snapshot.length) return true;
+  const titles = [...new Set(snapshot.map(item => item.title))].join("、");
+  return askLeave?.(titles+" 尚未保存。离开将放弃这些修改。") ?? false;
 }
 window.addEventListener("beforeunload", event => {
   if (snapshot.length) { event.preventDefault(); event.returnValue = true; }

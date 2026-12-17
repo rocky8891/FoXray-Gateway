@@ -18,3 +18,5 @@ node tests/ui_regression_v0.9.276.cjs
 仅检查分流模拟和回退开关时，设置 FOXRAY_SIMULATION_ONLY=1 后执行本版本脚本。
 
 FOXRAY_SIMULATION_ONLY=1 运行双向带入、未保存草稿、脚本一致性、导入和错误校验，截图 ui276-client-*、ui276-simulation-*。
+
+在 v0.9.276 基础上的弹窗改版工作区中，专项场景还测量标题与分隔线、说明区、表单列宽、操作区间距与窄屏溢出。完整回归覆盖密码、网络变更、草稿离开、批量标读和实时拓扑弹窗，检查取消、Esc、确认与截止时间。

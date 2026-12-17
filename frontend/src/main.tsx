@@ -1,5 +1,5 @@
 import { remember, restoreRoute, tabKeys } from "./navigation";
-import { allowLeave } from "./drafts";
+import { allowLeave, useLeavePrompt } from "./drafts";
 import { LogReadFeedback } from "./read_state";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { ProxyPage } from "./proxy_page";
@@ -42,6 +42,7 @@ import {
 } from "./api";
 import {
   Button,
+  Confirm,
   ChartRefreshContext,
   LiveRefreshContext,
   DataFreshness,
@@ -71,6 +72,7 @@ import "./release_098.css";
 import "./feedback.css";
 import "./card_spacing.css";
 import "./interaction.css";
+import "./modal.css";
 const navigation: [Page, string][] = [
   ["overview", "主页"],
   ["monitoring", "监控"],
@@ -113,14 +115,15 @@ function readNavigationSnapshot(): NavigationSnapshot | null {
 function RouteContent({children}:{children:React.ReactNode}){return <>{children}</>}
 function App() {
   useCompactSelects();
+  const leavePrompt = useLeavePrompt();
   const pageScroll = useRef<HTMLDivElement>(null);
   const [routeRevision,setRouteRevision]=useState(0);
   const [diagnosticTab, setDiagnosticTab] = useState("path");
   useEffect(() => {
-    const handler = (event: Event) => {
+    const handler = async (event: Event) => {
       if (["wireguard", "network", "proxy"].includes((event as CustomEvent).detail)) {
         const target = (event as CustomEvent).detail as Page;
-        if (target !== localStorage.getItem("foxray.page") && !allowLeave()) return;
+        if (target !== localStorage.getItem("foxray.page") && !(await allowLeave())) return;
         remember(target);
         setPage(target);
         localStorage.setItem("foxray.page", target);
@@ -384,10 +387,10 @@ function App() {
     if(history.state?.foxrayRoute?.page!==page)remember(page);
     if(page==="diagnostics")remember(page,diagnosticTab);
   },[page,diagnosticTab]);
-  const navigate = (next: Page, keepHeaderHidden = false, tab?: "global" | "events") => {
+  const navigate = async (next: Page, keepHeaderHidden = false, tab?: "global" | "events") => {
     const tabKey = next === "settings" ? "foxray.global-settings.tab" : "foxray.logs.tab.v301";
     const changeTab = tab && localStorage.getItem(tabKey) !== tab;
-    if ((next !== page || changeTab) && !allowLeave()) return;
+    if ((next !== page || changeTab) && !(await allowLeave())) return;
     if (tab) {
       localStorage.setItem(tabKey, tab);
       if (next === page && changeTab) setRouteRevision(v => v + 1);
@@ -666,6 +669,8 @@ function App() {
       setHeaderClosing(false);
       setHeaderExpanded(value => !value);
     }}}>
+    {leavePrompt && <Confirm title="放弃未保存的修改？" danger confirmLabel="放弃并离开"
+      message={leavePrompt.message} onClose={()=>leavePrompt.finish(false)} onConfirm={()=>leavePrompt.finish(true)} />}
     <UpdatesContext.Provider
       value={{ data: updateData, receive: setUpdateData }}
     >

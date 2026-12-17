@@ -42,6 +42,47 @@ const fixture=(u,req)=>{
  return {items:[],tasks:[],services:{},modules:[],updates:[],pending:[],plans:[],interfaces:[],routes:[],profiles:[],rules:[],nodes:[],zones:[],targets:[],manual:[],entries:[],available:true,complete:true};
 };
 const tabKeys={proxy:'proxy.tab',logs:'logs.tab.v301',network:'network.tab',monitoring:'monitor.module.v322',settings:'global-settings.tab',xray:'xray.tab',warp:'warp.tab',wireguard:'wireguard.tab'};
+async function checkModal(page,kind) {
+ const dialog=page.locator('dialog:visible').last();
+ await dialog.waitFor();
+ const metrics=await dialog.evaluate(el=>{
+   const head=el.querySelector(':scope > .modal-heading'), body=el.querySelector(':scope > .modal-body');
+   const rect=x=>x.getBoundingClientRect();
+   const blocks=[...body.children].filter(x=>x.offsetHeight && getComputedStyle(x).position!=='absolute');
+   const first=blocks[0], last=blocks.at(-1);
+   const info=body.querySelector('.modal-note'), grid=body.querySelector('.form-grid');
+   const fields=grid?[...grid.querySelectorAll(':scope > .field')]:[];
+   return {left:rect(head).left-rect(el).left-1, right:rect(el).right-rect(head).right-1,
+     title:getComputedStyle(head.querySelector('h2')).fontSize,
+     close:rect(head.querySelector('button')).height,
+     top:rect(first).top-rect(head).bottom+body.scrollTop,
+     gaps:blocks.slice(1).map((x,i)=>rect(x).top-rect(blocks[i]).bottom),
+     overflow:body.scrollWidth-body.clientWidth,
+     info:info && [getComputedStyle(info).fontSize,getComputedStyle(info).lineHeight,
+       getComputedStyle(info).color,getComputedStyle(el).getPropertyValue('--feedback-info').trim()],
+     widths:fields.map(x=>rect(x).width),
+     bottom:rect(body).bottom+body.scrollHeight-body.clientHeight-rect(last).bottom-body.scrollTop,
+     buttons:[...body.querySelectorAll('.modal-actions > .button')].map(x=>rect(x).height)
+   };
+ });
+ const msg=kind+" "+JSON.stringify(metrics);
+ assert.equal(metrics.title,'20px',msg);
+ assert.equal(metrics.close,32,msg);
+ assert.equal(metrics.left,16,msg);
+ assert.equal(metrics.right,16,msg);
+ assert(Math.abs(metrics.top-12)<1,msg);
+ assert(metrics.gaps.every(x=>Math.abs(x-12)<1),msg);
+ assert(metrics.overflow<=1,msg);
+ assert(Math.abs(metrics.bottom-16)<1,msg);
+ assert(metrics.buttons.every(x=>x===42),msg);
+ if(kind==='simulation'){
+   assert.deepEqual(metrics.info.slice(0,2),['12px','18px']);
+   const color=metrics.info[3].match(/\w\w/g).map(x=>parseInt(x,16));
+   assert.equal(metrics.info[2],'rgb('+color.join(', ')+')',msg);
+   assert.equal(metrics.widths.length,8);
+   assert(Math.max(...metrics.widths)-Math.min(...metrics.widths)<1,msg);
+ }
+}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const shot=(page,n)=>page.screenshot({path:out+n+'.png',animations:'disabled'});
 (async()=>{const browser=await chromium.launch({headless:true});
@@ -82,6 +123,8 @@ for(const width of [1440,390]){
  await button("分流模拟").click();
  const dialog=page.locator('dialog:visible').last();
  await dialog.getByPlaceholder("www.example.org").fill('example.org');
+ await checkModal(page,'simulation');
+ await dialog.screenshot({path:out+'modal-'+width+'.png'});
  await button("开始模拟").click();
  await dialog.getByText(/相同条件/).waitFor();
  assert.equal(data.draft.dns_direct_fallback,false);
@@ -167,7 +210,7 @@ for(const width of [1440,390]){
  await page.keyboard.press('Escape');
  assert(await trigger.evaluate(e=>document.activeElement===e));
  await trigger.click();await menu.getByText('修改密码').click();
- await page.locator('.management-password-dialog').waitFor();
+ await checkModal(page,'password');
  await page.locator('.management-password-dialog').getByText('取消').click();
  await trigger.click();await menu.getByText('操作日志').click();
  await page.waitForFunction(()=>location.hash.includes('logs/events'));
@@ -195,6 +238,7 @@ for(const width of [1440,390]){
  const banner=page.locator('.network-pending-banner');
  for(let i=1;i<=2;i++){
    await page.locator('dialog').getByText('网络变更 '+i,{exact:true}).waitFor();
+   await checkModal(page,'network');
    await page.keyboard.press('Escape');
  }
  await banner.waitFor();
@@ -370,8 +414,15 @@ assert.deepEqual(errors,[]);console.log('PASS save, partial retry, single write,
  const mode=page.locator('select[aria-label="接管模式"]');await mode.selectOption("xray",{force:true});
  await tab("高级设置").click();await page.goBack();await wait(250);
  assert.equal(await mode.inputValue(),"xray");
- page.once("dialog",d=>d.dismiss());await nav("日志").click();assert.equal(await page.locator('main').getAttribute("data-module-page"),"proxy");
- page.once("dialog",d=>d.accept());await nav("日志").click();await wait(150);assert.equal(await page.locator('main').getAttribute("data-module-page"),"logs");
+ await nav("日志").click();
+ await checkModal(page,'draft');
+ await page.keyboard.press('Escape');
+ assert.equal(await mode.inputValue(),"xray");
+ await nav("日志").click();
+ await page.getByRole("button",{name:"取消",exact:true}).click();
+ assert.equal(await page.locator('main').getAttribute("data-module-page"),"proxy");
+ await nav("日志").click();
+ await page.getByRole("button",{name:"放弃并离开",exact:true}).click();await wait(150);assert.equal(await page.locator('main').getAttribute("data-module-page"),"logs");
  await page.goBack();await wait(240);assert.equal(await page.locator('main').getAttribute("data-module-page"),"proxy");
  console.log('PASS guard + back',page.url(),errors);await c.close();
 }
@@ -460,7 +511,11 @@ assert.deepEqual(errors,[]);await shot(page,'host');console.log('PASS CSV, gaps,
  await input.clear();const rowBtn=button("查看日志").first();
  await rowBtn.focus(); await page.keyboard.press('Enter');await page.locator('dialog').waitFor();await page.keyboard.press('Escape');await wait(150);
  assert(await rowBtn.evaluate(el=>el===document.activeElement),'restore focus');
- page.once('dialog',d=>d.accept());await button("标记该分类全部已读").click();await wait(150);assert(posted.at(-1).groups.probes);
+ await button("标记该分类全部已读").click();
+ await checkModal(page,"read");
+ await page.keyboard.press("Escape");await wait(150);
+ assert(!posted.some(data=>data.groups.probes),"取消不应提交分类已读截止时间");
+ await button("标记该分类全部已读").click();await button("全部标为已读").click();await wait(150);assert(posted.at(-1).groups.probes);
  await tab("检测日志").focus();await page.keyboard.press("Home");await wait(150);
  assert.equal(await tab("操作日志").getAttribute("aria-selected"),"true");
  assert.equal(await button("标记该分类全部已读").count(),0);assert.deepEqual(errors,[]);
@@ -470,6 +525,7 @@ assert.deepEqual(errors,[]);await shot(page,'host');console.log('PASS CSV, gaps,
 {
  const {page,c,button,errors,tab}=await open("proxy","advanced",390,844);
  await button('配置实时拓扑').click();
+ await checkModal(page,"topology");
  const toggle=page.locator('dialog input[type=checkbox]').first();
  await toggle.scrollIntoViewIfNeeded();
  const rect=await toggle.boundingBox(),initial=await toggle.isChecked();

@@ -72,7 +72,7 @@ export function ModuleHeading({
             key={id}
             role="tab" data-tab={id}
             aria-selected={value === id}
-            onClick={() => { if (value === id || title === "代理" || allowLeave()) onChange(id); }}
+            onClick={async () => { if (value === id || title === "代理" || await allowLeave()) onChange(id); }}
           >
             {id === "global" && title === "设置" ? <SettingsIcon size={14} /> : labelIcon(label, 14)}
             {label}

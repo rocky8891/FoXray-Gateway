@@ -38,8 +38,8 @@ export function RouteSimulation({value,warp,initial,onDiagnose}:{
   }
   return <>
     <Button onClick={()=>{edit({warp,...initial});setOpen(true)}}>分流模拟</Button>
-    {open && <Modal title="分流模拟" onClose={()=>setOpen(false)}>
-      <p className="muted small">使用当前草稿检查规则和冲突。输入域名或目标 IP 即可推演，不连接目标，也不应用配置。</p>
+    {open && <Modal title="分流模拟" onClose={()=>setOpen(false)}
+      intro="输入域名或目标 IP，按当前草稿检查规则和冲突。模拟不会连接目标或应用配置。">
       <div className="form-grid routing-simulation-fields">
         <Field label="接管方式"><select disabled={busy} value={query.warp?"warp":"xray"} onChange={e=>edit({warp:e.target.value==="warp"})}><option value="xray">Xray</option><option value="warp">仅 WARP</option></select></Field>
         <Field label="目标域名"><input disabled={busy} placeholder="www.example.org" value={query.domain} onChange={e=>edit({domain:e.target.value})}/></Field>
@@ -60,7 +60,7 @@ export function RouteSimulation({value,warp,initial,onDiagnose}:{
         {result.warnings.map((w,i)=><div key={i} className="hint">{w}</div>)}
       </div>}
       {!query.domain.trim() && query.ip.trim() && <p className="hint">要继续诊断 DNS，请补充目标域名。</p>}
-      <div className="save-card-footer dns-simulation-footer"><Button onClick={()=>setOpen(false)}>关闭</Button>
+      <div className="modal-actions"><Button onClick={()=>setOpen(false)}>关闭</Button>
         <Button disabled={busy||!query.domain.trim()} onClick={()=>{
           setOpen(false);
           onDiagnose({...query,domain:query.domain.trim(),resolver:query.warp?(initial?.resolver??""):query.resolver.trim(),dns_network:query.warp?(initial?.dns_network??"udp"):query.dns_network});

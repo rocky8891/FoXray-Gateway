@@ -109,9 +109,6 @@
 }
 .live-topology-editor .settings-section .field { margin: 0; min-width: 0; }
 .live-topology-editor .settings-section input[type="number"] { width: 100%; min-width: 0; height: 42px; }
-.live-topology-editor .modal-actions { flex-wrap: wrap; }
 @media (max-width: 680px) {
   .live-topology-editor .settings-section .form-grid { grid-template-columns: minmax(0,1fr); }
 }
-.routing-simulation-fields { margin-block-start: var(--group-gap); }
-.routing-simulation-fields .field :is(select, .select-trigger, .custom-select) { width: 100%; }

@@ -257,9 +257,9 @@ export function MonitoringSettings({
                 data-tab={id}
                 aria-selected={isActive}
                 className={"section-shortcut-pill" + (isActive ? " is-active" : "")}
-                onClick={() => {
+                onClick={async () => {
                   if (id === active) return;
-                  if (!allowLeave()) return;
+                  if (!(await allowLeave())) return;
                   onModuleChange?.(id);
                 }}
               >
