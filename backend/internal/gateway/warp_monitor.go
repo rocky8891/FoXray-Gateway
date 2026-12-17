@@ -59,18 +59,18 @@ func (a *App) saveWarpMonitor(p M) error {
 // RunWarpProbe is a short-lived helper executed inside the WARP network namespace.
 // It never initializes the manager, core, services or routing.
 func RunWarpProbe(kind string, p M) M {
-	ctx := context.Background()
+	ctx, finish := traceProbe(context.Background())
 	if kind == "speed" {
 		if value, exists := p["speed_enabled"]; exists && !yes(value) {
 			return M{"ok": false, "error": "WARP 速度检测已关闭"}
 		}
-		return bandwidthWithPolicy(ctx, 0, "warp", p)
+		return finish(bandwidthWithPolicy(ctx, 0, "warp", p))
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
 	t.DialContext = warpDialer().DialContext
 	defer t.CloseIdleConnections()
-	return latencyWithClient(ctx, &http.Client{Transport: t, Timeout: time.Duration(num(p["timeout"])) * time.Second}, str(p["latency_url"]))
+	return finish(latencyWithClient(ctx, &http.Client{Transport: t, Timeout: time.Duration(num(p["timeout"])) * time.Second}, str(p["latency_url"])))
 }
 func (a *App) isolatedWarpProbe(ctx context.Context, kind string) M {
 	return a.isolatedWarpProbeMode(ctx, kind, true)
@@ -113,6 +113,7 @@ func (a *App) isolatedWarpProbeMode(ctx context.Context, kind string, wait bool)
 	if e != nil || json.Unmarshal([]byte(raw), &r) != nil {
 		return M{"ok": false, "latency": -1, "speed": 0, "time": now(), "error": "WARP 独立探测失败或超时"}
 	}
+	a.probeFlows.take(r, now())
 	return r
 }
 func (a *App) warpLatency(ctx context.Context) M   { return a.isolatedWarpProbe(ctx, "latency") }
@@ -136,7 +137,7 @@ func (a *App) warpMonitorLoop() {
 			if !a.moduleEnabled("warp") || !yes(p["enabled"]) || time.Now().Before(next) {
 				continue
 			}
-			next = time.Now().Add(time.Duration(num(p["interval"])) * time.Second)
+			next = nextMonitorSlot(next, time.Now(), time.Duration(num(p["interval"]))*time.Second)
 			a.mu.RLock()
 			stopped := a.warpDisabled
 			a.mu.RUnlock()

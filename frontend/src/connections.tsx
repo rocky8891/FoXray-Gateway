@@ -48,6 +48,8 @@ export function ConnectionsPage({
     [node, setNode] = useState("all"),
     [status, setStatus] = useState("all"),
     [metric, setMetric] = useState("count");
+  const [stat, setStat] = useState("count");
+  const [excludeProbes, setExcludeProbes] = useState(false);
   const layout = useMonitorSections(module, "connections", act, {
     trend:
       scope === "transport"
@@ -79,6 +81,7 @@ export function ConnectionsPage({
     setNode("all");
     setIface("all");
     setStatus("all");
+    setExcludeProbes(false);
     setProtocol("all");
   }, [module, scope]);
 
@@ -100,6 +103,7 @@ export function ConnectionsPage({
     return () => window.clearTimeout(timer);
   }, [query,module]);
   const historyParams = new URLSearchParams({ query: settledQuery, status });
+  if (module === "warp" && excludeProbes) historyParams.set("exclude_probes", "1");
   if (historyMode) {
     for (const [key, filter] of Object.entries(historyTableView.filters)) {
       if (filter.text?.trim()) historyParams.set(`f_${key}`, filter.text.trim());
@@ -155,6 +159,21 @@ export function ConnectionsPage({
     10000, scope !== "transport",
   );
   const summary = record(record(r.data?.summaries)[module]);
+  const chartRows = list(chart.data?.items);
+  const width = Number(chart.data?.bucket_seconds);
+  const trend: Dict[] = [];
+  let previous = 0;
+  for (const row of chartRows) {
+    const stamp = Number(row.time);
+    if (previous && width && stamp - previous > 1.5 * width) trend.push({time:previous+width});
+    trend.push(row);
+    previous = stamp;
+  }
+  const rounds = (key: string) => chartRows.reduce((sum, row) => sum + Number(row[key] ?? 0), 0);
+  const peak = chartRows.reduce<number | null>((max, row) => row.count == null ? max : Math.max(max ?? 0, Number(row.count)), null);
+  const statName = stat === "count" ? "采样峰值" : stat === "mean" ? "区间均值" : "末次采样";
+  const hasQuality = chartRows.some(row => row.failed_rounds != null);
+  const legacyWarning = chartRows.some(row => row.partial && row.pending_rounds == null);
   const legacyProxyScope = module === "xray" && historyMode && summary.available === true && summary.count_scope !== "confirmed-proxy-v2";
   const proxyReady = !legacyProxyScope;
   const rows = list(pageData?.items).filter(
@@ -210,7 +229,7 @@ export function ConnectionsPage({
                 字节为连接观测累计，不等于所选范围内新增量；“—”表示尚无计数。首个采样不显示虚构速率。
               </p>
               <p>
-                图表跟随时间、协议和接口筛选；关键词、状态用于明细。详情每5秒批量保存，曲线按分钟分组峰值记录，缺失采样不补零，保留周期和大小以本模块监控设置为准。
+                图表跟随时间、协议和接口筛选；关键词、状态用于明细。详情每5秒批量保存，曲线按实际汇总窗口展示，均值按采样周期加权，缺失采样不补零，保留周期和大小以本模块监控设置为准。
               </p>
             </>
           }
@@ -237,7 +256,7 @@ export function ConnectionsPage({
           <TimeRangeControl range={range} />
           <ResetFilters
             active={
-              !!query || Object.keys(historyTableView.filters).length>0 || !!historyTableView.sort ||
+              excludeProbes || stat !== "count" || !!query || Object.keys(historyTableView.filters).length>0 || !!historyTableView.sort ||
               protocol !== "all" ||
               iface !== "all" ||
               node !== "all" ||
@@ -260,6 +279,8 @@ export function ConnectionsPage({
               setNode("all");
               setStatus("all");
               setMetric("count");
+              setStat("count");
+              setExcludeProbes(false);
               range.reset();
               setScope("business");
             }}
@@ -382,32 +403,21 @@ export function ConnectionsPage({
                 <div className="inline-metrics chart-inline-stats">
                   <span>
                     <ConnectionIcon size={14} className="traffic-total" />
-                    {scope === "history"
-                      ? "范围内观测连接"
-                      : scope === "transport"
-                        ? "传输连接"
-                        : module === "xray" ? "已确认代理" : "活动连接"}{" "}
-                    <strong>
-                      {historyMode ? (count ?? "—") : proxyReady && (scope !== "business" || summary.available)
-                        ? rows.filter(v => module !== "xray" || scope === "transport" || v.routing_classification === "proxy").length
-                        : "—"}
-                      {!historyMode && summary.partial ? "（部分）" : ""}
-                    </strong>
+                    {scope === "transport" ? "传输连接" : module === "xray" ? "当前已确认代理" : "当前活动"}
+                    <strong>{scope === "transport" ? rows.length : summary.available && proxyReady ? String(summary.count ?? "—") : "—"}</strong>
                   </span>
-                  <span>
-                    <ArrowUp size={14} className="traffic-up" />
-                    {historyMode ? "范围内观测上传" : "上传字节"} <strong>{total("upload")}</strong>
-                  </span>
-                  <span>
-                    <ArrowDown size={14} className="traffic-down" />
-                    {historyMode ? "范围内观测下载" : "下载字节"} <strong>{total("download")}</strong>
-                  </span>
+                  {historyMode && module === "xray" && summary.available === true && <span>出口待确认 <strong>{String(summary.unclassified_count ?? "—")}</strong></span>}
+                  {historyMode && <span>范围峰值 <strong>{peak ?? "—"}</strong></span>}
+                  {summary.limited === true && <span>当前采集受限</span>}
                   {!historyMode && <span>
                     <Clock size={14} className="traffic-total" />
                     采集时间 {timestamp(r.data?.time)}
                   </span>}
                 </div>
               }
+              actions={historyMode && metric === "count" && <select aria-label="连接统计方式" className="monitor-stat-mode" value={stat} onChange={e=>setStat(e.target.value)}>
+                <option value="count">采样峰值</option><option value="mean">区间均值</option><option value="latest">末次采样</option>
+              </select>}
               icon={<ChartNoAxesCombined size={20} />}
             />
             {scope !== "transport" && (
@@ -416,14 +426,21 @@ export function ConnectionsPage({
                   error={chart.error || String(chart.data?.error || "")}
                 />
                 {list(chart.data?.items).some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
-                {list(chart.data?.items).some(row => row.partial === true) && <p className="small muted">部分时段采集不完整。</p>}
+                {width > 0 && <p className="small muted" role="status">
+                  实际汇总 {width} 秒
+                  {hasQuality && <> · 有效采样 {rounds("sample_count")} 轮
+                    {module === "xray" && <> · 出口待确认 {rounds("pending_rounds")} 轮</>}
+                    {" · "}采集受限 {rounds("limited_rounds")} 轮 · 失败 {rounds("failed_rounds")} 轮</>}
+                  {legacyWarning && " · 旧版记录未保存具体异常原因"}
+                  {stat !== "count" && metric === "count" && chartRows.some(row=>row[stat]==null && row.count!=null) && " · 旧数据仅有峰值"}
+                </p>}
                 {proxyReady ? <HostChart
-                  data={list(chart.data?.items)}
+                  data={trend}
                   adaptiveTimeLabels
                   fields={
-                    metric === "count" ? ["count"] : ["upload", "download"]
+                    metric === "count" ? [stat] : ["upload", "download"]
                   }
-                  labels={metric === "count" ? [module === "xray" ? "已确认代理" : "活动连接"] : ["上传", "下载"]}
+                  labels={metric === "count" ? [(module === "xray" ? "已确认代理" : "活动连接") + statName] : ["上传峰值", "下载峰值"]}
                   unit={metric === "count" ? "count" : "rate"}
                   domain={[
                     Number(chart.data?.start || Date.now() / 1000 - 86400),
@@ -436,7 +453,14 @@ export function ConnectionsPage({
         ),
         details: (
           <Panel className="connections-table-panel">
-            <PageHeader title="连接详情" icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
+            <PageHeader title="连接详情"
+              titleExtra={<div className="inline-metrics chart-inline-stats">
+                <span>匹配 {historyMode ? count ?? "—" : rows.length} 条</span>
+                <span><ArrowUp size={14} className="traffic-up" />观测上传 {total("upload")}</span>
+                <span><ArrowDown size={14} className="traffic-down" />观测下载 {total("download")}</span>
+              </div>}
+              actions={historyMode && module === "warp" && <label className="inline-metrics"><input type="checkbox" checked={excludeProbes} onChange={e=>setExcludeProbes(e.target.checked)} />隐藏系统检测</label>}
+              icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
             {historyMode && !saveDetails && <p className="small muted" role="status">历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</p>}
             <Table
               columnSizingKey={"connections-" + module}
@@ -510,7 +534,7 @@ export function ConnectionsPage({
                           v.interface || "未识别",
                         )}
                       </span>
-                      <small>{String(v.kind || "")}</small>
+                      <small>{v.system_probe === true ? "系统检测 · FoXray" : String(v.kind || "")}</small>
                     </>
                   ),
                 },

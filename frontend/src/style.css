@@ -7145,3 +7145,5 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .inline-visibility-control > .button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
 
 .diagnostic-target-port:disabled { opacity: .5; cursor: not-allowed; }
+
+.monitor-stat-mode { width: auto; min-width: 116px; height: 42px; }

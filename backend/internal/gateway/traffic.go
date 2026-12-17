@@ -35,6 +35,7 @@ type trafficReading struct {
 	At                                     float64 `json:"time"`
 	Available                              bool    `json:"available"`
 	Status                                 string  `json:"status"`
+	RateValid                              bool    `json:"rate_valid"`
 	UploadRate                             float64 `json:"upload_bps"`
 	DownloadRate                           float64 `json:"download_bps"`
 	TotalUp                                uint64  `json:"total_upload"`
@@ -42,9 +43,12 @@ type trafficReading struct {
 	previous                               trafficCounter
 	previousAt                             time.Time
 	lastStoredAt                           time.Time
+	pendingAt                              time.Time
+	nextSample                             time.Time
 	previousInterval                       float64
 	pendingUp, pendingDown                 uint64
 	pendingSeconds                         float64
+	totalsDirty                            bool
 	pendingUploadPeak, pendingDownloadPeak float64
 }
 type Traffic struct {
@@ -223,7 +227,9 @@ func (t *Traffic) collect() {
 			row.Available = false
 			row.Status = "已停用"
 			row.UploadRate, row.DownloadRate = 0, 0
+			row.RateValid = false
 			row.previousAt = time.Time{}
+			row.nextSample = time.Time{}
 			row.pendingUp, row.pendingDown, row.pendingSeconds = 0, 0, 0
 			row.pendingUploadPeak, row.pendingDownloadPeak = 0, 0
 		}
@@ -242,9 +248,16 @@ func (t *Traffic) collect() {
 			module = "wireguard"
 		}
 		moduleInterval := num(t.modulePolicyLocked(module)["interval"])
-		if !row.previousAt.IsZero() && stamp.Sub(row.previousAt).Seconds() < moduleInterval && current.Available == row.previous.Available {
+		if row.nextSample.IsZero() || row.previousInterval != moduleInterval {
+			row.nextSample = row.previousAt.Add(time.Duration(moduleInterval) * time.Second)
+		}
+		if !row.previousAt.IsZero() && stamp.Add(25*time.Millisecond).Before(row.nextSample) && current.Available == row.previous.Available {
 			continue
 		}
+		if row.previousAt.IsZero() || current.Available != row.previous.Available {
+			row.nextSample = stamp
+		}
+		row.nextSample = nextMonitorSlot(row.nextSample, stamp.Add(25*time.Millisecond), time.Duration(moduleInterval)*time.Second)
 		if row.lastStoredAt.IsZero() {
 			row.lastStoredAt = stamp
 		}
@@ -256,18 +269,24 @@ func (t *Traffic) collect() {
 			row.InterfaceDown = current.Down
 		}
 		row.UploadRate, row.DownloadRate = 0, 0
+		row.RateValid = false
 		if current.Available && !row.previousAt.IsZero() && row.previous.Available {
 			elapsed := stamp.Sub(row.previousAt).Seconds()
 			if elapsed > 0 && elapsed < max(30., max(moduleInterval, row.previousInterval)*3) {
+				row.RateValid = current.Up >= row.previous.Up && current.Down >= row.previous.Down
 				up, down := trafficDelta(row.previous.Up, current.Up), trafficDelta(row.previous.Down, current.Down)
 				row.UploadRate, row.DownloadRate = float64(up)/elapsed, float64(down)/elapsed
 				row.TotalUp += up
 				row.TotalDown += down
-				row.pendingUp += up
-				row.pendingDown += down
-				row.pendingSeconds += elapsed
-				row.pendingUploadPeak = max(row.pendingUploadPeak, row.UploadRate)
-				row.pendingDownloadPeak = max(row.pendingDownloadPeak, row.DownloadRate)
+				row.totalsDirty = true
+				if row.RateValid {
+					row.pendingAt = stamp
+					row.pendingUp += up
+					row.pendingDown += down
+					row.pendingSeconds += elapsed
+					row.pendingUploadPeak = max(row.pendingUploadPeak, row.UploadRate)
+					row.pendingDownloadPeak = max(row.pendingDownloadPeak, row.DownloadRate)
+				}
 			}
 		}
 		row.previous, row.previousAt = current, stamp
@@ -292,8 +311,10 @@ func (t *Traffic) flushDue(at time.Time, force bool) (err error) {
 	t.mu.Lock()
 	due := []trafficReading{}
 	for _, r := range t.rows {
-		if r.pendingSeconds > 0 && (force || at.Sub(r.lastStoredAt).Seconds() >= t.historyIntervalLocked(trafficModule(r.ID))) {
+		if (r.pendingSeconds > 0 || r.totalsDirty) && (force || at.Sub(r.lastStoredAt).Seconds()+0.025 >= t.historyIntervalLocked(trafficModule(r.ID))) {
 			due = append(due, *r)
+			r.totalsDirty = false
+			r.pendingAt = time.Time{}
 			r.pendingUp, r.pendingDown, r.pendingSeconds = 0, 0, 0
 			r.pendingUploadPeak, r.pendingDownloadPeak = 0, 0
 		}
@@ -310,6 +331,10 @@ func (t *Traffic) flushDue(at time.Time, force bool) (err error) {
 		defer t.mu.Unlock()
 		for _, v := range due {
 			if r := t.rows[v.ID]; r != nil {
+				r.totalsDirty = true
+				if r.pendingAt.IsZero() {
+					r.pendingAt = v.pendingAt
+				}
 				r.pendingUp += v.pendingUp
 				r.pendingDown += v.pendingDown
 				r.pendingSeconds += v.pendingSeconds
@@ -328,7 +353,11 @@ func (t *Traffic) flushDue(at time.Time, force bool) (err error) {
 	stamp := float64(at.UnixMilli()) / 1000
 	for _, r := range due {
 		if r.pendingSeconds > 0 {
-			if _, e = tx.Exec("INSERT INTO traffic_samples(node,t,up,down,seconds,up_peak,down_peak) VALUES(?,?,?,?,?,?,?) ON CONFLICT(node,t) DO UPDATE SET up=excluded.up,down=excluded.down,seconds=excluded.seconds,up_peak=excluded.up_peak,down_peak=excluded.down_peak", r.ID, stamp, r.pendingUp, r.pendingDown, r.pendingSeconds, r.pendingUploadPeak, r.pendingDownloadPeak); e != nil {
+			observed := stamp
+			if !r.pendingAt.IsZero() {
+				observed = float64(r.pendingAt.UnixMilli()) / 1000
+			}
+			if _, e = tx.Exec("INSERT INTO traffic_samples(node,t,up,down,seconds,up_peak,down_peak) VALUES(?,?,?,?,?,?,?) ON CONFLICT(node,t) DO UPDATE SET up=excluded.up,down=excluded.down,seconds=excluded.seconds,up_peak=excluded.up_peak,down_peak=excluded.down_peak", r.ID, observed, r.pendingUp, r.pendingDown, r.pendingSeconds, r.pendingUploadPeak, r.pendingDownloadPeak); e != nil {
 				return e
 			}
 		}
@@ -344,7 +373,12 @@ func (t *Traffic) flushDue(at time.Time, force bool) (err error) {
 	defer t.mu.Unlock()
 	for _, persisted := range due {
 		if r := t.rows[persisted.ID]; r != nil {
-			r.lastStoredAt = at
+			period := time.Duration(t.historyIntervalLocked(trafficModule(r.ID))) * time.Second
+			if force || period <= 0 || r.lastStoredAt.IsZero() || at.Before(r.lastStoredAt) {
+				r.lastStoredAt = at
+			} else {
+				r.lastStoredAt = nextMonitorSlot(r.lastStoredAt, at.Add(25*time.Millisecond), period).Add(-period)
+			}
 		}
 	}
 	return nil
@@ -383,12 +417,14 @@ func (t *Traffic) historyMaintenance() {
 }
 
 func (t *Traffic) run() {
+	slot := time.Now()
 	for {
 		t.collect()
 		t.mu.Lock()
 		interval := t.intervalLocked()
 		t.mu.Unlock()
-		timer := time.NewTimer(interval)
+		slot = nextMonitorSlot(slot, time.Now(), interval)
+		timer := time.NewTimer(time.Until(slot))
 		select {
 		case <-t.app.ctx.Done():
 			timer.Stop()
@@ -396,6 +432,7 @@ func (t *Traffic) run() {
 		case <-timer.C:
 		case <-t.wake:
 			timer.Stop()
+			slot = time.Now()
 		}
 	}
 }
@@ -413,6 +450,7 @@ func (t *Traffic) snapshot() M {
 		interval := intervals[trafficModule(copy.ID)]
 		if stamp-copy.At > max(8., interval*3) {
 			copy.Available = false
+			copy.RateValid = false
 			copy.UploadRate, copy.DownloadRate = 0, 0
 			copy.Status = "未继续采样或出口已移除"
 		}
@@ -568,7 +606,11 @@ func (t *Traffic) queryHistory(ctx context.Context, q url.Values) M {
 			e = errors.New("历史序列过多，请减少目标或缩小范围")
 			break
 		}
-		items = append(items, M{"id": r.ID, "time": r.At, "upload_bps": r.UploadRate, "download_bps": r.DownloadRate, "upload": 0, "download": 0, "seconds": 0, "live_tail": true})
+		tail := M{"id": r.ID, "time": r.At, "upload_bps": nil, "download_bps": nil, "upload": 0, "download": 0, "seconds": 0, "live_tail": true, "rate_valid": r.RateValid}
+		if r.RateValid {
+			tail["upload_bps"], tail["download_bps"] = r.UploadRate, r.DownloadRate
+		}
+		items = append(items, tail)
 	}
 	t.mu.Unlock()
 	result := M{"items": items, "start": start, "end": end, "bucket_seconds": effectiveWidth, "reuse_start": reuseStart, "reuse_end": reuseEnd, "sampling_interval": samplingInterval, "storage_interval": storageInterval, "complete": e == nil, "performance": M{"query": t.queryTime.snapshot(), "write_wait": t.writeWait.snapshot()}}

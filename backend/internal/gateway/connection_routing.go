@@ -12,7 +12,23 @@ import (
 var accessOutbound = regexp.MustCompile(`\[tun\s+(?:->|>>)\s+([^\s\]]+)\]`)
 
 func parseAccessRoutes(raw string, stamp float64) map[string]string {
-	result, ambiguous := map[string]string{}, map[string]bool{}
+	result := map[string]string{}
+	for k, events := range accessRouteEvents(raw, stamp) {
+		tag := events[0].Outbound
+		for _, e := range events {
+			if e.Outbound != tag {
+				tag = ""
+				break
+			}
+		}
+		if tag != "" {
+			result[k] = tag
+		}
+	}
+	return result
+}
+func accessRouteEvents(raw string, stamp float64) map[string][]routeEvent {
+	result := map[string][]routeEvent{}
 	for _, line := range textLines(raw) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
@@ -32,13 +48,7 @@ func parseAccessRoutes(raw string, stamp float64) map[string]string {
 			continue
 		}
 		key := socketMetadataKey(accepted[2], source, accepted[3])
-		if old := result[key]; old != "" && old != outbound[1] {
-			ambiguous[key] = true
-		}
-		result[key] = outbound[1]
-	}
-	for key := range ambiguous {
-		delete(result, key)
+		result[key] = append(result[key], routeEvent{Timestamp: at.Unix(), Inbound: "tun", Outbound: outbound[1]})
 	}
 	return result
 }

@@ -93,6 +93,9 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 	where := "module=? AND last>=? AND first<=? AND json_valid(payload)"
 	rangeArgs := append(append([]any(nil), sourceArgs...), q.Get("module"), start, end)
 	args := append([]any(nil), rangeArgs...)
+	if q.Get("exclude_probes") == "1" {
+		where += " AND COALESCE(json_extract(payload,'$.system_probe'),0)=0"
+	}
 	for _, key := range []string{"protocol", "interface", "node"} {
 		field := key
 		if key == "node" {
@@ -214,7 +217,7 @@ func (m *ConnectionMonitor) historicalConnectionPage(ctx context.Context, q url.
 				}
 				state, note := historyConnectionStatus(row, live[cursor.ID], first, cursor.Last)
 				summary := M{"id": cursor.ID, "state": state, "state_note": note}
-				for _, key := range []string{"source", "destination", "protocol", "application_protocol", "destination_port", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note"} {
+				for _, key := range []string{"source", "destination", "protocol", "application_protocol", "destination_port", "domain", "domain_basis", "domain_note", "interface", "kind", "upload", "download", "upload_bps", "download_bps", "observed_seconds", "node_id", "node_name", "routing_classification", "routing_note", "route_reason", "system_probe"} {
 					summary[key] = row[key]
 				}
 				if snapshot := live[cursor.ID]; business && num(snapshot["first_seen"]) == first && num(snapshot["last_packet"]) == cursor.Last {

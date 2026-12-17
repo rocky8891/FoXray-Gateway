@@ -23,7 +23,10 @@ type ConnectionMonitor struct {
 	metadataAt                            float64
 	domainHintStatus                      string
 	domainHints                           map[string]string
-	routeHints                            map[string]string
+	routeHints                            map[string][]routeEvent
+	routesByFlow                          map[string]routeBinding
+	lastRouteScan                         float64
+	lastEngine                            string
 	applicationAt                         float64
 	applicationSockets                    string
 	wake                                  chan struct{}
@@ -191,11 +194,16 @@ func (m *ConnectionMonitor) collect() {
 			delete(m.sampleAt, module)
 			continue
 		}
-		if sampleStamp-m.sampleAt[module] < interval {
+		if sampleStamp-m.sampleAt[module]+0.025 < interval {
 			deferred[module] = true
 			components[module] = false
 		} else {
-			m.sampleAt[module] = sampleStamp
+			last := m.sampleAt[module]
+			if last == 0 || interval <= 0 {
+				m.sampleAt[module] = sampleStamp
+			} else {
+				m.sampleAt[module] = last + float64(int64((sampleStamp-last+0.025)/interval))*interval
+			}
 		}
 	}
 	endpoints := map[string][]string{}
@@ -274,14 +282,14 @@ func (m *ConnectionMonitor) collect() {
 			wg[name] = true
 			knownWG = append(knownWG, "wg:"+name)
 		}
-		ct, e := m.command(ctx, "conntrack", "-L", "-o", "extended")
+		ct, e := m.hostTracks(ctx, yes(components["xray"]))
 		hostCT, hostCTErr = ct, e
 		summaries["wireguard"] = M{"available": err == nil && e == nil}
 	}
 
 	if yes(components["xray"]) {
 		if !yes(components["wireguard"]) {
-			hostCT, hostCTErr = m.command(ctx, "conntrack", "-L", "-o", "extended")
+			hostCT, hostCTErr = m.hostTracks(ctx, true)
 		}
 		if hostCTErr == nil {
 			rows = append(rows, xrayUDPConnections(xraySockets, hostCT, endpoints)...)
@@ -333,22 +341,21 @@ func (m *ConnectionMonitor) collect() {
 		}
 	}
 	m.mu.RUnlock()
-	states := businessStates(hostCT, "xray")
-	for key, state := range businessStates(hostCT, "wireguard") {
-		states[key] = state
-	}
-	if yes(components["warp"]) {
-		for key, state := range businessStates(warpCT, "warp") {
-			states[key] = state
-		}
-	}
+	states := businessStates(hostCT)
+	warpStates := businessStates(warpCT)
 	observedRows := []M{}
 	for _, r := range rows {
 		if yes(r["_deferred"]) {
 			observedRows = append(observedRows, r)
 			continue
 		}
-		state := states[str(r["module"])+"|"+str(r["protocol"])+"|"+str(r["source"])+"|"+str(r["destination"])]
+		key := flowKey(r)
+		track := states[key]
+		if r["module"] == "warp" {
+			track = warpStates[key]
+		}
+		state := track.state
+		r["_ct"] = track.id
 		active := state != "CLOSE" && state != "TIME_WAIT" && state != "LAST_ACK" && now()-num(r["last_packet"]) <= 60
 		r["active"] = active
 
@@ -357,10 +364,12 @@ func (m *ConnectionMonitor) collect() {
 		}
 		observedRows = append(observedRows, r)
 		if yes(r["partial"]) {
+			obj(summaries[str(r["module"])])["limited"] = true
 			obj(summaries[str(r["module"])])["partial"] = true
 		}
 	}
 	rows = observedRows
+	a.probeFlows.annotate(rows, sampleStamp)
 	if xraySockets != "" {
 		m.applicationSockets = xraySockets
 		m.applicationAt = now()
@@ -384,12 +393,14 @@ func (m *ConnectionMonitor) collect() {
 	}
 	var routingSummary M
 	actualRoutes := map[string]string{}
-	for key, tag := range m.routeHints {
-		actualRoutes[key] = tag
-	}
-	webhookHints := a.routes.hints()
-	for key, tag := range webhookHints {
-		actualRoutes[key] = tag
+	if !deferred["xray"] {
+		actualRoutes = m.bindRoutes(rows, sampleStamp, intervals["xray"], routingEventVersion(engine), a.routes)
+	} else {
+		for _, r := range rows {
+			if r["module"] == "xray" {
+				actualRoutes[flowKey(r)] = str(r["outbound_tag"])
+			}
+		}
 	}
 	var warpAttr *warpAttributionContext
 	if yes(components["warp"]) {
@@ -398,9 +409,8 @@ func (m *ConnectionMonitor) collect() {
 	a.observeProxyConnectionsWithAttribution(rows, summaries, warpAttr)
 	rows, routingSummary = filterXrayBusiness(rows, engine, actualRoutes)
 	for _, row := range rows {
-		key := socketMetadataKey(str(row["protocol"]), str(row["source"]), str(row["destination"]))
-		if row["module"] == "xray" && str(row["outbound_tag"]) != "" && webhookHints[key] == str(row["outbound_tag"]) {
-			row["routing_note"] = "Xray核心Webhook的完整IP连接元组与实际出站标签匹配"
+		if row["module"] == "xray" && str(row["outbound_tag"]) != "" {
+			row["routing_note"] = "本次连接的核心回调或完整访问日志已确认出站"
 		}
 	}
 	if summary := obj(summaries["xray"]); summaries["xray"] != nil {
@@ -410,6 +420,7 @@ func (m *ConnectionMonitor) collect() {
 		summary["note"] = "仅统计已确认由Xray代理出站的业务连接；已剔除直连及阻断，未确认归属单列且不计入。仅依据核心Webhook或完整IP访问日志证据，不以配置推断归属。历史曲线不混入旧的入口总量。"
 		if num(summary["unclassified_count"]) > 0 {
 			summary["partial"] = true
+			summary["pending_route"] = true
 		}
 	}
 	for _, row := range rows {
@@ -446,6 +457,13 @@ func (m *ConnectionMonitor) collect() {
 	for _, r := range rows {
 		if !yes(r["_deferred"]) {
 			old := m.previous[str(r["id"])]
+			// Expired probe evidence must not erase the marker on an unchanged,
+			// idle nft row. Never transfer the marker after new traffic.
+			if yes(old["system_probe"]) && r["module"] == "warp" &&
+				num(r["last_packet"]) <= num(old["last_packet"])+1 &&
+				num(r["upload"]) == num(old["_raw_upload"]) && num(r["download"]) == num(old["_raw_download"]) {
+				r["system_probe"] = true
+			}
 			updateBusinessRates(r, old, stamp)
 			if r["module"] == "xray" && a.routes != nil {
 				if protocol := a.routes.connectionProtocol(r, num(r["first_seen"])); protocol != "" {
@@ -485,6 +503,7 @@ func (m *ConnectionMonitor) collect() {
 	for module, v := range summaries {
 		if !deferred[module] {
 			obj(v)["time"] = stamp
+			obj(v)["sampling_interval"] = intervals[module]
 		}
 		obj(v)["stale_after"] = max(15., intervals[module]*3+8)
 		if module == "host" {
@@ -630,9 +649,11 @@ func (m *ConnectionMonitor) counts() map[string]M {
 }
 func (m *ConnectionMonitor) start() {
 	go func() {
+		slot := time.Now()
 		for {
 			m.collect()
-			timer := time.NewTimer(time.Duration(m.connectionInterval()) * time.Second)
+			slot = nextMonitorSlot(slot, time.Now(), time.Duration(m.connectionInterval())*time.Second)
+			timer := time.NewTimer(time.Until(slot))
 			select {
 			case <-m.app.ctx.Done():
 				timer.Stop()
@@ -640,6 +661,7 @@ func (m *ConnectionMonitor) start() {
 			case <-timer.C:
 			case <-m.wake:
 				timer.Stop()
+				slot = time.Now()
 			}
 		}
 	}()

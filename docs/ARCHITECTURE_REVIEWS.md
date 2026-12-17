@@ -34,3 +34,39 @@
 ## 2026-12-17 · v0.9.276 DNS 入口与实测
 [模拟](../frontend/src/route_simulation.tsx)经 XrayPage 向 [DNS 诊断](../frontend/src/dns_diagnostic.tsx)带入查询，反向复用弹窗。切换目标域名清空旧业务 IP。用 ui_regression_v0.9.276.cjs 验证草稿、网关代测、下载与导入。报告不能证明加密 DNS 和浏览器行为。
 环境 1 的 vpm 会重定向部分本机和 LAN 访问，拒绝测试须在重定向前核对规则，不能用网关自身查询代表非 VPN 来源。现场验证及回退见[部署记录](DEPLOYMENT_v0.9.276.md)。
+
+## 2026-12-17 · v0.9.277 活动连接和流量趋势的零值
+
+- 北京时间，环境 1。两图按峰值、波形和流量总量匹配。连接图取 10:32 后至 16:32 的整分钟点，流量图取 10:34 至 16:34。截图没有显示范围边界秒数。现场均为 10 秒采集、60 秒历史记录。界面所选 30 秒是请求窗口，6 小时范围还受 600 点及历史间隔约束，实际 60 秒。环境 2 的连接历史间隔为 30 秒，不能直接套用环境 1 的统计。
+- [业务计数](../backend/internal/gateway/connections_business.go)从 nft 读取 TCP/UDP 最近报文。[活动判断](../backend/internal/gateway/connections.go)要求 60 秒内有包，排除 CLOSE、TIME_WAIT 和 LAST_ACK。[业务历史](../backend/internal/gateway/connections_history.go)对健康空轮记录零，跳过不可用或延期的轮次。[连接峰值](../backend/internal/gateway/connections_peaks.go)先按同轮合计，再取区间最大。连接卡片标题的历史范围条数和字节来自[明细与当前快照](../backend/internal/gateway/connection_history_page.go)，与分钟曲线及接口计数口径不同。
+- 查 business_peaks 的空 device、protocol、node，按模块各 360 个点，每点 5 至 7 轮。WireGuard 有 198 个零，峰值 12。按协议复核 15:12 至 16:25 的 7 组间隔 12 分钟的单连接尖峰均为 UDP，每组占两个分钟点。历史明细表在该时段无记录，无法确认发起程序。WARP 无零点。xray-proxy-v2 仅计[确认代理出站](../backend/internal/gateway/connection_routing.go)，全部 360 点标记 partial。12:00、12:01 和 14:11 至 14:13 共 5 个零点均有出口字节，不能据此判定无流量或断线。历史 partial 标记没有细分原因。
+- [流量采集](../backend/internal/gateway/traffic.go)读 Xray 出口、WARP 与 WireGuard 接口计数，以增量和实际秒数计算速率。按写入时间将 traffic_samples 以 60 秒[分组](../backend/internal/gateway/traffic_rollup.go)，求 SUM(up/down)、MAX(up_peak/down_peak)，多目标按方向取单目标最高采样速率。[图表](../frontend/src/flow_chart.tsx)遇缺桶留空，标题取实时速率。小于 50 B/s 显示为 0.0 KB/s。WARP 360 条原始记录合并为 359 点，无双向零点，10 点双向均低于 50 B/s。11:24 无落点与管理服务切换吻合。11:59:20 的 10 秒全零记录和同分钟正常记录合并。15:24:37 前约 60 秒仅各 76 字节，峰值各 7.6 B/s。
+- [WARP 探测器](../backend/internal/gateway/warp_monitor.go)每 5 秒检查是否到期，按实际触发时刻加 60 秒计算下次到期时间。latency_stats 完整落入窗口的 68 组共 340 轮，首末时间计算平均间隔 62.94 秒，1020 次尝试成功。16:39:03 至 16:39:09 只读比对探测进程、相关 TCP 套接字与隧道接口增量，确认探测形成突发。另见 UDP 123 双向各 76 字节。周期错开可解释多数谷底，不能逐点反推历史流量来源。复核时比较真实字节、采样秒数、峰值、partial、observations、服务切换时间和探测轮次。生产环境仅只读检查。
+
+## 2026-12-17 · v0.9.277 Xray 活动连接 partial 复核
+
+- [采集器](../backend/internal/gateway/connections.go)在[单个内核计数集合](../backend/internal/gateway/connections_business.go)达到 4096 条，或[未确认出站的活动连接](../backend/internal/gateway/connection_routing.go)数量大于零时标记 partial。只有确认的代理连接进入计数。[分钟聚合](../backend/internal/gateway/connections_peaks.go)对 partial 取逻辑或，连接数另取同轮总数的峰值。[页面](../frontend/src/connections.tsx)只要范围内有一个这样的点即提示。不可用和延期的采集轮次另行跳过。历史表未保留每轮原因或未确认数。
+- 环境 1 北京时间 10:32 后至 16:32 的 360 个分钟点共 2136 轮，355 个分钟点有已确认代理连接。16:47:45 至 16:48:55 每 10 秒读取 nft 的 vpm-tun 各集合大小和 routing.sock 的 /status，单集合最大 36 条，received 和 identified 同步从 772 增到 774，规则快照 missing 为 0。16:47 及 16:48 的 business_peaks 模块合计均为 6 轮、峰值 1、partial=1。现场支持有活跃连接未能确认出口的解释，无法据此逐项还原早先 360 点。
+- [回调](../backend/internal/gateway/routing_webhook.go)的 identified 表示收到的事件带有规则和策略标识，不能证明每条内核连接都有匹配。回调证据限最近 600 秒，[访问日志](../backend/internal/gateway/connection_routing.go)限 60 秒，按协议和源、目的 IP 与端口关联。过期、键不一致或冲突是可能原因，未锁定具体连接。
+
+## 2026-12-17 · v0.9.277 出口证据有效期与连接复用复现
+
+- 环境 1 只读运行 conntrack -L -o extended,id，并与 vpm-tun 最近 60 秒 nft 记录在现场匹配，仅返回汇总。18:45:41 抽样 5 条均有对应内核 ID。单次抽样不能证明所有连接可获得稳定的 ID。
+- 在 Go 临时 overlay 中使用 routeTestRow、routeTestEngine 和真实 [routeObserver.hints](../backend/internal/gateway/routing_webhook.go) 与 [classifyXrayRoute](../backend/internal/gateway/connection_routing.go)。只有 601 秒前的代理回调时，仍活跃的行返回未确认。模拟同五元组新连接，只有 30 秒前旧连接的代理回调时会被判为代理。再加当前直连回调后返回未确认。三种机制已复现，原分钟数据不能判定各自占比。
+- 建议在连接首次获得有效证据时记录出口，按协议、源和目标地址端口、连接跟踪 ID 及连续观测区间判断能否沿用。连接关闭、观测中断、身份改变或证据冲突时停止继承。新连接只接受本次生命周期内的证据。代理数、尚未确认出口的活跃数、计数集合饱和及采集失败分开记录，保留旧历史的不确定性。
+- 对照模型使用合成连接代次和事件时间，覆盖长连接、关闭、观测中断、无 ID、端口复用、新连接直连、证据冲突及回调迟到共 8 项。原有 3 项路由测试通过。此模型仅验证判断规则，尚未接入生产采集器或验证真实连接代次识别。
+
+## 2026-12-17 · v0.9.277 监控历史兼容性及查询预算复核
+
+- [建表](../backend/internal/gateway/connections_history.go)中的 business_peaks 为 10 列，[写入](../backend/internal/gateway/connections_peaks.go)使用无列名的 10 值 INSERT。提取当前源码这两条 SQL，在 Python 内存 SQLite 分别创建原表、添一个带默认值的普通列、保持原表另建独立表。对同一键执行两次写入，原表和独立表对照均为 count=3、observations=2。直接加列后旧 SQL 报 11 列只提供 10 个值。该实验仅验证 SQL 兼容性，完整升级及回退仍待产品集成验证。
+- [分桶](../backend/internal/gateway/monitor_runtime.go)按单序列约 600 桶规划。[响应](../backend/internal/gateway/history_response.go)保护为总点数 12000 和压缩前 8 MiB。[入口](../backend/internal/gateway/http.go)结合 [App 初始化](../backend/internal/gateway/app.go)对历史重查询使用 2 个并发名额、1.5 秒排队和 5 秒上下文。[页面](../frontend/src/ui.tsx)已检查历史版本并复用部分流量区间。预算不等于实际性能，未进行生产压力测试。
+- 后续工作见[监控优化实施顺序](MONITORING_OPTIMIZATION_PLAN.md)。本轮只完成方案和隔离 SQL 核验，未变更应用架构或部署。
+
+## 2026-12-17 · v0.9.278 开发稿 监控采集与图表本地验证
+
+- [采集入口](../backend/internal/gateway/connections.go)复用主机 conntrack 扫描，优先 extended,id，失败后兼容 extended。[连接归属](../backend/internal/gateway/connection_lifecycle.go)按连续观测和本代证据判断。隔离回放覆盖跨 600 秒、换代、直连、冲突、关闭、中断、无 ID 和迟到。缺少 ID 时只用新证据。快速复用、无实际创建时间或同秒事件仍可能无法区分。
+- [WARP 探测](../backend/internal/gateway/warp_monitor.go)将已建立套接字信息传给管理端，临时字段不会进入测量结果。结合报文时间与五元组标记匹配行。筛选改变的是连接详情、条数及匹配字节，活动连接曲线和流量总量不扣减。未给普通 UDP、ICMP、Xray 独立入口和客户端后台连接按地址打标。
+- [历史扩展表](../backend/internal/gateway/connections_peaks.go)与原峰值同事务落库。失败轮保留空值，旧数据仅提供可证明的统计。均值按采样周期加权，sample_seconds 是采样权重。仅模块汇总记录异常轮次，筛选维度不能用于反推模块级出口确认率。[测试](../backend/internal/gateway/monitor_accuracy_test.go)覆盖 SQLite 旧字段插入、失败空桶、留存清理、检测标记及筛选前后对账。
+- 本机合成 43200 个一分钟窗口，单模块单查询，含原业务样本、峰值和质量记录。调用 businessHistory 各 5 次，6 小时耗时 3～29 ms，24 小时 5～12 ms，7 天 46～66 ms，30 天 276～299 ms。仅测查询函数。未覆盖现场接口网络时间、多用户写入压力与 24 小时资源增长。
+- Windows Go 全包、Linux amd64 网关回归、Go vet、正式前端构建、配置同步检查和 Playwright 回归通过。Linux 需从网关包目录以有权创建 root 所有回退计划的测试身份运行。路由回调测试首次出现空快照，单项连续 5 次和全量重跑通过，原因未稳定复现。Linux Python 回归 60 项，57 通过，3 跳过。另以合成数据在 1440 和 390 像素验证低速、零值、缺测、峰值切换、连接统计与 WARP 检测筛选。
+- 仍需真实 Xray、隧道、升级回退与双环境观测验收。本次没有发布、部署或修改线上配置。旧版正式发行入口保持 v0.9.277。

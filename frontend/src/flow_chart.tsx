@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Area, AreaChart, CartesianGrid, Legend, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { timestamp, type Dict } from "./api";
+import { formatRate as rate, timestamp, type Dict } from "./api";
 import { formatCapacity } from "./host_metrics";
 import { AlignedAxisTick, CHART_AXIS_WIDTH, TimeAxisTick, timeTicks } from "./chart_layout";
 import { Button, Empty } from "./ui";
@@ -8,7 +8,12 @@ import { RotateCcw } from "lucide-react";
 
 export type FlowRange = [number, number];
 type FlowSeries = { key: string; label: string; color: string; direction: "upload" | "download" | "total"; id?: string };
-const rate = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(2)} MB/s` : `${(value / 1e3).toFixed(1)} KB/s`;
+export function FlowMode({peak, setPeak}: {peak:boolean; setPeak:(v:boolean)=>void}) {
+  return <select aria-label="流量统计方式" className="monitor-stat-mode" value={peak ? "peak" : "mean"} onChange={e=>setPeak(e.target.value==="peak")}>
+    <option value="mean">区间均速</option>
+    <option value="peak">采样峰值</option>
+  </select>;
+}
 
 export function flowBucketLabel(seconds: number) {
   const total = Math.ceil(seconds);
@@ -63,10 +68,11 @@ export function FlowZoomReset({ onReset }: { onReset: () => void }) {
 }
 
 export function flowChartDescription(bucket: number) {
-  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}曲线显示采样峰值，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
+  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}默认显示区间均速，可切换采样峰值，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
 }
 
-export function FlowChart({ points, series, domain, onZoom, loading }: {
+export function FlowChart({ points, series, domain, onZoom, loading, peak = false }: {
+  peak?: boolean;
   points: Dict[];
   series: FlowSeries[];
   domain: FlowRange;
@@ -77,9 +83,10 @@ export function FlowChart({ points, series, domain, onZoom, loading }: {
   const [drag, setDrag] = useState<FlowRange | null>(null);
   const gradientId = useId().replace(/:/g, "");
   const clear = () => { selection.current = null; setDrag(null); };
-  const hasPeak = points.some(point => series.some(({ key }) => point[key + "_peak"] != null));
-  if (!hasPeak) {
-    return <div className="host-chart"><Empty>{loading ? "正在加载流量趋势…" : points.length ? "所选范围没有已记录的峰值" : "所选范围暂无流量记录"}</Empty></div>;
+  const suffix = peak ? "_peak" : "";
+  const hasValues = points.some(point => series.some(({ key }) => point[key + suffix] != null));
+  if (!hasValues) {
+    return <div className="host-chart"><Empty>{loading ? "正在加载流量趋势…" : points.length && peak ? "所选范围没有已记录的峰值" : "所选范围暂无流量记录"}</Empty></div>;
   }
   return (
     <div className="host-chart" style={{ userSelect: "none" }}>
@@ -114,8 +121,8 @@ export function FlowChart({ points, series, domain, onZoom, loading }: {
             if (!active || !row || row.end == null || drag) return null;
             return <div className="flow-chart-tooltip">
               <strong>{timestamp(row.time)} — {timestamp(row.end)}</strong>
-              {series.map(({ key, label }) => row[key] != null && <div key={key}>
-                {label}均速 {rate(Number(row[key]))} · 峰值 {row[key + "_peak"] == null ? "—" : rate(Number(row[key + "_peak"]))} · 流量 {formatCapacity(row[key + "_volume"])}
+              {series.map(({ key, label }) => (row[key] != null || row[key + "_peak"] != null) && <div key={key}>
+                {label}均速 {rate(row[key])} · 峰值 {row[key + "_peak"] == null ? "—" : rate(Number(row[key + "_peak"]))} · 流量 {formatCapacity(row[key + "_volume"])}
                 {row[key + "_coverage"] != null && <> · 最低采样覆盖 {Number(row[key + "_coverage"]).toFixed(0)}%</>}
               </div>)}
             </div>;
@@ -129,8 +136,8 @@ export function FlowChart({ points, series, domain, onZoom, loading }: {
           </defs>
           {series.map(({ key, label, color }, index) => <Area
             key={key}
-            dataKey={key + "_peak"}
-            name={label + "采样峰值"}
+            dataKey={key + suffix}
+            name={label + (peak ? "采样峰值" : "均速")}
             type="linear"
             stroke={color}
             fill={`url(#${gradientId}-${index})`}

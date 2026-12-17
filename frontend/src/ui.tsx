@@ -229,6 +229,9 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             ? fetchTrafficHistory<T>(path, controller.signal, reuse ? prior.result : undefined, force)
             : api<T>(path, undefined, controller.signal));
         if (current === seq.current) {
+          if (kind && (next as Dict).complete === false) {
+            throw new Error(String((next as Dict).error || "历史查询未完成，请重试"));
+          }
           if (kind) lastRevision.current = { path, revision, at: Date.now() };
           setData(next);
           setDataPath(path);
@@ -288,12 +291,15 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     setLoading(true);
     void refresh();
     const onHostChanged = () => void refresh(true);
+    const onVisible = () => { if (!document.hidden) void refresh(); };
+    if (interval > 0 && historyKind(path)) document.addEventListener("visibilitychange", onVisible);
     if (path === "/api/system") window.addEventListener(hostSnapshotChanged, onHostChanged);
     const timer = interval > 0 ? setInterval(() => {
       if (!document.hidden) void refresh();
     }, interval) : undefined;
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       if (path === "/api/system") window.removeEventListener(hostSnapshotChanged, onHostChanged);
       health.delete(path);
       seq.current++;

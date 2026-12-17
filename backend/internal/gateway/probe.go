@@ -509,7 +509,7 @@ func (a *App) periodic() {
 			}
 			lastInterval = interval
 			if latencyDetectionEnabled(c) && interval > 0 && (a.moduleEnabled("xray") || a.moduleEnabled("warp")) && time.Now().After(next) {
-				next = time.Now().Add(time.Duration(interval) * time.Second)
+				next = nextMonitorSlot(next, time.Now(), time.Duration(interval)*time.Second)
 				if a.probeMu.TryLock() {
 					a.probeMu.Unlock()
 					_, _ = a.submitAutomatic("周期节点检测", "probe.latency", func(ctx context.Context, j *Job) error { return a.detect(ctx, j, false, nil) })

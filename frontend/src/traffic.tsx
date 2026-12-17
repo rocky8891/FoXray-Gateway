@@ -1,4 +1,4 @@
-import { FlowChart, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, FlowMode, flowBucketLabel, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -86,6 +86,7 @@ export function TrafficPage({
     selectedModule ||
     (state.nodes.some((n) => n.id === "warp") ? "warp" : "xray");
   const chartWindow = useTrafficWindow(module);
+  const [peak, setPeak] = useState(false);
   const isWireGuard = module === "wireguard";
   const isXray = module === "xray";
   const defaults = {
@@ -150,7 +151,7 @@ export function TrafficPage({
     chosen = all.filter(
       (r) => visibleIDs.has(String(r.id)) && (node === "all" || r.id === node),
     ),
-    available = chosen.filter((r) => r.available);
+    available = chosen.filter((r) => r.available && r.rate_valid !== false);
   const current = String(state.state.active),
     ids = new Set(chosen.map((r) => String(r.id)));
   const [zoom, setZoom] = useState<{ scope: string; range: FlowRange }>();
@@ -166,7 +167,7 @@ export function TrafficPage({
   );
   const rangeByID = useMemo(() => {
     const totals = new Map<string, { upload: number; download: number }>();
-    if (history.error || history.data?.complete === false) return totals;
+    if (history.data?.complete === false) return totals;
     for (const sample of list(history.data?.items)) {
       if (sample.live_tail) continue;
       const upload = Number(sample.upload),
@@ -236,7 +237,7 @@ export function TrafficPage({
     return statisticsTerms.every(term => searchable.includes(term));
   });
   const samples = useMemo(() => {
-    if (history.error || history.data?.complete === false) return [];
+    if (history.data?.complete === false) return [];
     const selected = new Set(idsKey.split(","));
     return list(history.data?.items).filter((r) => selected.has(String(r.id)));
   }, [history.data, history.error, idsKey]);
@@ -320,7 +321,7 @@ export function TrafficPage({
       heading: headings("upload_bps", "实时上传"),
       render: (r) => (
         <span className="traffic-up">
-          {r.available ? bytes(r.upload_bps, true) : "—"}
+          {r.available && r.rate_valid !== false ? bytes(r.upload_bps, true) : "—"}
         </span>
       ),
     },
@@ -330,7 +331,7 @@ export function TrafficPage({
       heading: headings("download_bps", "实时下载"),
       render: (r) => (
         <span className="traffic-down">
-          {r.available ? bytes(r.download_bps, true) : "—"}
+          {r.available && r.rate_valid !== false ? bytes(r.download_bps, true) : "—"}
         </span>
       ),
     },
@@ -470,9 +471,7 @@ export function TrafficPage({
             <select value={metric} onChange={(e) => setMetric(e.target.value)}>
               <option value="both">上传 / 下载合计</option>
               <option value="download_bps">下载速率</option>
-              <option value="upload_bps">上传平均速率</option>
-              <option value="upload_peak_bps">上传观测速率峰值</option>
-              <option value="download_peak_bps">下载观测速率峰值</option>
+              <option value="upload_bps">上传速率</option>
             </select>
           </Field>
         </FilterBar>
@@ -564,12 +563,13 @@ export function TrafficPage({
                   </div>
                 </div>
               }
-              actions={zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}
+              actions={<><FlowMode peak={peak} setPeak={setPeak} />{zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}</>}
               icon={<ChartNoAxesCombined size={20} />}
               description={flowChartDescription(bucket)}
             />
             <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
-            <FlowChart points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
+            {bucket > 0 && <p className="small muted">{!!history.data?.sampling_interval && <>采集 {flowBucketLabel(Number(history.data?.sampling_interval))} · </>}{!!history.data?.storage_interval && <>历史 {flowBucketLabel(Number(history.data?.storage_interval))} · </>}实际汇总 {flowBucketLabel(bucket)}{peak && metric === "both" && chosen.length > 1 ? " · 各方向取单目标最高值" : ""}</p>}
+            <FlowChart peak={peak} points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
               onZoom={range => setZoom({ scope, range })} />
           </Panel>
         ),
@@ -677,13 +677,13 @@ export function CurrentExitTraffic({
           <span>
             <ArrowUp size={14} className="traffic-up" /> 上传{" "}
             <strong className="traffic-up">
-              {row?.available ? bytes(row.upload_bps, true) : "—"}
+              {row?.available && row.rate_valid !== false ? bytes(row.upload_bps, true) : "—"}
             </strong>
           </span>
           <span>
             <ArrowDown size={14} className="traffic-down" /> 下载{" "}
             <strong className="traffic-down">
-              {row?.available ? bytes(row.download_bps, true) : "—"}
+              {row?.available && row.rate_valid !== false ? bytes(row.download_bps, true) : "—"}
             </strong>
           </span>
           <span className="traffic-total">

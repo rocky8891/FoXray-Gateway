@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用 v0.9.277。这里维护当前实现。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.277.md)。
+适用版本 v0.9.278。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.278.md)。
 
 ## 进程与数据路径
 
@@ -54,6 +54,29 @@ flowchart LR
 - DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。[WARP 关联](../backend/internal/gateway/proxy_observations.go)遇到多个未关联候选时不按时间最近强行配对。仅凭隧道地址无法还原客户端。优先匹配 DNS 流、NAT 记录及 Xray 套接字。每条核心事件只匹配一次。
 - [顶栏用户菜单](../frontend/src/management_security.tsx)读取管理会话已有用户名，复用[操作菜单](../frontend/src/action_menu.tsx)与页面导航。外部主页和反馈链接固定指向公开项目，不携带会话或配置。关闭认证时隐藏菜单。
 
+### v0.9.278 监控数据流
+
+```mermaid
+flowchart LR
+  A[nft 业务计数与 conntrack] --> B[按本次连接绑定证据]
+  C[核心回调与已有访问日志] --> B
+  B --> D[同轮合计]
+  D --> E[(business_peaks)]
+  D --> F[(business_quality)]
+  P[WARP 检测套接字] --> G[连接明细与实时快照]
+  B --> G
+  G --> H[明细分页与汇总]
+  E --> I[连接趋势]
+  F --> I
+  J[出口或接口计数器] --> K[(traffic_samples)]
+  K --> L[流量均速与采样峰值]
+```
+
+- [连接生命周期](../backend/internal/gateway/connection_lifecycle.go)按主机命名空间中的原方向五元组、区域和内核 ID 关联 Xray 业务连接。连续观测且策略版本一致时沿用有效出站，生命周期缓存最多 16384 项。关闭、失去连续观测、ID 缺失或冲突时停止继承。首次观测时间与真实建立时间可能不同，秒级事件无法消除所有快速复用歧义。
+- [调度与检测标记](../backend/internal/gateway/monitor_probes.go)按计划时间推进周期。WARP 隔离探测程序通过 HTTP 连接跟踪返回实际套接字端点与时间，管理端取走临时字段，至多保留 256 个候选，匹配期限为结束后 65 秒。仅给完整元组和报文时间匹配的 WARP TCP 行附加 system_probe。连接明细请求 exclude_probes=1 在分页和求和前排除匹配记录。接口总量、流量趋势、活动连接统计均保留原始范围。Xray 独立探测入口及 WireGuard ICMP 不按目标地址推定为隧道业务检测。
+- [连接汇总](../backend/internal/gateway/connections_peaks.go)保留旧表结构，在同一事务中写 business_quality。均值按已观测轮次对应的采样周期加权，另存末次值、峰值时间和采样权重。模块总计另含出口待确认轮数和峰值、集合受限轮数及采集失败轮数。失败轮不作为零，正常空轮保留 0。旧版或混合数据无法复算时仅显示可用指标。清理关联扩展表，单独过期无有效采样的失败记录。
+- [流量](../backend/internal/gateway/traffic.go)按实际间隔算速率，重置时保留累计增量，rate_valid 为假，实时末点速率为空。历史以最后有效观测时刻落点。均速由各目标字节和有效秒数计算，合计峰值视图沿用单目标最高值。不同出口及隧道之间可能重复承载业务，不能相加计算整机流量。
+
 ## 分流模拟
 
 控制台通过 POST /api/rulesets/simulate 提交目标和白名单中的规则草稿字段。[模拟入口](../backend/internal/gateway/routing_simulation.go)复用规则引用还原、Geo 展开、智能 DNS 决策、核心 TUN 规则与 WARP 地址集匹配。只读取本地规则和已生效的节点端口。相同条件与本次目标命中冲突用于提醒，不能穷举正则交集。结果只描述给定条件，不写入观测和配置。实际出口需以核心回调或隧道证据核实。
@@ -67,7 +90,7 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.277.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.278.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 

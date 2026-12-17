@@ -37,6 +37,14 @@ CREATE TABLE IF NOT EXISTS business_peaks(
 module TEXT NOT NULL,t INTEGER NOT NULL,device TEXT NOT NULL,protocol TEXT NOT NULL,node TEXT NOT NULL,
 count INTEGER NOT NULL,upload REAL,download REAL,partial INTEGER NOT NULL,observations INTEGER NOT NULL,
 PRIMARY KEY(module,device,protocol,node,t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS business_quality(
+ module TEXT,t INTEGER,device TEXT,protocol TEXT,node TEXT, samples INTEGER,weighted REAL,seconds REAL,
+ latest INTEGER, observed REAL, peak INTEGER,peak_at REAL,
+ pending INTEGER,unknown_peak INTEGER,limited INTEGER,failed INTEGER,
+ PRIMARY KEY(module,device,protocol,node,t)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS business_quality_time ON business_quality(module,t);
+CREATE TRIGGER IF NOT EXISTS business_quality_cleanup AFTER DELETE ON business_peaks
+ BEGIN DELETE FROM business_quality WHERE module=OLD.module AND device=OLD.device AND protocol=OLD.protocol AND node=OLD.node AND t=OLD.t; END;
 CREATE INDEX IF NOT EXISTS business_peak_time ON business_peaks(module,t);
 CREATE TRIGGER IF NOT EXISTS business_peak_cleanup AFTER DELETE ON business_samples
  WHEN NOT EXISTS(SELECT 1 FROM business_samples WHERE module=OLD.module AND t=OLD.t)
@@ -145,7 +153,7 @@ func (m *ConnectionMonitor) saveBusinessHistory(rows []M, stamp float64) {
 			continue
 		}
 		key := str(r["id"])
-		signature := fmt.Sprint(r["last_packet"], "|", r["upload"], "|", r["download"], "|", r["state"], "|", r["active"], "|", r["domain"], "|", r["domain_basis"], "|", r["application"], "|", r["application_protocol"], "|", r["routing_classification"], "|", r["outbound_tag"], "|", r["proxy_counted"])
+		signature := fmt.Sprint(r["system_probe"], "|", r["last_packet"], "|", r["upload"], "|", r["download"], "|", r["state"], "|", r["active"], "|", r["domain"], "|", r["domain_basis"], "|", r["application"], "|", r["application_protocol"], "|", r["routing_classification"], "|", r["outbound_tag"], "|", r["proxy_counted"])
 		signatures[key] = signature
 		if m.persisted[key] == signature {
 			continue
@@ -201,6 +209,9 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 	for _, module := range []string{"host", "xray", "warp", "wireguard"} {
 		policy := m.app.monitorDataPolicy(module, "connections")
 		cutoff := stamp - num(policy["retention_days"])*86400
+		if _, err = db.Exec("DELETE FROM business_quality WHERE module=? AND device='' AND protocol='' AND node='' AND samples=0 AND t<?", businessSampleModule(module), cutoff); err != nil {
+			return err
+		}
 		detailCutoff := stamp - min(7, num(policy["retention_days"]))*86400
 		if _, err = db.Exec("DELETE FROM business_flows WHERE rowid IN (SELECT rowid FROM business_flows WHERE module=? AND last<? ORDER BY last LIMIT 2000)", module, detailCutoff); err != nil {
 			break
@@ -241,7 +252,11 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 		if err != nil {
 			return err
 		}
-		if excess := (samples+peakCount)*160 + nodeCount*96 - budget; excess > 0 {
+		_, qualityCount, err := historyUsage(db, "business_quality", module)
+		if err != nil {
+			return err
+		}
+		if excess := (samples+peakCount+qualityCount)*160 + nodeCount*96 - budget; excess > 0 {
 			drop := min(2000, samples, excess/160*max(1, samples)/max(1, samples+peakCount)+1)
 			_, err = db.Exec("DELETE FROM business_samples WHERE module IN (?,?) AND t <= (SELECT MAX(t) FROM (SELECT t FROM business_samples WHERE module IN (?,?) ORDER BY t LIMIT ?))", module, businessSampleModule(module), module, businessSampleModule(module), drop)
 			if err != nil {
@@ -260,6 +275,9 @@ func (m *ConnectionMonitor) pruneBusinessHistory(db *sql.DB, stamp float64) erro
 }
 
 func connectionMatches(r M, q url.Values) bool {
+	if q.Get("exclude_probes") == "1" && yes(r["system_probe"]) {
+		return false
+	}
 	for key, field := range map[string]string{"module": "module", "protocol": "protocol", "interface": "interface", "node": "node_id"} {
 		if v := q.Get(key); v != "" && v != "all" && str(r[field]) != v {
 			return false

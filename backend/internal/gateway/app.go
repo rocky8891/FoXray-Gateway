@@ -93,6 +93,7 @@ type App struct {
 	warpConnectionKey                       string
 	probeMu                                 sync.Mutex
 	warpProbeMu                             sync.Mutex
+	probeFlows                              probeEvidence
 	pendingImports                          map[string]M
 	lastCandidate                           string
 	candidateStreak                         int

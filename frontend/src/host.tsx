@@ -1,4 +1,4 @@
-import { FlowChart, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, FlowMode, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import "./host_monitor.css";
 import { useTrafficWindow } from "./traffic_window";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
@@ -69,13 +69,8 @@ import {
 } from "./ui";
 import { Home, type Act } from "./nodes";
 export { formatCapacity } from "./host_metrics";
-export function formatRate(value: unknown) {
-  const n = Number(value);
-  if (value == null || !Number.isFinite(n)) return "—";
-  return n >= 1000000
-    ? (n / 1000000).toFixed(2) + " MB/s"
-    : (n / 1000).toFixed(1) + " KB/s";
-}
+import { formatRate } from "./api";
+export { formatRate };
 function duration(value: unknown) {
   const n = Number(value) || 0;
   return (
@@ -562,7 +557,7 @@ export const HostChart = memo(
                     ? formatRate(v)
                     : unit === "bytes"
                       ? formatCapacity(v)
-                      : Number(v).toFixed(unit === "count" ? 0 : 2) +
+                      : Number(v).toFixed(unit === "count" && Number.isInteger(Number(v)) ? 0 : 2) +
                         (unit === "percent" ? "%" : ""),
                   String(name),
                 ]}
@@ -578,7 +573,7 @@ export const HostChart = memo(
                 <Area
                   key={plot.key}
                   data={plot.data}
-                  type="linear"
+                  type={unit === "count" ? "stepAfter" : "linear"}
                   dataKey={plot.key}
                   name={plot.label}
                   stroke={plot.color}
@@ -834,6 +829,7 @@ export const HostHistoryPage = memo(function HostHistoryPage({
       return last && Number(r.time)-last>width*1.5 ? [{time:last+width} as Dict,r]:[r];
     });
   },[items,history.data]);
+  const [networkPeak, setNetworkPeak] = useState(false);
   const networkBucket = Number(network.data?.bucket_seconds || 0);
   const networkStart = Number(network.data?.start);
   const networkEnd = Number(network.data?.end);
@@ -1246,12 +1242,13 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                 </div>
               }
               actions={<>
+                <FlowMode peak={networkPeak} setPeak={setNetworkPeak} />
                 {zoomRange && <FlowZoomReset onReset={() => setNetworkZoom(undefined)} />}
                 <DevicePicker kind="network" rows={list(current.interfaces)} value={nic} onChange={setNic} />
               </>}
             />
             <ErrorLine error={network.error || (traffic.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
-            <FlowChart points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
+            <FlowChart peak={networkPeak} points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
               onZoom={range => setNetworkZoom({ scope: networkScope, range })} />
           </Panel>
         )}

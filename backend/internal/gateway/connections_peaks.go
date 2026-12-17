@@ -17,9 +17,11 @@ type businessPeakKey struct {
 	stamp                          int64
 }
 type businessPeak struct {
-	count, observations int
-	upload, download    sql.NullFloat64
-	partial             bool
+	latest, pending, unknownPeak, limited, failed int
+	weighted, seconds, observed, peakAt           float64
+	count, observations                           int
+	upload, download                              sql.NullFloat64
+	partial                                       bool
 }
 
 func addBusinessRate(total *sql.NullFloat64, value any) {
@@ -84,8 +86,41 @@ func (m *ConnectionMonitor) stageBusinessPeaks(groups map[string]M, stamp float6
 		m.droppedGroups.Add(int64(len(totals)))
 		return
 	}
+	for module, x := range m.summaries {
+		s := obj(x)
+		if s["available"] != false || yes(s["_deferred"]) {
+			continue
+		}
+		width := max(1, int64(m.app.historyInterval(module, "connections")))
+		k := businessPeakKey{module: businessSampleModule(module), stamp: int64(stamp) / width * width}
+		old := m.pendingPeaks[k]
+		old.failed++
+		m.pendingPeaks[k] = old
+	}
 	for k, v := range totals {
 		old := m.pendingPeaks[k]
+		name := k.module
+		if name == "xray-proxy-v2" {
+			name = "xray"
+		}
+		summary := obj(m.summaries[name])
+		if k.device == "" && k.protocol == "" && k.node == "" {
+			if n := int(num(summary["unclassified_count"])); n > 0 {
+				old.pending++
+				old.unknownPeak = max(n, old.unknownPeak)
+			}
+			if yes(summary["limited"]) {
+				old.limited++
+			}
+		}
+		if old.observations == 0 || v.count > old.count {
+			old.peakAt = stamp
+		}
+		// Weight each observation by at most one configured sampling period.
+		weight := max(1., num(summary["sampling_interval"]))
+		old.weighted += weight * float64(v.count)
+		old.seconds += weight
+		old.latest, old.observed = v.count, stamp
 		old.count = max(old.count, v.count)
 		old.partial = old.partial || v.partial
 		old.observations++
@@ -108,7 +143,23 @@ func (m *ConnectionMonitor) persistBusinessPeaks(tx *sql.Tx) error {
 		return err
 	}
 	defer stmt.Close()
+	quality, err := tx.Prepare(`INSERT INTO business_quality(module,t,device,protocol,node,samples,weighted,seconds,latest,observed,peak,peak_at,pending,unknown_peak,limited,failed)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(module,device,protocol,node,t) DO UPDATE SET
+ samples=samples+excluded.samples,weighted=weighted+excluded.weighted,seconds=seconds+excluded.seconds,
+ latest=CASE WHEN excluded.observed>=observed THEN excluded.latest ELSE latest END, observed=MAX(observed,excluded.observed),
+ peak_at=CASE WHEN excluded.peak>peak OR samples=0 THEN excluded.peak_at ELSE peak_at END, peak=MAX(peak,excluded.peak),
+ pending=pending+excluded.pending, unknown_peak=MAX(unknown_peak,excluded.unknown_peak),limited=limited+excluded.limited,failed=failed+excluded.failed`)
+	if err != nil {
+		return err
+	}
+	defer quality.Close()
 	for k, v := range m.pendingPeaks {
+		if _, err = quality.Exec(k.module, k.stamp, k.device, k.protocol, k.node, v.observations, v.weighted, v.seconds, v.latest, v.observed, v.count, v.peakAt, v.pending, v.unknownPeak, v.limited, v.failed); err != nil {
+			return err
+		}
+		if v.observations == 0 {
+			continue
+		}
 		if _, err = stmt.Exec(k.module, k.stamp, k.device, k.protocol, k.node, v.count, v.upload, v.download, v.partial, v.observations); err != nil {
 			return err
 		}
@@ -143,22 +194,59 @@ func (m *ConnectionMonitor) connectionPeaks(ctx context.Context, q url.Values, s
  WHERE NOT EXISTS (SELECT 1 FROM business_peaks p WHERE p.module=? AND p.device='' AND p.protocol='' AND p.node='' AND p.t=old.t)
  UNION ALL SELECT t,count,upload,download,partial,observations,0 FROM business_peaks
  WHERE module=? AND device=? AND protocol=? AND node=? AND t>=? AND t<=?
- ) SELECT CAST(t/? AS INTEGER),MIN(t),MAX(n),MAX(u),MAX(d),MAX(partial),SUM(observations),legacy
- FROM series GROUP BY 1,legacy ORDER BY 2`
-	args = append(args, module, module, dims[0], dims[1], dims[2], start, end, width)
+ ), quality AS (
+ SELECT * FROM business_quality WHERE module=? AND device=? AND protocol=? AND node=? AND t>=? AND t<=?
+ ), merged AS (
+ SELECT s.*,q.samples,q.weighted,q.seconds,q.latest,q.observed,q.peak_at,q.pending,q.unknown_peak,q.limited,q.failed
+ FROM series s LEFT JOIN quality q ON q.t=s.t AND s.legacy=0
+ UNION ALL SELECT t,NULL,NULL,NULL,0,0,0,samples,weighted,seconds,NULL,NULL,NULL,pending,unknown_peak,limited,failed FROM quality WHERE samples=0
+ ), ranked AS (
+ SELECT *,CAST(t/? AS INTEGER) AS bucket FROM merged
+ ), ranked_points AS (
+ SELECT *,ROW_NUMBER() OVER(PARTITION BY bucket,legacy ORDER BY observed DESC) AS recent,
+ ROW_NUMBER() OVER(PARTITION BY bucket,legacy ORDER BY n DESC,t) AS highest FROM ranked
+ )
+ SELECT bucket,MIN(t),MAX(n),MAX(u),MAX(d),MAX(partial),SUM(observations),legacy,
+ SUM(samples), SUM(weighted)/NULLIF(SUM(seconds),0),SUM(seconds),MAX(CASE WHEN recent=1 THEN latest END),
+ MAX(observed),MAX(CASE WHEN highest=1 THEN peak_at END),COALESCE(SUM(pending),0),COALESCE(MAX(unknown_peak),0),COALESCE(SUM(limited),0),COALESCE(SUM(failed),0)
+ FROM ranked_points GROUP BY bucket,legacy ORDER BY 2`
+	args = append(args, module, module, dims[0], dims[1], dims[2], start, end, module, dims[0], dims[1], dims[2], start, end, width)
 	rows, err := m.app.historyReader().QueryContext(ctx, query, args...)
 	items := []M{}
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
-			var bucket, count, observations int64
+			var bucket, observations, pending, unknown, limited, failed int64
+			var count, samples, latest *int64
+			var mean, seconds, lastAt, peakAt *float64
 			var stamp float64
 			var u, d *float64
 			var partial, old bool
-			if err = rows.Scan(&bucket, &stamp, &count, &u, &d, &partial, &observations, &old); err != nil {
+			if err = rows.Scan(&bucket, &stamp, &count, &u, &d, &partial, &observations, &old, &samples, &mean, &seconds, &latest, &lastAt, &peakAt, &pending, &unknown, &limited, &failed); err != nil {
 				break
 			}
-			row := M{"time": stamp, "count": count, "upload": nil, "download": nil, "partial": partial, "aggregation": "sample_peak", "sample_count": observations}
+			row := M{"time": stamp, "count": nil, "upload": nil, "download": nil, "partial": partial, "aggregation": "sample_peak", "sample_count": observations}
+			if count != nil {
+				row["count"] = *count
+			}
+			if samples != nil && *samples == observations && !old {
+				row["pending_rounds"], row["pending_peak"], row["limited_rounds"], row["failed_rounds"] = pending, unknown, limited, failed
+				if mean != nil {
+					row["mean"] = *mean
+				}
+				if latest != nil {
+					row["latest"] = *latest
+				}
+				if peakAt != nil {
+					row["peak_at"] = *peakAt
+				}
+				if lastAt != nil {
+					row["latest_at"] = *lastAt
+				}
+				if seconds != nil {
+					row["sample_seconds"] = *seconds
+				}
+			}
 			if old {
 				row["aggregation"] = "legacy_group_peak_sum"
 				row["sample_count"] = nil

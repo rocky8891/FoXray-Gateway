@@ -531,7 +531,7 @@ function SummaryMetrics({
   paused?: boolean;
   compact?: boolean;
 }) {
-  const valid = rows.filter((r) => r.available);
+  const valid = rows.filter((r) => r.available && r.rate_valid !== false);
   const sum = (key: string) =>
     valid.length ? valid.reduce((n, r) => n + Number(r[key] || 0), 0) : null;
   return (

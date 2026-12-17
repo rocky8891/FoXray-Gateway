@@ -111,7 +111,7 @@ func (a *App) wgMonitorLoop() {
 			if !yes(p["enabled"]) || time.Now().Before(next) {
 				continue
 			}
-			next = time.Now().Add(time.Duration(num(p["interval"])) * time.Second)
+			next = nextMonitorSlot(next, time.Now(), time.Duration(num(p["interval"]))*time.Second)
 			if a.monitorModuleEnabled("wireguard") {
 				a.collectWGPeerICMP(p)
 			}

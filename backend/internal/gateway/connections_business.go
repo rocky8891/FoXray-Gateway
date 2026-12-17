@@ -230,8 +230,10 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 	return rows, summaries
 }
 
-func businessStates(raw, module string) map[string]string {
-	out := map[string]string{}
+type trackedState struct{ state, id string }
+
+func businessStates(raw string) map[string]trackedState {
+	out := map[string]trackedState{}
 	for _, line := range textLines(raw) {
 		fields, proto, state := map[string][]string{}, "", "近期有流量"
 		for _, word := range strings.Fields(line) {
@@ -250,7 +252,16 @@ func businessStates(raw, module string) map[string]string {
 			continue
 		}
 		src, dst := net.JoinHostPort(fields["src"][0], fields["sport"][0]), net.JoinHostPort(fields["dst"][0], fields["dport"][0])
-		out[module+"|"+proto+"|"+src+"|"+dst] = state
+		key := socketMetadataKey(proto, src, dst)
+		id := ""
+		if len(fields["id"]) == 1 && fields["id"][0] != "" {
+			id = strings.Join(fields["zone"], ",") + "/" + fields["id"][0]
+		}
+		if _, dup := out[key]; dup {
+			id = ""
+			state = "近期有流量"
+		}
+		out[key] = trackedState{state, id}
 	}
 	return out
 }

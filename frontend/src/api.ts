@@ -269,9 +269,16 @@ export function timestamp(value: unknown): string {
 export function bandwidth(kib: unknown): string {
   const n = Number(kib);
   if (kib == null || !Number.isFinite(n) || n < 0) return "未测";
-  return n * 1024 > 1000000
-    ? ((n * 1024) / 1000000).toFixed(2) + " MB/s"
-    : ((n * 1024) / 1000).toFixed(1) + " KB/s";
+  return formatRate(n * 1024);
+}
+
+export function formatRate(value: unknown): string {
+  const n = Number(value);
+  if (value == null || value === "" || !Number.isFinite(n) || n < 0) return "—";
+  if (n === 0) return "0 B/s";
+  if (n < 0.1) return "<0.1 B/s";
+  if (n < 1000) return Number(n.toFixed(1)) + " B/s";
+  return n >= 1e6 ? (n / 1e6).toFixed(2) + " MB/s" : (n / 1e3).toFixed(1) + " KB/s";
 }
 export function errorMessage(e: unknown) {
   return e instanceof Error ? e.message : "操作未完成";
