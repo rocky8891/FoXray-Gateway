@@ -30,7 +30,10 @@ type tunnelHook struct{ role, hook, device string }
 func (t businessTarget) hooks() []tunnelHook {
 	switch t.module {
 	case "wireguard":
-		return []tunnelHook{{"ingress", "prerouting", "iifname"}, {"egress", "postrouting", "oifname"}, {"forwarded", "forward", "iifname"}}
+		return []tunnelHook{
+			{"ingress", "prerouting", "iifname"}, {"egress", "postrouting", "oifname"},
+			{"forwarded", "forward", "iifname"}, {"input", "input", "iifname"},
+		}
 	case "warp":
 		return []tunnelHook{{"local", "output", "oifname"}, {"forwarded", "forward", "oifname"}}
 	}
@@ -42,6 +45,12 @@ func tunnelRules(targets []businessTarget, existing map[string]bool) string {
 	added := map[string]bool{}
 	for _, t := range targets {
 		for _, h := range t.hooks() {
+			guard := ""
+			if h.hook == "input" {
+				// A redirect can reach INPUT even though the original service
+				// was elsewhere. Check the original address separately as well.
+				guard = "ct status & dnat == 0 "
+			}
 			for _, family := range []string{"ip", "ip6"} {
 				addr, nf := "ipv4_addr", "ipv4"
 				if family == "ip6" {
@@ -52,12 +61,12 @@ func tunnelRules(targets []businessTarget, existing map[string]bool) string {
 					if existing[name] {
 						continue
 					}
-					if (h.hook == "forward" || h.hook == "output") && !added[h.hook] {
+					if h.hook != "prerouting" && h.hook != "postrouting" && !added[h.hook] {
 						fmt.Fprintf(&s, "add chain inet %s %s { type filter hook %s priority 150; policy accept; }\n", businessTable, h.hook, h.hook)
 						added[h.hook] = true
 					}
 					fmt.Fprintf(&s, "add set inet %s %s { type %s . inet_service . %s . inet_service; flags dynamic,timeout; timeout 60s; size 4096; }\n", businessTable, name, addr, addr)
-					fmt.Fprintf(&s, "add rule inet %s %s meta nfproto %s meta l4proto %s %s %q ct direction original update @%s { ct original %s saddr . ct original proto-src . ct original %s daddr . ct original proto-dst }\n", businessTable, h.hook, nf, proto, h.device, t.device, name, family, family)
+					fmt.Fprintf(&s, "add rule inet %s %s meta nfproto %s meta l4proto %s %s %q ct direction original %supdate @%s { ct original %s saddr . ct original proto-src . ct original %s daddr . ct original proto-dst }\n", businessTable, h.hook, nf, proto, h.device, t.device, guard, name, family, family)
 				}
 			}
 		}

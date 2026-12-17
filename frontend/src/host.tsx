@@ -20,7 +20,7 @@ import { choices, flowActions, MonitorActions } from "./monitor_actions";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { SaveCard } from "./settings_save";
-import { AlignedAxisTick, CHART_AXIS_WIDTH } from "./chart_layout";
+import { AlignedAxisTick, CHART_AXIS_WIDTH, TREND_MARGIN } from "./chart_layout";
 import {
   memo,
   useId,
@@ -493,7 +493,7 @@ export const HostChart = memo(
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart
               data={data}
-              margin={{ top: 12, right: 20, left: 0, bottom: 5 }}
+              margin={TREND_MARGIN}
             >
               <defs>
                 {plots.map((plot, index) => (

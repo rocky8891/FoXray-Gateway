@@ -37,6 +37,12 @@ func TestKernelBusinessMetersCountRealTCPUDPBothDirections(t *testing.T) {
 	if _, err := r.Run(context.Background(), []string{"nft", "-f", "-"}, script); err != nil {
 		t.Fatal(err)
 	}
+	receiver := namespaceRunner{name: peer}
+	inbound := []businessTarget{{"wireguard", "", "other0"}}
+	inputRules := businessRules(inbound, nil, true) + tunnelRules(inbound, nil)
+	if _, err := receiver.Run(t.Context(), []string{"nft", "-f", "-"}, inputRules); err != nil {
+		t.Fatal(err)
+	}
 	server := exec.Command("ip", "netns", "exec", peer, "python3", "-u", "-c", `
 import socket,threading,time
 def serve(family,kind,host):
@@ -85,7 +91,7 @@ for family,host in [(socket.AF_INET,'198.18.0.2'),(socket.AF_INET6,'fd42:410::2'
 		t.Fatal(rows, err)
 	}
 	for _, row := range rows {
-		if !yes(row["_tunnel_egress"]) || yes(row["_tunnel_ingress"]) {
+		if !yes(row["_tunnel_egress"]) || yes(row["_tunnel_ingress"]) || yes(row["_tunnel_input"]) {
 			t.Fatal("reply changed original direction", row)
 		}
 		if num(row["upload"]) <= 0 || num(row["download"]) <= 0 {
@@ -99,6 +105,40 @@ for family,host in [(socket.AF_INET,'198.18.0.2'),(socket.AF_INET6,'fd42:410::2'
 			if num(row["upload"]) != expected || num(row["download"]) != expected {
 				t.Fatal("UDP bytes/tuple incorrect", row)
 			}
+		}
+	}
+	// A redirected datagram also reaches INPUT at a local address. It must
+	// not count as direct access to the original service.
+	redirect := "add table ip test_redirect\nadd chain ip test_redirect pre { type nat hook prerouting priority dstnat; }\nadd rule ip test_redirect pre udp dport 32124 redirect to :32123\n"
+	if _, err := receiver.Run(t.Context(), []string{"nft", "-f", "-"}, redirect); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := adminRun([]string{"ip", "netns", "exec", r.name, "python3", "-c", `import socket
+socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b'redirect',('198.18.0.2',32124))`}, ""); err != nil {
+		t.Fatal(err, out)
+	}
+	// The other side receives the original TCP/UDP packets, not the replies.
+	raw, err = receiver.Run(t.Context(), []string{"nft", "-j", "list", "table", "inet", businessTable}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inRows, err := parseBusinessMeters(raw, inbound, now())
+	if err != nil || len(inRows) != 5 {
+		t.Fatal(inRows, err)
+	}
+	m := &ConnectionMonitor{app: &App{runner: receiver}}
+	m.confirmWireGuardInputs(t.Context(), inRows, nil)
+	for _, row := range inRows {
+		var obs proxyObservation
+		classifyWireGuard(&obs, row, "other0")
+		if row["destination"] == "198.18.0.2:32124" {
+			if obs.FlowClass != "隧道入站" || yes(row["_tunnel_input"]) {
+				t.Fatal("redirect misclassified", row, obs)
+			}
+			continue
+		}
+		if obs.FlowClass != "访问本机" || obs.Exit != "访问本机" || obs.ExitExpected {
+			t.Fatal("inbound echo traffic", row, obs)
 		}
 	}
 	// No destructive statements or routing changes exist in the meter batch.

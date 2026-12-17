@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"strconv"
 	"time"
 )
@@ -14,8 +15,34 @@ const (
 	proofFinal
 )
 
+// INPUT also sees broadcasts and transparently intercepted packets. Match
+// the original destination against assigned addresses once per batch.
+func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M, warp *warpAttributionContext) {
+	var addresses map[string]bool
+	if warp != nil {
+		addresses = warp.hostLocalIPs
+		if addresses == nil {
+			return
+		}
+	}
+	for _, r := range rows {
+		if r["module"] != "wireguard" || yes(r["_deferred"]) || !yes(r["_tunnel_input"]) {
+			continue
+		}
+		if addresses == nil {
+			raw, err := m.command(ctx, "ip", "-j", "addr", "show")
+			if err != nil {
+				return
+			}
+			addresses = parseIPAddrJSON(raw)
+		}
+		r["_local_destination"] = addresses[extractAddrIP(str(r["destination"]))]
+	}
+}
+
 func classifyWireGuard(obs *proxyObservation, r M, iface string) {
-	in, out := yes(r["_tunnel_ingress"]) || yes(r["_tunnel_forwarded"]), yes(r["_tunnel_egress"])
+	input, forwarded := yes(r["_tunnel_input"]), yes(r["_tunnel_forwarded"])
+	in, out := yes(r["_tunnel_ingress"]) || forwarded || input, yes(r["_tunnel_egress"])
 	obs.Outbound, obs.Exit, obs.ExitExpected = "未确认", "未确认", true
 	obs.Basis = "仅观测到 WireGuard 接口 " + iface + " 的流量，缺少原始方向证据。"
 	if in == out {
@@ -32,10 +59,14 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 	}
 	obs.Entry, obs.FlowClass = "WireGuard / "+iface, "隧道入站"
 	obs.Basis = "原始方向报文从 " + iface + " 进入。回包不作为实际出口。"
-	if yes(r["_tunnel_forwarded"]) {
+	if forwarded {
 		obs.FlowClass = "客户端转发"
 		obs.evidence = proofFinal
 		obs.Basis += "已通过内核转发链，最终出口和分流规则仍需独立证据。"
+	} else if input && yes(r["_local_destination"]) {
+		obs.FlowClass, obs.Exit, obs.ExitExpected = "访问本机", "访问本机", false
+		obs.Rule, obs.Outbound, obs.evidence = "不适用", "本机服务", proofFinal
+		obs.Basis = "原始报文从 " + iface + " 进入本机 INPUT 链，目标为网关本机地址，未发生目标地址转换。仅确认本机接收路径，服务是否响应需另行核实。"
 	}
 }
 

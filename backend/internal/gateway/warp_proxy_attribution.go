@@ -25,6 +25,7 @@ type warpSNATRecord struct {
 }
 
 type warpAttributionContext struct {
+	hostLocalIPs      map[string]bool
 	warpLocalIPs      map[string]bool
 	warpHostIPs       map[string]bool
 	xraySockets       map[string]bool
@@ -446,16 +447,15 @@ func (m *ConnectionMonitor) collectWarpAttribution(ctx context.Context, xraySock
 	if raw, err := m.command(ctx, "ip", "netns", "exec", "foxray-warp", "ip", "-j", "addr", "show"); err == nil {
 		attr.warpLocalIPs = parseIPAddrJSON(raw, "CloudflareWARP", "fw-uplink")
 	}
-	hostLocalIPs := map[string]bool{}
 	if raw, err := m.command(ctx, "ip", "-j", "addr", "show"); err == nil {
 		attr.warpHostIPs = parseIPAddrJSON(raw, "CloudflareWARP")
-		hostLocalIPs = parseIPAddrJSON(raw)
+		attr.hostLocalIPs = parseIPAddrJSON(raw)
 	}
 	if raw, err := m.command(ctx, "nft", "-j", "list", "table", "ip", warpHostTable); err == nil {
 		attr.warpHostActive = true
 		attr.warpHostVersion, attr.warpHostLANIface, attr.warpHostSNAT, attr.warpHostRules = parseWarpHostNFTAttribution(raw)
 		if hostCT != "" {
-			for key, rec := range parseWarpHostConntrackFallback(hostCT, attr.warpHostIPs, hostLocalIPs, attr.warpHostLANIface) {
+			for key, rec := range parseWarpHostConntrackFallback(hostCT, attr.warpHostIPs, attr.hostLocalIPs, attr.warpHostLANIface) {
 				if _, ok := attr.warpHostSNAT[key]; !ok {
 					attr.warpHostSNAT[key] = rec
 				}

@@ -412,6 +412,9 @@ func (m *ConnectionMonitor) collect() {
 	if yes(components["warp"]) && collectTopology {
 		warpAttr = m.collectWarpAttribution(ctx, socketsForMetadata, hostCT)
 	}
+	if collectTopology {
+		m.confirmWireGuardInputs(ctx, rows, warpAttr)
+	}
 	a.observeProxyConnectionsWithAttribution(rows, summaries, warpAttr)
 	rows, routingSummary = filterXrayBusiness(rows, engine, actualRoutes)
 	for _, row := range rows {

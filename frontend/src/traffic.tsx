@@ -1,4 +1,4 @@
-import { FlowChart, flowBucketLabel, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -561,10 +561,9 @@ export function TrafficPage({
               actions={<TrafficActions seconds={chartWindow} value={aggregation} onChange={setAggregation}
                 peak={peak} setPeak={setPeak} reset={zoomRange && (() => setZoom(undefined))} />}
               icon={<ChartNoAxesCombined size={20} />}
-              description={flowChartDescription(bucket)}
+              description={flowChartDescription(bucket, Number(history.data?.sampling_interval), Number(history.data?.storage_interval))}
             />
             <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
-            {bucket > 0 && <p className="small muted">{!!history.data?.sampling_interval && <>采集 {flowBucketLabel(Number(history.data?.sampling_interval))} · </>}{!!history.data?.storage_interval && <>历史 {flowBucketLabel(Number(history.data?.storage_interval))} · </>}实际汇总 {flowBucketLabel(bucket)}{peak && metric === "both" && chosen.length > 1 ? " · 各方向取单目标最高值" : ""}</p>}
             <FlowChart peak={peak} points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
               onZoom={range => setZoom({ scope, range })} />
           </Panel>

@@ -26,6 +26,7 @@ import {
   Panel,
   PageHeader,
   Table,
+  Empty,
   ErrorLine,
   Modal,
   JsonDetails,
@@ -447,7 +448,7 @@ export function ConnectionsPage({
                     Number(chart.data?.start || Date.now() / 1000 - 86400),
                     Number(chart.data?.end || Date.now() / 1000),
                   ]}
-                /> : <p className="small muted">等待新的代理业务连接采样，旧入口总量不作为代理曲线展示。</p>}
+                /> : <div className="host-chart"><Empty>等待新的代理业务连接采样，旧入口总量不作为代理曲线展示。</Empty></div>}
               </>
             )}
           </Panel>

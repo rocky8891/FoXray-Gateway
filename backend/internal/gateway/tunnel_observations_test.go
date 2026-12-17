@@ -34,6 +34,59 @@ func TestWireGuardDirectionAndForwarding(t *testing.T) {
 		}
 	}
 }
+
+func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing.T) {
+	a, _ := fixture(t)
+	m := &ConnectionMonitor{app: a}
+	s := &a.proxyObservations
+	local := M{"id": "in", "module": "wireguard", "interface": "wg0", "protocol": "tcp", "source": "10.0.0.2:4132", "destination": "192.0.2.1:18443", "_tunnel_ingress": true}
+	rows := []M{local}
+	q := url.Values{"f_flow_class": {"访问本机"}}
+	attr := &warpAttributionContext{hostLocalIPs: parseIPAddrJSON(`[{"ifname":"lan0","addr_info":[{"local":"192.0.2.1","broadcast":"192.0.2.255"}]}]`)}
+	collect := func() {
+		m.confirmWireGuardInputs(t.Context(), rows, attr)
+		a.observeProxyConnections(rows, nil)
+	}
+	collect()
+	initial := s.snapshot()[0]
+	if s.view(q)["total"] != 0 {
+		t.Fatal("address alone classified as local")
+	}
+	local["_tunnel_input"] = true
+	for _, tc := range []struct{ dst, conflict string }{
+		{"192.0.2.255:138", ""}, {"[ff02::1]:53", ""}, {"198.51.100.1:443", ""},
+		{"192.0.2.1:22", "_tunnel_forwarded"}, {"192.0.2.1:80", "_tunnel_egress"},
+	} {
+		r := clone(local)
+		r["id"], r["destination"] = tc.dst, tc.dst
+		if tc.conflict != "" {
+			r[tc.conflict] = true
+		}
+		rows = append(rows, r)
+	}
+	collect()
+	view := s.view(q)
+	items := view["items"].([]proxyObservation)
+	if len(items) != 1 || items[0].ID != initial.ID || items[0].Time != initial.Time || len(s.snapshot()) != len(rows) {
+		t.Fatal(items)
+	}
+	got := s.detail(initial.ID)
+	if got.FlowClass != "访问本机" || got.Exit != "访问本机" || got.ExitExpected || got.Outbound != "本机服务" || got.Entry != "WireGuard / wg0" || got.Rule != "不适用" {
+		t.Fatal(got)
+	}
+	edges := view["edges"].([]*dnsTopologyEdge)
+	found := false
+	for _, e := range edges {
+		if e.Expected {
+			t.Fatal("inferred link for a confirmed local path", e)
+		}
+		found = found || e.To == "exit:访问本机"
+	}
+	if !found {
+		t.Fatal("missing local exit node")
+	}
+}
+
 func TestWarpDelayedProofAndReuse(t *testing.T) {
 	a, _ := fixture(t)
 	s := &a.proxyObservations

@@ -101,3 +101,20 @@
 
 - 从 connections.go 到 connections_business.go、tunnel_observations.go、proxy_observations.go，再由 proxy_live.tsx 展示。发现 first_seen 原先在拓扑归因之后才由 updateBusinessRates 写入。现按首次采集可用报文时间处理。连续采样可补全，缺测轮保留身份，内核连接 ID 变化视为另一次连接。
 - 使用隔离网络空间执行 TestKernelBusinessMetersCountRealTCPUDPBothDirections，验证双栈 TCP、UDP 双向计数与原始方向。TestWireGuardDirectionAndForwarding、TestWarpDelayedProofAndReuse、TestWarpLateSocketMergesExistingCoreOnce 覆盖转发、迟到探测与 DNS、连接复用、冲突和单次合并。复验线上时查看受限路由状态的 rule_snapshots.flow_classes 和被动集合计数。原始事件过期后不能追溯，单独的接口证据不能证明访问成功。
+
+## 2026-12-17 · v0.9.281 WireGuard 访问本机的归因边界
+
+- connections_business.go 的 businessTarget.hooks 对 WireGuard 记录原始方向的 prerouting、forward 和 postrouting，未单独记录 input 本机交付。proxy_observations.go 初始化规则为「未采集」。tunnel_observations.go 的 classifyWireGuard 对仅有入站证据的连接只填写入口和「隧道入站」，出站和出口保留「未确认」。回包不计为原始方向出站。
+- 环境 1 只读复验时，用 ip route get 携带来源和入接口区分 local 与 broadcast，用 ss 核对监听进程及已建立套接字，按原始五元组交叉核对双向计数集合。本机管理连接样本均有双向报文，另有网段广播。双向报文不能证明应用请求成功，仅凭缺少转发记录也不能判定本机接收。
+
+## 2026-12-17 · v0.9.281 进程内存排行与 WARP 占用
+
+- [进程排行](../frontend/src/metric_hover.tsx)展示时每轮请求结束 5 秒后再请求 /api/system/processes。[hostTopProcesses](../backend/internal/gateway/host_processes.go) 读取进程 stat 的 RSS 页数，乘系统页大小后除以 MemTotal 换算百分比。此处只展示实时前五名。host_chart_samples 和 host_quality 记录主机内存及采样质量，不能据此还原单个进程的内存曲线。
+- 环境 1 北京时间 22:54:52 至 22:57:10 对同一 warp-svc 进程多次采样。RSS 为 500.28 MiB，PSS 约 497.53 MiB，匿名内存 476.64 MiB，其中透明大页 440 MiB。进程峰值 577.84 MiB。主机近 24 小时采样最低可用约 1.62 GiB，1457 个桶中 24 个带缺测标志。
+- 复验时用 systemctl show 取 MainPID，核对 /proc 下的 status、smaps_rollup 及服务 cgroup 的 memory.stat、memory.events。透明大页已包含在匿名内存中。服务组和进程内存不能相加。现有数据无法区分业务对象与分配器保留空间，长期趋势需按进程启动时间分段采样。
+
+## 2026-12-17 · v0.9.282 · WireGuard 访问本机
+
+- connections_business.go 为 WireGuard 添加原始方向 input 证据。connections.go 在拓扑锁外调用 confirmWireGuardInputs，复用 warp_proxy_attribution.go 的主机地址或按需读取。在 tunnel_observations.go 中判定本机访问，proxy_observations.go 沿用原有记录和拓扑路径，proxy_live.tsx 增加筛选与说明。
+- 隔离测试发现仅比较完整连接状态与 dnat 仍可能纳入重定向报文。按位检查 DNAT 后，TestKernelBusinessMetersCountRealTCPUDPBothDirections 在两个网络命名空间验证 IPv4、IPv6 的 TCP、UDP 收发与 UDP 端口重定向，均符合预期。
+- TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology 覆盖地址单独出现、广播、组播、转发与出站冲突、迟到证据补全和筛选缓存。正式构建在 1440 和 390 px 验证拓扑、列表、筛选和详情。只有采集到新证据的连接可判定，无法追补已过期记录。

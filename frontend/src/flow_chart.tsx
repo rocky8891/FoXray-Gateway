@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Area, AreaChart, CartesianGrid, Legend, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatRate as rate, timestamp, type Dict } from "./api";
 import { formatCapacity } from "./host_metrics";
-import { AlignedAxisTick, CHART_AXIS_WIDTH, TimeAxisTick, timeTicks } from "./chart_layout";
+import { AlignedAxisTick, CHART_AXIS_WIDTH, TREND_MARGIN, TimeAxisTick, timeTicks } from "./chart_layout";
 import { Empty } from "./ui";
 
 export type FlowRange = [number, number];
@@ -55,8 +55,17 @@ export const uploadDownload: FlowSeries[] = [
   { key: "upload", label: "上传", color: "var(--metric-orange)", direction: "upload" },
 ];
 
-export function flowChartDescription(bucket: number) {
-  return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}默认显示区间均速，可切换采样峰值，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;
+export function flowChartDescription(bucket: number, sampling = 0, storage = 0) {
+  const intervals = [
+    sampling > 0 && `采集 ${flowBucketLabel(sampling)}`,
+    storage > 0 && `历史 ${flowBucketLabel(storage)}`,
+    bucket > 0 && `实际汇总 ${flowBucketLabel(bucket)}`,
+  ].filter(Boolean).join(" · ");
+  return <ul>
+    {intervals && <li>{intervals}</li>}
+    <li>默认显示区间均速，可切换采样峰值。多目标汇总时，各方向取单个目标的最高采样速率。</li>
+    <li>悬浮可查看区间均速、峰值和流量。拖选曲线可放大时间范围。</li>
+  </ul>;
 }
 
 export function FlowChart({ points, series, domain, onZoom, loading, peak = false }: {
@@ -79,7 +88,7 @@ export function FlowChart({ points, series, domain, onZoom, loading, peak = fals
   return (
     <div className="host-chart" style={{ userSelect: "none" }}>
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={points} margin={{ top: 12, right: 20, left: 0, bottom: 5 }}
+        <AreaChart data={points} margin={TREND_MARGIN}
           onMouseDown={event => {
             const value = Number(event.activeLabel);
             if (event.activeLabel != null && Number.isFinite(value)) {

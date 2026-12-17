@@ -543,10 +543,6 @@ small,
   height: 118px;
   min-width: 0;
 }
-.large-chart {
-  height: 420px;
-  min-width: 0;
-}
 .recharts-wrapper {
   font-size: 11px;
   outline: 0;
@@ -1239,9 +1235,6 @@ footer {
   .recent-row .ellipsis {
     font-size: 11px;
   }
-  .large-chart {
-    height: 330px;
-  }
   .online {
     max-width: 90px;
   }
@@ -1492,9 +1485,6 @@ td .sort-heading {
 .traffic-chart-slot {
   height: 360px;
   min-height: 360px;
-}
-.traffic-chart-slot .large-chart {
-  height: 100%;
 }
 .traffic-chart-slot > .empty {
   height: 100%;
@@ -3690,9 +3680,20 @@ select:not([multiple]):not([size]),
 .interface-filters .monitor-filter-controls {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
-.traffic-history > .host-chart {
-  height: 360px;
-  min-height: 360px;
+.monitor-chart-card > .host-chart {
+  --monitor-chart-height: 360px;
+  height: var(--monitor-chart-height);
+  min-height: var(--monitor-chart-height);
+  min-width: 0;
+}
+.monitor-chart-card > .host-chart .recharts-legend-wrapper {
+  overflow: auto;
+  scrollbar-width: thin;
+  scroll-snap-type: y proximity;
+}
+.monitor-chart-card > .host-chart .recharts-legend-item {
+  line-height: 24px;
+  scroll-snap-align: start;
 }
 @media (max-width: 1100px) {
   .interface-filters .monitor-filter-controls {
@@ -3706,9 +3707,8 @@ select:not([multiple]):not([size]),
   .monitor-search-row .actions {
     flex-wrap: wrap;
   }
-  .traffic-history > .host-chart {
-    height: 300px;
-    min-height: 300px;
+  .monitor-chart-card > .host-chart {
+    --monitor-chart-height: 300px;
   }
 }
 

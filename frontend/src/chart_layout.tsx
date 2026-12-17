@@ -1,6 +1,7 @@
 // Shared left gutter keeps stacked charts aligned without excessive whitespace.
 export const CHART_AXIS_WIDTH = 48;
 export const CHART_MARGIN = { top: 14, right: 20, bottom: 5, left: 0 };
+export const TREND_MARGIN = { ...CHART_MARGIN, top: 12 };
 
 export function AlignedAxisTick({
   y = 0,

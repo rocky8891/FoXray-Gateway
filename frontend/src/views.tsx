@@ -48,6 +48,7 @@ import {
   AlignedAxisTick,
   CHART_AXIS_WIDTH,
   CHART_MARGIN,
+  TREND_MARGIN,
 } from "./chart_layout";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -428,10 +429,10 @@ export function History({
               }
               description={kind === "https" ? "按成功请求加权。旧记录仅有当轮代表值，尝试次数未知。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
             />
-            {chart.length ? (
-              <div className="large-chart">
+            <div className="host-chart">
+              {chart.length ? (
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chart} margin={CHART_MARGIN}>
+                  <LineChart data={chart} margin={TREND_MARGIN}>
                     <CartesianGrid stroke="var(--line)" vertical={false} />
                     <XAxis
                       type="number"
@@ -459,7 +460,7 @@ export function History({
                         borderRadius: "var(--radius)",
                       }}
                     />
-                    <Legend itemSorter={isWireGuard || usesMonitorLatencyOrder
+                    <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
                       ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
                       : "value"} />
                     {nodes.map((n, i) => (
@@ -483,10 +484,10 @@ export function History({
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
-              </div>
-            ) : (
-              <Empty>所选时间范围暂无检测记录</Empty>
-            )}
+              ) : (
+                <Empty>所选时间范围暂无检测记录</Empty>
+              )}
+            </div>
           </Panel>
         ),
         recent: (
