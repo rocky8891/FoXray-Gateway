@@ -5,6 +5,7 @@ import { ToolbarDrafts } from "./toolbar_drafts";
 import { useDraftGuard } from "./drafts";
 import { ProxyLive } from "./proxy_live";
 import { LiveTopologySettings } from "./live_topology";
+import type { SimulationQuery } from "./route_simulation";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { reconcileConfigDraft } from "./config_draft";
 import { ModuleHeading } from "./hubs";
@@ -1100,10 +1101,18 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   });
   useEffect(()=>{
     if(!network)return;
-    const restore=(event:Event)=>setProxyTab((event as CustomEvent).detail);
+    const restore=(event:Event)=>{setSimulation(undefined);setProxyTab((event as CustomEvent).detail)};
     window.addEventListener("foxray:proxy-tab",restore);
     return ()=>window.removeEventListener("foxray:proxy-tab",restore);
   },[network]);
+  const [simulation,setSimulation]=useState<SimulationQuery>();
+  const openDiagnostic=(query: SimulationQuery)=>{
+    setSimulation(query);
+    setDNSFocus(0);
+    setProxyTab("dns-diagnostic");
+    localStorage.setItem("foxray.proxy.tab","dns-diagnostic");
+    localStorage.removeItem("foxray.proxy.config.tab");
+  };
   const [dnsFocus,setDNSFocus]=useState(0);
   const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("config");localStorage.setItem("foxray.proxy.tab","config");localStorage.removeItem("foxray.proxy.config.tab")};
   const basic=network && proxyTab==="config";
@@ -1303,7 +1312,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
+      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setSimulation(undefined);setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
       {network && <ProxyLive state={state} active={proxyTab} onLocateDraft={() => {
         const targetTab = lastProxyConfigTab.current || "config";
         setDNSFocus(0);
@@ -1514,7 +1523,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           )}
           </>}
         </Panel>}
-        {network && proxyTab === "dns-diagnostic" && <DNSDiagnostic state={state} act={act} />}
+        {network && proxyTab === "dns-diagnostic" && <DNSDiagnostic state={state} act={act} draft={draft} initial={simulation} />}
         {network && proxyTab === "path-diagnostic" && <Diagnostics act={act} />}
         {!network && state.components.xray && <Panel className="xray-detection-panel">
           <PageHeader
@@ -1782,7 +1791,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             )}
           </div>
         </Panel>}
-        {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
+        {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} onDiagnose={openDiagnostic} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
         {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
           hint={dirty || canSaveWarp ? "代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。" : undefined}
           feedback={<ErrorLine error={warpModeError}/>}>

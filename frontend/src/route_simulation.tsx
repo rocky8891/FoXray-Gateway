@@ -7,7 +7,15 @@ const selectors = ["rule_sets", "active_rule_set", "custom_rules", "route_profil
   "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "vpn_exclusions",
   "capture_exclusions", "bypass_ips", "block_proxy_quic", "geo_strategy"];
 
-export function RouteSimulation({value,warp}:{value: Dict;warp: boolean}) {
+export interface SimulationQuery {
+  domain: string; ip: string; network: string; port: string; protocol: string;
+  resolver: string; dns_network: string; warp: boolean;
+}
+export type OpenDNS = (query: SimulationQuery) => void;
+
+export function RouteSimulation({value,warp,initial,onDiagnose}:{
+  value: Dict; warp: boolean; initial?: Partial<SimulationQuery>; onDiagnose: OpenDNS;
+}) {
   const [open,setOpen] = useState(false);
   const [busy,setBusy] = useState(false);
   const [result,setResult] = useState<Result>();
@@ -29,7 +37,7 @@ export function RouteSimulation({value,warp}:{value: Dict;warp: boolean}) {
     finally { setBusy(false); }
   }
   return <>
-    <Button onClick={()=>{edit({warp});setOpen(true)}}>分流模拟</Button>
+    <Button onClick={()=>{edit({warp,...initial});setOpen(true)}}>分流模拟</Button>
     {open && <Modal title="分流模拟" onClose={()=>setOpen(false)}>
       <p className="muted small">使用当前草稿检查规则和冲突。输入域名或目标 IP 即可推演，不连接目标，也不应用配置。</p>
       <div className="form-grid routing-simulation-fields">
@@ -51,7 +59,13 @@ export function RouteSimulation({value,warp}:{value: Dict;warp: boolean}) {
         {result.warnings.length===0 && <div className="small muted">未发现相同条件冲突。正则表达式和不同网段的交集需另行核对。</div>}
         {result.warnings.map((w,i)=><div key={i} className="hint">{w}</div>)}
       </div>}
-      <div className="save-card-footer"><Button onClick={()=>setOpen(false)}>关闭</Button><Button variant="primary" disabled={busy} onClick={()=>void run()}>{busy?"正在检查":"开始模拟"}</Button></div>
+      {!query.domain.trim() && query.ip.trim() && <p className="hint">要继续诊断 DNS，请补充目标域名。</p>}
+      <div className="save-card-footer dns-simulation-footer"><Button onClick={()=>setOpen(false)}>关闭</Button>
+        <Button disabled={busy||!query.domain.trim()} onClick={()=>{
+          setOpen(false);
+          onDiagnose({...query,domain:query.domain.trim(),resolver:query.warp?(initial?.resolver??""):query.resolver.trim(),dns_network:query.warp?(initial?.dns_network??"udp"):query.dns_network});
+        }}>带入 DNS 诊断</Button>
+        <Button variant="primary" disabled={busy} onClick={()=>void run()}>{busy?"正在检查":"开始模拟"}</Button></div>
     </Modal>}
   </>;
 }

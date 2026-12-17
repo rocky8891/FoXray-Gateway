@@ -12,3 +12,9 @@
  .dns-diagnostic-report .log-detail-heading > .page-heading > div:first-child { flex:1 0 100%; }
  .dns-diagnostic-report .log-detail-heading > .page-heading > .actions { margin-inline-start:auto; justify-content:flex-end; }
 }
+
+.dns-client-probe { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--group-gap); }
+.dns-client-probe > :is(p, .command-preview, .dns-forwarding-path) { margin:0; }
+.dns-client-probe .command-preview { font-size:12px; line-height:18px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.dns-client-probe .actions, .dns-simulation-footer { flex-wrap:wrap; }
+.dns-client-probe textarea { resize:vertical; min-width:0; width:100%; }

@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用 v0.9.275。这里维护当前实现。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.275.md)。
+适用 v0.9.276。这里维护当前实现。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.276.md)。
 
 ## 进程与数据路径
 
@@ -60,8 +60,11 @@ flowchart LR
 
 ## DNS 入口的验收边界
 
-[局域网 DNS 接管](../backend/internal/gateway/lan_dns.go)受接口和来源范围限制。VPN 客户端访问网关局域网地址时可能首先进入 dnsmasq。跨接口 TCP 接收依赖实际监听范围，按入口分别检查 TCP、UDP，详见[现场复验](DEPLOYMENT_v0.9.275.md)。
+[局域网 DNS 接管](../backend/internal/gateway/lan_dns.go)受接口和来源范围限制。VPN 客户端访问网关局域网地址时可能首先进入 dnsmasq。跨接口 TCP 接收依赖实际监听范围，按入口分别检查 TCP、UDP，详见[现场复验](DEPLOYMENT_v0.9.276.md)。
 
 ## 维护
 
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
+
+## v0.9.276 诊断联动
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.276.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
