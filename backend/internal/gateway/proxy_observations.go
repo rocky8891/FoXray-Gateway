@@ -20,6 +20,7 @@ type proxyObservation struct {
 	Destination     string             `json:"destination"`
 	Domain          string             `json:"domain"`
 	Protocol        string             `json:"protocol"`
+	FlowClass       string             `json:"flow_class"`
 	Entry           string             `json:"entry"`
 	Rule            string             `json:"rule"`
 	RuleID          string             `json:"rule_id"`
@@ -33,11 +34,16 @@ type proxyObservation struct {
 	Basis           string             `json:"basis"`
 	linkedKernelKey string
 	pendingXrayKey  string
+	evidence        int
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
+type kernelVisit struct {
+	id, track string
+	first     float64
+}
 type proxyObservationStore struct {
 	observationWindow[proxyObservation]
-	kernelSeen   map[string]bool
+	kernelSeen   map[string]kernelVisit
 	warpDNSFlows map[string]float64
 	engineMu     sync.Mutex
 	engine       proxyEngineSnapshot
@@ -66,6 +72,11 @@ func (a *App) proxyObservationStatus() M {
 		}
 	}
 	status["attached"], status["missing"] = attached, missing
+	classes := map[string]int{}
+	for _, r := range rows {
+		classes[r.FlowClass]++
+	}
+	status["flow_classes"] = classes
 	return status
 }
 
@@ -210,7 +221,7 @@ func (a *App) observeProxyRoute(e routeEvent) {
 		}
 	}
 	target := eventTarget(e)
-	row := proxyObservation{Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
+	row := proxyObservation{FlowClass: "Xray 接管", Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
 	if e.Outbound == "out-warp" && s.upgradePendingXrayWarpLocked(row, time.Now()) {
 		return
 	}
@@ -285,7 +296,11 @@ func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservati
 	tunnelKey := existing.pendingXrayKey
 	tunnelSrc := existing.Source
 	tunnelExit := existing.Exit
+	existing.FlowClass = core.FlowClass
 	existing.Time = core.Time
+	if existing.Time < s.earliest {
+		s.earliest = existing.Time
+	}
 	existing.Source = core.Source
 	existing.Domain = core.Domain
 	existing.Entry = core.Entry
@@ -357,19 +372,69 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 	}
 	at := time.Now()
 	stamp := now()
-	seen := map[string]bool{}
+	s.pruneLocked(at)
+	// The ring can move on eviction or expiry. Re-index once per batch and
+	// verify slot identity before replacing a retained observation.
+	slots := make(map[string]*proxyObservation, s.count)
+	for i := 0; i < s.count; i++ {
+		row := &s.rows[(s.head+i)%len(s.rows)]
+		slots[row.ID] = row
+	}
+	remove := map[string]bool{}
+	// Multiple Xray sockets to the same destination cannot be assigned
+	// to one core callback by their order in the kernel dump.
+	candidates := map[string]int{}
+	if attr != nil {
+		for _, r := range rows {
+			if r["module"] == "warp" && !yes(r["_deferred"]) && attr.xraySockets[socketMetadataKey(str(r["protocol"]), normalizeAddrHostPort(str(r["source"])), normalizeAddrHostPort(str(r["destination"])))] {
+				candidates[str(r["protocol"])+"|"+str(r["destination"])]++
+			}
+		}
+	}
+	seen := make(map[string]kernelVisit, len(rows))
+	// A failed or deferred poll is not a disconnect.
+	for key, v := range s.kernelSeen {
+		module, _, _ := strings.Cut(key, "|")
+		if summary := obj(summaries[module]); summary != nil && (yes(summary["_deferred"]) || summary["available"] == false) {
+			seen[key] = v
+		}
+	}
 	for _, r := range rows {
 		module := str(r["module"])
 		if !(module == "warp" && warp || module == "wireguard" && wg) {
 			continue
 		}
 		key := module + "|" + str(r["id"])
-		seen[key] = true
+		visit, known := s.kernelSeen[key]
 		if yes(r["_deferred"]) {
+			if known {
+				seen[key] = visit
+			}
 			continue
 		}
-		if s.kernelSeen[key] {
-			continue
+		track := str(r["_ct"])
+		if track != "" && visit.track != "" && track != visit.track {
+			known = false
+		}
+		if !known {
+			visit = kernelVisit{first: num(r["first_seen"])}
+			if visit.first <= 0 {
+				visit.first = num(r["last_packet"])
+			}
+			if visit.first <= 0 || visit.first > stamp {
+				visit.first = stamp
+			}
+		}
+		if track != "" {
+			visit.track = track
+		}
+		seen[key] = visit
+		var old *proxyObservation
+		if known {
+			old = slots[visit.id]
+			if old == nil || old.ID != visit.id || old.linkedKernelKey != "" || old.evidence >= proofFinal {
+				continue
+			}
 		}
 		iface := firstNonempty(str(r["interface"]), str(r["device"]), "未确认")
 		src := str(r["source"])
@@ -388,82 +453,55 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 			Result:       "observed",
 			Basis:        "已有内核连接采集器观测到的隧道业务连接；没有核心规则、入口或业务应答证据，不与 DNS 按域名合并。",
 		}
-		if module == "warp" {
-			// Exclude FoXray's own DNS worker upstream queries over CloudflareWARP (tracked in DNS topology).
+		obs.FlowClass = "待确认"
+		if module == "wireguard" {
+			classifyWireGuard(&obs, r, iface)
+		} else {
 			if s.isWarpDNSFlowLocked(proto, src, dst, stamp) {
+				if old != nil {
+					remove[old.ID] = true
+				}
 				continue
 			}
-			// WARP direct takeover (foxray_warp_host obs_snat + obs_rule, or conntrack 0x40000000 fallback).
-			flowKey := socketMetadataKey(proto, normalizeAddrHostPort(src), normalizeAddrHostPort(dst))
-			if attr != nil && attr.warpHostActive {
-				if snatRec, ok := attr.warpHostSNAT[flowKey]; ok {
-					obs.Source = snatRec.origSrc
-					obs.OutboundTag = "out-warp"
-					if snatRec.entryCode == warpEntryLANCode {
-						if snatRec.lanIface != "" {
-							obs.Entry = "WARP / " + snatRec.lanIface
-						} else {
-							obs.Entry = "WARP / LAN"
-						}
-					} else {
-						obs.Entry = "WARP / 本机"
-					}
-					origKey := socketMetadataKey(proto, snatRec.origSrc, snatRec.origDst)
-					if code, hasRule := attr.warpHostRules[origKey]; hasRule {
-						ruleID := "rule-" + strconv.FormatUint(uint64(code), 10)
-						if code == warpRuleDefaultCode {
-							ruleID = "default-proxy"
-						}
-						obs.RuleID = ruleID
-						obs.PolicyVersion = attr.warpHostVersion
-						if snap := attr.warpRuleSnapshots[attr.warpHostVersion+"/"+ruleID]; snap != nil {
-							obs.RuleSnapshot = snap
-							obs.Rule = snap.Name
-							obs.Basis = "已通过 foxray_warp_host 逐连接记录还原原始客户端来源、接管入口与命中规则（策略版本 " + attr.warpHostVersion + "）。"
-						} else {
-							obs.Rule = "WARP 规则 " + ruleID
-							obs.Basis = "已通过 foxray_warp_host 逐连接记录还原原始来源、入口与规则标识（策略版本 " + firstNonempty(attr.warpHostVersion, "未确认") + "）；未匹配到同版本规则快照，不使用当前配置补算。"
-						}
-					} else if snatRec.fromConntrack {
-						obs.Basis = "已通过主机 conntrack（mark 0x40000000）还原原始来源与接管入口；当前 foxray_warp_host 表尚未启用逐连接规则记录，不使用当前配置推测规则。"
-					} else {
-						obs.Basis = "已通过 foxray_warp_host 还原原始来源与接管入口；未在内核规则集合中匹配到逐连接规则记录，不使用当前配置推测规则。"
-					}
-					s.addLocked(obs, at)
-					continue
-				}
+			if old != nil && old.evidence == proofSocket && !yes(r["system_probe"]) {
+				continue
 			}
-			// Traffic forwarded by Xray (out-warp) via host CloudflareWARP veth.
-			xrayOwned := attr != nil && attr.xraySockets[flowKey]
-			if xrayOwned {
-				firstSeen := num(r["first_seen"])
-				lastPacket := num(r["last_packet"])
-				upgraded, _, conflict := s.correlateXrayWarpLocked(key, proto, src, dst, iface, firstSeen, lastPacket, at)
-				if upgraded {
-					continue
+			if s.classifyWarpLocked(&obs, r, attr, key, visit.first, at, candidates[proto+"|"+dst] > 1) {
+				if old != nil {
+					remove[old.ID] = true
 				}
-				obs.Entry = "Xray / 出站"
-				obs.OutboundTag = "out-warp"
-				if conflict {
-					obs.Rule = "多个候选，未确认"
-					obs.Basis = "同目标在观测窗口内有多个候选连接，无法唯一关联入口和规则。"
-				} else {
-					obs.pendingXrayKey = key
-					obs.Basis = "主机套接字表确认该 WARP 连接由 Xray 进程发起，尚未取得唯一对应的核心规则回调。"
-				}
-			} else if attr != nil && len(attr.warpLocalIPs) > 0 {
-				srcIP, dstIP := extractAddrIP(src), extractAddrIP(dst)
-				if attr.warpLocalIPs[srcIP] || attr.warpLocalIPs[dstIP] {
-					obs.Entry = warpInternalEntry
-					obs.Rule = warpInternalRule
-					obs.OutboundTag = "out-warp"
-					obs.Basis = "观测到 WARP 网络空间本地地址。仅凭地址不能确认原始客户端、具体进程或接管规则。"
-					s.addLocked(obs, at)
-					continue
-				}
+				continue
 			}
 		}
+		if old != nil {
+			if obs.evidence > old.evidence && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
+				obs.ID, obs.Time = old.ID, old.Time
+				*old = obs
+				s.invalidateLocked()
+			}
+			continue
+		}
 		s.addLocked(obs, at)
+		visit.id = s.rows[(s.head+s.count-1)%len(s.rows)].ID
+		seen[key] = visit
+	}
+	if len(remove) > 0 {
+		kept := 0
+		for i := 0; i < s.count; i++ {
+			idx := (s.head + i) % len(s.rows)
+			if remove[s.rows[idx].ID] {
+				continue
+			}
+			if kept != i {
+				s.rows[(s.head+kept)%len(s.rows)] = s.rows[idx]
+			}
+			kept++
+		}
+		for i := kept; i < s.count; i++ {
+			s.rows[(s.head+i)%len(s.rows)] = proxyObservation{}
+		}
+		s.count = kept
+		s.invalidateLocked()
 	}
 	s.kernelSeen = seen
 }
@@ -529,7 +567,7 @@ func (s *proxyObservationStore) view(q url.Values) M {
 				nodes[n.ID].Count++
 				if i > 0 {
 					ruleUnknown := row.Rule == "未采集" || strings.HasPrefix(row.Rule, "未采集")
-					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && row.ExitExpected
+					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && (row.ExitExpected || row.Outbound == "未确认")
 					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
 					if edges[key] == nil {
 						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: expected}
@@ -625,7 +663,7 @@ func (a *App) proxyObservationView(q url.Values) M {
 		enabled = true
 		summary := obj(obj(status["modules"])[module])
 		available = available || yes(summary["available"])
-		if problem := str(summary["error"]); problem != "" {
+		if problem := firstNonempty(str(summary["error"]), str(summary["direction_issue"])); problem != "" {
 			issues = append(issues, module+": "+problem)
 		}
 	}

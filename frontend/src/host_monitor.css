@@ -2,13 +2,6 @@
   min-height: var(--menu-button-height, 42px);
   align-items: center;
 }
-.host-runtime-panel > .host-status .page-title-row > h2:has(> .setting-info) {
-  padding-inline-end: 0;
-}
-.host-runtime-panel > .host-status .page-title-row > h2 > .setting-info {
-  position: static;
-  align-self: center;
-}
 
 .host-runtime-panel .performance-overview .gauge-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -272,13 +265,4 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.host-monitor-page .host-history-charts .page-heading h2 > .setting-info {
-  position: static;
-  align-self: center;
-  margin: 0;
-}
-.host-monitor-page .host-history-charts .page-heading h2:has(> .setting-info) {
-  padding-inline-end: 0;
 }

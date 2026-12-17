@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.280。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.280.md)。
+适用版本 v0.9.281。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.281.md)。
 
 ## 进程与数据路径
 
@@ -51,14 +51,21 @@ flowchart LR
 
 - 管理服务读主机计数器、服务统计及连接信息。监控库 `latency-history.sqlite3` 保存主机、流量、延迟和连接历史。[主机图](../backend/internal/gateway/host_chart_history.go)使用数值派生表。[流量记录](../backend/internal/gateway/traffic.go)按对象存储时间、上下行量和采样时长。历史写入间隔在监控设置调整。趋势卡片的汇总窗口只控制曲线。每日样本规模取决于活动对象数和实际记录间隔，文件增量还受索引、保留期、WAL、空闲页等影响。
 - [日志已读状态](../backend/internal/gateway/log_read.go)使用 `operation-history.sqlite3` 中的 `log_read_cutoffs` 和 `log_read_entries`，在同一安装的管理用户之间共享。操作日志自动已读。
-- DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。[WARP 关联](../backend/internal/gateway/proxy_observations.go)遇到多个未关联候选时不按时间最近强行配对。仅凭隧道地址无法还原客户端。优先匹配 DNS 流、NAT 记录及 Xray 套接字。每条核心事件只匹配一次。
+- DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。
+- [隧道计数与方向](../backend/internal/gateway/connections_business.go)保留原有双向字节计数。附加的被动集合仅匹配 ct direction original，按设备、地址族、协议和原方向端点记录 60 秒，每集合上限 4096。WireGuard 看 prerouting 入接口、postrouting 出接口及 forward 转发。WARP 在独立命名空间区分 output 本地和 forward 转发。附加规则安装失败保留原统计。仅方向集合中的记录不能单独生成业务流。
+- [隧道归因](../backend/internal/gateway/tunnel_observations.go)区分接口方向与实际出站。WireGuard 入站只标入口，回包不能证明出口。WARP 排除已识别的 DNS 上游，核对探测、本地发包、主机接管、Xray 套接字和转发链。仅匹配隧道地址不认定为本地进程。列表和详情提供 flow_class，支持按流量类型排序、筛选。
+- [实时窗口](../backend/internal/gateway/proxy_observations.go)按连接键及可用的 conntrack ID 区分连接，首次关联优先使用已知首次时间，缺失时取首轮最后报文时间。后续证据可原位补齐保留行，保持原标识和时间。唯一核心事件与隧道关联后合并重复观测，多个候选保留待确认。回调关联窗口为 15 秒。缺失跟踪 ID 时无法排除同一元组快速复用。
 - [顶栏用户菜单](../frontend/src/management_security.tsx)读取管理会话已有用户名，复用[操作菜单](../frontend/src/action_menu.tsx)与页面导航。外部主页和反馈链接固定指向公开项目，不携带会话或配置。关闭认证时隐藏菜单。
 
-### v0.9.280 监控数据流
+### v0.9.281 监控数据流
 
 ```mermaid
 flowchart LR
   A[nft 业务计数与 conntrack] --> B[按本次连接绑定证据]
+  A --> M[原方向观测与隧道归因]
+  P --> M
+  M --> N[代理实时拓扑内存窗口]
+  O[Xray 路由回调] --> N
   C[核心回调与已有访问日志] --> B
   B --> D[同轮合计]
   D --> E[(business_peaks)]
@@ -77,7 +84,7 @@ flowchart LR
 - [连接汇总](../backend/internal/gateway/connections_peaks.go)保留旧表结构，在同一事务中写 business_quality。均值按已观测轮次对应的采样周期加权，另存末次值、峰值时间和采样权重。模块总计另含出口待确认轮数和峰值、集合受限轮数及采集失败轮数。失败轮不作为零，正常空轮保留 0。旧版或混合数据无法复算时仅显示可用指标。清理关联扩展表，单独过期无有效采样的失败记录。
 - [流量](../backend/internal/gateway/traffic.go)按实际间隔算速率，重置时保留累计增量，rate_valid 为假，实时末点速率为空。历史以最后有效观测时刻落点。均速由各目标字节和有效秒数计算，合计峰值视图沿用单目标最高值。不同出口及隧道之间可能重复承载业务，不能相加计算整机流量。
 
-- [监控卡片操作](../frontend/src/monitor_actions.tsx)透过共享 [ActionMenu](../frontend/src/action_menu.tsx) 显示单选、多选和同一弹层内的二级菜单。自定义时间与窗口编辑复用弹窗。v0.9.280 由 HostStatus 直接提供时间范围、刷新、CSV 和布局，服务筛选区通过 monitor_sections 直接打开布局。PageHeader 复用 SettingInfo 展示覆盖统计与连接说明，图表的指标和统计方式保留在菜单内。服务器和服务连接历史由 [HostChart](../frontend/src/host.tsx) 用直线连接有效样本，空值断开。采集、聚合和历史查询口径沿用 v0.9.278。
+- [监控卡片操作](../frontend/src/monitor_actions.tsx)透过共享 [ActionMenu](../frontend/src/action_menu.tsx) 显示单选、多选和同一弹层内的二级菜单。自定义时间与窗口编辑复用弹窗。v0.9.281 由 HostStatus 直接提供时间范围、刷新、CSV 和布局，服务筛选区通过 monitor_sections 直接打开布局。PageHeader 复用 SettingInfo 展示覆盖统计与连接说明，图表的指标和统计方式保留在菜单内。服务器和服务连接历史由 [HostChart](../frontend/src/host.tsx) 用直线连接有效样本，空值断开。采集、聚合和历史查询口径沿用 v0.9.278。
 
 ## 分流模拟
 
@@ -92,7 +99,7 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.280.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.281.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 

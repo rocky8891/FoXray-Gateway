@@ -86,3 +86,18 @@
 
 - PageHeader 和 SettingInfo 共用卡片标题中线。HostStatus 提供时间范围、刷新、导出和布局，useMonitorSections 直接提供布局按钮。图表选项沿用 MonitorActions，连接质量和采样覆盖沿用原查询。此次未修改采集和存储。
 - 用本地正式前端和模拟数据核对 43 个页面及视图，覆盖 1440、768、390 px。复验见[界面回归](../tests/ui_regression_v0.9.280_README.md)。服务端静态文件与在线检查见[部署记录](DEPLOYMENT_v0.9.280.md)。
+
+## 2026-12-17 · v0.9.280 隧道入口与规则证据复核
+
+- 路径为 [连接采集](../backend/internal/gateway/connections.go) → [双向计数](../backend/internal/gateway/connections_business.go) → [拓扑归因及连线](../backend/internal/gateway/proxy_observations.go) → [连接观测详情](../frontend/src/proxy_live.tsx)。WireGuard 的入包和出包均可产生接口记录。WARP 的入口未确认且规则未采集表示本轮未取得可关联的接管记录、Xray 套接字或隧道地址。
+- 环境 1 只读复查，WireGuard 对端有近期握手，间隔 128 秒两方向收发计数均增加。两个命名空间均有双向观测规则。北京时间 22:08:39 核心回调收到和识别各 209 条，只说明回调总体情况。22:09:37 按未确认入口筛选时原 WARP 记录已不在结果中，无法确认单条记录的原始客户端、进程和具体未匹配原因。
+- 复验可运行 TestWarpAttribution 和 TestProxyObservation 系列测试。另用隔离合成数据向 observeProxyConnectionsWithAttribution 传入 30 条 WireGuard 和 1 条无归因的 WARP 记录，得到 31 条入口未确认、规则未采集，模块到接口连线为实线。下一轮只补本地地址，同一连接仍被去重，新连接才显示「WARP / 隧道地址」。线上复查需在保留窗口内按入口筛选，在下方记录中查看对应行的「详情 → 依据与限制」。
+
+## 2026-12-17 · v0.9.280 基线的本地界面修订
+
+- [SettingInfo](../frontend/src/ui.tsx)测量相邻文字或控件，使用[全局定位样式](../frontend/src/info_spacing.css)对齐主体右上角。移除了卡片标题居中覆盖，取代上条标题中线约定中关于 ⓘ 的部分。服务器时间范围按普通下拉显示。复验见[界面回归](../tests/ui_regression_v0.9.280_README.md)。本次未改动采集、代理或隧道逻辑。
+
+## 2026-12-17 · v0.9.281 原始方向与迟到证据
+
+- 从 connections.go 到 connections_business.go、tunnel_observations.go、proxy_observations.go，再由 proxy_live.tsx 展示。发现 first_seen 原先在拓扑归因之后才由 updateBusinessRates 写入。现按首次采集可用报文时间处理。连续采样可补全，缺测轮保留身份，内核连接 ID 变化视为另一次连接。
+- 使用隔离网络空间执行 TestKernelBusinessMetersCountRealTCPUDPBothDirections，验证双栈 TCP、UDP 双向计数与原始方向。TestWireGuardDirectionAndForwarding、TestWarpDelayedProofAndReuse、TestWarpLateSocketMergesExistingCoreOnce 覆盖转发、迟到探测与 DNS、连接复用、冲突和单次合并。复验线上时查看受限路由状态的 rule_snapshots.flow_classes 和被动集合计数。原始事件过期后不能追溯，单独的接口证据不能证明访问成功。

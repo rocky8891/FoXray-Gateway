@@ -33,7 +33,7 @@ func TestKernelBusinessMetersCountRealTCPUDPBothDirections(t *testing.T) {
 		}
 	}
 	target := businessTarget{"wireguard", "", "meter0"}
-	script := businessRules([]businessTarget{target}, map[string]bool{}, true)
+	script := businessRules([]businessTarget{target}, map[string]bool{}, true) + tunnelRules([]businessTarget{target}, nil)
 	if _, err := r.Run(context.Background(), []string{"nft", "-f", "-"}, script); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +85,9 @@ for family,host in [(socket.AF_INET,'198.18.0.2'),(socket.AF_INET6,'fd42:410::2'
 		t.Fatal(rows, err)
 	}
 	for _, row := range rows {
+		if !yes(row["_tunnel_egress"]) || yes(row["_tunnel_ingress"]) {
+			t.Fatal("reply changed original direction", row)
+		}
 		if num(row["upload"]) <= 0 || num(row["download"]) <= 0 {
 			t.Fatal("bidirectional byte counter missing", row)
 		}

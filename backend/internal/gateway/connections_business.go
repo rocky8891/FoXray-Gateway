@@ -23,6 +23,48 @@ func (t businessTarget) args(args ...string) []string {
 	return args
 }
 
+// Direction evidence is separate from byte counters: replies must not turn
+// an incoming client into a tunnel egress. Never install a mark or verdict.
+type tunnelHook struct{ role, hook, device string }
+
+func (t businessTarget) hooks() []tunnelHook {
+	switch t.module {
+	case "wireguard":
+		return []tunnelHook{{"ingress", "prerouting", "iifname"}, {"egress", "postrouting", "oifname"}, {"forwarded", "forward", "iifname"}}
+	case "warp":
+		return []tunnelHook{{"local", "output", "oifname"}, {"forwarded", "forward", "oifname"}}
+	}
+	return nil
+}
+
+func tunnelRules(targets []businessTarget, existing map[string]bool) string {
+	var s strings.Builder
+	added := map[string]bool{}
+	for _, t := range targets {
+		for _, h := range t.hooks() {
+			for _, family := range []string{"ip", "ip6"} {
+				addr, nf := "ipv4_addr", "ipv4"
+				if family == "ip6" {
+					addr, nf = "ipv6_addr", "ipv6"
+				}
+				for _, proto := range []string{"tcp", "udp"} {
+					name := t.prefix() + "_" + family + "_" + proto + "_" + h.role
+					if existing[name] {
+						continue
+					}
+					if (h.hook == "forward" || h.hook == "output") && !added[h.hook] {
+						fmt.Fprintf(&s, "add chain inet %s %s { type filter hook %s priority 150; policy accept; }\n", businessTable, h.hook, h.hook)
+						added[h.hook] = true
+					}
+					fmt.Fprintf(&s, "add set inet %s %s { type %s . inet_service . %s . inet_service; flags dynamic,timeout; timeout 60s; size 4096; }\n", businessTable, name, addr, addr)
+					fmt.Fprintf(&s, "add rule inet %s %s meta nfproto %s meta l4proto %s %s %q ct direction original update @%s { ct original %s saddr . ct original proto-src . ct original %s daddr . ct original proto-dst }\n", businessTable, h.hook, nf, proto, h.device, t.device, name, family, family)
+				}
+			}
+		}
+	}
+	return s.String()
+}
+
 func businessRules(targets []businessTarget, existing map[string]bool, create bool) string {
 	var s strings.Builder
 	if create {
@@ -73,7 +115,11 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 	for _, t := range targets {
 		for _, family := range []string{"ip", "ip6"} {
 			for _, proto := range []string{"tcp", "udp"} {
-				for _, dir := range []string{"up", "down"} {
+				dirs := []string{"up", "down"}
+				for _, h := range t.hooks() {
+					dirs = append(dirs, h.role)
+				}
+				for _, dir := range dirs {
 					sets[t.prefix()+"_"+family+"_"+proto+"_"+dir] = struct {
 						target           businessTarget
 						proto, direction string
@@ -83,6 +129,7 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 		}
 	}
 	flows := map[string]M{}
+	evidence := map[string][]string{}
 	for _, item := range items {
 		set := obj(item["set"])
 		meta, ok := sets[str(set["name"])]
@@ -104,6 +151,10 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 			src, dst := net.JoinHostPort(str(tuple[0]), sp), net.JoinHostPort(str(tuple[2]), dp)
 			t := meta.target
 			id := fingerprint("business|" + t.module + "|" + t.device + "|" + meta.proto + "|" + src + "|" + dst)
+			if meta.direction != "up" && meta.direction != "down" {
+				evidence[id] = append(evidence[id], "_tunnel_"+meta.direction)
+				continue
+			}
 			r := flows[id]
 			if r == nil {
 				node := ""
@@ -132,7 +183,10 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 		}
 	}
 	rows := []M{}
-	for _, r := range flows {
+	for id, r := range flows {
+		for _, role := range evidence[id] {
+			r[role] = true
+		}
 		// Missing opposite-direction elements mean no packets observed in that
 		// direction, not missing kernel accounting.
 		if r["upload"] == nil {
@@ -161,7 +215,11 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 		}
 		groups[t.namespace] = append(groups[t.namespace], t)
 	}
+	m.app.proxyObservations.mu.Lock()
+	topologyEnabled := !m.app.proxyObservations.disabled
+	m.app.proxyObservations.mu.Unlock()
 	for _, group := range groups {
+		directionIssue := false
 		t := group[0]
 		raw, err := m.command(ctx, t.args("nft", "-j", "list", "table", "inet", businessTable)...)
 		create, existing := err != nil, map[string]bool{}
@@ -197,6 +255,14 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 					_, err = m.app.runner.Run(ctx, t.args("nft", "-f", "-"), script)
 				}
 			}
+			// Optional metadata is installed separately so unsupported hooks can
+			// never interrupt byte accounting. New packets supply direction evidence.
+			if err == nil && !m.app.readonly && topologyEnabled {
+				if extra := tunnelRules(group, existing); extra != "" {
+					_, hookErr := m.app.runner.Run(ctx, t.args("nft", "-f", "-"), extra)
+					directionIssue = hookErr != nil
+				}
+			}
 			if err == nil && script != "" {
 				raw, err = m.command(ctx, t.args("nft", "-j", "list", "table", "inet", businessTable)...)
 				var fresh struct {
@@ -217,6 +283,9 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 			if summaries[target.module] == nil {
 				sum = M{"available": true, "note": "实际经过隧道的业务IP连接；只统计安装计数器后的字节。近期流量保留60秒，已关闭TCP不计入；Xray不猜测出站节点。"}
 				summaries[target.module] = sum
+			}
+			if directionIssue && len(target.hooks()) > 0 {
+				sum["direction_issue"] = "隧道方向观测不可用，保留已有连接统计"
 			}
 			if err != nil {
 				sum["available"] = false

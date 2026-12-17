@@ -267,7 +267,10 @@ func (m *ConnectionMonitor) collect() {
 		}
 	}
 	if yes(components["warp"]) {
-		raw, err := m.command(ctx, "ip", "netns", "exec", "foxray-warp", "conntrack", "-L", "-o", "extended")
+		raw, err := m.command(ctx, "ip", "netns", "exec", "foxray-warp", "conntrack", "-L", "-o", "extended,id")
+		if err != nil && ctx.Err() == nil {
+			raw, err = m.command(ctx, "ip", "netns", "exec", "foxray-warp", "conntrack", "-L", "-o", "extended")
+		}
 		warpCT = raw
 		rows = append(rows, parseTrackedConnections(raw, "warp")...)
 		summaries["warp"] = M{"available": err == nil, "note": "WARP 网络空间内仍被内核跟踪的已建立/双向活动连接，过期前可能保留空闲流。"}
@@ -282,7 +285,7 @@ func (m *ConnectionMonitor) collect() {
 			wg[name] = true
 			knownWG = append(knownWG, "wg:"+name)
 		}
-		ct, e := m.hostTracks(ctx, yes(components["xray"]))
+		ct, e := m.hostTracks(ctx, true)
 		hostCT, hostCTErr = ct, e
 		summaries["wireguard"] = M{"available": err == nil && e == nil}
 	}
@@ -403,7 +406,10 @@ func (m *ConnectionMonitor) collect() {
 		}
 	}
 	var warpAttr *warpAttributionContext
-	if yes(components["warp"]) {
+	a.proxyObservations.mu.Lock()
+	collectTopology := !a.proxyObservations.disabled
+	a.proxyObservations.mu.Unlock()
+	if yes(components["warp"]) && collectTopology {
 		warpAttr = m.collectWarpAttribution(ctx, socketsForMetadata, hostCT)
 	}
 	a.observeProxyConnectionsWithAttribution(rows, summaries, warpAttr)

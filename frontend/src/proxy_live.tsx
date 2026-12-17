@@ -12,7 +12,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { observationColumns, observationQuery, type ObservationFilters, type ObservationSort } from "./observation_controls";
 type RuleSnapshot={name:string;explanation?:string;position:number;action:string;outbound_tag:string;conditions:{field:string;label:string;values:string[];total:number}[];unshown_conditions:boolean};
-type ProxyRow = {id:string;time:number;source:string;destination:string;domain:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
+type ProxyRow = {id:string;flow_class?:string;time:number;source:string;destination:string;domain:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
 type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict};
 const stamp=(t:number)=>t?new Date(t*1000).toLocaleString():"未更新";
@@ -31,7 +31,7 @@ function ProxyDetail({row,onClose,ruleOnly=false}:{row:ProxyRow;onClose:()=>void
  const data=r.error?null:r.data;
  const snapshot=data?.rule_snapshot;
  const ruleFields=data?[["规则名称",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],...(snapshot?[["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"],["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"],["规则动作",snapshot.action],["规则指定出口",snapshot.outbound_tag],...[...snapshot.conditions,...[["domain","目标域名"],["ip","目标 IP"],["port","目标端口"],["network","传输协议"],["protocol","应用协议"]].filter(([field])=>!snapshot.conditions.some(c=>c.field===field)).map(([field,label])=>({field,label,values:["any（不限）"],total:1}))].map(c=>[c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]),["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]]:[["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]])]:[];
- const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未采集"],["协议",data.protocol],["接管入口",data.entry],["命中规则",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],["实际选择出站",data.outbound+" · "+data.outbound_tag],["传输出口",data.exit+(data.exit_expected?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
+ const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未采集"],["协议",data.protocol],["流量类型",data.flow_class||"待确认"],["接管入口",data.entry],["命中规则",data.rule],["核心规则标识",data.rule_id||"未采集"],["配置版本",data.policy_version||"未采集"],["实际选择出站",[data.outbound,data.outbound_tag].filter(Boolean).join(" · ")],["传输出口",data.exit+(data.exit_expected&&data.exit!=="未确认"?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
  const title=showRule?"命中规则详情":"连接观测详情";
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}<CopyButton text={text}/></div></Modal>;
@@ -125,7 +125,7 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
  ...(isDNS?[
  {key:"type",label:"类型",render:(r:LaneRow)=>r.type},
  {key:"answers",label:"解析 IP",render:(r:LaneRow)=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
- ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol}]),
+ ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol},{key:"flow_class",label:"流量类型",render:(r:LaneRow)=>r.flow_class||"待确认"}]),
  {key:"entry",label:"入口",render:r=>r.entry},
  {key:"rule",label:"命中规则",render:r=>r.rule_id&&r.rule_id!=="unknown"?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
  ...(isDNS?[
@@ -140,6 +140,7 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
  {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setRuleOnly(false);setSelectedId(r.id);setDetail(r)}}>详情</Button>},
  ];
  const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{if(paused)return;setSort(s);change()}, {
+ flow_class:["客户端转发","隧道入站","隧道出站","隧道自身","隧道转发","系统检测","本机接管","Xray 接管","待确认"].map(v=>[v,v]),
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
  final_action:[["direct","直连"],["proxy","代理"],["warp","WARP"],["block","阻断"],["private","域名指定／系统路由"]],failover:[["true","是"],["false","否"]],fallback:[["true","是"],["false","否"]],
  });
@@ -153,7 +154,7 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
    <ToolbarDrafts onLocateFallback={onLocateDraft} />
  </div>
  <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={visibleState.state.recovery_issue?"接管恢复失败："+visibleState.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
- <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">{paused?"已暂停显示，后台采集继续":"每 "+lane.refresh_seconds+" 秒自动刷新"} · {current.error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description="实线为已观测路径，虚线为推演路径；缺少依据的环节显示未确认。选择出站不等于访问成功。"/><ErrorLine error={current.error}/>
+ <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">{paused?"已暂停显示，后台采集继续":"每 "+lane.refresh_seconds+" 秒自动刷新"} · {current.error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站，回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={current.error}/>
  {(selected||filter)&&<div className="path-summary small">
    {selected&&<><span>{[selected.source,selected.entry,selected.rule,isDNS?selected.upstream:selected.outbound,isDNS?selected.expected_exit:selected.exit].map(x=>x||"未确认").join(" → ")}</span>
     <button type="button" className="link-button" onClick={()=>setSelectedId(null)}>清除高亮</button></>}

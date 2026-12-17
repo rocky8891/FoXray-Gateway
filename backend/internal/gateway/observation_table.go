@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var proxyObservationFields = strings.Fields("time source destination domain protocol entry rule outbound exit result")
+var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result")
 var dnsObservationFields = strings.Fields("time source domain type answers entry rule upstream final_action expected_exit result duration_ms failover fallback")
 
 // Shared list semantics: validate before reading, filter the entire window, sort, then paginate.
@@ -70,7 +70,7 @@ func observationMatch(q url.Values, row M) bool {
 				value += " " + strings.ToLower(str(row["domain"]))
 			}
 			switch field {
-			case "result", "protocol", "type", "final_action", "failover", "fallback":
+			case "result", "protocol", "flow_class", "type", "final_action", "failover", "fallback":
 				if value != text {
 					return false
 				}
@@ -160,6 +160,8 @@ func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values
 				v.text = row.Domain
 			case "protocol":
 				v.text = row.Protocol
+			case "flow_class":
+				v.text = row.FlowClass
 			case "entry":
 				v.text = row.Entry
 			case "rule":
@@ -202,7 +204,7 @@ func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values
 	}
 }
 func proxyObservationValues(r proxyObservation) M {
-	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "protocol": r.Protocol, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
+	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
 }
 func dnsObservationValues(r *dnsQueryObservation) M {
 	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "type": r.Type, "answers": dnsObservationAnswerText(r.Answers), "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}

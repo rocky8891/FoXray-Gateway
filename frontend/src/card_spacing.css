@@ -244,6 +244,9 @@
   justify-content: flex-end;
 }
 #root .host-runtime-panel .host-status .icon-select-trigger {
+  font-size: var(--button-text-size);
+  line-height: var(--button-line-height);
+  font-weight: normal;
   min-width: 116px;
   justify-content: space-between;
 }
