@@ -70,3 +70,9 @@
 - 本机合成 43200 个一分钟窗口，单模块单查询，含原业务样本、峰值和质量记录。调用 businessHistory 各 5 次，6 小时耗时 3～29 ms，24 小时 5～12 ms，7 天 46～66 ms，30 天 276～299 ms。仅测查询函数。未覆盖现场接口网络时间、多用户写入压力与 24 小时资源增长。
 - Windows Go 全包、Linux amd64 网关回归、Go vet、正式前端构建、配置同步检查和 Playwright 回归通过。Linux 需从网关包目录以有权创建 root 所有回退计划的测试身份运行。路由回调测试首次出现空快照，单项连续 5 次和全量重跑通过，原因未稳定复现。Linux Python 回归 60 项，57 通过，3 跳过。另以合成数据在 1440 和 390 像素验证低速、零值、缺测、峰值切换、连接统计与 WARP 检测筛选。
 - 仍需真实 Xray、隧道、升级回退与双环境观测验收。本次没有发布、部署或修改线上配置。旧版正式发行入口保持 v0.9.277。
+
+## 2026-12-17 · v0.9.278 双环境监控上线
+
+- [主机采集](../backend/internal/gateway/connections.go)调用 [hostTracks](../backend/internal/gateway/connection_lifecycle.go)，依赖系统 conntrack 命令。环境 2 原有内核跟踪项、缺少用户态命令，旧版主机峰值为空。新表记录 9 轮失败。补齐 conntrack-tools 后 extended,id 和空维度主机汇总恢复。现有[安装器](../install_v0.9.278.sh)未显式安装此依赖。新部署需核对工具及权限，主机采集不要求启动 conntrackd。
+- [路由回调](../backend/internal/gateway/routing_webhook.go)的 /status 仅统计已收事件。环境 1 收到并识别 450 个事件，仍有 29 轮存在出口待确认。[DNS 进程](../backend/internal/gateway/dns_worker.go)的 dropped 统计队列或投递丢弃，随进程重启清零。复核要同时看解析应答和事件投递。
+- 复验时按模块对照 business_quality、business_peaks 和 traffic_samples，检查实际运行文件、DNS 双协议和管理网页资源。详见[部署记录](DEPLOYMENT_v0.9.278.md)和[验证记录](VERIFICATION_v0.9.278.md)。长时负载与全部出口归因未验证。
