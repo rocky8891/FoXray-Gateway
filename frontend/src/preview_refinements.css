@@ -79,7 +79,7 @@
 
 /* Content defines popup width, not a blanket minimum. */
 :is(.connections-detail-tools,.statistics-detail-tools) { display:flex; align-items:center; gap:8px; width:min(458px,100%); min-width:0; }
-.connections-table-panel > .page-heading > .actions { flex:1; min-width:0; justify-content:flex-end; }
+.connections-table-panel > .page-heading > .actions { flex:none; margin-inline-start:auto; justify-content:flex-end; }
 .connections-detail-tools>.search { flex:1; min-width:180px; }
 .connections-table-panel .table-wrap { overflow-x:auto; overflow-y:hidden; max-width:100%; }
 .connections-table-panel .table-wrap table.balanced-columns { min-width:var(--table-min-width) !important; }
@@ -133,7 +133,11 @@ html:has(main>.overview-page) .exit-chart-section>:is(.chart,.current-flow-chart
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid { display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; grid-template-rows:repeat(2,minmax(0,1fr)) !important; gap:8px; }
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid>section { grid-column:auto !important; grid-row:auto !important; }
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid>section:only-child { grid-column:1/-1 !important; grid-row:1/-1 !important; }
- html:has(main>.overview-page) .service-overview-heading { min-height:42px !important; height:42px !important; }
+ html:has(main>.overview-page) .service-overview-heading { min-height:42px !important; height:auto !important; }
+ /* The identity row starts after the 28px title and needs its own 20px line. */
+ html:has(main>.overview-page) .service-overview-heading:has(> .service-overview-identity-row) {
+   min-height:calc(var(--home-card-heading-height) + 20px) !important;
+ }
 }
 .read-badge {
   display: inline-flex;
@@ -1675,7 +1679,7 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
   grid-area:1 / 2; align-self:center; flex-direction:row; align-items:center; flex-wrap:nowrap; min-height:0;
 }
 .dashboard-node-info .node-card.overview-node-card .node-title-line { grid-template-rows:minmax(var(--home-card-heading-height), auto); align-content:start; }
-.overview-page .dashboard-node-info .node-card.overview-node-card .node-title-copy > h3 { align-self:start; }
+.overview-page .dashboard-node-info .node-card.overview-node-card .node-title-copy > h3 { align-self:center; }
 .overview-page .dashboard-current .dashboard-exit-grid > .dashboard-node-info:not(:has(>.node-card)) { padding:var(--home-card-inset)!important; }
 .overview-page .dashboard-exit-grid :is(.service-overview-title-row > h2, .current-exit-node-title, h3.metric-heading:has(>.exit-card-title-text)) {
   display:flex; align-items:center; gap:var(--home-card-title-gap);

@@ -81,3 +81,8 @@
 
 - 服务器、流量、活动连接经 [MonitorActions](../frontend/src/monitor_actions.tsx) 复用 [ActionMenu](../frontend/src/action_menu.tsx)。单选返回图表，多选继续编辑。汇总窗口在弹窗确认后应用，复用原查询。设置表单保留独立设备选择。
 - [HostChart](../frontend/src/host.tsx) 使用 linear 和 connectNulls=false。合成样本的活动连接路径有斜线，缺测两侧是分开的路径段。检查时比较统计项、标题与按钮的纵坐标中点。见[验证记录](VERIFICATION_v0.9.279.md)。界面回归使用模拟数据，无法据此判断采集质量。
+
+## 2026-12-17 · v0.9.280 卡片标题与监控工具栏
+
+- PageHeader 和 SettingInfo 共用卡片标题中线。HostStatus 提供时间范围、刷新、导出和布局，useMonitorSections 直接提供布局按钮。图表选项沿用 MonitorActions，连接质量和采样覆盖沿用原查询。此次未修改采集和存储。
+- 用本地正式前端和模拟数据核对 43 个页面及视图，覆盖 1440、768、390 px。复验见[界面回归](../tests/ui_regression_v0.9.280_README.md)。服务端静态文件与在线检查见[部署记录](DEPLOYMENT_v0.9.280.md)。

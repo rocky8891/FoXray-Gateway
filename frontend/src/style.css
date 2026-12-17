@@ -2489,7 +2489,7 @@ table td:first-child {
 
 .page-title-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 12px;
 }
@@ -5686,7 +5686,7 @@ main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline
 @media(min-width:1000px) and (max-height:800px){:is(.overview-page,.cards) .overview-node-card .node-metrics{padding:4px 8px 2px;margin-top:3px}.overview-node-card .metric>strong:has(.connection-count-value){font-size:14px;line-height:18px}}
 @media(max-width:599px){:is(.overview-page,.cards) .overview-node-card .node-metrics{padding:8px 6px 4px}.overview-node-card .metric>strong:has(.connection-count-value){font-size:14px}}
 @media(max-width:599px){:is(.overview-page,.cards) .overview-node-card .node-metrics>.metric>strong{white-space:normal;overflow-wrap:anywhere}}
-.field>.field-title:has(>.setting-info),.settings-section-title:has(>.setting-info){align-items:flex-start!important}.traffic-window-control>.setting-info,.page-title-control>.setting-info{align-self:center}
+.field>.field-title:has(>.setting-info){align-items:flex-start!important}.traffic-window-control>.setting-info,.page-title-control>.setting-info{align-self:center}
 @media(min-width:1000px){:is(.overview-layout-top[data-overview-anchor="service-host"]>.service-host,.overview-layout-top[data-overview-anchor="service-xray"]>.service-xray,.overview-layout-top[data-overview-anchor="service-warp"]>.service-warp):not(:is(.service-style-radial,.service-style-radial-diamond))>.service-overview-surface>.service-metric-grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:1fr}:is(.overview-layout-top[data-overview-anchor="service-host"]>.service-host,.overview-layout-top[data-overview-anchor="service-xray"]>.service-xray,.overview-layout-top[data-overview-anchor="service-warp"]>.service-warp):not(:is(.service-style-radial,.service-style-radial-diamond))>.service-overview-surface>.service-metric-grid>.summary-metric{border-bottom:0;border-right:1px solid var(--line)}:is(.overview-layout-top[data-overview-anchor="service-host"]>.service-host,.overview-layout-top[data-overview-anchor="service-xray"]>.service-xray,.overview-layout-top[data-overview-anchor="service-warp"]>.service-warp):not(:is(.service-style-radial,.service-style-radial-diamond))>.service-overview-surface>.service-metric-grid>.summary-metric:last-child{border-right:0}}
 @media(min-width:1000px) and (max-height:800px){.overview-page .service-overview-card:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric{padding:6px 8px;gap:5px}.overview-page .service-overview-card:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric>strong{font-size:20px}.overview-page .service-overview-card:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric-label{font-size:11px}}
 @media(min-width:1000px) and (max-height:800px){.overview-page .service-wireguard:not(:is(.service-style-radial,.service-style-radial-diamond)) .service-tunnel-row{padding:4px 8px;gap:4px}.overview-page .service-wireguard:not(:is(.service-style-radial,.service-style-radial-diamond)) .service-tunnel-heading{line-height:16px;font-size:10px}.overview-page .service-wireguard:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric{padding:0;gap:3px}.overview-page .service-wireguard:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric>strong{font-size:14px}.overview-page .service-wireguard:not(:is(.service-style-radial,.service-style-radial-diamond)) .summary-metric-label{font-size:10px}}
@@ -6022,7 +6022,7 @@ main{width:var(--content-width,95%)!important}
 .connection-title-filter{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;flex:0 1 auto}
 .connection-title-filter>h3{margin:0;flex:0 1 auto;min-width:0}
 .connection-title-filter>.connection-protocol-control{flex:none}
-.connection-current{display:inline-flex;align-items:baseline;gap:4px;min-width:92px;flex:none;white-space:nowrap}
+.connection-current{display:inline-flex;align-items:center;gap:4px;min-width:92px;flex:none;white-space:nowrap}
 .connection-current>strong{min-width:5ch;text-align:left;font-variant-numeric:tabular-nums}
 
 
@@ -6206,7 +6206,7 @@ header nav .nav-icon{display:grid;place-items:center;width:20px;height:20px;flex
 header nav .nav-icon>svg{display:block;max-width:20px;max-height:20px}
 @media(min-width:1280px) and (max-width:1499px){header{grid-template-columns:minmax(0,1fr) auto}header nav{grid-row:2;grid-column:1/-1;overflow-x:auto}header .header-status{grid-column:2;grid-row:1}}
 
-.overview-page .connection-current{display:inline-flex;align-items:baseline;justify-content:flex-end;gap:8px;white-space:nowrap}.overview-page .exit-chart-section[data-monitor="connections"] .connection-current>strong{display:inline-block;min-width:6ch;text-align:right;font-variant-numeric:tabular-nums}
+.overview-page .connection-current{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px;white-space:nowrap}.overview-page .exit-chart-section[data-monitor="connections"] .connection-current>strong{display:inline-block;min-width:6ch;text-align:right;font-variant-numeric:tabular-nums}
 
 .overview-page .summary-v417.service-wireguard:is(.wg-circle-corner,.wg-circle-corner-left)[data-adaptive-circles=true] .service-tunnel-heading{top:6px!important}
 

@@ -43,6 +43,7 @@ import {
 } from "recharts";
 import {
   Download,
+  LayoutGrid,
   ArrowUp,
   ArrowDown,
   RefreshCw,
@@ -55,6 +56,7 @@ import {
 } from "lucide-react";
 import { list, record, text, timestamp, type Dict, type State } from "./api";
 import {
+  Button,
   Empty,
   ErrorLine,
   Field,
@@ -409,10 +411,12 @@ export function PerformanceOverview({
 
 function HostStatus({
   data,
+  items,
   flat = false,
   actions,
 }: {
   data: Dict;
+  items: Dict[];
   flat?: boolean;
   actions?: ReactNode;
 }) {
@@ -425,11 +429,14 @@ function HostStatus({
         title="运行状态"
         icon={<Monitor size={20} />}
         actions={actions}
-        description={`${text(current.os)} · Kernel ${text(current.kernel)} · ${text(
-          String(current.cpu_model || "")
-            .trim()
-            .replace(/^\d+(?:st|nd|rd|th)\s+Gen\s+/i, ""),
-        )}`}
+        description={
+          <div>
+            <p>{text(current.os)} · Kernel {text(current.kernel)} · {text(
+              String(current.cpu_model || "").trim().replace(/^\d+(?:st|nd|rd|th)\s+Gen\s+/i, ""),
+            )}</p>
+            <HostCoverage items={items} />
+          </div>
+        }
         titleExtra={
           <span className="small muted host-runtime-uptime">
             已运行 {duration(current.uptime_seconds)}
@@ -979,22 +986,43 @@ export const HostHistoryPage = memo(function HostHistoryPage({
           <HostStatus
             data={system.data}
             flat
-            actions={<MonitorActions label="运行状态" summary={timeRange.active} items={[
-              { label: "时间范围", detail: timeRange.label, items: choices(timeRange.options, timeRange.value, timeRange.setValue) },
-              { label: "刷新", icon: <RefreshCw size={15} />, onClick: () => {
-                void system.refresh();
-                void history.refresh();
-                void network.refresh();
-              } },
-              { label: "导出 CSV", icon: <Download size={15} />, disabled: !items.length && !networkPoints.length, onClick: exportData },
-              ...(act ? [{ label: "布局", onClick: () => setLayoutOpen(true) }] : []),
-            ]} />}
+            items={items}
+            actions={
+              <>
+                <IconSelect
+                  label="时间范围"
+                  value={timeRange.value}
+                  triggerTitle={timeRange.active}
+                  showIcon={false}
+                  options={timeRange.options.map(([value, label]) => ({ value, label, icon: null, tone: "blue" }))}
+                  onChange={timeRange.setValue}
+                />
+                <Button
+                  onClick={() => {
+                    void system.refresh();
+                    void history.refresh();
+                    void network.refresh();
+                  }}
+                >
+                  <RefreshCw size={15} />
+                  刷新
+                </Button>
+                <Button disabled={!items.length && !networkPoints.length} onClick={exportData}>
+                  <Download size={15} />
+                  导出 CSV
+                </Button>
+                {act && (
+                  <Button onClick={() => setLayoutOpen(true)}>
+                    <LayoutGrid size={16} />布局
+                  </Button>
+                )}
+              </>
+            }
           />
         )}
 
         <ErrorLine error={system.error || history.error || (charts.data?.complete===false?"主机历史数据不完整，请重试。":"")} />
         {shown && !ready && <p role="status" className="small muted">新范围尚未生效，图表和导出仍使用 {shown.range}</p>}
-        <HostCoverage items={items} />
         {system.data &&
           ["load", "cpu", "memory", "root"].some(
             (key) => enabledItems[key] !== false,
@@ -1428,7 +1456,7 @@ function HostCoverage({items}: {items: Dict[]}) {
   const weight=observed.reduce((sum,r)=>sum+Number(r.valid_samples),0);
   const mean=weight?observed.reduce((sum,r)=>sum+Number(r.cpu_percent)*Number(r.valid_samples),0)/weight:null;
   const peaks = stored.flatMap(r => typeof r.cpu_percent_peak === "number" && r.peak_basis === "sample" ? [r.cpu_percent_peak] : []);
-  return <p className="small muted">
+  return <p>
     {valid > 0 && <>CPU 区间均值 {mean==null||legacy?"—":mean.toFixed(2)+"%"} · 有效采样 {valid} 次 · 覆盖 {Math.round(seconds)} 秒{peaks.length > 0 && <> · 采样峰值 {Math.max(...peaks).toFixed(2)}%</>}。 </>}
     {missing > 0 && <>检测到 {missing} 个采样不完整的时间段。 </>}
     {legacy && <>旧数据仅保留窗口均值，原始峰值与覆盖时间未知。</>}

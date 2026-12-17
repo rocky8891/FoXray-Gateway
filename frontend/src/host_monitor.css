@@ -270,7 +270,7 @@
 }
 .host-disk-reading-group > span {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
 }
 

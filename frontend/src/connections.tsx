@@ -400,6 +400,15 @@ export function ConnectionsPage({
           <Panel className="connections-chart-panel monitor-chart-card">
             <PageHeader
               title="活动连接"
+              description={scope !== "transport" && width > 0 && (
+                <ul>
+                  <li>实际汇总 {width} 秒{hasQuality && <>，有效采样 {rounds("sample_count")} 轮</>}。</li>
+                  {hasQuality && module === "xray" && <li>出口待确认 {rounds("pending_rounds")} 轮。</li>}
+                  {hasQuality && <li>采集受限 {rounds("limited_rounds")} 轮，失败 {rounds("failed_rounds")} 轮。</li>}
+                  {legacyWarning && <li>旧版记录未保存具体异常原因。</li>}
+                  {stat !== "count" && metric === "count" && chartRows.some(row => row[stat] == null && row.count != null) && <li>旧数据仅有峰值。</li>}
+                </ul>
+              )}
               titleExtra={
                 <div className="inline-metrics chart-inline-stats">
                   <span>
@@ -425,15 +434,7 @@ export function ConnectionsPage({
                 <ErrorLine
                   error={chart.error || String(chart.data?.error || "")}
                 />
-                {list(chart.data?.items).some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
-                {width > 0 && <p className="small muted" role="status">
-                  实际汇总 {width} 秒
-                  {hasQuality && <> · 有效采样 {rounds("sample_count")} 轮
-                    {module === "xray" && <> · 出口待确认 {rounds("pending_rounds")} 轮</>}
-                    {" · "}采集受限 {rounds("limited_rounds")} 轮 · 失败 {rounds("failed_rounds")} 轮</>}
-                  {legacyWarning && " · 旧版记录未保存具体异常原因"}
-                  {stat !== "count" && metric === "count" && chartRows.some(row=>row[stat]==null && row.count!=null) && " · 旧数据仅有峰值"}
-                </p>}
+                {chartRows.some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
                 {proxyReady ? <HostChart
                   data={trend}
                   adaptiveTimeLabels
@@ -460,8 +461,13 @@ export function ConnectionsPage({
                 <span><ArrowDown size={14} className="traffic-down" />观测下载 {total("download")}</span>
               </div>}
               actions={historyMode && module === "warp" && <label className="inline-metrics"><input type="checkbox" checked={excludeProbes} onChange={e=>setExcludeProbes(e.target.checked)} />隐藏系统检测</label>}
-              icon={<List size={20} />} description={<ul><li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li><li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li></ul>} />
-            {historyMode && !saveDetails && <p className="small muted" role="status">历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</p>}
+              icon={<List size={20} />}
+              description={<ul>
+                {historyMode && !saveDetails && <li>历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</li>}
+                <li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li>
+                <li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li>
+              </ul>}
+            />
             <Table
               columnSizingKey={"connections-" + module}
               toolbar={detailsTable.toolbar}

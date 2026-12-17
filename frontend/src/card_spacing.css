@@ -18,22 +18,27 @@
   line-height:var(--card-title-line-height);
   margin:0;
 }
+/* Center each visible row. The first row retains the 16px title inset when actions wrap. */
 #root .panel > .page-heading > div:first-child,
-#root .panel > .log-detail-heading > .page-heading > div:first-child,
-#root .panel > .host-status > .page-heading > div:first-child {
-  align-self:flex-start;
-  padding-block:7px;
+#root .panel > :is(.log-detail-heading,.host-status) > .page-heading > div:first-child {
+  align-self: center;
+  padding-block: 7px;
 }
-#root .panel > .page-heading .page-title-row,
-#root .panel > :is(.log-detail-heading,.host-status) > .page-heading .page-title-row { align-items:start; }
-#root .panel > .page-heading .page-title-row > h2,
-#root .panel > :is(.log-detail-heading,.host-status) > .page-heading .page-title-row > h2 { align-self:start; }
+#root .page-heading :is(.page-title-row, .page-title-control, h2),
+#root .page-heading > .actions,
+#root .settings-section-title {
+  align-items: center;
+}
+#root .page-heading :is(.inline-metrics, .chart-inline-stats) {
+  margin-block: 0;
+  align-self: center;
+}
 #root .panel > .log-detail-heading > .page-heading h2 > svg { width:20px; height:20px; }
 #root .firewall-workspace .firewall-service-bar { padding-block-start:calc(var(--card-title-top) - 7px); }
 #root .firewall-workspace .firewall-layout-section { padding-block-start:calc(var(--card-title-top) - 7px); }
-#root .firewall-workspace .firewall-service-identity { align-self:flex-start; padding-block-start:7px; }
+#root .firewall-workspace .firewall-service-identity { align-self:flex-start; }
 #root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
-#root .firewall-workspace .firewall-detail-heading > h3 { align-self:flex-start; margin-block:7px 0; line-height:28px; }
+#root .firewall-workspace .firewall-detail-heading > h3 { margin-block:0; line-height:28px; min-height:var(--card-header-height); }
 /* Small metric tiles, node cards and chart plot areas retain their 14px inset. */
 
 /* Action-only cards need no reserved space for a following content section. */
@@ -60,12 +65,8 @@
   position:static;
 }
 
-/* Contextual help sits at the upper-right of its own title or field label. */
-:is(#root,body) .setting-info {
-  align-self:flex-start !important;
-  vertical-align:top;
-  margin-block-start:0 !important;
-}
+#root .firewall-workspace .firewall-service-title { min-height: var(--card-header-height); }
+#root .firewall-workspace .firewall-service-buttons { align-self: flex-start; }
 
 #root .version-toolbar {
   display:flex;
@@ -121,23 +122,12 @@
   #root .version-check-policy > .field input { flex:1; width:64px; }
 }
 
-/* Monitoring headers share one center line, including metric readouts. */
 #root .host-monitor-page .host-runtime-panel > .host-status > .page-heading > div:first-child,
 #root .host-monitor-page .host-history-charts .page-heading > div:first-child {
-  align-self: stretch;
   padding-block: 0;
 }
-#root .host-monitor-page .host-runtime-panel > .host-status > .page-heading .page-title-row,
-#root .host-monitor-page .host-history-charts .page-heading .page-title-row {
-  align-items: center;
-  min-height: 42px;
-}
-#root .host-monitor-page .host-runtime-panel > .host-status > .page-heading .page-title-row > h2,
-#root .host-monitor-page .host-history-charts .page-title-row > h2 {
-  align-self: center;
-}
-#root .host-monitor-page .host-history-charts .host-card-readings {
-  align-items: center;
+#root .host-monitor-page :is(.host-runtime-panel,.host-history-charts) .page-title-row {
+  min-height: var(--card-header-height);
 }
 .live-topology-status-grid {
   display: grid;
@@ -244,7 +234,29 @@
   #root .save-all-footer > .save-panel-hint + .actions { grid-column: 1 / -1; }
 }
 
-/* Monitor card headers share one fixed action target and a passive selection. */
+/* Keep frequent actions directly accessible in the server toolbar. */
+#root .host-runtime-panel .host-status > .page-heading {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+#root .host-runtime-panel .host-status > .page-heading > .actions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+#root .host-runtime-panel .host-status .icon-select-trigger {
+  min-width: 116px;
+  justify-content: space-between;
+}
+@media (max-width: 479px) {
+  #root .host-runtime-panel .host-status > .page-heading > .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  #root .host-runtime-panel .host-status .icon-select-trigger { width: 100%; }
+}
+
+/* Chart headers share one fixed action target and a passive selection. */
 #root .page-heading:has(> .actions > .monitor-actions) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -257,10 +269,6 @@
   min-width: 0;
   align-self: center;
   padding-block: 0;
-}
-#root .page-heading:has(> .actions > .monitor-actions) :is(.page-title-row, h2) {
-  align-self: center;
-  align-items: center;
 }
 #root .page-heading > .actions:has(> .monitor-actions) {
   width: auto;
@@ -356,20 +364,35 @@
   .host-disk-reading-group { flex-wrap: wrap; }
 }
 @media (max-width: 599px) {
-  #root .page-heading:has(> .actions > .monitor-actions) > .actions { align-self: start; grid-row: 1; grid-column: 2; }
   #root .monitor-actions { gap: 6px; }
   .monitor-selection { max-width: min(36vw, 100vw - 248px); }
-  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) {
-    grid-template-rows: 42px auto;
+}
+
+/* Let readings use the full next row before they would wrap beside the title. */
+:is(.monitor-chart-card, .connections-table-panel) { container: monitor-card / inline-size; }
+@container monitor-card (width < 660px) {
+  #root :is(.monitor-chart-card, .connections-table-panel) > .page-heading:has(.chart-inline-stats) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(var(--card-header-height), auto) auto;
+    gap: 6px 12px;
+  }
+  #root .page-heading:has(.chart-inline-stats) > div:first-child,
+  #root .page-heading:has(.chart-inline-stats) .page-title-row { display: contents; }
+  #root .page-heading:has(.chart-inline-stats) > .actions { grid-area: 1 / 2; }
+  #root .page-heading .chart-inline-stats { grid-area: 2 / 1 / auto / -1; }
+}
+@container monitor-card (width < 1040px) {
+  #root .traffic-history > .page-heading:has(.chart-title-stats) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(var(--card-header-height), auto) auto;
     row-gap: 6px;
   }
-  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) > div:first-child,
-  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) .page-title-row {
-    display: contents;
-  }
-  #root .page-heading:has(.monitor-actions) :is(.host-runtime-uptime, .chart-title-stats, .chart-inline-stats) {
-    grid-area: 2 / 1 / auto / -1;
-  }
+  #root .traffic-history > .page-heading:has(.chart-title-stats) > div:first-child,
+  #root .traffic-history > .page-heading:has(.chart-title-stats) .page-title-row { display: contents; }
+  #root .traffic-history > .page-heading > .actions { grid-area: 1 / 2; }
+  #root .traffic-history > .page-heading .chart-title-stats { grid-area: 2 / 1 / auto / -1; }
 }
 
 /* Graph headings share one midline within each visible row. */
@@ -388,4 +411,16 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+/* A second row of controls or readings must clear the plot below it. */
+#root .overview-page .exit-chart-section > :is(.page-heading, .chart-heading-row) {
+  height: auto !important;
+}
+#root .overview-page .current-exit-traffic > .page-heading {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+#root .overview-page .current-exit-traffic > .page-heading > .current-flow-metrics {
+  flex: 0 1 max-content;
+  max-width: 100%;
 }
