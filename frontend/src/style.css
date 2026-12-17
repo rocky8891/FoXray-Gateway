@@ -5509,7 +5509,7 @@ header{padding-inline:clamp(16px,1.5vw,32px)}
 :root{--panel-padding:clamp(14px,1.2vw,22px);--group-gap:12px}
 main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline:auto}
 .panel:not(.dashboard-current):not(.overview-summary-card){padding:var(--panel-padding)!important}
-:is(.host-history-charts, .monitor-chart-card, .host-runtime-panel) {
+:is(.host-history-charts, .monitor-chart-card, .host-runtime-panel, .traffic-filters, .latency-controls, .connections-controls, .connections-table-panel, .traffic-statistics) {
   --panel-padding: 14px;
 }
 .panel>.page-heading{height:auto;min-height:32px;margin:0 0 var(--group-gap);align-items:center}
@@ -6690,8 +6690,8 @@ html{scrollbar-color:var(--line) transparent}
 @media(max-width:599px){.warp-tunnel-save{margin-left:0;width:100%;display:flex;justify-content:flex-end}}
 
 
-.monitor-view-layout>.panel>.page-heading{align-items:flex-start}
-.monitor-view-layout>.panel .page-title-row>h2{align-self:start}
+.monitor-view-layout>.panel>.page-heading{align-items:center}
+.monitor-view-layout>.panel .page-title-row>h2{align-self:center}
 
 .vpn-interface-heading>.field-title{padding-inline-start:13px}
 .task-center-panel .task-detail-heading{margin:0 2px 12px;padding:12px 0;min-height:48px;gap:12px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none}
@@ -7145,5 +7145,3 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .inline-visibility-control > .button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
 
 .diagnostic-target-port:disabled { opacity: .5; cursor: not-allowed; }
-
-.monitor-stat-mode { width: auto; min-width: 116px; height: 42px; }

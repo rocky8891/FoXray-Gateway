@@ -243,3 +243,149 @@
   #root .save-all-footer:has(> .save-panel-hint) { grid-template-columns: max-content minmax(0, 1fr); }
   #root .save-all-footer > .save-panel-hint + .actions { grid-column: 1 / -1; }
 }
+
+/* Monitor card headers share one fixed action target and a passive selection. */
+#root .page-heading:has(> .actions > .monitor-actions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  height: auto !important;
+}
+#root .page-heading:has(> .actions > .monitor-actions) > div:first-child {
+  width: auto;
+  min-width: 0;
+  align-self: center;
+  padding-block: 0;
+}
+#root .page-heading:has(> .actions > .monitor-actions) :is(.page-title-row, h2) {
+  align-self: center;
+  align-items: center;
+}
+#root .page-heading > .actions:has(> .monitor-actions) {
+  width: auto;
+  min-width: 0;
+  align-self: center;
+  justify-self: end;
+  margin: 0;
+  padding: 0;
+}
+.monitor-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.monitor-selection {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  max-width: min(220px, 24vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#root .monitor-actions .more-actions-trigger {
+  --control-height: var(--button-height-regular);
+  color: var(--muted);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  transition: color .15s;
+}
+#root .monitor-actions .more-actions-trigger:hover { color: var(--text); }
+#root .monitor-actions .more-actions-trigger:is(:focus-visible, [aria-expanded="true"]) {
+  color: var(--accent);
+}
+.action-menu-popup.drill-down-menu {
+  min-width: min(248px, 100vw - 24px);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.drill-down-menu .action-menu-item > span:first-of-type {
+  flex: 1 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.drill-down-menu .action-menu-item > span:first-of-type:has(+ .menu-selection) {
+  flex: none;
+  white-space: nowrap;
+}
+.drill-down-menu .action-menu-item > .menu-selection {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  margin-inline-start: auto;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drill-down-menu .action-menu-item > .submenu-arrow { margin-left: 0; }
+.action-menu-popup .action-menu-item[role="menuitemradio"][aria-checked="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.drill-down-menu [role="menuitemcheckbox"] > svg {
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius-xs);
+  padding: 1px;
+}
+.drill-down-menu [role="menuitemcheckbox"][aria-checked="true"] > svg { color: var(--accent); }
+.drill-down-menu [aria-checked="false"] > svg { stroke: transparent; }
+.monitor-time-dialog .time-range-control, .monitor-window-form { display: grid; gap: 12px; }
+.monitor-time-dialog .time-range-custom {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 12px 8px;
+}
+.monitor-time-dialog .time-range-custom :is(.field, small) { grid-column: 1 / -1; width: 100%; }
+.monitor-time-dialog .time-range-custom .button:first-of-type { grid-column: 2; }
+@container (width < 680px) or (1000px <= width <= 1320px) {
+  #root .host-history-charts .host-inline-metric-panel .page-heading > div:first-child,
+  #root .host-history-charts .host-inline-metric-panel .page-title-row { display: contents; }
+  #root .host-history-charts .host-inline-metric-panel .page-heading {
+    grid-template-rows: 42px auto;
+    row-gap: 6px;
+  }
+  #root .host-history-charts .host-inline-metric-panel .page-title-row > .host-card-readings {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .host-disk-reading-group { flex-wrap: wrap; }
+}
+@media (max-width: 599px) {
+  #root .page-heading:has(> .actions > .monitor-actions) > .actions { align-self: start; grid-row: 1; grid-column: 2; }
+  #root .monitor-actions { gap: 6px; }
+  .monitor-selection { max-width: min(36vw, 100vw - 248px); }
+  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) {
+    grid-template-rows: 42px auto;
+    row-gap: 6px;
+  }
+  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) > div:first-child,
+  #root :is(.host-runtime-panel, .monitor-chart-card) .page-heading:has(.monitor-actions) .page-title-row {
+    display: contents;
+  }
+  #root .page-heading:has(.monitor-actions) :is(.host-runtime-uptime, .chart-title-stats, .chart-inline-stats) {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}
+
+/* Graph headings share one midline within each visible row. */
+#root .monitor-chart-card > .page-heading :is(.page-title-row, .chart-inline-stats, .chart-title-stats, .traffic-inline-metrics, .range-flow-totals),
+#root .overview-page .exit-chart-section > :is(.page-heading, .chart-heading-row),
+#root .overview-page .exit-chart-section :is(.chart-title-controls, .connection-title-filter, .current-flow-metrics) {
+  align-items: center;
+}
+#root .monitor-chart-card > .page-heading :is(.chart-inline-stats, .chart-title-stats, .traffic-inline-metrics, .range-flow-totals),
+#root .overview-page .exit-chart-section :is(h3, .current-flow-metrics, .connection-current) {
+  margin-block: 0;
+  align-self: center;
+}
+#root .monitor-chart-card .range-flow-totals > span,
+#root .overview-page .exit-chart-section .current-flow-metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

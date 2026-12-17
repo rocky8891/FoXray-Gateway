@@ -1,4 +1,4 @@
-import { FlowChart, FlowMode, flowBucketLabel, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, flowBucketLabel, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
@@ -7,6 +7,7 @@ import { useMonitorSections } from "./monitor_sections";
 import {
   trafficWindow,
   TrafficWindowControl,
+  TrafficActions,
   useTrafficWindow,
 } from "./traffic_window";
 import { HostChart, formatRate, formatCapacity } from "./host";
@@ -483,12 +484,6 @@ export function TrafficPage({
               title="流量趋势"
               titleExtra={
                 <div className="chart-title-stats">
-                  <TrafficWindowControl
-                    module={module}
-                    compact
-                    value={aggregation}
-                    onChange={setAggregation}
-                  />
                   <div className="inline-metrics traffic-overview traffic-inline-metrics">
                     <span>
                       <NodeManagementIcon size={16} className="traffic-total" />
@@ -563,7 +558,8 @@ export function TrafficPage({
                   </div>
                 </div>
               }
-              actions={<><FlowMode peak={peak} setPeak={setPeak} />{zoomRange && <FlowZoomReset onReset={() => setZoom(undefined)} />}</>}
+              actions={<TrafficActions seconds={chartWindow} value={aggregation} onChange={setAggregation}
+                peak={peak} setPeak={setPeak} reset={zoomRange && (() => setZoom(undefined))} />}
               icon={<ChartNoAxesCombined size={20} />}
               description={flowChartDescription(bucket)}
             />

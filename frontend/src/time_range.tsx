@@ -105,6 +105,10 @@ export function useTimeRange(override?: number) {
     setCustom({ start: a, end: b });
   };
   return {
+    editing,
+    options: TIME_RANGES.some(([v]) => v === initial)
+      ? TIME_RANGES
+      : [[initial, durationLabel(Number(initial))], ...TIME_RANGES],
     value: editing ? "custom" : value,
     isChanged: editing || value !== initial,
     active: value === "custom" && custom ? localTime(custom.start*1000).replace("T"," ")+" 至 "+localTime(custom.end*1000).replace("T"," ") : TIME_RANGES.find(([v])=>v===value)?.[1] || label,
@@ -137,8 +141,10 @@ export function TimeRangeControl({
   range,
   label = "时间范围",
   ariaLabel,
+  editorOnly = false,
 }: {
   range: TimeRange;
+  editorOnly?: boolean;
   label?: string;
   ariaLabel?: string;
 }) {
@@ -147,24 +153,19 @@ export function TimeRangeControl({
   useEffect(()=>{if(range.error)(range.start ? endRef : startRef).current?.focus()},[range.error]);
   return (
     <div className="time-range-control time-range-unlabelled">
-      <Field label={label}>
+      {!editorOnly && <Field label={label}>
         <select
           aria-label={ariaLabel || label}
           value={range.value}
           onChange={(e) => range.setValue(e.target.value)}
         >
-          {!TIME_RANGES.some(([v]) => v === range.value) && (
-            <option value={range.value}>
-              {durationLabel(Number(range.value))}
-            </option>
-          )}
-          {TIME_RANGES.map(([v, l]) => (
+          {range.options.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
             </option>
           ))}
         </select>
-      </Field>
+      </Field>}
       {range.value === "custom" && (
         <div className="time-range-custom">
           <Field label="开始时间">

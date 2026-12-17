@@ -1,3 +1,4 @@
+import { MonitorActions } from "./monitor_actions";
 import {
   ScaledMonitorPreview,
   MockMonitorChart,
@@ -79,16 +80,12 @@ export function useMonitorSections(
   };
   const control = (
     <>
-      <Button
-        onClick={() => {
+      <MonitorActions label={{ traffic: "流量监控", latency: "延迟监控", connections: "活动连接监控" }[view]}
+        items={[{ label: "布局", icon: <LayoutGrid size={16} />, onClick: () => {
           setDraft([...value]);
           setDraftLayout(layout);
           setFailure("");
-        }}
-      >
-        <LayoutGrid size={16} />
-        布局
-      </Button>
+        } }]} />
       {draft !== null && (
         <Modal
           description={

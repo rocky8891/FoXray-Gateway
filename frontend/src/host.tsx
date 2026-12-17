@@ -1,4 +1,4 @@
-import { FlowChart, FlowMode, FlowZoomReset, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
+import { FlowChart, flowChartDescription, flowChartPoints, uploadDownload, type FlowRange } from "./flow_chart";
 import "./host_monitor.css";
 import { useTrafficWindow } from "./traffic_window";
 import { hostMetrics, formatCapacity, LOAD_OPTIONS, CPU_OPTIONS, MEMORY_OPTIONS } from "./host_metrics";
@@ -16,7 +16,7 @@ import { defaultOverviewView, type OverviewView } from "./overview_policy";
 import { IconSelect } from "./icon_select";
 import { MultiSelect } from "./multi_select";
 import { MonitorItemsSettings } from "./monitor_items";
-import { labelIcon } from "./ui_icons";
+import { choices, flowActions, MonitorActions } from "./monitor_actions";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { SaveCard } from "./settings_save";
@@ -27,7 +27,6 @@ import {
   useEffect,
   useMemo,
   useState,
-  useRef,
   type ReactNode,
 } from "react";
 import {
@@ -56,7 +55,6 @@ import {
 } from "lucide-react";
 import { list, record, text, timestamp, type Dict, type State } from "./api";
 import {
-  Button,
   Empty,
   ErrorLine,
   Field,
@@ -573,7 +571,7 @@ export const HostChart = memo(
                 <Area
                   key={plot.key}
                   data={plot.data}
-                  type={unit === "count" ? "stepAfter" : "linear"}
+                  type="linear"
                   dataKey={plot.key}
                   name={plot.label}
                   stroke={plot.color}
@@ -615,78 +613,52 @@ function MetricPicker({
   onChange: (v: string[]) => void;
   exclusive?: string;
 }) {
-  const pickerRef = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const close = (e: PointerEvent) => {
-      const el = pickerRef.current;
-      if (el && e.target instanceof window.Node && !el.contains(e.target))
-        el.open = false;
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, []);
-  return (
-    <details ref={pickerRef} className="metric-picker">
-      <summary aria-label={label}>
-        {label} · {value.length} 项
-      </summary>
-      <div className="metric-picker-menu">
-        {options.map(([key, title]) => (
-          <label className="check" key={key}>
-            <input
-              type="checkbox"
-              checked={value.includes(key)}
-              onChange={(e) => {
-                let next = e.target.checked
-                  ? [...value, key]
-                  : value.filter((k) => k !== key);
-                if (e.target.checked && exclusive) {
-                  next =
-                    key === exclusive
-                      ? [key]
-                      : next.filter((k) => k !== exclusive);
-                }
-                if (next.length) onChange(next);
-              }}
-            />
-            {title}
-          </label>
-        ))}
-      </div>
-    </details>
-  );
+  const labels = value.map(key => options.find(o => o[0] === key)?.[1] || key);
+  return <MonitorActions label={label} summary={labels.length === 1 ? labels[0] : labels.length + " 项指标"}
+    items={options.map(([key, title]) => ({
+      label: title,
+      multiple: true,
+      checked: value.includes(key),
+      title: value.length === 1 && value.includes(key) ? "至少保留一项指标" : undefined,
+      onClick: () => {
+        if (value.includes(key)) {
+          if (value.length > 1) onChange(value.filter(k => k !== key));
+        } else {
+          onChange(key === exclusive ? [key] : [...value.filter(k => k !== exclusive), key]);
+        }
+      },
+    }))} />;
 }
-function DevicePicker({
-  kind,
-  rows,
-  value,
-  onChange,
-}: {
-  kind: string;
+
+function deviceOptions(kind: "网卡" | "磁盘", rows: Dict[]) {
+  return [
+    ["physical", "物理" + kind + "合计"],
+    ["all", "所有（含虚拟设备）"],
+    ...rows.map(row => [String(row.name), String(row.name)]),
+  ];
+}
+
+function DevicePicker({ kind, rows, value, onChange }: {
+  kind: "network" | "disk";
   rows: Dict[];
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: string) => void;
 }) {
-  return (
-    <label className="field device-picker">
-      <select
-        aria-label={kind === "network" ? "选择网卡" : "选择磁盘"}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="physical">
-          物理{kind === "network" ? "网卡" : "磁盘"}合计
-        </option>
-        <option value="all">所有（含虚拟设备）</option>
-        {rows.map((r) => (
-          <option key={String(r.name)} value={String(r.name)}>
-            {String(r.name)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+  const label = kind === "network" ? "网卡" : "磁盘";
+  return <label className="field device-picker">
+    <select aria-label={"选择" + label} value={value} onChange={e => onChange(e.target.value)}>
+      {deviceOptions(label, rows).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+    </select>
+  </label>;
 }
+
+function deviceGroup(kind: "网卡" | "磁盘", rows: Dict[], value: string, setValue: (v: string) => void) {
+  const options = deviceOptions(kind, rows);
+  const detail = options.find(o => o[0] === value)?.[1] ?? value;
+  const icon = kind === "网卡" ? <Network size={15} /> : <HardDrive size={15} />;
+  return { label: "选择" + kind, icon, detail, items: choices(options, value, setValue) };
+}
+
 export function OverviewPage({
   state,
   act,
@@ -803,6 +775,10 @@ export const HostHistoryPage = memo(function HostHistoryPage({
   const hostPath = "/api/system/history?view=charts&" + timeRange.query;
   const charts = useResource<Dict>(hostPath, 60000, true, true);
   const current = record(system.data?.current);
+  const disks = deviceGroup("磁盘", list(current.disks), disk, setDisk);
+  const interfaces = deviceGroup("网卡", list(current.interfaces), nic, setNic);
+  const diskModes = [["rate", "读取 / 写入速度"], ["activity", "读写延迟 / IOPS"]];
+  const diskMode = diskModes[ioGroup === "rate" ? 0 : 1][1];
   const chartWindow = useTrafficWindow("host");
   const [networkZoom, setNetworkZoom] = useState<{ scope: string; range: FlowRange }>();
   const networkScope = `${nic}|${timeRange.query}`;
@@ -993,35 +969,26 @@ export const HostHistoryPage = memo(function HostHistoryPage({
           />
         </Modal>
       )}
+      {timeRange.editing && (
+        <Modal title="自定义时间范围" onClose={timeRange.cancel} className="monitor-time-dialog">
+          <TimeRangeControl range={timeRange} editorOnly />
+        </Modal>
+      )}
       <Panel className="host-runtime-panel">
         {system.data && (
           <HostStatus
             data={system.data}
             flat
-            actions={
-              <>
-                <TimeRangeControl range={timeRange} />
-                <Button
-                  onClick={() => {
-                    void system.refresh();
-                    void history.refresh();
-                    void network.refresh();
-                  }}
-                >
-                  <RefreshCw size={15} />
-                  刷新
-                </Button>
-                <Button disabled={!items.length && !networkPoints.length} onClick={exportData}>
-                  <Download size={15} />
-                  导出 CSV
-                </Button>
-                {act && (
-                  <Button onClick={() => setLayoutOpen(true)}>
-                    {labelIcon("布局", 15)}布局
-                  </Button>
-                )}
-              </>
-            }
+            actions={<MonitorActions label="运行状态" summary={timeRange.active} items={[
+              { label: "时间范围", detail: timeRange.label, items: choices(timeRange.options, timeRange.value, timeRange.setValue) },
+              { label: "刷新", icon: <RefreshCw size={15} />, onClick: () => {
+                void system.refresh();
+                void history.refresh();
+                void network.refresh();
+              } },
+              { label: "导出 CSV", icon: <Download size={15} />, disabled: !items.length && !networkPoints.length, onClick: exportData },
+              ...(act ? [{ label: "布局", onClick: () => setLayoutOpen(true) }] : []),
+            ]} />}
           />
         )}
 
@@ -1154,30 +1121,13 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   ? "磁盘读取与写入速度；点击图例显示或隐藏"
                   : "左轴为平均读写延迟（ms），右轴为 IOPS（次/s）；点击图例显示或隐藏"
               }
-              actions={
-                <>
-                  <DevicePicker
-                    kind="disk"
-                    rows={list(current.disks)}
-                    value={disk}
-                    onChange={setDisk}
-                  />
-                  <label className="field device-picker">
-                    <select
-                      aria-label="磁盘监控指标"
-                      value={ioGroup}
-                      onChange={(e) => {
-                        const value = e.target.value as "rate" | "activity";
-                        setIOGroup(value);
-                        localStorage.setItem("foxray.host.ioGroup", value);
-                      }}
-                    >
-                      <option value="rate">读取 / 写入速度</option>
-                      <option value="activity">读写延迟 / IOPS</option>
-                    </select>
-                  </label>
-                </>
-              }
+              actions={<MonitorActions label="磁盘 I/O" summary={disks.detail + " · " + (ioGroup === "rate" ? "读写速度" : "延迟/IOPS")} items={[
+                disks,
+                { label: "磁盘监控指标", detail: diskMode, items: choices(diskModes, ioGroup, value => {
+                  setIOGroup(value === "activity" ? "activity" : "rate");
+                  localStorage.setItem("foxray.host.ioGroup", value);
+                }) },
+              ]} />}
             />
             <DiskIOChart data={io} domain={domain} group={ioGroup} />
           </Panel>
@@ -1241,11 +1191,10 @@ export const HostHistoryPage = memo(function HostHistoryPage({
                   </span>
                 </div>
               }
-              actions={<>
-                <FlowMode peak={networkPeak} setPeak={setNetworkPeak} />
-                {zoomRange && <FlowZoomReset onReset={() => setNetworkZoom(undefined)} />}
-                <DevicePicker kind="network" rows={list(current.interfaces)} value={nic} onChange={setNic} />
-              </>}
+              actions={<MonitorActions label="网卡流量"
+                summary={[interfaces.detail, networkPeak ? "采样峰值" : "区间均速", zoomRange && "已缩放"].filter(Boolean).join(" · ")}
+                items={[interfaces, ...flowActions(networkPeak, setNetworkPeak, zoomRange && (() => setNetworkZoom(undefined)))]}
+              />}
             />
             <ErrorLine error={network.error || (traffic.data?.complete === false ? "网卡流量历史查询未完成，请刷新重试" : "")} />
             <FlowChart peak={networkPeak} points={networkPoints} series={uploadDownload} domain={[networkStart, networkEnd]} loading={network.loading}
@@ -1427,7 +1376,7 @@ function ServerConnections({ range }: { range: TimeRange }) {
   const protocols = record(current.data?.protocols);
   const count = current.data?.available
     ? protocol === "all"
-      ? Number(current.data.count)
+      ? Number(current.data.count ?? NaN)
       : Number(protocols[protocol] ?? 0)
     : null;
   return (
@@ -1440,25 +1389,13 @@ function ServerConnections({ range }: { range: TimeRange }) {
           <div className="inline-metrics host-card-readings server-connection-metrics">
             <span>
               <ConnectionIcon size={14} className="traffic-total" />
-              当前连接数 <strong>{count ?? "—"}</strong>
+              当前连接数 <strong>{Number.isFinite(count) ? count : "—"}</strong>
             </span>
           </div>
         }
-        actions={
-          <label className="server-protocol-picker">
-            <select
-              value={protocol}
-              onChange={(e) => setProtocol(e.target.value)}
-            >
-              <option value="all">全部协议</option>
-              {["tcp", "udp", "icmp", "icmpv6", "other"].map((p) => (
-                <option key={p} value={p}>
-                  {p.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </label>
-        }
+        actions={<MonitorActions label="网络连接" summary={protocol === "all" ? "全部协议" : protocol.toUpperCase()}
+          items={choices([["all", "全部协议"], ...["tcp", "udp", "icmp", "icmpv6", "other"].map(p => [p, p.toUpperCase()])], protocol, setProtocol)}
+        />}
       />
 
       <ErrorLine

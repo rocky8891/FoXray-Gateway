@@ -1,3 +1,4 @@
+import { choices, MonitorActions } from "./monitor_actions";
 import { Pagination } from "./resource_controls";
 import { ResetFilters } from "./list_controls";
 import { useConnectionTableControls, type HistoryTableView } from "./connection_table_controls";
@@ -415,9 +416,8 @@ export function ConnectionsPage({
                   </span>}
                 </div>
               }
-              actions={historyMode && metric === "count" && <select aria-label="连接统计方式" className="monitor-stat-mode" value={stat} onChange={e=>setStat(e.target.value)}>
-                <option value="count">采样峰值</option><option value="mean">区间均值</option><option value="latest">末次采样</option>
-              </select>}
+              actions={historyMode && metric === "count" && <MonitorActions label="连接统计方式" summary={statName}
+                items={choices([["count", "采样峰值"], ["mean", "区间均值"], ["latest", "末次采样"]], stat, setStat)} />}
               icon={<ChartNoAxesCombined size={20} />}
             />
             {scope !== "transport" && (

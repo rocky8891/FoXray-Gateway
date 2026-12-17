@@ -3,18 +3,10 @@ import { Area, AreaChart, CartesianGrid, Legend, ReferenceArea, ResponsiveContai
 import { formatRate as rate, timestamp, type Dict } from "./api";
 import { formatCapacity } from "./host_metrics";
 import { AlignedAxisTick, CHART_AXIS_WIDTH, TimeAxisTick, timeTicks } from "./chart_layout";
-import { Button, Empty } from "./ui";
-import { RotateCcw } from "lucide-react";
+import { Empty } from "./ui";
 
 export type FlowRange = [number, number];
 type FlowSeries = { key: string; label: string; color: string; direction: "upload" | "download" | "total"; id?: string };
-export function FlowMode({peak, setPeak}: {peak:boolean; setPeak:(v:boolean)=>void}) {
-  return <select aria-label="流量统计方式" className="monitor-stat-mode" value={peak ? "peak" : "mean"} onChange={e=>setPeak(e.target.value==="peak")}>
-    <option value="mean">区间均速</option>
-    <option value="peak">采样峰值</option>
-  </select>;
-}
-
 export function flowBucketLabel(seconds: number) {
   const total = Math.ceil(seconds);
   return total < 60 ? `${total} 秒` : `${Math.floor(total / 60)} 分${total % 60 ? ` ${total % 60} 秒` : "钟"}`;
@@ -62,10 +54,6 @@ export const uploadDownload: FlowSeries[] = [
   { key: "download", label: "下载", color: "var(--accent)", direction: "download" },
   { key: "upload", label: "上传", color: "var(--metric-orange)", direction: "upload" },
 ];
-
-export function FlowZoomReset({ onReset }: { onReset: () => void }) {
-  return <Button size="compact" iconOnly title="恢复时间范围" ariaLabel="恢复时间范围" onClick={onReset}><RotateCcw size={14} /></Button>;
-}
 
 export function flowChartDescription(bucket: number) {
   return `${bucket > 0 ? `当前实际汇总粒度 ${flowBucketLabel(bucket)}。` : ""}默认显示区间均速，可切换采样峰值，悬浮可查看区间均速、峰值和流量。多目标的峰值取单个目标的最高采样速率。拖选曲线可放大时间范围。`;

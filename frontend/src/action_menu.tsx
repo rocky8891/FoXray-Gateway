@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { MoreHorizontal, ChevronRight, CircleDot } from "lucide-react";
+import { MoreHorizontal, ChevronRight, CircleDot, Check } from "lucide-react";
 import { labelIcon } from "./ui_icons";
 
 export type MenuAction = {
@@ -19,6 +19,10 @@ export type MenuAction = {
   href?: string;
   danger?: boolean;
   divider?: boolean;
+  detail?: string;
+  checked?: boolean;
+  multiple?: boolean;
+  keepOpen?: boolean;
 };
 
 function MenuLayer({
@@ -28,6 +32,8 @@ function MenuLayer({
   label,
   heading,
   submenu = false,
+  enter,
+  focusIndex,
   close,
   back,
 }: {
@@ -37,6 +43,8 @@ function MenuLayer({
   label: string;
   heading?: ReactNode;
   submenu?: boolean;
+  enter?: (index: number) => void;
+  focusIndex?: number;
   close: (focus?: boolean) => void;
   back?: () => void;
 }) {
@@ -45,6 +53,7 @@ function MenuLayer({
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const [child, setChild] = useState<number | null>(null);
   const hoverBlocked = useRef<number | null>(null);
+  const drillDown = !submenu && !!(enter || back);
   useLayoutEffect(() => {
     const place = () => {
       const a = anchor.getBoundingClientRect(),
@@ -79,9 +88,13 @@ function MenuLayer({
     place();
     const resizeObserver = new ResizeObserver(place);
     if (menu.current) resizeObserver.observe(menu.current);
-    menu.current
-      ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
-      ?.focus();
+    const first = buttons.current.find(b => b && !b.matches(":disabled"));
+    const selected = buttons.current.find(b => b?.getAttribute("aria-checked") === "true");
+    const target = focusIndex != null ? buttons.current[focusIndex] || first : selected || first;
+    target?.focus({ preventScroll: true });
+    if (target && menu.current && target.offsetTop + target.offsetHeight > menu.current.clientHeight) {
+      menu.current.scrollTop = target.offsetTop - (menu.current.clientHeight - target.offsetHeight) / 2;
+    }
     addEventListener("resize", place);
     addEventListener("scroll", place, true);
     return () => {
@@ -101,7 +114,7 @@ function MenuLayer({
           id={submenu ? undefined : rootId}
           aria-label={label}
           data-menu-root={rootId}
-          className={"action-menu-popup" + (submenu ? " action-submenu" : "")}
+          className={"action-menu-popup" + (submenu ? " action-submenu" : drillDown ? " drill-down-menu" : "")}
           style={position}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
@@ -152,7 +165,8 @@ function MenuLayer({
               ref={(node) => {
                 buttons.current[index] = node;
               }}
-              role="menuitem"
+              role={action.checked == null ? "menuitem" : action.multiple ? "menuitemcheckbox" : "menuitemradio"}
+              aria-checked={action.checked}
               type="button"
               className={
                 "action-menu-item" +
@@ -164,7 +178,7 @@ function MenuLayer({
               aria-haspopup={action.items?.length ? "menu" : undefined}
               aria-expanded={action.items?.length ? child === index : undefined}
               onMouseEnter={() => {
-                if (hoverBlocked.current !== index)
+                if (!enter && hoverBlocked.current !== index)
                   setChild(
                     !action.disabled && action.items?.length ? index : null,
                   );
@@ -180,6 +194,7 @@ function MenuLayer({
                   e.preventDefault();
                   e.stopPropagation();
                   hoverBlocked.current = null;
+                  if (enter) return enter(index);
                   if (child === index) {
                     const layer = [
                       ...document.querySelectorAll<HTMLElement>(
@@ -202,18 +217,22 @@ function MenuLayer({
               onClick={() => {
                 if (action.items?.length) {
                   hoverBlocked.current = null;
-                  setChild(index);
+                  if (enter) enter(index);
+                  else setChild(index);
                 } else {
-                  close(true);
+                  if (!action.multiple && !action.keepOpen) close(true);
                   action.onClick?.();
                 }
               }}
             >
-              {labelIcon(action.label, 15) || action.icon || (
+              {action.checked != null ? (
+                <Check size={16} aria-hidden />
+              ) : (drillDown && action.icon) || labelIcon(action.label, 15) || action.icon || (
                 <CircleDot size={15} aria-hidden="true" />
               )}
               <span>{action.label}</span>
-              {action.items?.length && (
+              {action.detail && <span className="menu-selection" title={action.detail}>{action.detail}</span>}
+              {!!action.items?.length && (
                 <ChevronRight
                   size={14}
                   className="submenu-arrow"
@@ -247,6 +266,7 @@ export function ActionMenu({
   label,
   primary,
   items,
+  drillDown = false,
   triggerLabel = "操作",
   showLabel = false,
   triggerIcon,
@@ -255,17 +275,28 @@ export function ActionMenu({
   label: string;
   primary?: MenuAction;
   items: MenuAction[];
+  drillDown?: boolean;
   triggerLabel?: string;
   showLabel?: boolean;
   triggerIcon?: ReactNode;
   heading?: ReactNode;
 }) {
   const actions = primary ? [primary, ...items] : items;
+  // Card pickers share one surface even when a second column cannot fit.
+  const [group, setGroup] = useState<number | null>(null);
+  const returnIndex = useRef<number | undefined>(undefined);
+  const section = group == null ? undefined : actions[group];
+  const back = () => {
+    returnIndex.current = group ?? undefined;
+    setGroup(null);
+  };
   const [open, setOpen] = useState(false),
     anchor = useRef<HTMLButtonElement>(null),
     id = useId();
   const close = (focus = false) => {
     setOpen(false);
+    setGroup(null);
+    returnIndex.current = undefined;
     if (focus) anchor.current?.focus();
   };
   useLayoutEffect(() => {
@@ -300,7 +331,7 @@ export function ActionMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={() => open ? close() : setOpen(true)}
         onKeyDown={(e) => {
           if (["ArrowDown", "ArrowUp"].includes(e.key)) {
             e.preventDefault();
@@ -319,10 +350,17 @@ export function ActionMenu({
       </button>
       {open && anchor.current && (
         <MenuLayer
-          actions={actions}
+          key={group ?? "root"}
+          actions={section?.items ? [
+            { label: "返回", detail: section.label, keepOpen: true, onClick: back },
+            ...section.items,
+          ] : actions}
+          back={section ? back : undefined}
+          enter={drillDown && !section ? setGroup : undefined}
+          focusIndex={section ? undefined : returnIndex.current}
           anchor={anchor.current}
           rootId={id}
-          label={heading ? triggerLabel : label + "操作"}
+          label={section ? section.label : heading ? triggerLabel : label + "操作"}
           heading={heading}
           close={close}
         />

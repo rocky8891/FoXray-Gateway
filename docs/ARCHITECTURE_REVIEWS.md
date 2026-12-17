@@ -76,3 +76,8 @@
 - [主机采集](../backend/internal/gateway/connections.go)调用 [hostTracks](../backend/internal/gateway/connection_lifecycle.go)，依赖系统 conntrack 命令。环境 2 原有内核跟踪项、缺少用户态命令，旧版主机峰值为空。新表记录 9 轮失败。补齐 conntrack-tools 后 extended,id 和空维度主机汇总恢复。现有[安装器](../install_v0.9.278.sh)未显式安装此依赖。新部署需核对工具及权限，主机采集不要求启动 conntrackd。
 - [路由回调](../backend/internal/gateway/routing_webhook.go)的 /status 仅统计已收事件。环境 1 收到并识别 450 个事件，仍有 29 轮存在出口待确认。[DNS 进程](../backend/internal/gateway/dns_worker.go)的 dropped 统计队列或投递丢弃，随进程重启清零。复核要同时看解析应答和事件投递。
 - 复验时按模块对照 business_quality、business_peaks 和 traffic_samples，检查实际运行文件、DNS 双协议和管理网页资源。详见[部署记录](DEPLOYMENT_v0.9.278.md)和[验证记录](VERIFICATION_v0.9.278.md)。长时负载与全部出口归因未验证。
+
+## 2026-12-17 · v0.9.279 监控卡片与图表
+
+- 服务器、流量、活动连接经 [MonitorActions](../frontend/src/monitor_actions.tsx) 复用 [ActionMenu](../frontend/src/action_menu.tsx)。单选返回图表，多选继续编辑。汇总窗口在弹窗确认后应用，复用原查询。设置表单保留独立设备选择。
+- [HostChart](../frontend/src/host.tsx) 使用 linear 和 connectNulls=false。合成样本的活动连接路径有斜线，缺测两侧是分开的路径段。检查时比较统计项、标题与按钮的纵坐标中点。见[验证记录](VERIFICATION_v0.9.279.md)。界面回归使用模拟数据，无法据此判断采集质量。
