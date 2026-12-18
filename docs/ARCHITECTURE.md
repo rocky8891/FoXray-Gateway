@@ -126,3 +126,21 @@ flowchart LR
 - 安装、升级及核心接管生命周期安装共用 SetupCaptureTUN，在 foxray.service.d/foxray-capture-order.conf 声明 After=foxray-engine.service。仅排序，不引入 Wants/Requires。环境 1 同时开机时：WARP 隔离网络 → warp-svc → Xray 核心及 TUN 后置处理 → 管理服务，独立 DNS 也在管理服务之前。客户端开机自启由各机单独控制，隧道连接结果需另验。
 - New → verifiedControlRecord → adoptControl：核验配置及核心文件摘要、已应用标志、选择出口、进程可执行文件与配置路径、TUN 和接管范围。只在持久快照有效且初次恢复报错、无维护事务时登记重试，分别等待 2、4、8、16、30 秒（最多五次，另计检查耗时）。用变更互斥锁防止并发切换，按启动时的快照指纹重新校验，成功后通知 DNS、更新控制记录。常规轮询只确认已经恢复的同 PID 状态，不下发规则。
 - [规则归一化](../backend/internal/gateway/firewall.go)将端口和范围排序、去重，重叠或紧邻部分取并集，最多输入 16 段。一个管理 ID 和 port 字符串对应一份变更与回退计划；firewalld 和 iptables 按端口段和协议展开，域间策略生成排序后的富规则，nftables 使用端口集合。运行时与永久清单分别核对所有子项并显示部分缺失。诊断按实际命中的连续段比较，转发不支持逐项目标列表。
+
+### 环境 1 的冷启动依赖（2026-12-18，v0.9.288）
+
+以下为[环境 1 的持久配置](DEPLOYMENT_v0.9.288.md)，不随 v0.9.288 安装包分发。图中实线为启动顺序，虚线为运行所需条件。
+
+```mermaid
+flowchart LR
+    N[NetworkManager-wait-online] --> O[network-online.target]
+    O --> D[foxray-dns.service] --> M[foxray.service]
+    E[foxray-engine.service] --> M
+    A[LAN IPv4 地址及默认路由] -.-> D
+    S[SELinux 目录权限] -.-> T[systemd-tmpfiles-setup]
+    T --> R["/run/foxray-wireguard"]
+    R -.-> G[wg-quick PostUp]
+```
+
+- [受管 DNS 单元](../backend/internal/gateway/dns_manager.go)原本只排在 network.target 之后。环境 1 用独立 drop-in 等待 network-online.target，保留受管单元的精确文本校验。[拓扑探测](../backend/internal/gateway/topology.go)在各进程内只执行一次；未指定 LAN 时依赖默认出口和接口 IPv4 地址。[来源校验](../backend/internal/gateway/lan_dns.go)始终允许回环，其他来源须属于识别到的网段。网络目标达到、进程运行和回环应答均不能替代 LAN 客户端 UDP/TCP 验收。
+- /run 在开机时重建。环境 1 由 tmpfiles 在 SELinux Enforcing 下创建专用目录，供 [WireGuardNetwork](../backend/internal/gateway/wgnetwork.go) 保存每接口的锁与回退状态。目录就绪、接口启动、客户端握手及 VPN 内 DNS 分别验收。

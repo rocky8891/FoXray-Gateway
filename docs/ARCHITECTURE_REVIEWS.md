@@ -187,3 +187,23 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 
 - 北京时间 21:38:17，/proc/meminfo 的 MemAvailable 1245 MiB，按 systemd MainPID 读取 /proc/PID/smaps_rollup：PSS / AnonHugePages（MiB）管理 199.7 / 30、独立 DNS 16.8 / 4、Xray 661 / 452、WARP 522.3 / 458、dnsmasq 2 / 0。管理和 DNS 刚升级，Xray、WARP 和 dnsmasq PID 未变。两列存在重叠，不可相加。单次采样不能判定泄漏。
 - systemd 已核验隔离网络、WARP、核心、管理服务的顺序，WARP 已加入 multi-user.target 且当前实测出口有效。重启后复查真实启动顺序、接管、DNS、各服务 PSS、THP、WARP UDP 句柄及断网恢复。部署与回退见 [记录](DEPLOYMENT_v0.9.288.md)。
+
+## 2026-12-18 · v0.9.288 环境 1 冷启动后 LAN DNS 失效及 WireGuard 自启失败
+
+- 北京时间 22:08:20 用户重启。隔离网络、warp-svc、核心分别在开机后约 17.57、17.58、23.83 秒启动，管理随后启动；接管记录与核心 PID 一致，IPv4 转发开启。PC 可达管理端，LAN 地址 53 和 1053 的 UDP 超时、TCP 提前关闭；网关经 LAN 地址也失败，回环 53 和 1053 正常。网关自身 HTTPS 和独立 WARP 出口正常。
+- DNS 在第 9.84 秒启动，ens16 在第 15.50 秒激活，network-online.target 在第 17.11 秒完成。未配置 topology.json 覆盖。topology.go 的 topologyCache 使用 sync.OnceValues；首次探测无默认路由或 IPv4 时，空 LAN 可能一直保留。lan_dns.go 的 lanDNSClientAllowed → serveUDP / serveTCP 对不被允许的来源分别丢弃请求和关闭连接。仅重启独立 DNS 后 LAN 查询即恢复，符合此时序问题；未直接读取旧进程缓存。已在本机增加启动排序。产品仍需考虑空拓扑的有限重试、旧受管单元兼容及真实 LAN 就绪探测。
+- 独立故障：systemd-tmpfiles-setup 退出 73，AVC 拒绝 systemd_tmpfiles_t 创建 foxray_wireguard_runtime_t 目录。两个 wg-quick 的 PostUp → wgnetwork.go:WireGuardNetwork 均因 mkdir 权限不足回退接口。恢复运行目录和两个服务后，另以独立挂载命名空间给 /run 绑定空目录，运行原 tmpfiles 规则。新增目录权限前可重现拒绝，之后成功，属主、模式与标签正确，未清空生产 /run。后续安装预检应覆盖空目录初始化。
+- 复验：核对本次启动的单调时间日志、systemctl show 的 Wants/After、服务和接管 PID、SELinux AVC 及目录标签。22:35–22:37 两轮 LAN 侧指定网关 53 端口，四域名各 UDP/TCP，均为 8/8；管理 HTTPS、网关国内外及 WARP 出口通过。22:38:11 另有 1 台 LAN 设备至公网 TCP 443 的 18 条 ESTABLISHED、ASSURED 记录，不能据此判断具体网页结果。工作机仍以原上游为默认网关，两个 VPN 接口近 200 秒无握手。受影响 PC 经网关实际访问、VPN 客户端与加固后的下一次冷启动仍待验证。详见[部署与回退](DEPLOYMENT_v0.9.288.md)。
+
+### 同日重启前后内存对照（MiB）
+
+| 指标 | 21:38:17 | 22:35:55 |
+| --- | ---: | ---: |
+| MemAvailable | 1245 | 2573 |
+| Xray PSS / AnonHugePages | 661 / 452 | 76 / 44 |
+| warp-svc PSS / AnonHugePages | 522.3 / 458 | 108.2 / 30 |
+| 管理 PSS / AnonHugePages | 199.7 / 30 | 209.1 / 184 |
+| 独立 DNS PSS | 16.8 | 18.6 |
+| dnsmasq PSS | 2.0 | 2.2 |
+
+按同一 MainPID 取数方法逐服务采样，PSS 与大页不相加。21:03 发现的 warp-svc 大量同目标 UDP 句柄在重启后两次复查均未再出现，进程仅持有 2 个 UDP 套接字。运行时长与流量不同；不能归因于 DNS 修复，也不能证明泄漏或内存导致本次 PC 故障。下次断网对照应随时间同步记录 PSS、大页、套接字、连接和重试，区分高水位与持续增长。
