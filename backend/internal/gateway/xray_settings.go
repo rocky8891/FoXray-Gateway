@@ -76,6 +76,11 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 	if err := a.validateGeoReferences(next); err != nil {
 		return err
 	}
+	if _, ok := data["rule_sets"]; ok {
+		if err := a.checkpointFeeds(oldConfig, next); err != nil {
+			return err
+		}
+	}
 	icmpChanged := fingerprint(newICMP) != fingerprint(oldICMP)
 	if icmpChanged {
 		if err := writeJSON(filepath.Join(a.base, "icmp-policy.json"), newICMP); err != nil {

@@ -34,21 +34,6 @@ func migratePresetSources(c M) {
 		}
 	}
 }
-func mergePublicRules(existing, downloaded []any) []any {
-	merged := make([]any, 0, len(existing)+len(downloaded))
-	for _, rule := range existing {
-		if obj(rule)["layer"] != "public_list" {
-			merged = append(merged, rule)
-		}
-	}
-	for _, rule := range downloaded {
-		row := clone(obj(rule))
-		row["layer"] = "public_list"
-		merged = append(merged, row)
-	}
-	return orderedRoutingRules(merged)
-}
-
 func validateRuleSetRules(r M) error {
 	if yes(r["explicit_rules"]) {
 		for _, rule := range arr(r["rules"]) {
@@ -70,11 +55,11 @@ func validateRuleSetRules(r M) error {
 		}
 	}
 	rules := arr(r["rules"])
-	if str(r["source_format"]) != "domain-list" && str(r["source_format"]) != "gfwlist-base64" {
+	if str(r["source_format"]) != "ip-list" && str(r["source_format"]) != "domain-list" && str(r["source_format"]) != "gfwlist-base64" {
 		return validateCustomRules(M{"custom_rules": rules})
 	}
 	if len(rules) > 500 {
-		return errors.New("公共域名列表最多500条分组规则")
+		return errors.New("订阅列表最多500条分组规则")
 	}
 	for start := 0; start < len(rules); start += 100 {
 		if err := validateCustomRules(M{"custom_rules": rules[start:min(start+100, len(rules))]}); err != nil {
@@ -100,9 +85,13 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 		}
 		raw = []byte(strings.Join(domains, "\n"))
 	}
-	if format == "domain-list" || format == "gfwlist-base64" {
+	if format == "domain-list" || format == "ip-list" || format == "gfwlist-base64" {
+		kind, name := "domain", "公共域名列表"
+		if format == "ip-list" {
+			kind, name = "ip", "IP 地址列表"
+		}
 		action := "proxy"
-		if format == "domain-list" && str(previous["profile"]) == "bypass_cn" {
+		if format != "gfwlist-base64" && str(previous["profile"]) == "bypass_cn" {
 			action = "direct"
 		}
 		targets := []any{}
@@ -112,7 +101,7 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 			if value == "" || strings.HasPrefix(value, "#") {
 				continue
 			}
-			if !strings.Contains(value, ":") {
+			if kind == "domain" && !strings.Contains(value, ":") {
 				value = "domain:" + value
 			}
 			if !seen[value] {
@@ -124,11 +113,11 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 			}
 		}
 		if len(targets) == 0 {
-			return nil, errors.New("公共域名列表为空，保留原规则")
+			return nil, errors.New("订阅列表为空，保留原规则")
 		}
 		rules := []any{}
 		for start := 0; start < len(targets); start += 500 {
-			rules = append(rules, M{"name": "公共域名列表", "layer": "public_list", "enabled": true, "action": action, "type": "domain", "targets": targets[start:min(start+500, len(targets))], "network": "tcp,udp", "port": ""})
+			rules = append(rules, M{"name": name, "layer": "public_list", "enabled": true, "action": action, "type": kind, "targets": targets[start:min(start+500, len(targets))], "network": "tcp,udp", "port": ""})
 		}
 		r := clone(previous)
 		r["rules"] = rules
@@ -154,8 +143,26 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 	default:
 		return nil, errors.New("规则源结构无效")
 	}
+	if len(rules) == 0 {
+		return nil, errors.New("JSON 订阅为空，保留原规则")
+	}
 	if err := validateCustomRules(M{"custom_rules": rules}); err != nil {
 		return nil, err
+	}
+	// A first import can propose selectors, never local bindings, actions or schedules.
+	seen := map[string]bool{}
+	for i, v := range rules {
+		r := obj(v)
+		key := feedIdentity(r)
+		if seen[key] || r["type"] == "any" {
+			return nil, errors.New("JSON 订阅需要可区分的规则 ID 或名称以及明确的目标")
+		}
+		seen[key] = true
+		action := "proxy"
+		if previous["profile"] == "bypass_cn" {
+			action = "direct"
+		}
+		rules[i] = M{"name": str(r["name"]), "id": str(r["id"]), "action": action, "enabled": true, "type": r["type"], "targets": r["targets"], "network": "tcp,udp", "port": ""}
 	}
 	return rules, nil
 }

@@ -17,6 +17,7 @@ import (
 )
 
 type App struct {
+	feeds         feedTracker
 	latencyDone   chan struct{}
 	dnsControl    *dnsManager
 	dnsWorker     *dnsWorker

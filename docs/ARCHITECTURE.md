@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.285。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.285.md)。
+适用版本 v0.9.286。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.286.md)。
 
 ## 进程与数据路径
 
@@ -8,8 +8,11 @@
 flowchart LR
     UI[React 控制台] <-->|管理 API| M[foxray.service]
     M --> P[分流规则编译和草稿模拟]
-    P -->|核心预检| X
-    P -->|DNS 策略投影| D[foxray-engine.service / Xray]
+    P -->|核心预检| X[foxray-engine.service / Xray]
+    P -->|DNS 策略投影| D
+    M --> S[订阅预览与到期任务]
+    S -->|保留本地策略并校验| P
+    S --> V[(订阅状态与上一版匹配数据)]
     M -->|策略准备和提交| D[foxray-dns.service]
     M -->|配置接管| K[内核策略路由与 nftables]
     L[客户端和本机] --> F[dnsmasq]
@@ -29,6 +32,14 @@ flowchart LR
 ```
 
 管理服务提供页面、认证、策略、任务、采集和查询。Xray、独立 DNS、WARP 各自运行。WireGuard 主要在内核处理。Komari 独立部署，管理端提供接入。独立 DNS 未启用时仍有进程内解析路径。具体服务启用状态需在目标环境核对。
+
+## 分流数据与本地策略
+
+[订阅入口](../frontend/src/rule_subscriptions.tsx)通过 GET /api/rulesets/subscriptions 读取上次任务结果及已保存版本时间。列表 POST /api/rulesets/feed-preview 只返回草稿；提交分流配置后才生效。共享 Geo 库独立应用，POST /api/rulesets/geo-schedule 以当前摘要校验更新计划。0 表示手动。原配置不自动开启订阅。
+
+[合并器](../backend/internal/gateway/rule_subscriptions.go)以规则集 ID 和源标识区分主列表、直连例外和单规则。平面列表按 500 项分组；分组策略不同且内容变化时拒绝替换。JSON 用 ID、无 ID 用名称绑定，不按下载顺序重排。仅替换目标；首次按模式建立策略。manual_order 开启后以数组顺序编译，旧配置仍按原分层顺序。原有目标按内容引用校验。
+
+[任务](../backend/internal/gateway/rule_subscription_jobs.go)每分钟选最早到期的一项。下载后、写入前检查当前版本与计划；Geo 更新单独生成候选并校验标签。成功或失败均按尝试时间计算下个周期。private/rule-feed-status.json 最多 512 条任务状态；private/rule-data/ 按源哈希交替写入两槽，仅保存标识、名称、类型和目标，配置中的 feed_previous 指针与摘要随提交生效。Geo 复用独立内容库及上一版。订阅元数据不参与路由变更比较。
 
 ## 保存分流策略
 
@@ -97,14 +108,14 @@ flowchart LR
 
 ## DNS 入口的验收边界
 
-[局域网 DNS 接管](../backend/internal/gateway/lan_dns.go)受接口和来源范围限制。VPN 客户端访问网关局域网地址时可能首先进入 dnsmasq。跨接口 TCP 接收依赖实际监听范围，按入口分别检查 TCP、UDP，详见[现场复验](DEPLOYMENT_v0.9.276.md)。
+[局域网 DNS 接管](../backend/internal/gateway/lan_dns.go)受接口和来源范围限制。VPN 客户端访问网关局域网地址时可能首先进入 dnsmasq。跨接口 TCP 接收依赖实际监听范围，按入口分别检查 TCP、UDP，详见Git 历史 a98311d:docs/DEPLOYMENT_v0.9.276.md。
 
 ## 维护
 
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.283.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.286.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 

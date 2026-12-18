@@ -33,7 +33,7 @@
 
 ## 2026-12-17 · v0.9.276 DNS 入口与实测
 [模拟](../frontend/src/route_simulation.tsx)经 XrayPage 向 [DNS 诊断](../frontend/src/dns_diagnostic.tsx)带入查询，反向复用弹窗。切换目标域名清空旧业务 IP。用 ui_regression_v0.9.276.cjs 验证草稿、网关代测、下载与导入。报告不能证明加密 DNS 和浏览器行为。
-环境 1 的 vpm 会重定向部分本机和 LAN 访问，拒绝测试须在重定向前核对规则，不能用网关自身查询代表非 VPN 来源。现场验证及回退见[部署记录](DEPLOYMENT_v0.9.276.md)。
+环境 1 的 vpm 会重定向部分本机和 LAN 访问，拒绝测试须在重定向前核对规则，不能用网关自身查询代表非 VPN 来源。现场验证及回退见Git 历史 a98311d:docs/DEPLOYMENT_v0.9.276.md。
 
 ## 2026-12-17 · v0.9.277 活动连接和流量趋势的零值
 
@@ -150,3 +150,6 @@ proxy_observations.go 和 tunnel_observations.go 对阻断与本机接收使用�
 ## 2026-12-18 · v0.9.284 双环境复验
 
 监控参数组合已部署。通过管理入口与发布包比对前端脚本，复验原配置文件摘要、host_samples、traffic_samples 和 business_quality 新记录。两机的日常运行设置保留。覆盖范围见[验收记录](VERIFICATION_v0.9.284.md)，回退位置见[部署记录](DEPLOYMENT_v0.9.284.md)。
+
+## 2026-12-18 · v0.9.286 规则订阅与优先级
+分流配置 → RuleSubscriptions → previewFeed / updateList → mergeFeed → saveXraySettingsLocked。旧顺序受 layer 控制，切换到手工顺序后来源独立。Geo 定时更新走 installGeoFeed，和手工预览隔离。回退重新合并目标，不恢复旧节点或动作。见 [Go 回归](../backend/internal/gateway/rule_subscriptions_test.go)、[浏览器脚本](../tests/ui_regression_v0.9.286.cjs)。复验重点：JSON 乱序、分组策略冲突、旧草稿、Geo 缺标签与手机菜单。线上只校验升级前后规则摘要和服务状态，不实改来源或等待定时下载。

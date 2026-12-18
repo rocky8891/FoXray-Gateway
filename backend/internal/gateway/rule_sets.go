@@ -121,7 +121,7 @@ func activeRules(c M) []any {
 		r := obj(v)
 		if str(r["id"]) == str(c["active_rule_set"]) {
 			if yes(r["explicit_rules"]) {
-				return orderedRoutingRules(arr(r["rules"]))
+				return setRules(r)
 			}
 			return arr(r["rules"])
 		}
@@ -158,7 +158,7 @@ func validateRuleSets(c M) error {
 	for _, v := range sets {
 		r := obj(v)
 		format := str(r["source_format"])
-		if format != "" && format != "json" && format != "domain-list" && format != "gfwlist-base64" {
+		if format != "" && format != "json" && format != "domain-list" && format != "ip-list" && format != "gfwlist-base64" {
 			return errors.New("规则源格式无效")
 		}
 		id := str(r["id"])
@@ -197,8 +197,11 @@ func validateRuleSets(c M) error {
 				}
 			}
 		}
+		if e := validateFeedSettings(r); e != nil {
+			return e
+		}
 		if e := validateRuleSetRules(r); e != nil {
-			for i, raw := range orderedRoutingRules(arr(r["rules"])) {
+			for i, raw := range setRules(r) {
 				row := obj(raw)
 				if issue := validateCustomRules(M{"custom_rules": []any{row}}); issue != nil {
 					scope := M{"active_rule_set": id, "rule_sets": []any{r}}
@@ -233,7 +236,13 @@ func validateRuleSets(c M) error {
 func routingComparable(c M) M {
 	out := clone(c)
 	delete(out, "subscription_download_route")
-	out["custom_rules"] = activeRules(c)
+	rows := activeRules(out)
+	for _, v := range rows {
+		for _, k := range []string{"feed_url", "feed_id", "feed_updated", "feed_hours"} {
+			delete(obj(v), k)
+		}
+	}
+	out["custom_rules"] = rows
 	out["explicit_rules"] = explicitRuleSet(c)
 	out["default_action"] = routingDefaultAction(c)
 	out["private_ip_ranges"] = privateIPRanges(c)
@@ -256,63 +265,7 @@ func routingComparable(c M) M {
 	return out
 }
 func (a *App) updateRuleSet(ctx context.Context, j *Job, id string) error {
-	a.mu.RLock()
-	var previous M
-	for _, v := range arr(a.cfg["rule_sets"]) {
-		if str(obj(v)["id"]) == id {
-			previous = clone(obj(v))
-		}
-	}
-	a.mu.RUnlock()
-	if previous == nil || str(previous["source"]) == "" {
-		return errors.New("规则集没有更新地址")
-	}
-	a.mu.Lock()
-	attempts := M{}
-	_ = readJSON(filepath.Join(a.base, "ruleset-update-attempts.json"), &attempts)
-	attempts[id] = now()
-	_ = writeJSON(filepath.Join(a.base, "ruleset-update-attempts.json"), attempts)
-	a.mu.Unlock()
-	a.stage(j, "正在下载并校验规则集")
-	rules, e := a.downloadRuleSet(ctx, previous)
-	if e != nil {
-		return e
-	}
-
-	a.mutate.Lock()
-	defer a.mutate.Unlock()
-	if captureMaintenanceActive(a.base) {
-		return errors.New("接管维护期间暂停配置写入")
-	}
-	a.mu.RLock()
-	sets := clone(arr(a.cfg["rule_sets"]))
-	a.mu.RUnlock()
-	found := false
-	for i, v := range sets {
-		r := obj(v)
-		if str(r["id"]) == id {
-			if fingerprint(r) != fingerprint(previous) {
-				return errors.New("规则集已被编辑，取消过期更新")
-			}
-			if yes(r["explicit_rules"]) {
-				rules = mergePublicRules(arr(r["rules"]), rules)
-				if err := validateRuleSetRules(M{"source_format": r["source_format"], "explicit_rules": true, "rules": rules}); err != nil {
-					return err
-				}
-			}
-			r["rules"], r["updated"] = rules, now()
-			sets[i] = r
-			found = true
-		}
-	}
-	if !found {
-		return errors.New("规则集已删除，取消更新")
-	}
-	if e = a.saveXraySettingsLocked(M{"rule_sets": sets}, uiActionFromContext(ctx)); e != nil {
-		return e
-	}
-	a.audit("rules.update", "规则集已更新", true, M{"id": id, "name": previous["name"], "count": len(rules)}, uiActionFromContext(ctx))
-	return nil
+	return a.updateList(ctx, j, id, "main", false)
 }
 func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 	if str(draft["layer"]) == "direct_exception" {
@@ -337,13 +290,13 @@ func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 		}
 		a.mu.RUnlock()
 	}
-	if format != "" && format != "json" && format != "domain-list" && format != "gfwlist-base64" {
+	if format != "" && format != "json" && format != "domain-list" && format != "ip-list" && format != "gfwlist-base64" {
 		return nil, errors.New("规则源格式无效")
 	}
 	previous := M{"source": source, "source_format": format, "profile": profile}
 	var rules []any
 	var err error
-	if builtin {
+	if builtin && format != "ip-list" {
 		rules, err = a.downloadRuleSet(ctx, previous)
 	} else {
 		var content string
@@ -386,36 +339,6 @@ func (a *App) downloadRuleSource(ctx context.Context, source string) ([]byte, er
 		return nil, errors.New("规则源超过8MiB或未完整下载")
 	}
 	return raw, nil
-}
-
-func (a *App) ruleSetLoop() {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-a.ctx.Done():
-			return
-		case <-ticker.C:
-			if captureMaintenanceActive(a.base) || !a.moduleEnabled("xray") && !a.moduleEnabled("warp") {
-				continue
-			}
-			a.mu.RLock()
-			sets := []any{}
-			for _, value := range arr(a.cfg["rule_sets"]) {
-				r := obj(value)
-				sets = append(sets, M{"id": r["id"], "auto_update": r["auto_update"], "updated": r["updated"], "interval_hours": r["interval_hours"]})
-			}
-			a.mu.RUnlock()
-			attempts := M{}
-			_ = readJSON(filepath.Join(a.base, "ruleset-update-attempts.json"), &attempts)
-			for _, v := range sets {
-				r := obj(v)
-				if yes(r["auto_update"]) && now()-max(num(r["updated"]), num(attempts[str(r["id"])])) >= num(first(r["interval_hours"], 24))*3600 {
-					_, _ = a.submitAutomatic("更新规则集", "rules.update", func(ctx context.Context, j *Job) error { return a.updateRuleSet(ctx, j, str(r["id"])) })
-				}
-			}
-		}
-	}
 }
 
 // builtinRuleView exposes only public routing selectors, never node connection data.

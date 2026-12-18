@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { api, errorMessage, record, timestamp, type Dict } from "./api";
-import { Button, ErrorLine, Field, Modal, useResource } from "./ui";
+import { Button, ErrorLine, Field, Modal, NumberInput, useResource } from "./ui";
 import { Pagination } from "./resource_controls";
 
 type Kind = "geoip" | "geosite";
@@ -337,6 +337,16 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   const exactMatch = tags.includes(matchedTag);
   const library = record(r.data?.library), current = record(library[kind]), previous = record(library[kind + "_previous"]),
     defaultSource = String(record(r.data?.sources)[kind] || ""), url = source ?? String(current.source === "local-upload" ? defaultSource : current.source || defaultSource);
+  const [hoursDraft,setHoursDraft] = useState<number>();
+  const hours=Number(library[kind+"_hours"]||0);
+  const period=hoursDraft??hours;
+  async function savePeriod(){
+    setBusy(true);setError("");
+    try{
+      await api("/api/rulesets/geo-schedule",{kind,hours:period,sha256:current.sha256});
+      await r.refreshLatest();setHoursDraft(undefined);
+    }catch(e){setError(errorMessage(e));}finally{setBusy(false);}
+  }
   async function saveStrategy() {
     setBusy(true); setError(""); setStrategySaved(false);
     try {
@@ -357,7 +367,7 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
       }
       else {
         await api<Dict>("/api/rulesets/geo-apply", { kind, token: preview?.token, rollback: action === "rollback" });
-        setPreview(undefined); setSource(undefined); setTag(""); await r.refreshLatest();
+        setPreview(undefined); setHoursDraft(undefined); setSource(undefined); setHoursDraft(undefined); setTag(""); await r.refreshLatest();
       }
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
@@ -373,11 +383,15 @@ export function GeoLibraryDialog({ onClose, readOnly }: { onClose: () => void; r
   }
   return <Modal title="共享规则库" description="所有代理模式共用。规则只保存标签，动作和优先级仍在各自规则集中设置。" onClose={onClose} wide>
     <div className="form-grid">
-      <Field label="规则库"><select value={kind} disabled={busy} onChange={e => { const next = e.target.value as Kind; sessionStorage.setItem("foxray:geo-kind", next); setKind(next); setJob(sessionStorage.getItem(`foxray:geo-download:${next}`) || ""); setSource(undefined); setPreview(undefined); setTag(""); setProgress(""); setError(""); }}>
+      <Field label="规则库"><select value={kind} disabled={busy} onChange={e => { const next = e.target.value as Kind; sessionStorage.setItem("foxray:geo-kind", next); setKind(next); setHoursDraft(undefined); setJob(sessionStorage.getItem(`foxray:geo-download:${next}`) || ""); setSource(undefined); setPreview(undefined); setTag(""); setProgress(""); setError(""); }}>
         {Object.entries(captions).map(([k, name]) => <option key={k} value={k}>{name}</option>)}
       </select></Field>
       <Field label="更新来源" info={<p>在线下载总时限 300 秒，失败最多尝试 3 次，任务记录可查看下载结果。也可上传 GeoIP / GeoSite 的 .dat 文件（最大 64 MiB）；校验和预览成功后才允许保存并应用。</p>}><input type="url" disabled={readOnly || busy} value={url} onChange={e => { setSource(e.target.value); setPreview(undefined); }} /></Field>
     </div>
+    {!!current.sha256 && <div className="feed-schedule">
+      <Field label="自动更新间隔（小时）" info="0 为手动；1～168 小时按已应用的地址更新。切换来源或回滚时会关闭计划。"><NumberInput min={0} max={168} disabled={busy||readOnly||current.source==="local-upload"} value={period} onChange={e=>setHoursDraft(Number(e.target.value))}/></Field>
+      <Button variant="primary" highlighted={period!==hours} disabled={busy||readOnly||period===hours||!Number.isInteger(period)||period<0||period>168} onClick={()=>void savePeriod()}>保存更新计划</Button>
+    </div>}
     <div className="form-grid geo-library-status-grid">
     {kind === "geoip" && <>
       <Field label="GeoIP 匹配" info={<ul>

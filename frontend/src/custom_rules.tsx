@@ -1,3 +1,4 @@
+import { groupLabel, RuleSubscriptions } from "./rule_subscriptions";
 import type { OperationNotice } from "./task_center";
 import ngPresets from "./v2rayng_presets.json";
 import { GeoLibraryDialog, GeoTagPicker, GeoTagTargetsModal } from "./geo_library";
@@ -22,6 +23,23 @@ import { api, errorMessage, list, record, timestamp, type Dict, type Node } from
 import { FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import directExceptions from "./gfwlist_direct_exceptions.json";
 
+const canBind=(r:Dict)=>["domain","ip"].includes(String(r.type)) && ["","builtin"].includes(String(r.layer || ""));
+const validBinding=(r:Dict)=> !canBind(r)||!r.feed_url||(/^https:\/\/[^\s]+$/i.test(String(r.feed_url))&&Number.isInteger(r.feed_hours ?? 0)&&Number(r.feed_hours || 0)>=0&&Number(r.feed_hours || 0)<=168);
+function cleanBinding(r:Dict):Dict{
+  if(canBind(r)&&r.feed_url) return {...r,feed_id:r.feed_id||newSetID()};
+  const {feed_id,feed_url,feed_hours,feed_updated,...rest}=r;
+  return rest;
+}
+function FeedFields({rule,onChange}:{rule:Dict;onChange:(r:Dict)=>void}) {
+  return <>
+    <Field label="订阅地址（可选）" info="填写公开 HTTPS 地址，每行一个域名或 IP/CIDR，单条规则最多 500 项。清空地址保留当前目标。">
+      <input type="url" value={String(rule.feed_url||"")} onChange={e=>onChange({...rule,feed_url:e.target.value.trim()})}/>
+    </Field>
+    {Boolean(rule.feed_url)&&<Field label="自动更新间隔（小时）" info="0 为手动更新；自动更新范围为 1～168 小时。">
+      <NumberInput min={0} max={168} value={Number(rule.feed_hours||0)} onChange={e=>onChange({...rule,feed_hours:Number(e.target.value)})}/>
+    </Field>}
+  </>;
+}
 const directExceptionSource = "https://raw.githubusercontent.com/gfwlist/gfwlist/master/gfwlist.txt";
 function defaultAction(set: Dict) {
   const legacy = list(set.rules).find(rule => rule.layer === "fallback" && rule.enabled === true);
@@ -55,7 +73,6 @@ const ruleSourceLabel = (set: Dict) => set.profile === "gfwlist" ? "代理规则
 const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
 const ruleLayers = ["", "direct_exception", "builtin", "public_list", "fallback"];
-const layerNames: Record<string,string> = { "": "自定义规则", builtin: "内置规则", direct_exception: "公共列表", public_list: "公共列表", fallback: "全部流量规则" };
 const ruleLayer = (row: Dict) => String(row.layer || "");
 export function orderRoutingRules(rules: Dict[]) {
   return ruleLayers.flatMap(layer => rules.filter(rule => ruleLayer(rule) === layer));
@@ -69,8 +86,9 @@ export function explicitRoutingSets(sets: Dict[], active: string, profile: strin
     const set = original.id === "preset_gfwlist" && ["GFWList 分流", "GFWList分流"].includes(String(original.name))
       ? { ...original, name: "GFW 分流" } : original;
     if (set.explicit_rules) {
+      const ordered = set.manual_order ? set : { ...set, rules: orderRoutingRules(list(set.rules)) };
       const action = defaultAction(set);
-      return action === "direct" || action === "proxy" ? withDefaultAction(set, action) : set;
+      return action === "direct" || action === "proxy" ? withDefaultAction(ordered, action) : ordered;
     }
     const rules = list(set.rules).map(row => row.name === "公共域名列表" ? { ...row, layer: "public_list" } : row);
     if (set.profile === "gfwlist") {
@@ -152,7 +170,7 @@ export function CustomRulesEditor({
   const viewValue = (row: Dict, key: string) => {
     if (key === "name") return ruleDisplayName(row);
     if (key === "priority") return priorityOf(row);
-    if (key === "layer") return row.system ? "内置规则" : layerNames[ruleLayer(row)];
+    if (key === "layer") return groupLabel(row);
     if (key === "enabled") return row.enabled ? "启用" : "停用";
     if (key === "action" && row.action === "proxy" && row.node_id) return `代理 · ${nodes.find(n => n.id === row.node_id)?.name || row.node_id}${nodes.some(n => n.id === row.node_id && n.enabled) ? "" : "（不可用）"}`;
     if (key === "action") return ({ direct: "直连", proxy: "代理", block: "阻断", warp: "WARP" })[String(row.action)];
@@ -199,8 +217,8 @@ export function CustomRulesEditor({
   const editRule = async (index: number, row: Dict) => {
     try {
       const targets = await loadTargets(row);
-      const { targets_ref, targets_count, ...rest } = row;
-      setEditing({ index, row: { ...rest, targets }, priority: index + 1 });
+      const { targets_ref, targets_count, targets_preview, ...rest } = row;
+      setEditing({ index, row: { ...rest, targets }, priority: offset + index + 1 });
       setTargetError("");
     } catch (error) {
       setTargetError(errorMessage(error));
@@ -279,9 +297,10 @@ export function CustomRulesEditor({
     });
     setSelectedRows(new Set());
   };
-  const maxPriority = value.length + (editing?.index === -1 ? 1 : 0);
+  const offset = systemRows.filter(row => row.system !== "default").length;
+  const maxPriority = offset + value.length + (editing?.index === -1 ? 1 : 0);
   const validPriority = editing !== null && Number.isInteger(editing.priority) &&
-    editing.priority >= 1 && editing.priority <= maxPriority;
+    editing.priority > offset && editing.priority <= maxPriority;
   const move = (i: number, step: number) => {
     const rows = [...value];
     [rows[i], rows[i + step]] = [rows[i + step], rows[i]];
@@ -307,7 +326,7 @@ export function CustomRulesEditor({
   };
   const toolbar = (
       <div className="management-toolbar rules-search-toolbar">
-        <Button disabled={readOnly} onClick={() => setEditing({ index: -1, row: freshRule(), priority: value.length + 1 })}>
+        <Button disabled={readOnly} onClick={() => setEditing({ index: -1, row: freshRule(), priority: offset + value.filter(r => !ruleLayer(r)).length + 1 })}>
           新增规则
         </Button>
         {onImport && <Button disabled={readOnly} onClick={onImport}>导入规则</Button>}
@@ -461,13 +480,13 @@ export function CustomRulesEditor({
                   编辑
                 </Button>
                 <Button
-                  disabled={readOnly || filteredRows[i].index === 0 || ruleLayer(value[filteredRows[i].index - 1]) !== ruleLayer(r)}
+                  disabled={readOnly || filteredRows[i].index === 0}
                   onClick={() => move(filteredRows[i].index, -1)}
                 >
                   上移
                 </Button>
                 <Button
-                  disabled={readOnly || filteredRows[i].index === value.length - 1 || ruleLayer(value[filteredRows[i].index + 1]) !== ruleLayer(r)}
+                  disabled={readOnly || filteredRows[i].index === value.length - 1}
                   onClick={() => move(filteredRows[i].index, 1)}
                 >
                   下移
@@ -475,7 +494,7 @@ export function CustomRulesEditor({
                 <Button
                   disabled={readOnly}
                   onClick={() =>
-                    setPosition({ index: filteredRows[i].index, value: filteredRows[i].index + 1 })
+                    setPosition({ index: filteredRows[i].index, value: offset + filteredRows[i].index + 1 })
                   }
                 >
                   优先级
@@ -500,10 +519,10 @@ export function CustomRulesEditor({
       />
       {position && (
         <Modal title="设置规则优先级" onClose={() => setPosition(null)}>
-          <Field label={`规则位置（1～${value.length}，数字越小优先）`}>
+          <Field label={`规则位置（${offset+1}～${offset+value.length}，数字越小优先）`}>
             <NumberInput
-              min={1}
-              max={value.length}
+              min={offset+1}
+              max={offset+value.length}
               value={position.value}
               onChange={(e) =>
                 setPosition({ ...position, value: Number(e.target.value) })
@@ -514,13 +533,13 @@ export function CustomRulesEditor({
             variant="primary"
             disabled={
               !Number.isInteger(position.value) ||
-              position.value < 1 ||
-              position.value > value.length
+              position.value <= offset ||
+              position.value > offset + value.length
             }
             onClick={() => {
               const rows = [...value];
               const [row] = rows.splice(position.index, 1);
-              rows.splice(position.value - 1, 0, row);
+              rows.splice(position.value - offset - 1, 0, row);
               onChange(rows);
               setPosition(null);
             }}
@@ -653,14 +672,15 @@ export function CustomRulesEditor({
               <input value={String(editing.row.name || "")}
                 onChange={event => setEditing({ ...editing, row: { ...editing.row, name: event.target.value } })} />
             </Field>
-            <Field label="优先级" info={`可选位置 1～${maxPriority}，数字越小越先匹配。`}>
-              <NumberInput min={1} max={maxPriority} value={editing.priority}
+            <Field label="优先级" info={`可选位置 ${offset+1}～${maxPriority}，数字越小越先匹配。`}>
+              <NumberInput min={offset+1} max={maxPriority} value={editing.priority}
                 onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
             </Field>
-            <Field label="规则分组">
-              <select value={ruleLayer(editing.row) === "direct_exception" ? "public_list" : ruleLayer(editing.row)} onChange={event => setEditing({ ...editing, row: { ...editing.row, layer: event.target.value } })}>
-                {ruleLayers.filter(layer => layer !== "direct_exception" && (!["fallback", "builtin"].includes(layer) || ruleLayer(editing.row) === layer)).map(layer => <option key={layer} value={layer}>{layerNames[layer]}</option>)}
-              </select>
+            <Field label="规则分组" info="根据数据来源自动分类。分组不改变优先级。将订阅列表中的规则转为自定义后，可独立维护它的匹配目标。">
+              {!editing.row.feed_url && !["geoip","geosite"].includes(String(editing.row.type)) && ["public_list","direct_exception","builtin"].includes(ruleLayer(editing.row)) ?
+                <select value={ruleLayer(editing.row)} onChange={() => setEditing({...editing,row:{...editing.row,layer:"",source:undefined,source_kind:undefined}})}>
+                  <option value={ruleLayer(editing.row)}>{groupLabel(editing.row)}</option><option value="">转为自定义规则</option>
+                </select> : <input value={groupLabel(editing.row)} readOnly />}
             </Field>
             <Field label="动作" info="仅处理已接管且命中本规则的流量。">
               <select value={String(editing.row.action)} onChange={e => setEditing({ ...editing, row: { ...editing.row, action: e.target.value } })}>
@@ -690,6 +710,7 @@ export function CustomRulesEditor({
                 <option value="">any</option>{Object.entries(applicationProtocols).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
               </select></Field>
             </div>
+            {canBind(editing.row) && <FeedFields rule={editing.row} onChange={row=>setEditing({...editing,row})} />}
             {editing.row.type !== "any" && <div className="routing-rule-target-field">
               <Field label="目标（每行一个）">
                 {editing.row.type === "geoip" || editing.row.type === "geosite" ? (
@@ -704,12 +725,12 @@ export function CustomRulesEditor({
             <Button
               variant="primary"
               disabled={
-                !validPriority || (editing.row.type === "any" ? !(normalizeRulePort(editing.row.port) || editing.row.protocol || editing.row.network === "icmp") : !String(
+                !validPriority || !validBinding(editing.row) || (editing.row.type === "any" ? !(normalizeRulePort(editing.row.port) || editing.row.protocol || editing.row.network === "icmp") : !String(
                   editing.row.targets_text ?? listText(editing.row.targets),
                 ).trim())
               }
               onClick={() => {
-                const { targets_text, ...draft } = editing.row;
+                const { targets_text, ...draft } = cleanBinding(editing.row);
                 const row = {
                   ...draft,
                   ...(draft.action !== "direct" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
@@ -721,7 +742,7 @@ export function CustomRulesEditor({
                 };
                 const rows = [...value];
                 if (editing.index >= 0) rows.splice(editing.index, 1);
-                rows.splice(editing.priority - 1, 0, row);
+                rows.splice(editing.priority - offset - 1, 0, row);
                 onChange(rows);
                 setEditing(null);
               }}
@@ -831,10 +852,9 @@ export function RuleSetsEditor({
   const [selected, setSelected] = useState(""),
     [edit, setEdit] = useState<Dict | null>(null),
     [manageSources, setManageSources] = useState(false),
-    [exceptionEdit, setExceptionEdit] = useState<{ id: string; url: string } | null>(null),
+    [exceptionEdit, setExceptionEdit] = useState<{ id: string; url: string; hours:number } | null>(null),
     [remove, setRemove] = useState<string | null>(null),
     [updating, setUpdating] = useState<string | null>(null),
-    [updatingExceptions, setUpdatingExceptions] = useState<string | null>(null),
     [presets, setPresets] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -850,6 +870,7 @@ export function RuleSetsEditor({
   const hasRuleChanges = stableJSON(sets) !== stableJSON(saved) || activeID !== appliedID;
   const templates = ruleSetPresets().map(set=>warpOnly?{...set,rules:list(set.rules).map(row=>row.protocol?{...row,enabled:false}:row)}:set);
   const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
+  const [rowFeed,setRowFeed]=useState<{set:Dict; rule:Dict} | null>(null);
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const [updateMessage, setUpdateMessage] = useState("");
@@ -862,46 +883,20 @@ export function RuleSetsEditor({
     setUpdateMessage("");
     setSelected(id);
   };
-  const previewUpdate = async (id: string, exceptions = false) => {
-    const set = sets.find(row => row.id === id);
-    if (!set || (exceptions ? readOnly || updatePending || set.profile !== "gfwlist" : !updateable(set))) return;
-    setUpdatePending(true);
-    setUpdateError("");
-    setUpdateMessage("");
+  const previewUpdate = async (id: string, slot="main", rollback=false) => {
+    const set = sets.find(row=>row.id===id);
+    if(!set||readOnly||updatePending)return;
+    setUpdateError(""); setUpdateMessage(""); setUpdatePending(true);
     try {
-      const result = await api<Dict>("/api/rulesets/update-preview", exceptions
-        ? { id, profile: set.profile, layer: "direct_exception", source: exceptionSource(set) }
-        : { id, source: String(set.source).trim(), source_format: set.source === directExceptionSource ? "gfwlist-base64" : set.source_format, profile: set.profile });
-      if (!Array.isArray(result.rules)) throw new Error(String(result.error || "未能读取更新规则"));
-      const latest = latestRules.current;
-      const current = latest.sets.find(row => row.id === id);
-      if (!current || stableJSON(current) !== stableJSON(set)) {
-        throw new Error("下载期间规则集已修改，请重新更新。");
-      }
-      const changes = exceptions ? {
-        rules: orderRoutingRules([
-          ...list(current.rules).filter(rule => rule.layer !== "direct_exception" ||
-            (rule.source_kind !== "gfwlist_exceptions" && rule.source !== directExceptionSource && rule.name !== directExceptionName)),
-          ...list(result.rules),
-        ]),
-        direct_exceptions_updated: result.updated,
-      } : {
-        rules: orderRoutingRules([
-          ...list(current.rules).filter(rule => rule.layer !== "public_list"),
-          ...list(result.rules).map(rule => ({ ...rule, layer: "public_list" })),
-        ]),
-        updated: result.updated,
-        source_format: set.source === directExceptionSource ? "gfwlist-base64" : set.source_format,
-      };
-      latest.onChange(latest.sets.map(row => row.id === id ? { ...row, ...changes } : row), latest.activeID);
-      setUpdateMessage(exceptions
-        ? `已将 ${Number(result.domains)} 个直连域名写入草稿${Number(result.skipped) > 0 ? `，跳过 ${Number(result.skipped)} 条非纯域名例外` : ""}。保存并应用后生效。`
-        : `已下载 ${result.rules.length} 条规则到草稿，请保存并应用。`);
-    } catch (error) {
-      setUpdateError(errorMessage(error));
-    } finally {
-      setUpdatePending(false);
-    }
+      const result=await api<Dict>("/api/rulesets/feed-preview",{set,slot,rollback});
+      const latest=latestRules.current;
+      const current=latest.sets.find(s=>s.id===id);
+      if(!current||stableJSON(current)!==stableJSON(set))throw new Error("更新期间规则已变化，请重试。");
+      if(!Array.isArray(result.rules))throw new Error("未收到可用的订阅数据。");
+      const next={...current, rules:result.rules, ...(slot==="main"? {updated:result.updated, ...(rollback?{auto_update:false}:{})} :slot==="exceptions"?{direct_exceptions_updated:result.updated,...(rollback?{exception_hours:0}:{})}:{})};
+      latest.onChange(latest.sets.map(s=>s.id===id?next:s),latest.activeID);
+      setUpdateMessage(String(set.name)+(rollback?" 已回退到上一版数据，自动更新已关闭":" 的匹配数据已更新")+"，请保存分流配置后生效。");
+    }catch(e){setUpdateError(errorMessage(e));}finally{setUpdatePending(false);}
   };
   const restoreRules = async (set: Dict) => {
     if (readOnly || updatePending) return;
@@ -940,7 +935,7 @@ export function RuleSetsEditor({
   };
   const change = (id: unknown, k: string, v: unknown) =>
     onChange(
-      sets.map((r) => (r.id === id ? { ...r, [k]: k === "rules" ? orderRoutingRules(list(v)) : v } : r)),
+      sets.map((r) => (r.id === id ? { ...r, [k]: v } : r)),
       activeID,
     );
   return (
@@ -957,7 +952,7 @@ export function RuleSetsEditor({
                 <ol>
                   <li>修改先保存到草稿，再点击「保存并应用」。</li>
                   <li>规则源可使用公共域名列表或 JSON。预定义规则源由上游项目维护。</li>
-                  <li>更新只替换公共列表中的规则。本地编辑若要在更新后保留，请将该规则移入自定义规则组。</li>
+                  <li>订阅只更新匹配数据，保留本地动作、代理节点、启用状态和顺序。</li>
                 </ol>
               </li>
             </ul>
@@ -968,7 +963,7 @@ export function RuleSetsEditor({
       </summary>
 
       <div className="management-toolbar">
-        <Button onClick={() => setGeoLibraryOpen(true)}>共享规则库</Button>
+        <Button onClick={() => setManageSources(true)}>规则订阅管理</Button>
         <Button
           onClick={() =>
             setEdit({
@@ -1032,7 +1027,7 @@ export function RuleSetsEditor({
             },
             {
               key: "count",
-              label: "自定义规则数",
+              label: "规则数",
               render: (r) => list(r.rules).length,
             },
             {
@@ -1081,7 +1076,7 @@ export function RuleSetsEditor({
         <Modal
           description={<ol>
             <li>私网 IP、VPN 排除和入口直连优先处理；DNS 按 DNS 分流设置处理。</li>
-            <li>已接管的流量先检查私有域名规则，再按优先级匹配自定义规则、直连规则源的公共列表、内置规则，再匹配其余公共列表，命中即停止。</li>
+            <li>已接管流量先检查私有域名，再按优先级从小到大匹配，命中即停止。系统规则固定在首尾，预置、订阅、自定义规则可跨组调整顺序。</li>
             <li>默认规则排在最后：前面的规则都未匹配时，按其动作处理流量。表头排序只改变显示顺序。</li>
           </ol>}
           title={String(chosen.name) + " · 规则明细"}
@@ -1097,7 +1092,7 @@ export function RuleSetsEditor({
           wide
         >
           <div className="management-toolbar modal-top-actions">
-            <Button disabled={updatePending} onClick={() => setManageSources(true)}>管理规则源</Button>
+            <Button disabled={updatePending} onClick={() => setManageSources(true)}>规则订阅管理</Button>
             <Button variant="primary" highlighted={hasRuleChanges} disabled={updatePending || (!draftOnly && (readOnly || saveFeedback?.kind === "info" || !hasRuleChanges))} onClick={draftOnly ? () => setSelected("") : onSave}>{draftOnly ? "完成编辑" : "保存并应用"}</Button>
             <Button disabled={readOnly || updatePending} onClick={() => { setUpdateError(""); setUpdateMessage(""); setRestoreOpen(true); }}>{updatePending ? "正在更新规则…" : "恢复默认"}</Button>
           </div>
@@ -1109,7 +1104,7 @@ export function RuleSetsEditor({
             value={Array.isArray(chosen.rules) ? chosen.rules as Dict[] : emptyRules}
             onChange={(v, systemEnabled) => onChange(sets.map(set => set.id !== chosen.id ? set : {
               ...set,
-              rules: orderRoutingRules(v),
+              rules: v, manual_order: true,
               ...(systemEnabled?.ip === undefined ? {} : { private_ip_bypass: ipTogglePolicy(set.private_ip_bypass, systemEnabled.ip) }),
               ...(systemEnabled?.domain === undefined ? {} : { private_domain_bypass: systemEnabled.domain }),
             }), activeID)}
@@ -1150,7 +1145,7 @@ export function RuleSetsEditor({
         <div className="modal-actions"><Button disabled={importBusy || !importText.trim()} onClick={() => {
           try {
             const result = importNGRules(importText, nodes);
-            const next = { ...chosen, rules: orderRoutingRules([...list(chosen.rules), ...result.rules]) };
+            const next = { ...chosen, manual_order: true, rules: [...list(chosen.rules), ...result.rules] };
             onChange(sets.map(set => set.id !== chosen.id ? set : result.fallback ? withDefaultAction(next, result.fallback) : next), activeID);
             setImportOpen(false);
           } catch (e) {setImportError(errorMessage(e));}
@@ -1167,40 +1162,21 @@ export function RuleSetsEditor({
         <Field label="动作" info="前面的规则都未匹配时，执行此动作。"><select value={defaultAction(chosen)} onChange={e => onChange(sets.map(set => set.id === chosen.id ? withDefaultAction(set, e.target.value) : set), activeID)}><option value="direct">直连</option><option value="proxy">代理</option></select></Field>
         <div className="modal-actions"><Button onClick={() => setSystemEdit(undefined)}>完成</Button></div>
       </Modal>}
-      {chosen && manageSources && <Modal title="管理规则源" wide onClose={() => setManageSources(false)}>
-          <div className="rule-set-description rule-source-content">
-            <p className="small muted">
-              {chosen.source
-                ? ruleSourceLabel(chosen) + "：" + String(chosen.source)
-                : "本地规则集：手动编辑，无远程规则源。"}{" "}
-              ·{" "}
-              {chosen.auto_update
-                ? String(chosen.interval_hours) + " 小时自动更新"
-                : "手动更新"}{" "}
-              · 上次更新：{timestamp(chosen.updated)}
-            </p>
-            {chosen.profile === "gfwlist" && <p className="small muted">
-              直连规则源：{exceptionSource(chosen)}
-              {Boolean(chosen.direct_exceptions_updated) && ` · 上次更新 ${timestamp(chosen.direct_exceptions_updated)}`}
-            </p>}
-            <div className="modal-top-actions">
-              <Button onClick={() => setEdit(structuredClone(chosen))}>
-                配置{ruleSourceLabel(chosen)}
-              </Button>
-              {chosen.profile === "gfwlist" && <Button disabled={readOnly} onClick={() => setExceptionEdit({ id: String(chosen.id), url: exceptionSource(chosen) })}>
-                配置直连规则源
-              </Button>}
-              {Boolean(chosen.source) && <Button disabled={!updateable(chosen)} onClick={() => setUpdating(String(chosen.id))}>
-                更新{ruleSourceLabel(chosen)}
-              </Button>}
-              {chosen.profile === "gfwlist" && <Button disabled={readOnly || updatePending} onClick={() => setUpdatingExceptions(String(chosen.id))}>
-                更新直连规则源
-              </Button>}
-              {updatePending && <span role="status" className="small muted">正在下载规则…</span>}
-            </div>
-          </div>
-          <ErrorLine error={updateError} />
-          {updateMessage && <p className="small" role="status">{updateMessage}</p>}
+      {manageSources && <RuleSubscriptions sets={sets} readOnly={readOnly} pending={updatePending} error={updateError} message={updateMessage}
+        update={(id,slot,rollback)=>void previewUpdate(id,slot,rollback)}
+        configure={(set,slot)=>{
+          if(slot==="main") setEdit(structuredClone(set));
+          else if(slot==="exceptions") setExceptionEdit({id:String(set.id),url:exceptionSource(set),hours:Number(set.exception_hours||0)});
+          else { const rule=list(set.rules).find(r=>"row-"+r.feed_id===slot); if(rule)setRowFeed({set,rule}); }
+        }}
+        onClose={()=>setManageSources(false)} />}
+      {rowFeed && <Modal title="配置规则订阅" onClose={()=>setRowFeed(null)}>
+        <div className="form-grid"><FeedFields rule={rowFeed.rule} onChange={rule=>setRowFeed({...rowFeed,rule})}/></div>
+        <div className="modal-actions"><Button onClick={()=>setRowFeed(null)}>取消</Button>
+        <Button variant="primary" disabled={readOnly||!validBinding(rowFeed.rule)} onClick={()=>{
+          const next=sets.map(s=>s.id!==rowFeed.set.id?s:{...s,rules:list(s.rules).map(r=>r.feed_id===rowFeed.rule.feed_id?cleanBinding({...r,feed_url:rowFeed.rule.feed_url,feed_hours:rowFeed.rule.feed_hours}):r)});
+          onChange(next,activeID);setRowFeed(null);
+        }}>保存到草稿</Button></div>
       </Modal>}
       {presets && !readOnly && missingTemplates.length > 0 && (
         <Modal
@@ -1276,7 +1252,8 @@ export function RuleSetsEditor({
                 }
               >
                 <option value="json">JSON规则集</option>
-                <option value="domain-list">公共域名列表</option>
+                <option value="domain-list">域名列表</option>
+                <option value="ip-list">IP / CIDR 列表</option>
                 <option value="gfwlist-base64">GFWList（Base64 编码）</option>
               </select>
             </Field>
@@ -1301,7 +1278,7 @@ export function RuleSetsEditor({
                     : [...sets, edit],
                   activeID,
                 );
-                setSelected(String(edit.id));
+                if(!manageSources)setSelected(String(edit.id));
                 setEdit(null);
               }}
             >
@@ -1331,28 +1308,20 @@ export function RuleSetsEditor({
         <Field label="规则源格式">
           <input value="GFWList（Base64 编码）" readOnly />
         </Field>
+        <Field label="更新间隔（小时）" info="0 表示手动更新。"><NumberInput min={0} max={168} value={exceptionEdit.hours} onChange={e=>setExceptionEdit({...exceptionEdit,hours:Number(e.target.value)})}/></Field>
         <div className="modal-actions">
           <Button onClick={() => setExceptionEdit({ ...exceptionEdit, url: directExceptionSource })}>恢复默认</Button>
           <Button onClick={() => setExceptionEdit(null)}>取消</Button>
-          <Button variant="primary" disabled={!/^https:\/\/[^\s]+$/i.test(exceptionEdit.url.trim())} onClick={() => {
-            change(exceptionEdit.id, "direct_exceptions_source", exceptionEdit.url.trim());
+          <Button variant="primary" disabled={!Number.isInteger(exceptionEdit.hours)||exceptionEdit.hours<0||exceptionEdit.hours>168||!/^https:\/\/[^\s]+$/i.test(exceptionEdit.url.trim())} onClick={() => {
+            onChange(sets.map(s=>s.id===exceptionEdit.id?{...s,direct_exceptions_source:exceptionEdit.url.trim(),exception_hours:exceptionEdit.hours}:s),activeID);
             setExceptionEdit(null);
           }}>保存到草稿</Button>
         </div>
       </Modal>}
-      {updatingExceptions && <Confirm
-        title="更新直连规则源"
-        message="从已配置的直连例外源提取域名并替换草稿中的「GFWList 直连例外」。单独建立的直连规则会保留。保存并应用后生效。"
-        onClose={() => setUpdatingExceptions(null)}
-        onConfirm={() => {
-          void previewUpdate(updatingExceptions, true);
-          setUpdatingExceptions(null);
-        }}
-      />}
       {updating && (
         <Confirm
           title={`更新${ruleSourceLabel(sets.find(row => row.id === updating) || {})}`}
-          message="下载并校验规则源，成功后仅替换草稿中的公共列表规则。点击「保存并应用」后生效。"
+          message="校验后只更新草稿的订阅数据，保留已有策略。保存分流配置后生效。"
           onClose={() => setUpdating(null)}
           onConfirm={() => {
             void previewUpdate(updating);

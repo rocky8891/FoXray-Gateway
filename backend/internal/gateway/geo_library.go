@@ -511,6 +511,9 @@ func (a *App) geoApply(d M, uiAction string) error {
 	if obj(lib[kind])["sha256"] != entry["sha256"] {
 		lib[kind+"_previous"] = lib[kind]
 	}
+	if obj(lib[kind])["source"] != entry["source"] || yes(d["rollback"]) {
+		delete(lib, kind+"_hours")
+	}
 	lib[kind] = entry
 	if err := a.saveXraySettingsLocked(M{"geo_library": lib}, uiAction); err != nil {
 		return err

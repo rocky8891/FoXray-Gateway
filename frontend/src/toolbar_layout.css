@@ -328,3 +328,5 @@
 .geo-preview-status { display:flex; align-items:center; min-height:var(--button-height-regular,42px); box-sizing:border-box; border:1px solid var(--line); border-radius:var(--radius); background:var(--card); padding:8px 14px; min-width:0; align-self:stretch; font-size:var(--button-text-size,13px); line-height:20px; overflow-wrap:anywhere; }
 .geo-preview-status > p { margin:0; overflow-wrap:anywhere; }
 .geo-library-actions { margin-top:12px; flex-wrap:wrap; }
+.feed-schedule { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; }
+@media (max-width:540px) { .feed-schedule { grid-template-columns:1fr; justify-items:stretch; } }

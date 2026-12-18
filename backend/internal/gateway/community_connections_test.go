@@ -183,8 +183,11 @@ func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
 	exception := rule("direct_exception", "direct", "fonts.googleapis.com")
 	oldPublic := rule("public_list", "proxy", "obsolete.example")
 	fresh := []any{rule("", "proxy", "youtube.com"), rule("", "proxy", "googleapis.com")}
-	rules := mergePublicRules([]any{oldPublic, exception, manual}, fresh)
+	rules := []any{oldPublic, exception, manual}
 	set := M{"profile": "gfwlist", "id": "test", "name": "test", "rules": rules, "explicit_rules": true, "source_format": "domain-list"}
+	if err := mergeFeed(set, "main", fresh, now()); err != nil {
+		t.Fatal(err)
+	}
 	cfg := clone(app.cfg)
 	cfg["route_profile"], cfg["rule_sets"], cfg["active_rule_set"] = "gfwlist", []any{set}, "test"
 	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}

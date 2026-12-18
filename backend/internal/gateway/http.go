@@ -363,6 +363,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
 		writeHistoryResponse(w, r, a.host.historyContext(r.Context(), q))
+	case path == "/api/rulesets/subscriptions":
+		writeResponse(w, 200, a.subscriptionStatus())
 	case path == "/api/rulesets/geo":
 		writeResponse(w, 200, a.geoViewQuery(q))
 	case path == "/api/rulesets/geo-download-status":
@@ -686,6 +688,11 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return nil, errors.New("规则源未返回有效 JSON")
 		}
 		return M{"json": raw}, nil
+	case "/api/rulesets/feed-preview":
+		return a.previewFeed(r.Context(), d)
+	case "/api/rulesets/geo-schedule":
+		err := a.setGeoHours(d, uiAction)
+		return M{"ok": err == nil}, err
 	case "/api/rulesets/geo-strategy":
 		strategy := str(d["strategy"])
 		if strategy != "AsIs" && strategy != "IPOnDemand" && strategy != "IPIfNonMatch" {
