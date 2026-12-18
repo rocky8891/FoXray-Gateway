@@ -3,7 +3,6 @@ import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { AdaptiveSearch } from "./adaptive_search";
 import { SortIcon as ArrowUpDown } from "./resource_controls";
 import { NodeManagementIcon, TrafficRangeIcon } from "./requirement_icons";
-import { useMonitorSections } from "./monitor_sections";
 import {
   trafficWindow,
   TrafficWindowControl,
@@ -37,7 +36,6 @@ import {
   useResource,
   type Column,
 } from "./ui";
-import type { Act } from "./nodes";
 const colors = [
   "#00c99a",
   "#7b89ff",
@@ -69,13 +67,11 @@ function bytes(value: unknown, rate = false) {
 }
 export function TrafficPage({
   state,
-  act,
   module: selectedModule,
   range,
   viewControl,
 }: {
   state: State;
-  act: Act;
   module?: string;
   range?: TimeRange;
   viewControl?: React.ReactNode;
@@ -258,13 +254,6 @@ export function TrafficPage({
     direction: metric === "upload_bps" ? "upload" as const : "download" as const,
   })), [metric, idsKey, state.nodes]);
   const points = useMemo(() => flowChartPoints(samples, bucket, [start, end], plotSeries), [samples, bucket, start, end, plotSeries]);
-  const layout = useMonitorSections(module, "traffic", act, {
-    trend: {
-      kind: "area",
-      series: plotSeries.map((row) => row.label),
-      colors: plotSeries.map((row) => row.color),
-    },
-  });
   const headings = (key: string, label: string) => (
     <SortHeading
       label={label}
@@ -380,7 +369,6 @@ export function TrafficPage({
     <div className="traffic-page">
       <Panel className="traffic-filters">
         <PageHeader
-          actions={layout.control}
           title="流量监控"
           titleControl={viewControl}
           icon={<SlidersHorizontal size={20} />}
@@ -424,6 +412,8 @@ export function TrafficPage({
                   filters.status !== defaults.status ||
                   node !== "all" ||
                   metric !== "both" ||
+                  sort.key !== "name" ||
+                  sort.direction !== 1 ||
                   timeRange.isChanged
                 }
                 summary={[
@@ -477,141 +467,137 @@ export function TrafficPage({
           </Field>
         </FilterBar>
       </Panel>
-      {layout.render({
-        trend: (
-          <Panel className="traffic-history monitor-chart-card">
-            <PageHeader
-              title="流量趋势"
-              titleExtra={
-                <div className="chart-title-stats">
-                  <div className="inline-metrics traffic-overview traffic-inline-metrics">
-                    <span>
-                      <NodeManagementIcon size={16} className="traffic-total" />
-                      可读取{isWireGuard ? "接口" : "节点"}{" "}
-                      <strong>
-                        {available.length} / {chosen.length}
-                      </strong>
-                    </span>
+      <div className="monitor-view-layout" data-module={module} data-view="traffic">
+        <Panel className="traffic-history monitor-chart-card">
+          <PageHeader
+            title="流量趋势"
+            titleExtra={
+              <div className="chart-title-stats">
+                <div className="inline-metrics traffic-overview traffic-inline-metrics">
+                  <span>
+                    <NodeManagementIcon size={16} className="traffic-total" />
+                    可读取{isWireGuard ? "接口" : "节点"}{" "}
+                    <strong>
+                      {available.length} / {chosen.length}
+                    </strong>
+                  </span>
 
+                  <span>
+                    <ArrowUp size={16} className="traffic-up" />
+                    实时上传{" "}
+                    <strong className="traffic-up">
+                      {bytes(
+                        available.length
+                          ? available.reduce(
+                              (n, r) => n + Number(r.upload_bps || 0),
+                              0,
+                            )
+                          : null,
+                        true,
+                      )}
+                    </strong>
+                  </span>
+                  <span>
+                    <ArrowDown size={16} className="traffic-down" />
+                    实时下载{" "}
+                    <strong className="traffic-down">
+                      {bytes(
+                        available.length
+                          ? available.reduce(
+                              (n, r) => n + Number(r.download_bps || 0),
+                              0,
+                            )
+                          : null,
+                        true,
+                      )}
+                    </strong>
+                  </span>
+                  <span className="range-flow-totals">
+                    <span className="muted range-flow-label">
+                      <TrafficRangeIcon className="traffic-total" />
+                      {zoomRange ? "放大区间" : timeRange.label}流量
+                    </span>
                     <span>
-                      <ArrowUp size={16} className="traffic-up" />
-                      实时上传{" "}
+                      <ArrowUp size={14} className="traffic-up" />
+                      上传{" "}
                       <strong className="traffic-up">
-                        {bytes(
-                          available.length
-                            ? available.reduce(
-                                (n, r) => n + Number(r.upload_bps || 0),
-                                0,
-                              )
-                            : null,
-                          true,
-                        )}
+                        {bytes(rangeTotal("upload"))}
                       </strong>
                     </span>
                     <span>
-                      <ArrowDown size={16} className="traffic-down" />
-                      实时下载{" "}
+                      <ArrowDown size={14} className="traffic-down" />
+                      下载{" "}
                       <strong className="traffic-down">
+                        {bytes(rangeTotal("download"))}
+                      </strong>
+                    </span>
+                    <span>
+                      <Sigma size={14} className="traffic-total" />
+                      总计{" "}
+                      <strong className="traffic-total">
                         {bytes(
-                          available.length
-                            ? available.reduce(
-                                (n, r) => n + Number(r.download_bps || 0),
-                                0,
-                              )
+                          observed
+                            ? Number(rangeTotal("upload")) +
+                                Number(rangeTotal("download"))
                             : null,
-                          true,
                         )}
                       </strong>
                     </span>
-                    <span className="range-flow-totals">
-                      <span className="muted range-flow-label">
-                        <TrafficRangeIcon className="traffic-total" />
-                        {zoomRange ? "放大区间" : timeRange.label}流量
-                      </span>
-                      <span>
-                        <ArrowUp size={14} className="traffic-up" />
-                        上传{" "}
-                        <strong className="traffic-up">
-                          {bytes(rangeTotal("upload"))}
-                        </strong>
-                      </span>
-                      <span>
-                        <ArrowDown size={14} className="traffic-down" />
-                        下载{" "}
-                        <strong className="traffic-down">
-                          {bytes(rangeTotal("download"))}
-                        </strong>
-                      </span>
-                      <span>
-                        <Sigma size={14} className="traffic-total" />
-                        总计{" "}
-                        <strong className="traffic-total">
-                          {bytes(
-                            observed
-                              ? Number(rangeTotal("upload")) +
-                                  Number(rangeTotal("download"))
-                              : null,
-                          )}
-                        </strong>
-                      </span>
-                    </span>
-                  </div>
+                  </span>
                 </div>
-              }
-              actions={<TrafficActions seconds={chartWindow} value={aggregation} onChange={setAggregation}
-                peak={peak} setPeak={setPeak} reset={zoomRange && (() => setZoom(undefined))} />}
-              icon={<ChartNoAxesCombined size={20} />}
-              description={flowChartDescription(bucket, Number(history.data?.sampling_interval), Number(history.data?.storage_interval))}
-            />
-            <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
-            <FlowChart peak={peak} points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
-              onZoom={range => setZoom({ scope, range })} />
-          </Panel>
-        ),
-        statistics: (
-          <Panel className="traffic-statistics">
-            <PageHeader
-              title="流量统计"
-              icon={<Table2 size={20} />}
-              description={
-                <>
-                  {`统计范围：${timeRange.label}；实时速率为当前采样，累计流量按所选范围统计。${history.loading ? "正在更新…" : ""}`}
-                  <p>
-                    所选范围没有历史样本或读取失败时，累计显示“—”；已采集的零流量显示为
-                    0。 历史采集与清理范围以监控设置为准。
-                  </p>
-                </>
-              }
-            />
-            <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
-            <Table
-              columnSizingKey={"traffic-" + module}
-              toolbar={
-                <div className="statistics-detail-tools">
-                  <AdaptiveSearch tableWidthKey={"traffic-" + module}>
-                    <Search size={18} />
-                    <input
-                      aria-label="搜索流量统计"
-                      placeholder={isXray ? "搜索节点、协议或状态" : isWireGuard ? "搜索接口、类型或状态" : "搜索节点、类型或状态"}
-                      value={statisticsQuery}
-                      onChange={event => setStatisticsQuery(event.target.value)}
-                    />
-                  </AdaptiveSearch>
-                  <ResetFilters
-                    active={!!statisticsQuery || (isXray && selectedStatisticsProtocol !== "all")}
-                    summary="流量统计筛选"
-                    onClick={() => { setStatisticsQuery(""); setStatisticsProtocol("all"); }}
+              </div>
+            }
+            actions={<TrafficActions seconds={chartWindow} value={aggregation} onChange={setAggregation}
+              peak={peak} setPeak={setPeak} reset={zoomRange && (() => setZoom(undefined))} />}
+            icon={<ChartNoAxesCombined size={20} />}
+            description={flowChartDescription(bucket, Number(history.data?.sampling_interval), Number(history.data?.storage_interval))}
+          />
+          <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
+          <FlowChart peak={peak} points={points} series={plotSeries} domain={[start, end]} loading={history.loading && ids.size > 0}
+            onZoom={range => setZoom({ scope, range })} />
+        </Panel>
+        <Panel className="traffic-statistics">
+          <PageHeader
+            title="流量统计"
+            icon={<Table2 size={20} />}
+            description={
+              <>
+                {`统计范围：${timeRange.label}；实时速率为当前采样，累计流量按所选范围统计。${history.loading ? "正在更新…" : ""}`}
+                <p>
+                  所选范围没有历史样本或读取失败时，累计显示“—”；已采集的零流量显示为
+                  0。 历史采集与清理范围以监控设置为准。
+                </p>
+              </>
+            }
+          />
+          <ErrorLine error={history.error || (history.data?.complete === false ? String(history.data.error || "流量历史查询未完成，请刷新重试") : "")} />
+          <Table
+            columnSizingKey={"traffic-" + module}
+            toolbar={
+              <div className="statistics-detail-tools">
+                <AdaptiveSearch tableWidthKey={"traffic-" + module}>
+                  <Search size={18} />
+                  <input
+                    aria-label="搜索流量统计"
+                    placeholder={isXray ? "搜索节点、协议或状态" : isWireGuard ? "搜索接口、类型或状态" : "搜索节点、类型或状态"}
+                    value={statisticsQuery}
+                    onChange={event => setStatisticsQuery(event.target.value)}
                   />
-                </div>
-              }
-              rows={statisticsRows}
-              total={all.length}
-              columns={columns}
-              rowKey={(r) => String(r.id)}
-            />
-          </Panel>
-        ),
-      })}
+                </AdaptiveSearch>
+                <ResetFilters
+                  active={!!statisticsQuery || (isXray && selectedStatisticsProtocol !== "all")}
+                  summary="流量统计筛选"
+                  onClick={() => { setStatisticsQuery(""); setStatisticsProtocol("all"); }}
+                />
+              </div>
+            }
+            rows={statisticsRows}
+            total={all.length}
+            columns={columns}
+            rowKey={(r) => String(r.id)}
+          />
+        </Panel>
+      </div>
     </div>
   );
 }

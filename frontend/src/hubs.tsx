@@ -189,14 +189,12 @@ export function MonitoringHub({
           ) : view === "connections" ? (
             <ConnectionsPage
               saveDetails={monitorEnabled(state, active, "connection_details")}
-              act={act}
               module={active}
               range={range}
             />
           ) : active === "wireguard" ? (
             <WireGuardMonitor
               state={state}
-              act={act}
               view={view}
               range={range}
             />
@@ -204,13 +202,11 @@ export function MonitoringHub({
             <TrafficPage
               key={active}
               state={scopedState(state, active)}
-              act={act}
               range={range}
               module={active}
             />
           ) : (
             <History
-              act={act}
               key={active}
               state={scopedState(state, active)}
               range={range}

@@ -578,6 +578,7 @@ export function CustomRulesEditor({
         <Modal
           title={`IP & 域名 · 共 ${targetsView.targets.length} 个`}
           onClose={() => setTargetsView(null)}
+          className={targetsView.edit ? "" : "rule-target-dialog"}
           wide
         >
           {targetsView.edit ? (
@@ -639,7 +640,7 @@ export function CustomRulesEditor({
             </>
           ) : (
             <>
-              <pre className="rule-target-full">{targetPage.items.join("\n")}</pre>
+              <pre key={targetPage.page} className="rule-target-full" tabIndex={0} aria-label="IP 与域名列表">{targetPage.items.join("\n")}</pre>
               <Pagination value={targetPage} />
               <div className="modal-actions">
                 <Button

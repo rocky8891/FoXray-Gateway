@@ -19,9 +19,14 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
   const setQuery = history?.setQuery ?? setLocalQuery;
   const view = history?.view ?? localView;
   const setView = history?.setView ?? setLocalView;
-  const { filters, sort } = view;
+  const { filters } = view;
+  // History already arrives in last-packet order. Keep the default query free of an extra SQL sort.
+  const sort = view.sort ?? (history ? { key: "last_packet", direction: -1 } : { key: "source", direction: 1 });
   const setFilters = (fn: (old: HistoryTableView["filters"]) => HistoryTableView["filters"]) => setView({ ...view, filters: fn(filters) });
-  const setSort = (fn: (old: HistoryTableView["sort"]) => HistoryTableView["sort"]) => setView({ ...view, sort: fn(sort) });
+  const toggleSort = (key: string) => setView({
+    ...view,
+    sort: { key, direction: sort.key === key ? -sort.direction : descendingFirst.has(key) ? -1 : 1 },
+  });
   const reset = () => { setQuery(""); setView({ filters: {}, sort: null }); };
   useEffect(() => { setLocalQuery(""); setLocalView({ filters: {}, sort: null }); }, [resetKey]);
   const value = (row: Dict, key: string): string | number | null => {
@@ -45,14 +50,14 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
       return !text || (exact.has(key) ? String(v).toLowerCase() === text : String(v).toLowerCase().includes(text));
     });
   });
-  if (!history && sort) filtered.sort((a, b) => {
+  if (!history) filtered.sort((a, b) => {
     const av = value(a, sort.key), bv = value(b, sort.key);
     if (av == null) return bv == null ? 0 : 1;
     if (bv == null) return -1;
     const compared = typeof av === "number" && typeof bv === "number" ? av - bv : collator.compare(String(av), String(bv));
     return compared * sort.direction || collator.compare(String(a.id), String(b.id));
   });
-  const active = !!query || !!sort || Object.values(filters).some(f => f.text || f.min || f.max || f.rate);
+  const active = !!query || !!view.sort || Object.values(filters).some(f => f.text || f.min || f.max || f.rate);
   const toolbar = <div className="connections-detail-tools">
     <AdaptiveSearch tableWidthKey={tableWidthKey}><Search size={18} /><input aria-label="搜索连接详情" placeholder={history ? "搜索所选时间范围内的全部历史连接" : "搜索源、目标、域名、接口或协议"} value={query} onChange={e => setQuery(e.target.value)} /></AdaptiveSearch>
     <ResetFilters active={active} summary="连接详情排序、搜索和列筛选" onClick={reset} />
@@ -61,11 +66,8 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
     if (["serial", "actions"].includes(c.key)) return c;
     const f = filters[c.key] || {};
     const set = (patch: Filter) => setFilters(old => ({ ...old, [c.key]: { ...old[c.key], ...patch } }));
-    return { ...c, sortDirection: sort?.key === c.key ? sort.direction === 1 ? "ascending" : "descending" : "none", heading: <span className="table-heading-tools">
-      <SortHeading label={c.label} direction={sort?.key === c.key ? sort.direction : undefined} onClick={() => setSort(old => ({
-        key: c.key,
-        direction: old?.key === c.key ? -old.direction : descendingFirst.has(c.key) ? -1 : 1,
-      }))} />
+    return { ...c, sortDirection: sort.key === c.key ? sort.direction === 1 ? "ascending" : "descending" : "none", heading: <span className="table-heading-tools">
+      <SortHeading label={c.label} direction={sort.key === c.key ? sort.direction : undefined} onClick={() => toggleSort(c.key)} />
       <ListFilter label={c.label + "筛选"} column active={!!(f.text || f.min || f.max || f.rate)}>
         {history && ["first_seen", "last_packet"].includes(c.key) ? <>
           <Field label="从"><FilterInput type="datetime-local" value={f.min || ""} onCommit={v => set({ min: v })} /></Field>
@@ -79,5 +81,5 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
       </ListFilter>
     </span> };
   };
-  return { rows: filtered, toolbar, columns: (columns: Column<Dict>[]) => columns.map(column), paginationKey: JSON.stringify({resetKey,query,filters,sort}) };
+  return { rows: filtered, toolbar, active, reset, direction: sort.direction, toggleDirection: () => toggleSort(sort.key), columns: (columns: Column<Dict>[]) => columns.map(column), paginationKey: JSON.stringify({resetKey,query,filters,sort}) };
 }

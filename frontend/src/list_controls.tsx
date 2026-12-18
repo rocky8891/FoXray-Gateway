@@ -19,6 +19,37 @@ import { createPortal } from "react-dom";
 import { Funnel } from "lucide-react";
 import { DoneIcon } from "./action_icons";
 import { Button } from "./ui";
+import { SortIcon } from "./resource_controls";
+
+export function SortDirection({ direction, toggle }: { direction: number; toggle: () => void }) {
+  const label = direction < 0 ? "降序" : "升序";
+  return (
+    <Button onClick={toggle} title={"排序：" + label}>
+      <SortIcon size={15} />
+      {label}
+    </Button>
+  );
+}
+
+export function MonitorSearchRow({ refresh, children, reset, sort, range }: {
+  refresh: ReactNode;
+  children: ReactNode;
+  reset: ReactNode;
+  sort: ReactNode;
+  range: ReactNode;
+}) {
+  return (
+    <div className="monitor-search-row">
+      <span className="monitor-refresh-control">{refresh}</span>
+      {children}
+      <div className="actions">
+        {reset}
+        {sort}
+        {range}
+      </div>
+    </div>
+  );
+}
 
 export function ResetFilters({
   onClick,

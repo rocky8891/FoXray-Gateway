@@ -1,13 +1,12 @@
 import { HomeTools } from "./home_tools";
 import { AdaptiveSearch } from "./adaptive_search";
-import { ResetFilters } from "./list_controls";
+import { ListFilter, MonitorSearchRow, ResetFilters, SortDirection, SortHeading } from "./list_controls";
 import { SelectAllIcon } from "./action_icons";
 import {
   ExportButton,
   PaginatedCards,
   SortIcon as ArrowUpDown,
 } from "./resource_controls";
-import { ListFilter, SortHeading } from "./list_controls";
 import type { HomeRandomTheme } from "./overview_random_theme";
 import { RandomThemeIcon, RestoreThemeIcon } from "./requirement_icons";
 import { useRef } from "react";
@@ -291,13 +290,7 @@ export function FilterBar({
       </>
     ),
     direction = (
-      <>
-        {" "}
-        <Button onClick={() => set("direction", -value.direction)}>
-          <ArrowUpDown size={15} />
-          {value.direction < 0 ? "降序" : "升序"}
-        </Button>
-      </>
+      <SortDirection direction={value.direction} toggle={() => set("direction", -value.direction)} />
     );
   return compact ? (
     <div className="management-query-tools">
@@ -338,17 +331,9 @@ export function FilterBar({
         "monitor-filter-bar" + (interfaceMode ? " interface-filters" : "")
       }
     >
-      <div className="monitor-search-row">
-        {refreshControl && (
-          <span className="monitor-refresh-control">{refreshControl}</span>
-        )}
+      <MonitorSearchRow refresh={refreshControl} reset={toolbar} sort={direction} range={rangeControl}>
         {search}
-        <div className="actions">
-          {rangeControl}
-          {toolbar}
-          {direction}
-        </div>
-      </div>
+      </MonitorSearchRow>
       <div className="monitor-filter-controls">{controls}</div>
     </div>
   ) : (

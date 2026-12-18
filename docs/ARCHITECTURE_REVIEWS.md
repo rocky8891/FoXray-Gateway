@@ -153,3 +153,8 @@ proxy_observations.go 和 tunnel_observations.go 对阻断与本机接收使用�
 
 ## 2026-12-18 · v0.9.286 规则订阅与优先级
 分流配置 → RuleSubscriptions → previewFeed / updateList → mergeFeed → saveXraySettingsLocked。旧顺序受 layer 控制，切换到手工顺序后来源独立。Geo 定时更新走 installGeoFeed，和手工预览隔离。回退重新合并目标，不恢复旧节点或动作。见 [Go 回归](../backend/internal/gateway/rule_subscriptions_test.go)、[浏览器脚本](../tests/ui_regression_v0.9.286.cjs)。复验重点：JSON 乱序、分组策略冲突、旧草稿、Geo 缺标签与手机菜单。线上只校验升级前后规则摘要和服务状态，不实改来源或等待定时下载。
+
+## 2026-12-18 · v0.9.287 固定服务监控分区
+
+MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染趋势与明细，MonitorSearchRow 统一放置重置、排序和时间范围。去掉 useMonitorSections 及其 15 秒展示策略轮询。启动时 normalizeRetiredOverview 忽略三服务九视图的旧布局和分区键；展示策略白名单不再接受这些键，旧客户端混合提交时整次拒绝。首页、服务器监控和采集配置仍走原路径。活动连接沿用 useConnectionTableControls：业务明细在分页前按服务端字段排序，默认结束时间降序；隧道诊断只对当前列表排序，默认源地址升序。
+复验：[布局迁移回归](../backend/internal/gateway/monitor_layout_test.go)检查旧配置、写入拒绝及无关设置保存；[前端回归](../tests/ui_regression_v0.9.287.cjs)的三服务监控及连接用例检查 1440、768、390、320 px 下的单列顺序、控件位置和查询方向。另在合成数据上核验隧道列表、Tab 顺序、自定义范围和服务器布局入口。未在部署环境验证。

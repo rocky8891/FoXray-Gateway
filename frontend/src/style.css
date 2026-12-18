@@ -6187,10 +6187,6 @@ main>.main-page-heading{padding:0 0 var(--group-gap);margin:0 0 var(--group-gap)
 
 @media(max-width:999px){.overview-page .summary-v417.service-wireguard:not([data-adaptive-circles=true]) .service-tunnel-heading{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
-.monitor-section-editor .layout-preview-single{grid-template-columns:1fr;grid-template-rows:none;grid-auto-rows:minmax(60px,1fr);height:220px}
-.monitor-section-editor .layout-editor p{display:none}
-.monitor-section-choices{display:flex;flex-wrap:wrap;gap:12px 24px;margin:16px 0}
-.monitor-section-editor>.actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}
 header nav .nav-tab:is(:has(.home-icon),:has(.diagnostic-icon),:has(.monitoring-icon)){display:inline-flex;align-items:center;justify-content:center;gap:6px}
 
 .custom-theme-save{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.custom-theme-save>input{flex:1;min-width:120px}
@@ -6621,8 +6617,6 @@ html{scrollbar-color:var(--line) transparent}
 .monitor-module-layout-settings .form-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .monitor-view-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--group-gap);min-width:0}
 .monitor-view-layout>.panel{margin:0!important;min-width:0}
-.monitor-view-layout-double{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
-@media(max-width:999px){.monitor-view-layout-double{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:599px){.monitor-preview-tools{align-items:flex-start;flex-wrap:wrap}.monitor-module-layout-settings .form-grid{grid-template-columns:1fr}}
 
 /* embedded monitor dialog titles, compact chart headers and optional home footer. */

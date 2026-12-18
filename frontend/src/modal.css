@@ -115,3 +115,72 @@
 .modal-detail-tools > .copy-details {
   position: static;
 }
+
+/* Keep the toolbar, pagination and actions in view. Only the list flexes. */
+.modal.rule-target-dialog {
+  max-height: min(720px, 85dvh);
+}
+.rule-target-dialog > .modal-body {
+  display: flex;
+  flex-direction: column;
+  scrollbar-gutter: auto;
+}
+.rule-target-dialog .geo-tag-entries { display: contents; }
+.rule-target-dialog .geo-tag-switcher {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.rule-target-dialog .geo-tag-search { flex-basis: 0; }
+.rule-target-dialog :is(.modal-body, .geo-tag-entries) > * {
+  flex: none;
+  min-width: 0;
+  margin-block: 0;
+}
+.rule-target-dialog .modal-body .rule-target-full {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: none;
+  overscroll-behavior: contain;
+}
+.rule-target-dialog .rule-target-full + .resource-pagination {
+  margin-top: 0;
+  flex-wrap: wrap;
+  row-gap: var(--modal-control-gap);
+}
+.rule-target-dialog .resource-pagination nav {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .rule-target-dialog .resource-pagination { position: relative; }
+  .rule-target-dialog .resource-count {
+    display: flex;
+    align-items: center;
+    min-height: var(--button-height-compact);
+    max-width: calc(100% - 108px);
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .rule-target-dialog .resource-pagination nav {
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+  }
+  .rule-target-dialog .resource-pagination nav > span {
+    display: flex;
+    align-items: center;
+    flex: 0 1 var(--button-height-compact);
+    min-width: max-content;
+  }
+  .rule-target-dialog .resource-pagination .page-number {
+    flex: 1 0 auto;
+    min-width: 0;
+    white-space: nowrap;
+    padding-inline: 2px;
+  }
+  .rule-target-dialog .pagination-page-size { position: absolute; top: 0; right: 0; }
+}
+@media (max-height: 580px) {
+  .modal.rule-target-dialog { max-height: calc(100dvh - 24px); }
+  .rule-target-dialog .modal-body .rule-target-full { padding-block: 6px; min-height: 44px; }
+}

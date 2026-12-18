@@ -25,7 +25,6 @@ import { hasChanges } from "./settings_save";
 import { ExportButton, PaginatedCards } from "./resource_controls";
 import { NodeManagementIcon } from "./requirement_icons";
 import { TrueLatencyIcon } from "./requirement_icons";
-import { useMonitorSections } from "./monitor_sections";
 import { CaptureExclusionsEditor, VPNExclusionsEditor } from "./vpn_exclusions";
 import {
   useDiagnosticRunner,
@@ -157,7 +156,6 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
 }
 export function History({
   state,
-  act,
   module: selectedModule,
   range,
   viewControl,
@@ -165,7 +163,6 @@ export function History({
   wireGuardICMP,
 }: {
   state: State;
-  act: Act;
   module?: string;
   range?: TimeRange;
   viewControl?: React.ReactNode;
@@ -179,12 +176,13 @@ export function History({
     isWireGuard = module === "wireguard";
   const localRange = useTimeRange();
   const timeRange = range || localRange;
-  const [filters, setFilters] = useState<Filters>({
-      ...filterDefaults,
-      sort: module !== "xray" ? "latency" : filterDefaults.sort,
-      direction: isWireGuard ? 1 : filterDefaults.direction,
-      status: module !== "xray" ? "all" : "enabled",
-    }),
+  const defaults: Filters = {
+    ...filterDefaults,
+    sort: module !== "xray" ? "latency" : filterDefaults.sort,
+    direction: isWireGuard ? 1 : filterDefaults.direction,
+    status: module !== "xray" ? "all" : "enabled",
+  };
+  const [filters, setFilters] = useState<Filters>(defaults),
     [selectedKind, setKind] = useState("https"),
     [target, setTarget] = useState("all"),
     [peerTarget, setPeerTarget] = useState("all");
@@ -290,19 +288,10 @@ export function History({
     "#38c5cd",
     "#da83cb",
   ];
-  const layout = useMonitorSections(module, "latency", act, {
-    trend: {
-      kind: "line",
-      title: kind === "https" ? "真连接延迟" : "ICMP 延迟",
-      series: nodes.map((node) => node.name),
-      colors,
-    },
-  });
   return (
     <>
       <Panel className="latency-controls">
         <PageHeader
-          actions={layout.control}
           title="延迟监控"
           titleControl={viewControl}
           icon={<Activity size={20} />}
@@ -339,7 +328,9 @@ export function History({
                   !!filters.query ||
                   filters.group !== "all" ||
                   filters.protocol !== "all" ||
-                  filters.status !== (module === "xray" ? "enabled" : "all") ||
+                  filters.status !== defaults.status ||
+                  filters.sort !== defaults.sort ||
+                  filters.direction !== defaults.direction ||
                   target !== "all" ||
                   peerTarget !== "all" ||
                   timeRange.isChanged
@@ -354,12 +345,7 @@ export function History({
                   .filter(Boolean)
                   .join(" · ")}
                 onClick={() => {
-                  setFilters({
-                    ...filterDefaults,
-                    status: module !== "xray" ? "all" : "enabled",
-                    sort: module !== "xray" ? "latency" : filterDefaults.sort,
-                    direction: isWireGuard ? 1 : filterDefaults.direction,
-                  });
+                  setFilters(defaults);
                   setTarget("all");
                   setPeerTarget("all");
                   timeRange.reset();
@@ -398,144 +384,140 @@ export function History({
 
         <ErrorLine error={error || recent.error} />
       </Panel>
-      {layout.render({
-        trend: (
-          <Panel className="monitor-chart-card">
-            <PageHeader
-              title={kind === "https" ? "真连接延迟" : "ICMP 延迟"}
-              icon={
-                kind === "https" ? (
-                  <TrueLatencyIcon size={20} />
-                ) : (
-                  <Radio size={20} />
-                )
-              }
-              tone={kind === "https" ? "blue" : "purple"}
-              titleExtra={
-                <div className="inline-metrics chart-inline-stats">
-                  <span>
-                    <NodeManagementIcon size={14} className="traffic-total" />
-                    {isWireGuard ? "有记录的曲线" : "可读取节点"}{" "}
-                    <strong>
-                      {
-                        nodes.filter(
-                          (n) => (data?.series[n.id] || []).length > 0,
-                        ).length
-                      }{" "}
-                      / {nodes.length}
-                    </strong>
-                  </span>
-                </div>
-              }
-              description={kind === "https" ? "按成功请求加权。旧记录仅有当轮代表值，尝试次数未知。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
-            />
-            <div className="host-chart">
-              {chart.length ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chart} margin={TREND_MARGIN}>
-                    <CartesianGrid stroke="var(--line)" vertical={false} />
-                    <XAxis
-                      type="number"
-                      dataKey="time"
-                      domain={domain}
-                      ticks={timeTicks(domain)}
-                      interval={0}
-                      tickFormatter={formatAxisTime}
-                      allowDataOverflow={true}
-                      tick={<TimeAxisTick />}
-                      tickMargin={6}
-                      height={28}
-                    />
-                    <YAxis
-                      tick={<AlignedAxisTick format={(v) => v + " ms"} />}
-                      width={CHART_AXIS_WIDTH}
-                      domain={[0, "auto"]}
-                      stroke="var(--muted)"
-                    />
-                    <Tooltip
-                      labelFormatter={(v) => timestamp(v)}
-                      contentStyle={{
-                        background: "var(--card)",
-                        border: "1px solid var(--line)",
-                        borderRadius: "var(--radius)",
-                      }}
-                    />
-                    <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
-                      ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
-                      : "value"} />
-                    {nodes.map((n, i) => (
-                      <Line
-                        key={n.id}
-                        data={(data?.series[n.id] || []).map((r) => ({
-                          time: r.time,
-                          [n.id]:
-                            r.latency != null && Number(r.latency) >= 0
-                              ? r.latency
-                              : null,
-                        }))}
-                        name={n.name}
-                        dataKey={n.id}
-                        stroke={colors[i % colors.length]}
-                        strokeWidth={1.6}
-                        dot={false}
-                        connectNulls={false}
-                        isAnimationActive={false}
-                      />
-                    ))}
-                  </LineChart>
-                </ResponsiveContainer>
+      <div className="monitor-view-layout" data-module={module} data-view="latency">
+        <Panel className="monitor-chart-card">
+          <PageHeader
+            title={kind === "https" ? "真连接延迟" : "ICMP 延迟"}
+            icon={
+              kind === "https" ? (
+                <TrueLatencyIcon size={20} />
               ) : (
-                <Empty>所选时间范围暂无检测记录</Empty>
-              )}
-            </div>
-          </Panel>
-        ),
-        recent: (
-          <Panel className="monitor-chart-card">
-            <h3 className="metric-heading tone-blue">
-              <Timer size={20} />
-              最近检测
-            </h3>
-            <ErrorLine error={recent.error} />
-            <PaginatedCards
-              className="recent-node-list"
-              resetKey={(isWireGuard ? nodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
-            >
-              {recentNodes.map((n) => {
-                const rows = recentSeries[n.id] || [];
-                const status = isWireGuard
-                  ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
-                    : !rows.length ? "待检测"
-                      : validMonitorLatency(n.metrics.latency_ms) ? "可达" : "未取得有效延迟"
-                  : n.enabled ? "已启用" : "已停用";
-                return (
-                  <div className="recent-row" key={n.id}>
-                    <span className="ellipsis" title={n.name}>
-                      {n.name}
-                    </span>
-                    <span
-                      className={
-                        "state-label " + (n.enabled ? "accent" : "muted")
-                      }
-                      title={status}
-                    >
-                      {n.enabled ? (
-                        <CircleCheck size={16} aria-label={status} />
-                      ) : (
-                        <CircleMinus size={16} aria-label={status} />
-                      )}
-                    </span>
-                    {isWireGuard && !rows.length
-                      ? <small className="muted">{status}</small>
-                      : <RecentDots rows={rows} kind={kind} />}
-                  </div>
-                );
-              })}
-            </PaginatedCards>
-            {!nodes.length && <Empty />}
-          </Panel>
-        ),
-      })}
+                <Radio size={20} />
+              )
+            }
+            tone={kind === "https" ? "blue" : "purple"}
+            titleExtra={
+              <div className="inline-metrics chart-inline-stats">
+                <span>
+                  <NodeManagementIcon size={14} className="traffic-total" />
+                  {isWireGuard ? "有记录的曲线" : "可读取节点"}{" "}
+                  <strong>
+                    {
+                      nodes.filter(
+                        (n) => (data?.series[n.id] || []).length > 0,
+                      ).length
+                    }{" "}
+                    / {nodes.length}
+                  </strong>
+                </span>
+              </div>
+            }
+            description={kind === "https" ? "按成功请求加权。旧记录仅有当轮代表值，尝试次数未知。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+          />
+          <div className="host-chart">
+            {chart.length ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chart} margin={TREND_MARGIN}>
+                  <CartesianGrid stroke="var(--line)" vertical={false} />
+                  <XAxis
+                    type="number"
+                    dataKey="time"
+                    domain={domain}
+                    ticks={timeTicks(domain)}
+                    interval={0}
+                    tickFormatter={formatAxisTime}
+                    allowDataOverflow={true}
+                    tick={<TimeAxisTick />}
+                    tickMargin={6}
+                    height={28}
+                  />
+                  <YAxis
+                    tick={<AlignedAxisTick format={(v) => v + " ms"} />}
+                    width={CHART_AXIS_WIDTH}
+                    domain={[0, "auto"]}
+                    stroke="var(--muted)"
+                  />
+                  <Tooltip
+                    labelFormatter={(v) => timestamp(v)}
+                    contentStyle={{
+                      background: "var(--card)",
+                      border: "1px solid var(--line)",
+                      borderRadius: "var(--radius)",
+                    }}
+                  />
+                  <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
+                    ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
+                    : "value"} />
+                  {nodes.map((n, i) => (
+                    <Line
+                      key={n.id}
+                      data={(data?.series[n.id] || []).map((r) => ({
+                        time: r.time,
+                        [n.id]:
+                          r.latency != null && Number(r.latency) >= 0
+                            ? r.latency
+                            : null,
+                      }))}
+                      name={n.name}
+                      dataKey={n.id}
+                      stroke={colors[i % colors.length]}
+                      strokeWidth={1.6}
+                      dot={false}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <Empty>所选时间范围暂无检测记录</Empty>
+            )}
+          </div>
+        </Panel>
+        <Panel className="monitor-chart-card">
+          <h3 className="metric-heading tone-blue">
+            <Timer size={20} />
+            最近检测
+          </h3>
+          <ErrorLine error={recent.error} />
+          <PaginatedCards
+            className="recent-node-list"
+            resetKey={(isWireGuard ? nodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
+          >
+            {recentNodes.map((n) => {
+              const rows = recentSeries[n.id] || [];
+              const status = isWireGuard
+                ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
+                  : !rows.length ? "待检测"
+                    : validMonitorLatency(n.metrics.latency_ms) ? "可达" : "未取得有效延迟"
+                : n.enabled ? "已启用" : "已停用";
+              return (
+                <div className="recent-row" key={n.id}>
+                  <span className="ellipsis" title={n.name}>
+                    {n.name}
+                  </span>
+                  <span
+                    className={
+                      "state-label " + (n.enabled ? "accent" : "muted")
+                    }
+                    title={status}
+                  >
+                    {n.enabled ? (
+                      <CircleCheck size={16} aria-label={status} />
+                    ) : (
+                      <CircleMinus size={16} aria-label={status} />
+                    )}
+                  </span>
+                  {isWireGuard && !rows.length
+                    ? <small className="muted">{status}</small>
+                    : <RecentDots rows={rows} kind={kind} />}
+                </div>
+              );
+            })}
+          </PaginatedCards>
+          {!nodes.length && <Empty />}
+        </Panel>
+      </div>
     </>
   );
 }

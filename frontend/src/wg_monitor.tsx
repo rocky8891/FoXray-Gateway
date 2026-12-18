@@ -260,13 +260,11 @@ export function WireGuardHub({ act }: { act: Act }) {
 }
 export function WireGuardMonitor({
   state,
-  act,
   view,
   range,
   viewControl,
 }: {
   state: State;
-  act: Act;
   view: string;
   range: TimeRange;
   viewControl?: React.ReactNode;
@@ -305,7 +303,6 @@ export function WireGuardMonitor({
       {view === "traffic" ? (
         <TrafficPage
           state={scoped}
-          act={act}
           module="wireguard"
           viewControl={viewControl}
           range={range}
@@ -313,7 +310,6 @@ export function WireGuardMonitor({
       ) : (
         <>
           <History
-            act={act}
             state={scoped}
             module="wireguard"
             range={range}

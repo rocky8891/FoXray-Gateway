@@ -581,7 +581,7 @@ function App() {
         content = <Subscriptions state={state} act={act} refresh={refresh} />;
         break;
       case "history":
-        content = <History state={state} act={act} />;
+        content = <History state={state} />;
         break;
       case "switches":
         content = <Switches />;
@@ -611,7 +611,7 @@ function App() {
         content = <NetworkHub act={act} />;
         break;
       case "traffic":
-        content = <TrafficPage state={state} act={act} />;
+        content = <TrafficPage state={state} />;
         break;
       case "firewall":
         content = <FirewallPage act={act} />;

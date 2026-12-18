@@ -1,10 +1,8 @@
 import { choices, MonitorActions } from "./monitor_actions";
 import { Pagination } from "./resource_controls";
-import { ResetFilters } from "./list_controls";
+import { MonitorSearchRow, ResetFilters, SortDirection } from "./list_controls";
 import { useConnectionTableControls, type HistoryTableView } from "./connection_table_controls";
 import { AdaptiveSearch } from "./adaptive_search";
-import { useMonitorSections } from "./monitor_sections";
-import type { Act } from "./nodes";
 import { ConnectionIcon } from "./monitor_icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -35,13 +33,11 @@ import {
 export function ConnectionsPage({
   saveDetails,
   module,
-  act,
   range,
   viewControl,
 }: {
   module: string;
   saveDetails: boolean;
-  act: Act;
   range: TimeRange;
   viewControl?: ReactNode;
 }) {
@@ -52,20 +48,6 @@ export function ConnectionsPage({
     [metric, setMetric] = useState("count");
   const [stat, setStat] = useState("count");
   const [excludeProbes, setExcludeProbes] = useState(false);
-  const layout = useMonitorSections(module, "connections", act, {
-    trend:
-      scope === "transport"
-        ? {
-            kind: "message",
-            title: "活动连接",
-            message: "隧道传输诊断仅展示当前列表；切换业务连接可查看历史曲线。",
-          }
-        : {
-            kind: "area",
-            title: "活动连接",
-            series: metric === "count" ? ["活动连接"] : ["上传", "下载"],
-          },
-  });
   const [terms, setTerms] = useState<Record<string,string>>({});
   const query=terms[module]||"";
   const setQuery=(value:string)=>setTerms(old=>({...old,[module]:value}));
@@ -206,7 +188,6 @@ export function ConnectionsPage({
     <div className="connections-page">
       <Panel className="connections-controls">
         <PageHeader
-          actions={layout.control}
           title="活动连接监控"
           titleControl={viewControl}
           icon={<ConnectionIcon size={20} />}
@@ -244,7 +225,56 @@ export function ConnectionsPage({
           }
         />
         {query && <div className="small path-summary">{module} · {query}{historyMode && settledQuery!==query.trim()?" · 搜索中…":""}<button type="button" className="link-button" onClick={()=>{setQuery("");setSettledQuery("")}}>清除搜索</button></div>}
-        <div className="monitor-search-row">
+        <MonitorSearchRow
+          refresh={
+            <Button
+              onClick={() => {
+                void r.refresh();
+                void chart.refresh();
+              }}
+            >
+              <RefreshCw size={14} />
+              刷新
+            </Button>
+          }
+          reset={
+            <ResetFilters
+              active={
+                excludeProbes || stat !== "count" || !!query || detailsTable.active ||
+                protocol !== "all" ||
+                iface !== "all" ||
+                node !== "all" ||
+                status !== "all" ||
+                scope !== "business" ||
+                range.isChanged
+              }
+              summary={[
+                query && `搜索：${query}`,
+                `协议：${protocol}`,
+                `接口：${iface}`,
+                `状态：${status}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={() => {
+                detailsTable.reset();
+                if (!historyMode) setQuery("");
+                setSettledQuery("");
+                setProtocol("all");
+                setIface("all");
+                setNode("all");
+                setStatus("all");
+                setMetric("count");
+                setStat("count");
+                setExcludeProbes(false);
+                range.reset();
+                setScope("business");
+              }}
+            />
+          }
+          sort={<SortDirection direction={detailsTable.direction} toggle={detailsTable.toggleDirection} />}
+          range={<TimeRangeControl range={range} />}
+        >
           <AdaptiveSearch>
             <Search size={18} />
             <input
@@ -255,48 +285,7 @@ export function ConnectionsPage({
               placeholder="查询源、目标、域名、接口或节点"
             />
           </AdaptiveSearch>
-          <TimeRangeControl range={range} />
-          <ResetFilters
-            active={
-              excludeProbes || stat !== "count" || !!query || Object.keys(historyTableView.filters).length>0 || !!historyTableView.sort ||
-              protocol !== "all" ||
-              iface !== "all" ||
-              node !== "all" ||
-              status !== "all" ||
-              scope !== "business" ||
-              range.isChanged
-            }
-            summary={[
-              query && `搜索：${query}`,
-              `协议：${protocol}`,
-              `接口：${iface}`,
-              `状态：${status}`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            onClick={() => {
-              setQuery("");setSettledQuery("");setHistoryTableView({filters:{},sort:null});
-              setProtocol("all");
-              setIface("all");
-              setNode("all");
-              setStatus("all");
-              setMetric("count");
-              setStat("count");
-              setExcludeProbes(false);
-              range.reset();
-              setScope("business");
-            }}
-          />
-          <Button
-            onClick={() => {
-              void r.refresh();
-              void chart.refresh();
-            }}
-          >
-            <RefreshCw size={14} />
-            刷新
-          </Button>
-        </div>
+        </MonitorSearchRow>
         <div className="filter-bar connections-filters">
           <Field label="连接范围">
             <select
@@ -396,246 +385,242 @@ export function ConnectionsPage({
           </Field>
         </div>
       </Panel>
-      {layout.render({
-        trend: (
-          <Panel className="connections-chart-panel monitor-chart-card">
-            <PageHeader
-              title="活动连接"
-              description={scope !== "transport" && width > 0 && (
-                <ul>
-                  <li>实际汇总 {width} 秒{hasQuality && <>，有效采样 {rounds("sample_count")} 轮</>}。</li>
-                  {hasQuality && module === "xray" && <li>出口待确认 {rounds("pending_rounds")} 轮。</li>}
-                  {hasQuality && <li>采集受限 {rounds("limited_rounds")} 轮，失败 {rounds("failed_rounds")} 轮。</li>}
-                  {legacyWarning && <li>旧版记录未保存具体异常原因。</li>}
-                  {stat !== "count" && metric === "count" && chartRows.some(row => row[stat] == null && row.count != null) && <li>旧数据仅有峰值。</li>}
-                </ul>
-              )}
-              titleExtra={
-                <div className="inline-metrics chart-inline-stats">
-                  <span>
-                    <ConnectionIcon size={14} className="traffic-total" />
-                    {scope === "transport" ? "传输连接" : module === "xray" ? "当前已确认代理" : "当前活动"}
-                    <strong>{scope === "transport" ? rows.length : summary.available && proxyReady ? String(summary.count ?? "—") : "—"}</strong>
-                  </span>
-                  {historyMode && module === "xray" && summary.available === true && <span>出口待确认 <strong>{String(summary.unclassified_count ?? "—")}</strong></span>}
-                  {historyMode && <span>范围峰值 <strong>{peak ?? "—"}</strong></span>}
-                  {summary.limited === true && <span>当前采集受限</span>}
-                  {!historyMode && <span>
-                    <Clock size={14} className="traffic-total" />
-                    采集时间 {timestamp(r.data?.time)}
-                  </span>}
-                </div>
-              }
-              actions={historyMode && metric === "count" && <MonitorActions label="连接统计方式" summary={statName}
-                items={choices([["count", "采样峰值"], ["mean", "区间均值"], ["latest", "末次采样"]], stat, setStat)} />}
-              icon={<ChartNoAxesCombined size={20} />}
-            />
-            {scope !== "transport" && (
-              <>
-                <ErrorLine
-                  error={chart.error || String(chart.data?.error || "")}
-                />
-                {chartRows.some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
-                {proxyReady ? <HostChart
-                  data={trend}
-                  adaptiveTimeLabels
-                  fields={
-                    metric === "count" ? [stat] : ["upload", "download"]
-                  }
-                  labels={metric === "count" ? [(module === "xray" ? "已确认代理" : "活动连接") + statName] : ["上传峰值", "下载峰值"]}
-                  unit={metric === "count" ? "count" : "rate"}
-                  domain={[
-                    Number(chart.data?.start || Date.now() / 1000 - 86400),
-                    Number(chart.data?.end || Date.now() / 1000),
-                  ]}
-                /> : <div className="host-chart"><Empty>等待新的代理业务连接采样，旧入口总量不作为代理曲线展示。</Empty></div>}
-              </>
+      <div className="monitor-view-layout" data-module={module} data-view="connections">
+        <Panel className="connections-chart-panel monitor-chart-card">
+          <PageHeader
+            title="活动连接"
+            description={scope !== "transport" && width > 0 && (
+              <ul>
+                <li>实际汇总 {width} 秒{hasQuality && <>，有效采样 {rounds("sample_count")} 轮</>}。</li>
+                {hasQuality && module === "xray" && <li>出口待确认 {rounds("pending_rounds")} 轮。</li>}
+                {hasQuality && <li>采集受限 {rounds("limited_rounds")} 轮，失败 {rounds("failed_rounds")} 轮。</li>}
+                {legacyWarning && <li>旧版记录未保存具体异常原因。</li>}
+                {stat !== "count" && metric === "count" && chartRows.some(row => row[stat] == null && row.count != null) && <li>旧数据仅有峰值。</li>}
+              </ul>
             )}
-          </Panel>
-        ),
-        details: (
-          <Panel className="connections-table-panel">
-            <PageHeader title="连接详情"
-              titleExtra={<div className="inline-metrics chart-inline-stats">
-                <span>匹配 {historyMode ? count ?? "—" : rows.length} 条</span>
-                <span><ArrowUp size={14} className="traffic-up" />观测上传 {total("upload")}</span>
-                <span><ArrowDown size={14} className="traffic-down" />观测下载 {total("download")}</span>
-              </div>}
-              actions={historyMode && module === "warp" && <label className="inline-metrics"><input type="checkbox" checked={excludeProbes} onChange={e=>setExcludeProbes(e.target.checked)} />隐藏系统检测</label>}
-              icon={<List size={20} />}
-              description={<ul>
-                {historyMode && !saveDetails && <li>历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</li>}
-                <li><strong>排序筛选：</strong>通过列头按字段操作；字节、速率和时长按数值比较。</li>
-                <li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li>
-              </ul>}
-            />
-            <Table
-              columnSizingKey={"connections-" + module}
-              toolbar={detailsTable.toolbar}
-              rows={detailsTable.rows}
-              keepHeaders
-              paginate={!historyMode}
-              paginationResetKey={detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
-              total={list(pageData?.items).length}
-              rowKey={(v) => `${v.id}:${v.first_seen ?? ""}`}
-              columns={detailsTable.columns([
-                {
-                  key: "serial",
-                  label: "序号",
-                  render: (_, i) => (historyMode ? start : 0) + i + 1,
-                },
-                {
-                  key: "source",
-                  label: "源",
-                  render: (v) => <span className="connection-address" title={String(v.source)}>{String(v.source)}</span>,
-                },
-                {
-                  key: "destination",
-                  label: "目标",
-                  render: (v) => <span className="connection-address" title={String(v.destination)}>{String(v.destination)}</span>,
-                },
-                {
-                  key: "protocol",
-                  label: "协议",
-                  render: (v) => String(v.protocol).toUpperCase(),
-                },
-                {
-                  key: "destination_port",
-                  label: "端口",
-                  render: v => String(v.destination_port || "any"),
-                },
-                {
-                  key: "application_protocol",
-                  label: "应用",
-                  render: v => v.application_protocol === "bittorrent" ? "BitTorrent" : v.application_protocol ? String(v.application_protocol).toUpperCase() : "未识别",
-                },
-                {
-                  key: "domain",
-                  label: "域名",
-                  render: (v) => (
-                    <span className="connection-domain" title={[String(v.domain || "未观测"), String(v.domain_note || "")].filter(Boolean).join("\n")}>
-                      {String(v.domain || "未观测")}{v.domain_basis === "DNS 推断" && "（DNS 推断）"}
-                    </span>
-                  ),
-                },
-                {
-                  key: "state",
-                  label: "状态",
-                  render: (v) =>
-                    ["近期有流量", "Active"].includes(String(v.state)) ? (
-                      <span className="connection-active-status">
-                        Active <SettingInfo label="Active" text={String(v.state_note || "近期有流量")} />
-                      </span>
-                    ) : (
-                      <span title={String(v.state_note || "")}>{String(v.state)}</span>
-                    ),
-                },
-                ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认"}</span>}] : []),
-                {
-                  key: "interface",
-                  label: "接口",
-                  render: (v) => (
-                    <>
-                      <span>
-                        {String(
-                          v.interface || "未识别",
-                        )}
-                      </span>
-                      <small>{v.system_probe === true ? "系统检测 · FoXray" : String(v.kind || "")}</small>
-                    </>
-                  ),
-                },
-                {
-                  key: "upload",
-                  label: "上传数据／速率",
-                  render: (v) => (
-                    <>
-                      {v.upload == null ? "—" : formatCapacity(v.upload)}
-                      <small>
-                        {v.upload_bps == null ? "—" : formatRate(v.upload_bps)}
-                      </small>
-                    </>
-                  ),
-                },
-                {
-                  key: "download",
-                  label: "下载数据／速率",
-                  render: (v) => (
-                    <>
-                      {v.download == null ? "—" : formatCapacity(v.download)}
-                      <small>
-                        {v.download_bps == null
-                          ? "—"
-                          : formatRate(v.download_bps)}
-                      </small>
-                    </>
-                  ),
-                },
-                ...(historyMode ? [
-                  {
-                    key: "first_seen",
-                    label: "开始时间",
-                    render: (row: Dict) => <time title="首次观测时间">{timestamp(row.first_seen)}</time>,
-                  },
-                  {
-                    key: "last_packet",
-                    label: "结束时间",
-                    render: (row: Dict) => <time title="最后观测到数据包的时间">{timestamp(row.last_packet)}</time>,
-                  },
-                ] : []),
-                {
-                  key: "age",
-                  label: "观测时长",
-                  render: (v) =>
-                    Math.floor(Number(v.observed_seconds || 0)) + " 秒",
-                },
-                {
-                  key: "actions",
-                  label: "操作",
-                  render: (v) => (
-                    <Button disabled={detailRequest} onClick={() => void fetchDetail(v)}>详情</Button>
-                  ),
-                },
-              ])}
-            />
-
-            {historyMode && count !== undefined && <Pagination value={{
-              automatic: false,
-              autoPageSize: undefined,
-              items: [],
-              page,
-              pageSize: historyPageSize,
-              pageCount: Math.max(1, Math.ceil(count / historyPageSize)),
-              start: Math.min(start, Math.max(0, count - 1)),
-              end: Math.min(start + historyPageSize, count),
-              count,
-              setPage: (number) => setHistoryPage({ key: queryKey, number }),
-              setPageSize: (size) => {
-                setHistoryPageSize(size ?? 10);
-                setHistoryPage({ key: queryKey, number: 1 });
+            titleExtra={
+              <div className="inline-metrics chart-inline-stats">
+                <span>
+                  <ConnectionIcon size={14} className="traffic-total" />
+                  {scope === "transport" ? "传输连接" : module === "xray" ? "当前已确认代理" : "当前活动"}
+                  <strong>{scope === "transport" ? rows.length : summary.available && proxyReady ? String(summary.count ?? "—") : "—"}</strong>
+                </span>
+                {historyMode && module === "xray" && summary.available === true && <span>出口待确认 <strong>{String(summary.unclassified_count ?? "—")}</strong></span>}
+                {historyMode && <span>范围峰值 <strong>{peak ?? "—"}</strong></span>}
+                {summary.limited === true && <span>当前采集受限</span>}
+                {!historyMode && <span>
+                  <Clock size={14} className="traffic-total" />
+                  采集时间 {timestamp(r.data?.time)}
+                </span>}
+              </div>
+            }
+            actions={historyMode && metric === "count" && <MonitorActions label="连接统计方式" summary={statName}
+              items={choices([["count", "采样峰值"], ["mean", "区间均值"], ["latest", "末次采样"]], stat, setStat)} />}
+            icon={<ChartNoAxesCombined size={20} />}
+          />
+          {scope !== "transport" && (
+            <>
+              <ErrorLine
+                error={chart.error || String(chart.data?.error || "")}
+              />
+              {chartRows.some(row => row.aggregation === "legacy_group_peak_sum") && <p className="small muted">部分旧记录为分组峰值之和，可能高估同时并发。</p>}
+              {proxyReady ? <HostChart
+                data={trend}
+                adaptiveTimeLabels
+                fields={
+                  metric === "count" ? [stat] : ["upload", "download"]
+                }
+                labels={metric === "count" ? [(module === "xray" ? "已确认代理" : "活动连接") + statName] : ["上传峰值", "下载峰值"]}
+                unit={metric === "count" ? "count" : "rate"}
+                domain={[
+                  Number(chart.data?.start || Date.now() / 1000 - 86400),
+                  Number(chart.data?.end || Date.now() / 1000),
+                ]}
+              /> : <div className="host-chart"><Empty>等待新的代理业务连接采样，旧入口总量不作为代理曲线展示。</Empty></div>}
+            </>
+          )}
+        </Panel>
+        <Panel className="connections-table-panel">
+          <PageHeader title="连接详情"
+            titleExtra={<div className="inline-metrics chart-inline-stats">
+              <span>匹配 {historyMode ? count ?? "—" : rows.length} 条</span>
+              <span><ArrowUp size={14} className="traffic-up" />观测上传 {total("upload")}</span>
+              <span><ArrowDown size={14} className="traffic-down" />观测下载 {total("download")}</span>
+            </div>}
+            actions={historyMode && module === "warp" && <label className="inline-metrics"><input type="checkbox" checked={excludeProbes} onChange={e=>setExcludeProbes(e.target.checked)} />隐藏系统检测</label>}
+            icon={<List size={20} />}
+            description={<ul>
+              {historyMode && !saveDetails && <li>历史连接明细已关闭。仍显示实时连接及保留期内的已有明细，连接趋势继续采集。</li>}
+              <li><strong>排序筛选：</strong>点击列头选择排序字段，上方升降序按钮切换方向。字节、速率和时长按数值比较。</li>
+              <li><strong>数据范围：</strong>历史搜索、列头筛选、排序与顶部汇总都覆盖所选时间范围内的明细。字节为匹配连接的观测累计值，可能包含所选时间之外的字节。趋势曲线仍显示模块采样，不随明细关键词或列筛选变化。历史明细最长保留 7 天，最多 256 MiB，按活动连接设置中的更低上限执行。开始与结束时间分别取首次观测和最后观测到数据包的时间。 Xray 历史搜索 youtube 时也包含已识别的 googlevideo.com。</li>
+            </ul>}
+          />
+          <Table
+            columnSizingKey={"connections-" + module}
+            toolbar={detailsTable.toolbar}
+            rows={detailsTable.rows}
+            keepHeaders
+            paginate={!historyMode}
+            paginationResetKey={detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
+            total={list(pageData?.items).length}
+            rowKey={(v) => `${v.id}:${v.first_seen ?? ""}`}
+            columns={detailsTable.columns([
+              {
+                key: "serial",
+                label: "序号",
+                render: (_, i) => (historyMode ? start : 0) + i + 1,
               },
-            }} />}
-            {historyMode && count === undefined && pageData && !pageData.error && <ErrorLine error="历史连接总数暂不可用，请刷新或缩小时间范围。" />}
-            <ErrorLine error={detailError} />
-            {detail && (
-              <Modal
-                title="活动连接详情"
-                copyText={JSON.stringify(detail, null, 2)}
-                onClose={() => setDetail(null)}
-                wide
-              >
-                {detail.historyDetail === true && <dl>
-                  <dt>开始时间（首次观测）</dt>
-                  <dd>{timestamp(detail.first_seen)}</dd>
-                  <dt>结束时间（最后观测到数据包）</dt>
-                  <dd>{timestamp(detail.last_packet)}</dd>
-                </dl>}
-                <JsonDetails data={detail} />
-              </Modal>
-            )}
-          </Panel>
-        ),
-      })}
+              {
+                key: "source",
+                label: "源",
+                render: (v) => <span className="connection-address" title={String(v.source)}>{String(v.source)}</span>,
+              },
+              {
+                key: "destination",
+                label: "目标",
+                render: (v) => <span className="connection-address" title={String(v.destination)}>{String(v.destination)}</span>,
+              },
+              {
+                key: "protocol",
+                label: "协议",
+                render: (v) => String(v.protocol).toUpperCase(),
+              },
+              {
+                key: "destination_port",
+                label: "端口",
+                render: v => String(v.destination_port || "any"),
+              },
+              {
+                key: "application_protocol",
+                label: "应用",
+                render: v => v.application_protocol === "bittorrent" ? "BitTorrent" : v.application_protocol ? String(v.application_protocol).toUpperCase() : "未识别",
+              },
+              {
+                key: "domain",
+                label: "域名",
+                render: (v) => (
+                  <span className="connection-domain" title={[String(v.domain || "未观测"), String(v.domain_note || "")].filter(Boolean).join("\n")}>
+                    {String(v.domain || "未观测")}{v.domain_basis === "DNS 推断" && "（DNS 推断）"}
+                  </span>
+                ),
+              },
+              {
+                key: "state",
+                label: "状态",
+                render: (v) =>
+                  ["近期有流量", "Active"].includes(String(v.state)) ? (
+                    <span className="connection-active-status">
+                      Active <SettingInfo label="Active" text={String(v.state_note || "近期有流量")} />
+                    </span>
+                  ) : (
+                    <span title={String(v.state_note || "")}>{String(v.state)}</span>
+                  ),
+              },
+              ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认"}</span>}] : []),
+              {
+                key: "interface",
+                label: "接口",
+                render: (v) => (
+                  <>
+                    <span>
+                      {String(
+                        v.interface || "未识别",
+                      )}
+                    </span>
+                    <small>{v.system_probe === true ? "系统检测 · FoXray" : String(v.kind || "")}</small>
+                  </>
+                ),
+              },
+              {
+                key: "upload",
+                label: "上传数据／速率",
+                render: (v) => (
+                  <>
+                    {v.upload == null ? "—" : formatCapacity(v.upload)}
+                    <small>
+                      {v.upload_bps == null ? "—" : formatRate(v.upload_bps)}
+                    </small>
+                  </>
+                ),
+              },
+              {
+                key: "download",
+                label: "下载数据／速率",
+                render: (v) => (
+                  <>
+                    {v.download == null ? "—" : formatCapacity(v.download)}
+                    <small>
+                      {v.download_bps == null
+                        ? "—"
+                        : formatRate(v.download_bps)}
+                    </small>
+                  </>
+                ),
+              },
+              ...(historyMode ? [
+                {
+                  key: "first_seen",
+                  label: "开始时间",
+                  render: (row: Dict) => <time title="首次观测时间">{timestamp(row.first_seen)}</time>,
+                },
+                {
+                  key: "last_packet",
+                  label: "结束时间",
+                  render: (row: Dict) => <time title="最后观测到数据包的时间">{timestamp(row.last_packet)}</time>,
+                },
+              ] : []),
+              {
+                key: "age",
+                label: "观测时长",
+                render: (v) =>
+                  Math.floor(Number(v.observed_seconds || 0)) + " 秒",
+              },
+              {
+                key: "actions",
+                label: "操作",
+                render: (v) => (
+                  <Button disabled={detailRequest} onClick={() => void fetchDetail(v)}>详情</Button>
+                ),
+              },
+            ])}
+          />
+
+          {historyMode && count !== undefined && <Pagination value={{
+            automatic: false,
+            autoPageSize: undefined,
+            items: [],
+            page,
+            pageSize: historyPageSize,
+            pageCount: Math.max(1, Math.ceil(count / historyPageSize)),
+            start: Math.min(start, Math.max(0, count - 1)),
+            end: Math.min(start + historyPageSize, count),
+            count,
+            setPage: (number) => setHistoryPage({ key: queryKey, number }),
+            setPageSize: (size) => {
+              setHistoryPageSize(size ?? 10);
+              setHistoryPage({ key: queryKey, number: 1 });
+            },
+          }} />}
+          {historyMode && count === undefined && pageData && !pageData.error && <ErrorLine error="历史连接总数暂不可用，请刷新或缩小时间范围。" />}
+          <ErrorLine error={detailError} />
+          {detail && (
+            <Modal
+              title="活动连接详情"
+              copyText={JSON.stringify(detail, null, 2)}
+              onClose={() => setDetail(null)}
+              wide
+            >
+              {detail.historyDetail === true && <dl>
+                <dt>开始时间（首次观测）</dt>
+                <dd>{timestamp(detail.first_seen)}</dd>
+                <dt>结束时间（最后观测到数据包）</dt>
+                <dd>{timestamp(detail.last_packet)}</dd>
+              </dl>}
+              <JsonDetails data={detail} />
+            </Modal>
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }

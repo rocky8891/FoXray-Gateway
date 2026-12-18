@@ -148,7 +148,7 @@ function GeoTagEntries({
             <p className="muted">正在从共享规则库读取 {kind}:{tag}…</p>
           ) : items.length ? (
             <>
-              <pre className="rule-target-full">{items.join("\n")}</pre>
+              <pre className="rule-target-full" tabIndex={0} aria-label={geoEntryLabel(kind)}>{items.join("\n")}</pre>
               <Pagination
                 value={{
                   automatic: false,
@@ -208,7 +208,7 @@ export function GeoTagTargetsModal({
   }, [normalized.join("\n"), activeTag]);
   const title = `${captions[kind]} 标签${ruleName ? ` · ${ruleName}` : ""} · 共 ${normalized.length} 个标签`;
   return (
-    <Modal title={title} onClose={onClose} wide>
+    <Modal title={title} onClose={onClose} wide className={editing ? "" : "rule-target-dialog"}>
       {editing ? (
         <>
           <Field label={`${captions[kind]} 标签（每行一个）`}>

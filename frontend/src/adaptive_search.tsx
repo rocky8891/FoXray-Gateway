@@ -14,6 +14,14 @@ export function AdaptiveSearch({ children, tableWidthKey }: { children: ReactNod
       );
     if (!root || !bar) return;
     const measure = () => {
+      if (fieldRef.current?.contains(document.activeElement)) return;
+      // A full-width monitor action group sits below the search field.
+      const actions = bar.querySelector<HTMLElement>(":scope.monitor-search-row > .actions");
+      if (actions && actions.offsetWidth >= bar.clientWidth) {
+        const refresh = bar.querySelector<HTMLElement>(".monitor-refresh-control");
+        setCollapsed(bar.clientWidth - (refresh?.offsetWidth ?? 0) - 8 < 160);
+        return;
+      }
       const tools = Array.from(
         bar.querySelectorAll<HTMLElement>(
           ".button,.detection-split,.warp-protocol-controls,.icon-select-trigger,.filter-summary",
@@ -27,7 +35,6 @@ export function AdaptiveSearch({ children, tableWidthKey }: { children: ReactNod
         (n, e) => n + e.getBoundingClientRect().width + 8,
         0,
       );
-      if (fieldRef.current?.contains(document.activeElement)) return;
       setCollapsed(bar.clientWidth - occupied < 220 || (bar.closest(".proxy-records-layout") && bar.clientWidth<490 ? true:false));
     };
     measure();
