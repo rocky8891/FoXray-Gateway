@@ -110,4 +110,6 @@ journalctl -u foxray.service -n 60 --no-pager
 
 WARP 使用 systemd 文件系统保护并移除 CAP_SYS_ADMIN，保留网络命名空间中的网络管理能力，防止解除 DNS 文件挂载后覆盖宿主机解析器。检测到旧隔离失效时，部署步骤会修复并重连一次，验证通过才切换宿主机 DNS。
 
-本版一起安装、启用并按顺序启动 FoXray 和策略 DNS。正常使用只需启动 `foxray.service`，它会拉起 `foxray-dns.service`，后者等待网络在线。重启管理页面不打断已有解析。独立 DNS 仍可单独启动。受管主单元或同名片段发生冲突时安装停止，不覆盖其他服务配置。核对健康接口的 `dns_ready:true` 和 DNS 的版本、端口、入口自检结果；域名查询还需从客户端验证。详见[运维手册](docs/OPERATIONS_v0.9.289.md)。
+本版一起安装、启用并按顺序启动 FoXray 和策略 DNS。正常使用只需启动 `foxray.service`，它会拉起 `foxray-dns.service`，后者等待网络在线。单独停止或重启管理服务不打断已有解析。独立 DNS 仍可单独启动。受管主单元或同名片段发生冲突时安装停止，不覆盖其他服务配置。
+
+安装器要求本机管理接口返回 `ok:true`、`dns_ready:true`，两端均为 v0.9.289，且 DNS 自检返回的进程号与 systemd 的 MainPID 一致。仅有旧策略应答不会通过验收。通过后才继续配置 dnsmasq。域名查询还需从客户端验证。详见[运维手册](docs/OPERATIONS_v0.9.289.md)。

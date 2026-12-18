@@ -333,11 +333,22 @@ systemctl enable foxray.service foxray-dns.service >/dev/null
 [[ $xray != true ]] || systemctl enable foxray-engine.service >/dev/null
 # Start both in one ordered transaction, including a previously running worker.
 systemctl restart foxray.service foxray-dns.service
+verify_foxray_dns() {
+  local endpoint="$listen" pid
+  if [[ ${listen%:*} == 0.0.0.0 ]]; then endpoint="127.0.0.1:${listen##*:}"; fi
+  # A worker can already serve its last saved policy while the manager is still starting.
+  curl --noproxy '*' -fsS --max-time 2 "http://$endpoint/api/health" |
+    jq -e '.ok == true and .version == "0.9.289" and .dns_ready == true' >/dev/null || return 1
+  pid="$(systemctl show foxray-dns.service -p MainPID --value)" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $pid != 1 ]] || return 1
+  "$target/foxray" --base "$target" --dns-worker-status |
+    jq -e --arg pid "$pid" '.version == "0.9.289" and (.pid | tostring) == $pid' >/dev/null
+}
 for _ in {1..45};do
-  if "$target/foxray" --base "$target" --dns-worker-status >/dev/null 2>&1;then break;fi
+  if verify_foxray_dns 2>/dev/null;then break;fi
   sleep 1
 done
-"$target/foxray" --base "$target" --dns-worker-status >/dev/null
+verify_foxray_dns || fail '管理服务和独立 DNS 未同时就绪，请检查两项服务的日志、版本、PID 与 LAN 地址。'
 if [[ -f $target/engine.json ]]; then
   "$target/foxray" --base "$target" --install-capture-lifecycle
 fi

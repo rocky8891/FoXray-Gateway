@@ -213,3 +213,4 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 - 安装器、upgrade_v0.9.289.py → DNSWorkerUnit，现有网页升级 → 候选程序 SetupCaptureTUN → installExistingDNSOrder。受管 v1 主单元保持兼容，两个专属 drop-in 确保 network-online.target、独立 DNS 和管理服务依次启动；管理停止或重启时保持 DNS 进程。回退嵌入式模式时移除独立单元和受管片段。
 - topology.go 的 cachedTopology 遇空接口或网段时最多每秒重试一次，完整快照仍在本进程内复用。workerStatus → dnsLANAddress 复用实际来源检查，maintainDNSWorker → /api/health 报告最近的已确认状态。CheckDNSWorker 读回 systemd 依赖，并在适用时用空问题报文验证本机 LAN UDP 与 TCP 回包，不向上游发送自检请求。
 - 复验 TestDNSLifecycleMigrationAndRollback、TestDNSReadinessHealth、独立网络命名空间 TestIsolatedDNSWorkerLifecycle。真实 WSL systemd 用临时单元验证启动顺序和管理独立重启。详见[验证记录](VERIFICATION_v0.9.289.md)。实际主机升级、真实客户端、冷启动尚未验证；显式排除本机地址时必须从受信客户端测。
+- 安装验收复核：ServeDNSWorker 能在管理端启动前从磁盘恢复旧策略，仅靠独立 DNS 自检不能确认管理已接入。安装脚本 verify_foxray_dns 在配置 dnsmasq 前还需核对管理端 ok、dns_ready、两端版本及 DNS MainPID；模拟管理不可用、版本错配及 PID 不一致均未通过验收。

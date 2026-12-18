@@ -151,5 +151,6 @@ flowchart LR
 启动顺序为 network-online.target → foxray-dns.service → foxray.service。由[受管片段](../backend/internal/gateway/dns_lifecycle.go)同时声明 Wants 和 After，主单元保持 v1。管理单独停止或重启时解析进程继续按现有策略服务；DNS 进程异常退出由其 Restart 策略恢复。独立标记存在时，管理入口先完成同版 IPC 握手、策略与监听确认、观测开关同步，再提供 HTTP。未启用独立 DNS 的旧实例保留嵌入路径。dnsmasq 是另一个本机入口，不加入管理进程的重启事务。
 
 - 安装器和脚本升级走 DNSWorkerUnit；现有网页升级调用候选程序的 SetupCaptureTUN，在共用管理服务排序阶段仅为已启用独立 DNS 的实例补齐依赖。安装和移除前逐一检查受管文件，保留其他片段。部署自检从 systemd 读取生效的 Wants 和 After。
+- 新装时，独立 DNS 可能先载入已保存的策略。安装器同时检查本机管理健康接口、两端版本与独立 DNS 的 systemd MainPID，全部通过后才配置 dnsmasq。
 - [拓扑发现](../backend/internal/gateway/topology.go)仅长期缓存完整的接口与 LAN 结果，失败或缺少地址时按需重试，最快每秒一次。未发现 LAN 时继续仅放行回环。已有有效快照不会因断网自动切换网段。
 - 独立 DNS 每次回复控制状态时核对 LAN 监听所需的接口地址与实际准入规则。管理端沿用三秒轮询，GET /api/health 只读内存；控制中断、状态超过 12 秒、已确认的 PID、策略或必要监听与实况不符、LAN 未就绪时返回 503。不暴露地址或策略摘要。部署命令另做[局域网入口自检](../backend/internal/gateway/dns_readiness.go)，与普通域名解析和真实客户端验收分开。
