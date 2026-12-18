@@ -40,7 +40,7 @@ export function SettingsSavePanel({
       <h2 className="metric-heading tone-green">
         <SlidersHorizontal size={20} />
         配置与同步
-        <SettingInfo label="配置与同步" text={"在此统一保存本页配置；恢复默认与放弃保存仅修改草稿。" + (hint ?? "")} />
+        <SettingInfo label="配置与同步" text={"卡片上的「保存并应用」只提交该卡片。「全部保存并应用」提交本页修改，独立保存的设置除外。恢复默认和放弃保存只修改草稿。" + (hint ?? "")} />
       </h2>
     </div>
     {hint && <span className="save-panel-hint" role="status" title={hint}>{hint}</span>}
@@ -99,7 +99,7 @@ export function SettingsSaveProvider({
             disabled={busy}
             onClick={() => {
               for (const item of entries.current.values()) item.dirty && item.discard?.();
-              setMessage("已放弃随本页保存的修改");
+              setMessage("已放弃本页待保存的修改");
             }}
           >
             放弃保存
@@ -140,7 +140,7 @@ export function SettingsSaveProvider({
     </>
   );
   const feedback = <>
-    {dirtyCount > 0 && <span className="small">随本页保存 {dirtyCount} 项 · {changed.map(item=>item.title).join("、")}</span>}
+    {!inline && dirtyCount > 0 && <span className="small">待保存 {dirtyCount} 项 · {changed.map(item=>item.title).join("、")}</span>}
     {!inline && independent.length > 0 && <span className="small"> 独立保存，批量操作不处理 · {independent.map(item=>item.title).join("、")}</span>}
     {message && <span role="status" className="small muted"> {message}</span>}
     {failed && changed.some(item=>item.title===failed.title) && <button className="link-button" type="button" onClick={()=>locate(failed.node)}>定位失败项 · {failed.title}</button>}
@@ -219,7 +219,7 @@ export function SaveCard({
   }, [register, id, title, perform, disabled, busy, dirty]);
   const controls = (duplicate = false) => (
     <div className="save-card-footer" ref={duplicate ? undefined : element}>
-      <span className="small muted scope-label">{register ? "随本页保存" : "独立保存"}{dirty ? " · 已修改" : ""}</span>
+      {!register && <span className="small muted scope-label">独立保存</span>}
       <Button
         disabled={(disabled && !localActionsEnabled) || busy || !defaults}
         onClick={() => defaults?.()}

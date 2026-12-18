@@ -213,7 +213,6 @@ export function DataPolicyCard({
           ))}
         </div>
         {notice && <p className="feedback-message fair" role="status">{notice}</p>}
-        {probe?.status && <p className="feedback-message" role="status">{probe.status}</p>}
       </SettingsSection>
       <ErrorLine error={(showError && error) || resource.error || probe?.error} />
       <SaveCard

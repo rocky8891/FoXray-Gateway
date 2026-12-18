@@ -29,7 +29,7 @@
 
 ## 2026-12-17 · v0.9.275 升级与 DNS 入口
 
-[部署验收](DEPLOYMENT_v0.9.275.md)核实了两个环境实际监听、进程和两类客户端请求。检查 VPN 客户端问题时，先确认入接口及其是否命中 lanDNSCaptureRules。没有命中接管时，需分开验证 dnsmasq 监听、TCP 握手、TCP DNS 应答、UDP DNS 应答。目标网关回环测试通过不能验证跨接口路径。隔离复现使用两个临时网络命名空间和静态测试域名，结论只适用于现场版本和所测拓扑。
+部署验收（历史提交 `c893379:docs/DEPLOYMENT_v0.9.275.md`）核实了两个环境实际监听、进程和两类客户端请求。检查 VPN 客户端问题时，先确认入接口及其是否命中 lanDNSCaptureRules。没有命中接管时，需分开验证 dnsmasq 监听、TCP 握手、TCP DNS 应答、UDP DNS 应答。目标网关回环测试通过不能验证跨接口路径。隔离复现使用两个临时网络命名空间和静态测试域名，结论只适用于现场版本和所测拓扑。
 
 ## 2026-12-17 · v0.9.276 DNS 入口与实测
 [模拟](../frontend/src/route_simulation.tsx)经 XrayPage 向 [DNS 诊断](../frontend/src/dns_diagnostic.tsx)带入查询，反向复用弹窗。切换目标域名清空旧业务 IP。用 ui_regression_v0.9.276.cjs 验证草稿、网关代测、下载与导入。报告不能证明加密 DNS 和浏览器行为。

@@ -192,6 +192,17 @@ main[data-module-page] :is(.xray-proxy-panel [aria-label="分流与接管"], .wa
   main[data-module-page] :is(.xray-proxy-panel [aria-label="分流与接管"], .warp-detection-settings .detection-section > .form-grid, .wg-probe-targets) { grid-template-columns: minmax(0, 1fr); }
 }
 
+.data-policy-fields .probe-interval-state {
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: var(--radius-xs);
+  padding-inline: 6px;
+  font-size: var(--feedback-font-size);
+  line-height: var(--feedback-line-height);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 /* Cards with fewer fields use the same column tracks as the adjoining forms. */
 main[data-module-page] :is(.data-policy-fields, .compact-settings-card > .form-grid, .monitor-master-settings .form-grid) {
   grid-template-columns: var(--settings-form-columns);
