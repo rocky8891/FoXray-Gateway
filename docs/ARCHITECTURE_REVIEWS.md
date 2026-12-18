@@ -182,3 +182,8 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 
 - SetupCaptureTUN 新增管理服务排序。App.Start 仅为开机失败的可信快照启动有限重试，互斥检查后才可重建规则；维护后轮询单独只读。复验 TestStartupCaptureDelayedCore、TestStartupCaptureFences，真实冷启动及网络就绪时序待用户重启复测。
 - normalizeFirewall / normalizeCrossZone → firewallSpecs、crossZoneRules、nativeIPSpecs 和 nativeNFTScript；mergeManagedZoneRows 汇总缺失，firewallMatchedSpan 避免匹配空隙。复验 TestFirewallPortsAndDiagnostics、TestFirewallPortLifecycle。浏览器以合成 API 检查编辑弹窗与变更预览，未在生产新增或删改防火墙规则。
+
+## 2026-12-18 · 环境 1 v0.9.288 重启前对照
+
+- 北京时间 21:38:17，/proc/meminfo 的 MemAvailable 1245 MiB，按 systemd MainPID 读取 /proc/PID/smaps_rollup：PSS / AnonHugePages（MiB）管理 199.7 / 30、独立 DNS 16.8 / 4、Xray 661 / 452、WARP 522.3 / 458、dnsmasq 2 / 0。管理和 DNS 刚升级，Xray、WARP 和 dnsmasq PID 未变。两列存在重叠，不可相加。单次采样不能判定泄漏。
+- systemd 已核验隔离网络、WARP、核心、管理服务的顺序，WARP 已加入 multi-user.target 且当前实测出口有效。重启后复查真实启动顺序、接管、DNS、各服务 PSS、THP、WARP UDP 句柄及断网恢复。部署与回退见 [记录](DEPLOYMENT_v0.9.288.md)。
