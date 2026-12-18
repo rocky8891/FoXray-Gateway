@@ -175,7 +175,7 @@ func normalizeCrossZone(item M) (M, error) {
 		return nil, errors.New("跨区域协议无效")
 	}
 	if slices.Contains([]string{"tcp", "udp", "tcpudp"}, str(r["protocol"])) && str(r["port"]) != "" {
-		port, err := portRange(r["port"])
+		port, err := firewallPorts(r["port"])
 		if err != nil {
 			return nil, err
 		}
@@ -209,6 +209,14 @@ func crossZoneName(item M) string { return "fxc-" + str(item["id"])[:14] }
 func crossZoneRules(item M) []string {
 	if !yes(item["enabled"]) {
 		return nil
+	}
+	if children := splitFirewallPorts(item); len(children) > 0 {
+		var out []string
+		for _, child := range children {
+			out = append(out, crossZoneRules(child)...)
+		}
+		sort.Strings(out)
+		return out
 	}
 	prefix := fmt.Sprintf("rule family=\"%s\" source address=\"%s\" destination address=\"%s\"", str(item["family"]), str(item["source"]), str(item["destination"]))
 	protocols := []string{str(item["protocol"])}

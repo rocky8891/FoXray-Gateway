@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.287。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.287.md)。
+适用版本 v0.9.288。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.288.md)。
 
 ## 进程与数据路径
 
@@ -115,8 +115,14 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.287.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.288.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 
 管理端通过 [Modal 和 Confirm](../frontend/src/ui.tsx) 共用原生对话框。标题、说明、内容和底部操作的布局由 [modal.css](../frontend/src/modal.css) 统一管理。常显说明由 intro 或 ModalNote 渲染。应用内离开草稿及日志批量标读由 Confirm 处理，刷新与关闭页面保留浏览器的 beforeunload 确认。
+
+## v0.9.288 启动恢复与防火墙端口列表
+
+- 安装、升级及核心接管生命周期安装共用 SetupCaptureTUN，在 foxray.service.d/foxray-capture-order.conf 声明 After=foxray-engine.service。仅排序，不引入 Wants/Requires。环境 1 同时开机时：WARP 隔离网络 → warp-svc → Xray 核心及 TUN 后置处理 → 管理服务，独立 DNS 也在管理服务之前。客户端开机自启由各机单独控制，隧道连接结果需另验。
+- New → verifiedControlRecord → adoptControl：核验配置及核心文件摘要、已应用标志、选择出口、进程可执行文件与配置路径、TUN 和接管范围。只在持久快照有效且初次恢复报错、无维护事务时登记重试，分别等待 2、4、8、16、30 秒（最多五次，另计检查耗时）。用变更互斥锁防止并发切换，按启动时的快照指纹重新校验，成功后通知 DNS、更新控制记录。常规轮询只确认已经恢复的同 PID 状态，不下发规则。
+- [规则归一化](../backend/internal/gateway/firewall.go)将端口和范围排序、去重，重叠或紧邻部分取并集，最多输入 16 段。一个管理 ID 和 port 字符串对应一份变更与回退计划；firewalld 和 iptables 按端口段和协议展开，域间策略生成排序后的富规则，nftables 使用端口集合。运行时与永久清单分别核对所有子项并显示部分缺失。诊断按实际命中的连续段比较，转发不支持逐项目标列表。

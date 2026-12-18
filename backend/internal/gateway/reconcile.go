@@ -226,10 +226,13 @@ func (a *App) reloadNodeEngine(c, native M, active string, applied bool) error {
 }
 
 func (a *App) adoptControl(record M) (bool, error) {
-	if len(record) == 0 || !yes(record["applied"]) || !yes(a.cfg["enabled"]) {
+	a.mu.RLock()
+	cfg := clone(a.cfg)
+	a.mu.RUnlock()
+	if len(record) == 0 || !yes(record["applied"]) || !yes(cfg["enabled"]) {
 		return false, nil
 	}
-	if str(record["active"]) != str(a.cfg["selected"]) {
+	if str(record["active"]) == "" || str(record["active"]) != str(cfg["selected"]) {
 		return false, errors.New("已保存的出口与接管快照不一致")
 	}
 	pid, err := a.command(4, "", "systemctl", "show", "foxray-engine", "-p", "MainPID", "--value")
@@ -264,17 +267,27 @@ func (a *App) adoptControl(record M) (bool, error) {
 		if a.readonly {
 			return false, errors.New("Xray 接管规则缺失，只读模式未恢复")
 		}
-		if err = a.attach(a.cfg); err != nil {
+		if err = a.attach(cfg); err != nil {
 			return false, errors.New("Xray 接管规则缺失且恢复失败")
 		}
 	}
-	a.active, a.applied, a.lastSwitch = str(record["active"]), true, num(record["last_switch"])
-	a.verifiedCorePID = strings.TrimSpace(pid)
+	pid = strings.TrimSpace(pid)
 	if !a.readonly {
-		if _, err := a.captureSnapshot(); err != nil {
-			a.applied = false
+		snapshot, err := a.captureSnapshot()
+		if err != nil {
 			return false, err
 		}
+		if snapshot["engine_pid"] != pid {
+			return false, errors.New("核验期间核心进程发生变化")
+		}
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !yes(a.cfg["enabled"]) || str(a.cfg["selected"]) != str(record["active"]) {
+		return false, errors.New("核验期间接管配置发生变化")
+	}
+	a.active, a.applied, a.lastSwitch = str(record["active"]), true, num(record["last_switch"])
+	a.verifiedCorePID = pid
+	a.recoveryIssue = ""
 	return true, nil
 }

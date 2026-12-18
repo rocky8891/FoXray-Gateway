@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func captureMaintenanceActive(base string) bool {
@@ -504,6 +505,70 @@ func captureMaintenanceWithRunner(base, path, action string, runner Runner) (M, 
 	return M{"action": action, "verified": true, "capture": snapshot}, nil
 }
 
+func verifiedControlRecord(base string) M {
+	record := M{}
+	if readJSON(filepath.Join(base, "private", "control-state.json"), &record) != nil {
+		return nil
+	}
+	for name, key := range map[string]string{"config.json": "config_hash", "engine.json": "engine_hash"} {
+		raw, err := os.ReadFile(filepath.Join(base, name))
+		if err != nil || record[key] != fingerprint(string(raw)) {
+			return nil
+		}
+	}
+	return record
+}
+
+// Only an intact, previously applied startup snapshot may recreate missing
+// rules. The steady-state poll below remains read-only, including after expiry.
+func (a *App) retryStartupCapture() {
+	for _, delay := range []time.Duration{2, 4, 8, 16, 30} {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-time.After(delay * time.Second):
+		}
+		if !a.retryStartupCaptureOnce() {
+			return
+		}
+	}
+}
+
+func (a *App) retryStartupCaptureOnce() bool {
+	if a.readonly || a.ctx.Err() != nil || a.startupControlID == "" || captureMaintenanceActive(a.base) {
+		return false
+	}
+	if !a.mutate.TryLock() {
+		return true
+	}
+	defer a.mutate.Unlock()
+	a.mu.RLock()
+	pending := a.recoveryIssue != "" && !a.applied && yes(a.cfg["enabled"]) && yes(a.components["xray"])
+	selected := str(a.cfg["selected"])
+	dns := yes(a.cfg["lan_dns_intercept"]) && (yes(a.cfg["capture_host"]) || yes(a.cfg["capture_lan"]))
+	a.mu.RUnlock()
+	if !pending {
+		return false
+	}
+	record := verifiedControlRecord(a.base)
+	if !yes(record["applied"]) || selected != str(record["active"]) || fingerprint(record) != a.startupControlID || captureMaintenanceActive(a.base) {
+		return false
+	}
+	ok, err := a.adoptControl(record)
+	if err != nil {
+		return true
+	}
+	if ok {
+		a.markDNSDirty()
+		if a.dnsControl == nil && dns && a.lanDNS != nil {
+			_ = a.lanDNS.start()
+		}
+		a.maintainControlState()
+		a.audit("proxy.startup", "已核验并恢复开机接管", true, nil)
+	}
+	return false
+}
+
 // Refresh metadata written by a verified maintenance helper; do not apply
 // rules from the polling path or silently claim an arbitrary core.
 func (a *App) refreshCaptureAdoption() {
@@ -517,13 +582,8 @@ func (a *App) refreshCaptureAdoption() {
 		return
 	}
 	defer a.mutate.Unlock()
-	record := M{}
-	if readJSON(filepath.Join(a.base, "private", "control-state.json"), &record) != nil {
-		return
-	}
-	cfg, _ := os.ReadFile(filepath.Join(a.base, "config.json"))
-	engine, _ := os.ReadFile(filepath.Join(a.base, "engine.json"))
-	if record["config_hash"] != fingerprint(string(cfg)) || record["engine_hash"] != fingerprint(string(engine)) {
+	record := verifiedControlRecord(a.base)
+	if !yes(record["applied"]) || captureMaintenanceActive(a.base) {
 		return
 	}
 	// adoptControl/attach take their own config lock; perform read-only checks here.
@@ -531,12 +591,13 @@ func (a *App) refreshCaptureAdoption() {
 	if err != nil || strings.TrimSpace(pid) != str(record["engine_pid"]) {
 		return
 	}
-	if _, err = a.captureSnapshot(); err != nil {
+	snapshot, err := a.captureSnapshot()
+	if err != nil || snapshot["engine_pid"] != strings.TrimSpace(pid) {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !yes(a.cfg["enabled"]) {
+	if a.recoveryIssue == "" || !yes(a.cfg["enabled"]) || str(a.cfg["selected"]) != str(record["active"]) {
 		return
 	}
 	a.active = str(a.cfg["selected"])

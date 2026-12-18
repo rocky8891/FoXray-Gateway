@@ -104,7 +104,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
     >
       <AdaptiveSearch tableWidthKey="cross-zone-rules"><Search size={15} /><input aria-label="搜索域间规则" placeholder="查询区域、IP、网段或协议" value={query} onChange={event => setQuery(event.target.value)} /></AdaptiveSearch>
     </CompactFilters>
-    <ErrorLine error={resource.error || String(resource.data?.error || "") || (!form && !plan && !batch ? failure : "")} />
+    <ErrorLine error={resource.error || String(resource.data?.error || "") } />
     {resource.loading && !resource.data && <p className="hint">正在读取域间规则…</p>}
     <Table columnSizingKey="cross-zone-rules" keepHeaders rows={rows} total={items.length} selectedCount={selection.chosen.length} columns={[selection.column, ...columns.map(column => {
       const facet = facets[column.key];
@@ -145,7 +145,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
         <Field label="源 IP"><input aria-label="源 IP" placeholder="例如 192.168.1.10 或 192.168.1.0/24" value={text(form.source)} onChange={e=>{update("source",e.target.value);update("family","")}}/></Field>
         <Field label="目标 IP"><input aria-label="目标 IP" placeholder="例如 10.24.255.3" value={text(form.destination)} onChange={e=>{update("destination",e.target.value);update("family","")}}/></Field>
         <Field label="协议"><select value={text(form.protocol)} onChange={e=>update("protocol",e.target.value)}>{["all","tcp","udp","tcpudp","icmp"].map(p=><option key={p} value={p}>{p==="all"?"全部协议":p==="tcpudp"?"TCP + UDP":p.toUpperCase()}</option>)}</select></Field>
-        <Field label="目标端口（可选）"><input disabled={!["tcp","udp","tcpudp"].includes(text(form.protocol))} placeholder="留空匹配此协议所有端口，例如 443 或 8000-8010" value={text(form.port)} onChange={e=>update("port",e.target.value)}/></Field>
+        <Field label="目标端口（可选）"><input disabled={!["tcp","udp","tcpudp"].includes(text(form.protocol))} placeholder="留空匹配全部，例：22,443,8000-8010" value={text(form.port)} onChange={e=>update("port",e.target.value)}/></Field>
         <Field label="优先级" hint="数值越小越先执行。0 为保留值。"><NumberInput type="number" min={-32768} max={32767} value={Number(form.priority ?? -1)} onChange={e=>update("priority",Number(e.target.value))} /></Field>
         <Field label="动作"><select value={text(form.action)} onChange={e=>update("action",e.target.value)}>{Object.entries(actions).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
       </div>}

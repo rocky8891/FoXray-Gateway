@@ -16,36 +16,84 @@ var richSource = regexp.MustCompile(`source address="?([^" ]+)"?`)
 var richPort = regexp.MustCompile(`(?:^| )port port="?([0-9-]+)"? protocol="?(tcp|udp)"?`)
 var richForward = regexp.MustCompile(`forward-port port="?([0-9-]+)"? protocol="?(tcp|udp)"? (?:to-port="?([0-9-]*)"? ?)?(?:to-addr="?([^" ]+)"?)?`)
 
+// The persisted list is canonical. Drivers expand it only at their boundary.
 func portRange(value any) (string, error) {
 	s := str(value)
 	if s == "" {
+		if num(value) != float64(int(num(value))) {
+			return "", errors.New("端口必须是整数")
+		}
 		s = intstr(value)
 	}
-	parts := strings.Split(s, "-")
-	if len(parts) > 2 {
-		return "", errors.New("端口范围无效")
+	s = strings.TrimSpace(s)
+	if strings.Trim(s, "0123456789-") != "" {
+		return "", errors.New("端口须为 1 至 65535 的整数或范围，例如 443、8000-8100")
 	}
-	first, last := 0, 0
-	for i, p := range parts {
-		v, e := strconv.Atoi(p)
-		if e != nil || v < 1 || v > 65535 {
-			return "", errors.New("端口须为1至65535或有效范围")
-		}
-		if i == 0 {
-			first = v
-			last = v
-		} else {
-			last = v
-		}
+	a, b, valid := firewallPortBounds(s)
+	if !valid || s == "" {
+		return "", errors.New("端口须在 1 至 65535 之间，结束端口不能小于起始端口")
 	}
-	if last < first {
-		return "", errors.New("结束端口小于起始端口")
+	if a == b {
+		return strconv.Itoa(a), nil
 	}
-	if first == last {
-		return strconv.Itoa(first), nil
-	}
-	return strconv.Itoa(first) + "-" + strconv.Itoa(last), nil
+	return strconv.Itoa(a) + "-" + strconv.Itoa(b), nil
 }
+
+func firewallPorts(value any) (string, error) {
+	raw := strings.ReplaceAll(str(value), "，", ",")
+	if !strings.Contains(raw, ",") {
+		return portRange(value)
+	}
+	if len(raw) > 1024 || strings.Count(raw, ",") >= 16 {
+		return "", errors.New("一条规则最多填写 16 个端口或范围")
+	}
+	type span struct{ lo, hi int }
+	var spans []span
+	for _, part := range strings.Split(raw, ",") {
+		if strings.TrimSpace(part) == "" {
+			return "", errors.New("端口列表不能有空项，例如 22,443,8000-8010")
+		}
+		p, err := portRange(part)
+		if err != nil {
+			return "", err
+		}
+		a, b, _ := firewallPortBounds(p)
+		spans = append(spans, span{a, b})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].lo < spans[j].lo })
+	merged := spans[:0]
+	for _, next := range spans {
+		if i := len(merged) - 1; i >= 0 && next.lo <= merged[i].hi+1 {
+			merged[i].hi = max(merged[i].hi, next.hi)
+		} else {
+			merged = append(merged, next)
+		}
+	}
+	var out []string
+	for _, v := range merged {
+		p := strconv.Itoa(v.lo)
+		if v.lo != v.hi {
+			p += "-" + strconv.Itoa(v.hi)
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, ","), nil
+}
+
+func splitFirewallPorts(rule M) []M {
+	ports := str(rule["port"])
+	if !strings.Contains(ports, ",") {
+		return nil
+	}
+	var out []M
+	for _, port := range strings.Split(ports, ",") {
+		child := clone(rule)
+		child["port"] = port
+		out = append(out, child)
+	}
+	return out
+}
+
 func normalizeFirewall(item M) (M, error) {
 	if str(item["kind"]) == "cross-zone" {
 		return normalizeCrossZone(item)
@@ -252,7 +300,7 @@ func normalizeFirewall(item M) (M, error) {
 			if proto != "tcp" && proto != "udp" && proto != "tcpudp" {
 				return nil, errors.New("协议须为TCP、UDP或TCP+UDP")
 			}
-			port, e := portRange(r["port"])
+			port, e := firewallPorts(r["port"])
 			if e != nil {
 				return nil, e
 			}
@@ -280,7 +328,7 @@ func normalizeFirewall(item M) (M, error) {
 	if proto != "tcp" && proto != "udp" && proto != "tcpudp" {
 		return nil, errors.New("协议须为 TCP、UDP 或 TCP+UDP")
 	}
-	p, e := portRange(r["port"])
+	p, e := firewallPorts(r["port"])
 	if e != nil {
 		return nil, e
 	}
@@ -290,6 +338,9 @@ func normalizeFirewall(item M) (M, error) {
 			return nil, errors.New("端口转发目前仅支持 IPv4")
 		}
 		if str(r["target_port"]) != "" || str(r["target_ip"]) == "" {
+			if strings.ContainsAny(str(r["target_port"]), ",，") || (strings.ContainsAny(str(item["port"]), ",，") && strings.Contains(str(r["target_port"]), "-")) {
+				return nil, errors.New("多端口转发只支持一个共同目标端口，或指定目标 IP 并留空以保留原端口")
+			}
 			to, e := portRange(r["target_port"])
 			if e != nil {
 				return nil, e
@@ -308,7 +359,15 @@ func normalizeFirewall(item M) (M, error) {
 	return r, nil
 }
 func firewallSpecs(item M) [][2]string {
-	// Keep one managed rule while expanding each source into backend-native rules.
+	if str(item["kind"]) == "port" || str(item["kind"]) == "rich" || str(item["kind"]) == "forward" {
+		if children := splitFirewallPorts(item); len(children) > 0 {
+			var out [][2]string
+			for _, child := range children {
+				out = append(out, firewallSpecs(child)...)
+			}
+			return out
+		}
+	}
 	if str(item["kind"]) == "masquerade" && strings.Contains(str(item["source"]), ",") {
 		out := [][2]string{}
 		for _, source := range strings.Split(str(item["source"]), ",") {
@@ -562,7 +621,8 @@ func (n *Network) planFirewall(p *NetworkPlan, d M) error {
 				return err
 			}
 			if adding && present {
-				if op == "add" {
+				key := entry.zone + "|" + entry.spec[0] + "|" + compactRule(entry.spec[1])
+				if _, owned := oldSpecs[key]; op == "add" || !owned {
 					return errors.New("目标规则已存在，请查看或纳入管理")
 				}
 				continue

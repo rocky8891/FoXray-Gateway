@@ -84,8 +84,22 @@ func firewallFlowMatches(r M, f firewallFlow) bool {
 	if in := str(r["in_interface"]); in != "" && in != f.ingress {
 		return false
 	}
-	a, b, valid := firewallPortBounds(str(r["port"]))
-	return valid && (str(r["port"]) == "" || (f.port >= a && f.port <= b))
+	if str(r["port"]) == "" {
+		return true
+	}
+	_, _, matched := firewallMatchedSpan(str(r["port"]), f.port)
+	return matched
+}
+
+// Compare only the contiguous spans that actually cover this packet.
+func firewallMatchedSpan(ports string, port int) (int, int, bool) {
+	for _, part := range strings.Split(ports, ",") {
+		a, b, valid := firewallPortBounds(strings.TrimSpace(part))
+		if valid && (ports == "" || strings.TrimSpace(part) != "") && port >= a && port <= b {
+			return a, b, true
+		}
+	}
+	return 0, 0, false
 }
 
 func firewallStage(r M) int {
@@ -127,7 +141,7 @@ func firewallFlowCandidates(rows []any, f firewallFlow, driver string) ([]M, []s
 			if broad["action"] != "accept" || str(broad["source"]) != "" || broad["evidence"] != "已匹配可解析字段" || str(broad["policy"]) != "" {
 				continue
 			}
-			low, high, ok := firewallPortBounds(str(broad["port"]))
+			low, high, ok := firewallMatchedSpan(str(broad["port"]), f.port)
 			if !ok {
 				continue
 			}
@@ -135,7 +149,7 @@ func firewallFlowCandidates(rows []any, f firewallFlow, driver string) ([]M, []s
 				if str(narrow["source"]) == "" || narrow["evidence"] != "已匹配可解析字段" || str(narrow["policy"]) != "" || broad["destination"] != narrow["destination"] || broad["protocol"] != narrow["protocol"] || firewallStage(broad) > firewallStage(narrow) {
 					continue
 				}
-				a, b, valid := firewallPortBounds(str(narrow["port"]))
+				a, b, valid := firewallMatchedSpan(str(narrow["port"]), f.port)
 				if !valid || low > a || high < b || (low == a && high == b) {
 					continue
 				}

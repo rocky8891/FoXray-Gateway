@@ -285,7 +285,11 @@ func nativeNFTScript(r M) string {
 		for _, proto := range protocols {
 			rule := prefix + source
 			if proto != "all" {
-				rule += proto + " dport " + str(r["port"]) + " "
+				ports := str(r["port"])
+				if strings.Contains(ports, ",") {
+					ports = "{ " + strings.ReplaceAll(ports, ",", ", ") + " }"
+				}
+				rule += proto + " dport " + ports + " "
 			}
 			if kind == "forward" {
 				to := str(r["target_ip"])
@@ -306,6 +310,15 @@ func nativeNFTScript(r M) string {
 	return "table inet " + name + " { chain " + chain + " { " + hook + "\n" + strings.Join(rules, "\n") + "\n}\n}\n"
 }
 func nativeIPSpecs(r M) [][]string {
+	if str(r["kind"]) == "port" || str(r["kind"]) == "forward" {
+		if children := splitFirewallPorts(r); len(children) > 0 {
+			var out [][]string
+			for _, child := range children {
+				out = append(out, nativeIPSpecs(child)...)
+			}
+			return out
+		}
+	}
 	if str(r["kind"]) == "masquerade" && strings.Contains(str(r["source"]), ",") {
 		rows := [][]string{}
 		for _, source := range strings.Split(str(r["source"]), ",") {

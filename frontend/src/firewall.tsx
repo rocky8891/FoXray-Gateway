@@ -91,6 +91,7 @@ export function FirewallPage({ act }: { act: Act }) {
     [operation, setOperation] = useState("add"),
     [plan, setPlan] = useState<Plan | null>(null),
     [failure, setFailure] = useState(""),
+    [formFailure, setFormFailure] = useState(""),
     [detail, setDetail] = useState<unknown>(null),
     [ack, setAck] = useState(false),
     [sort, setSort] = useState({ key: "priority", direction: 1 });
@@ -181,22 +182,33 @@ export function FirewallPage({ act }: { act: Act }) {
           );
       })
       .catch(() => {
-        if (live) setFailure("接口列表读取失败，请刷新重试");
+        if (live) setFormFailure("接口列表读取失败，请刷新重试");
       });
     return () => {
       live = false;
     };
   }, [form?.kind]);
-  const update = (key: string, value: unknown) =>
+  const previewId = useRef(0);
+  const closeForm = () => {
+    previewId.current++;
+    setFormFailure("");
+    setForm(null);
+  };
+  const update = (key: string, value: unknown) => {
+    previewId.current++;
+    setFormFailure("");
     setForm((old) => ({ ...old, [key]: value }));
+  };
   const zonePolicy = record(resource.data?.zone_policy);
   const targetDraftChanged = form?.kind === "zone-policy" && (
     String(form.target) !== String(record(zonePolicy.permanent).target) ||
     (form.target_apply === "immediate" && String(form.target) !== String(record(zonePolicy.runtime).target))
   );
   const preview = async (op: string, item: Dict, items?: Dict[]) => {
+    const request = ++previewId.current;
+    const report = form ? setFormFailure : setFailure;
     if (item.kind === "service" ? !firewallViewState(serviceResource.data || resource.data, driver, zone, serviceResource.error).canServiceControl : !writable) {
-      setFailure("当前状态未满足变更条件，请刷新并确认服务和规则读取状态");
+      report("当前状态未满足变更条件，请刷新并确认服务和规则读取状态");
       return;
     }
     try {
@@ -207,14 +219,17 @@ export function FirewallPage({ act }: { act: Act }) {
         items,
         allow_protected: ack,
       });
+      if (request !== previewId.current) return;
       setPlan(next);
-      setForm(null);
+      closeForm();
       setFailure("");
     } catch (e) {
-      setFailure(errorMessage(e));
+      if (request === previewId.current) report(errorMessage(e));
     }
   };
   const start = (op: string, item: Dict) => {
+    previewId.current++;
+    setFormFailure("");
     setOperation(op);
     setForm({ ...item });
     setAck(false);
@@ -566,8 +581,8 @@ export function FirewallPage({ act }: { act: Act }) {
         </SecondaryNav>
         {!diagnosing && <FirewallWorkspace crossZone={crossZone} serviceData={serviceResource.data} serviceError={serviceResource.error || ""} rulesLoading={crossZone ? crossResource.loading : resource.loading} data={crossZone ? (crossResource.data ? {...serviceResource.data, ...crossDisplay, zone, driver, entries:crossItems} : null) : resource.data ? {...resource.data,entries:all} : null} error={(crossZone ? crossResource.error : resource.error) || ""} driver={driver} zone={zone} lastRead={lastRead} refreshing={refreshing}
           refresh={()=>{setRefreshing(true);void Promise.all([(crossZone ? crossResource : resource).refresh(),serviceResource.refresh(),...(driver === "firewalld" && origin !== "firewalld" ? [originResource.refresh()] : [])]).finally(()=>setRefreshing(false))}}
-          changeDriver={value=>{setDriver(value);setOrigin("all");setCategory("all");setRuleType("all");localStorage.setItem("foxray.firewall.driver",value);setZone(value==="firewalld"?"public":"host");setSelected(new Set());setQuery("");setProtocol("all");setStatus("all");setOwner("all");setRuleAction("all");setConfigScope("all");setForm(null);setPlan(null);setFailure("")}}
-          changeZone={value=>{setZone(value);setSelected(new Set());setQuery("");setProtocol("all");setStatus("all");setOwner("all");setRuleAction("all");setConfigScope("all");setForm(null);setPlan(null);setFailure("")}}
+          changeDriver={value=>{setDriver(value);setOrigin("all");setCategory("all");setRuleType("all");localStorage.setItem("foxray.firewall.driver",value);setZone(value==="firewalld"?"public":"host");setSelected(new Set());setQuery("");setProtocol("all");setStatus("all");setOwner("all");setRuleAction("all");setConfigScope("all");closeForm();setPlan(null);setFailure("")}}
+          changeZone={value=>{setZone(value);setSelected(new Set());setQuery("");setProtocol("all");setStatus("all");setOwner("all");setRuleAction("all");setConfigScope("all");closeForm();setPlan(null);setFailure("")}}
           manageInterfaces={()=>start("add",{kind:"zone-interface",zone,interfaces:[],driver})}
           serviceAction={action=>start(action,{kind:"service",driver})}
           selectedFilter={crossZone ? crossFilter : category === "all" ? ruleAction === "blocked" ? "blocked" : owner === "managed" ? "managed" : owner === "external" ? "external" : "all" : ""}
@@ -776,7 +791,7 @@ export function FirewallPage({ act }: { act: Act }) {
                   ? "添加防火墙规则"
                   : "编辑防火墙规则"
           }
-          onClose={() => setForm(null)}
+          onClose={closeForm}
           wide
         >
             {allZones && operation === "add" && !String(form.kind).startsWith("zone-") && <Field label="所属区域">
@@ -850,9 +865,9 @@ export function FirewallPage({ act }: { act: Act }) {
             />
             {adopting ? "我确认将上述规则纳入 FoXray 管理" : "我已确认规则和管理连接的影响，允许本次变更；必要时使用独立回退"}
           </label>
-          <ErrorLine error={failure} />
+          <ErrorLine error={formFailure} />
           <div className="modal-actions">
-            <Button onClick={() => setForm(null)}>取消</Button>
+            <Button onClick={closeForm}>取消</Button>
             <Button
               variant="primary"
               disabled={adopting ? !ack : (
@@ -1006,8 +1021,8 @@ function FirewallForm({
             </Field>
             {kind !== "ip" && kind !== "masquerade" && (
               <>
-                <Field label="端口／端口范围" hint="443 或 8000-8100">
-                  <input disabled={addressOnly}
+                <Field label="端口／端口范围" hint="多个端口或范围用逗号分隔，最多 16 段">
+                  <input disabled={addressOnly} placeholder="例如 22,443,8000-8100"
                     value={String(value.port || "")}
                     onChange={(e) => onChange("port", e.target.value)}
                   />

@@ -76,6 +76,7 @@ type App struct {
 	lastSwitch                              float64
 	activeSince                             float64
 	recoveryIssue                           string
+	startupControlID                        string
 	verifiedCorePID                         string
 	moduleMu                                sync.Mutex
 	geoMu                                   sync.RWMutex
@@ -181,22 +182,22 @@ func New(base, ui string, readonly bool) (*App, error) {
 		}
 	}
 	adoption := M{}
-	durable := M{}
-	if readJSON(filepath.Join(base, "private", "control-state.json"), &durable) == nil {
-		cfg, _ := os.ReadFile(filepath.Join(base, "config.json"))
-		engine, _ := os.ReadFile(filepath.Join(base, "engine.json"))
-		if str(durable["config_hash"]) == fingerprint(string(cfg)) && str(durable["engine_hash"]) == fingerprint(string(engine)) {
-			adoption = durable
-			adoption["time"] = now()
-		}
+	durable := verifiedControlRecord(base)
+	if len(durable) > 0 {
+		adoption = clone(durable)
+		adoption["time"] = now()
 	}
 	short := M{}
-	if len(adoption) == 0 && readJSON(filepath.Join(base, "private", "go-adoption.json"), &short) == nil && now()-num(short["time"]) < 300 {
+	_, controlStatErr := os.Stat(filepath.Join(base, "private", "control-state.json"))
+	if len(adoption) == 0 && os.IsNotExist(controlStatErr) && readJSON(filepath.Join(base, "private", "go-adoption.json"), &short) == nil && now()-num(short["time"]) < 300 {
 		adoption = short
 	}
 	if len(adoption) > 0 && time.Since(time.Unix(int64(num(adoption["time"])), 0)) < 5*time.Minute {
 		if _, err := a.adoptControl(adoption); err != nil {
 			a.recoveryIssue = err.Error()
+			if !readonly && len(durable) > 0 && yes(durable["applied"]) && !captureMaintenanceActive(base) && str(durable["active"]) == str(a.cfg["selected"]) {
+				a.startupControlID = fingerprint(durable)
+			}
 		}
 	}
 	if a.active == "" {
@@ -602,6 +603,9 @@ func (a *App) Start() {
 		}()
 		if !a.readonly {
 			a.latencyDone = make(chan struct{})
+			if a.startupControlID != "" {
+				go a.retryStartupCapture()
+			}
 			go a.runLatencyRollups()
 			go a.periodic()
 			go a.icmpAutomatic()

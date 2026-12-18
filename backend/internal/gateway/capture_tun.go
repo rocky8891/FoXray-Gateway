@@ -107,6 +107,14 @@ func SetupCaptureTUN(base string, install bool) error {
 		if err = os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
+		// Order only already scheduled jobs. Do not pull in a disabled core.
+		managerDir := "/etc/systemd/system/foxray.service.d"
+		if err = os.MkdirAll(managerDir, 0755); err != nil {
+			return err
+		}
+		if err = atomicFile(filepath.Join(managerDir, "foxray-capture-order.conf"), []byte("[Unit]\nAfter=foxray-engine.service\n"), 0644); err != nil {
+			return err
+		}
 		// '+' runs only this parameter helper as root, preserving the core's User.
 		body := fmt.Sprintf("[Service]\nExecStartPost=+%s --base %s --setup-capture-tun\n", systemdQuote(executable), systemdQuote(base))
 		if err = atomicFile(filepath.Join(dir, "foxray-capture-tun.conf"), []byte(body), 0644); err != nil {

@@ -158,3 +158,27 @@ proxy_observations.go 和 tunnel_observations.go 对阻断与本机接收使用�
 
 MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染趋势与明细，MonitorSearchRow 统一放置重置、排序和时间范围。去掉 useMonitorSections 及其 15 秒展示策略轮询。启动时 normalizeRetiredOverview 忽略三服务九视图的旧布局和分区键；展示策略白名单不再接受这些键，旧客户端混合提交时整次拒绝。首页、服务器监控和采集配置仍走原路径。活动连接沿用 useConnectionTableControls：业务明细在分页前按服务端字段排序，默认结束时间降序；隧道诊断只对当前列表排序，默认源地址升序。
 复验：[布局迁移回归](../backend/internal/gateway/monitor_layout_test.go)检查旧配置、写入拒绝及无关设置保存；[前端回归](../tests/ui_regression_v0.9.287.cjs)的三服务监控及连接用例检查 1440、768、390、320 px 下的单列顺序、控件位置和查询方向。另在合成数据上核验隧道列表、Tab 顺序、自定义范围和服务器布局入口。两台已核对运行程序、网页资源和三类监控写入，见[部署验收](VERIFICATION_v0.9.287.md)。
+
+## 2026-12-18 · v0.9.287 环境 1 主机内存及连接缺测复核
+
+- hostRaw → aggregateHostFields → host_samples / host_quality：主机按 MemTotal − MemAvailable 计算；按 memory_percent_s 加权，限制在相邻时间边界内，避免短桶重复计时。复验时同时取 memory_percent_peak、memory_available_min 和 missing。北京时间 12 月 17 日 20:47 至 18 日 20:47 共 1457 桶，28 桶标记缺测；19:15:49 桶采样峰值 93.37%，最低可用 241.8 MiB，在当晚两次升级之前。
+- businessCollect → stageBusinessPeaks → persistBusinessPeaks → business_quality：按模块取 device、protocol、node 均为空的汇总，接口不可观测或计数器读取失败的轮次记入 failed，不是零连接。WARP 在 12:43 至 19:15 共 393 个连续分钟桶 samples=0，failed 合计 2357。同期抽查服务日志见超时与重试；恢复采集和内存回落相近，不能确定因果。
+- 当前主机历史不能还原单进程峰值时间。复现时同步取各服务 smaps_rollup 的 PSS、cgroup memory.current、memory.stat 的 anon/file/sock 及内核回收增量；VmHWM 与 memory.peak 为本轮运行高水位，不能按主机历史峰值时刻归因。现场只读，未改变采集策略。
+
+## 2026-12-18 · v0.9.287 环境 1 断网与恢复后的资源复核
+
+- 用户确认 12:42–19:25 外网中断。19:16 是 WARP 连接采集重新出现有效值的时间，不能当成整网恢复。只读查询 host_samples：12:12–12:42 平均可用 1873 MiB，20:21–21:03 平均 1096 MiB；中间有版本切换，差值不能直接归为泄漏。
+- proxy.go 的 engineTelemetry → traffic.go 读取本机回环 /debug/vars。仅摘取 memstats 数值，21:02 两次 HeapAlloc 约 75–77 MiB、Sys − HeapReleased 约 185 MiB，与 /proc 的 Xray PSS 约 601 MiB、AnonHugePages 404 MiB 分开看。THP 为 always，max_ptes_none=511。优先隔离复测单进程 THP 策略对驻留、吞吐与时延的影响，不能按大页总量估算节省量。
+- 21:03:30/55 按 warp-svc 自身 /proc/PID/fd 与同命名空间 net/udp 的 inode 交集核验：同批 2785 个 UDP 套接字集中到一个目标的 7 个 MASQUE 端口，队列合计约 49 KiB，PSS 约 523 MiB。无断网前句柄基线，无法证明创建时间、用户态占用或泄漏。
+- periodic → detect 有批次锁、并发门限；latencyWithClient 正常每轮尝试三次。warpMonitorLoop → isolatedWarpProbeMode 有锁与超时，未连接时跳过独立延迟探测；warpAutomatic 在未连接时跳过自动评估。管理端任务退避与外部核心自身重连是两层。复验应在隔离环境分别模拟单隧道故障、整网静默丢包和恢复，记录每服务内存、套接字、重试数量并核对分流、DNS 和管理可达性。
+
+## 2026-12-18 · v0.9.287 环境 1 冷启动前核对
+
+- system.go 的 SetupWarpNetwork 准备隔离网络，不启动客户端。services.go 的 start / connect 不会设置开机自启；warp_capture_restore.go 在已有接管记录时等待连通。现场隔离网络单元已启用，warp-svc 为 active + disabled，不在 multi-user.target 依赖树。操作日志 12 月 6 日停用自启，12 月 12 日启动、连接。客户端自启与隧道连通须分别验收。
+- app.go 初始化 → reconcile.go 的 adoptControl 需要运行中的核心，且冷启动时可能需重建接管表。capture_maintenance.go 的 refreshCaptureAdoption 要求原记录的 PID 匹配且快照校验成功；capture_tun.go 的 ExecStartPost 仅处理 TUN。现场持久摘要符合，管理端和核心均自启但无先后依赖。此为时序风险，未确认复现。
+- 复验：systemctl is-enabled、show、list-dependencies 与 systemd-analyze verify 交叉确认；重启后检查管理端健康、接管状态、隔离出口、wg-home 和真实 VPN 客户端 DNS 双协议。旧分流、网关防火墙、WireGuard 旁路单元仍有独立 nft 表，变更前需核对功能重叠。仅做重启前检查，未调整服务或网络。
+
+## 2026-12-18 · v0.9.288 开机接管与端口展开
+
+- SetupCaptureTUN 新增管理服务排序。App.Start 仅为开机失败的可信快照启动有限重试，互斥检查后才可重建规则；维护后轮询单独只读。复验 TestStartupCaptureDelayedCore、TestStartupCaptureFences，真实冷启动及网络就绪时序待用户重启复测。
+- normalizeFirewall / normalizeCrossZone → firewallSpecs、crossZoneRules、nativeIPSpecs 和 nativeNFTScript；mergeManagedZoneRows 汇总缺失，firewallMatchedSpan 避免匹配空隙。复验 TestFirewallPortsAndDiagnostics、TestFirewallPortLifecycle。浏览器以合成 API 检查编辑弹窗与变更预览，未在生产新增或删改防火墙规则。
