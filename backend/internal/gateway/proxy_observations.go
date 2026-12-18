@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const proxyNoExit = "无"
+
 // Only public metadata is retained. No outbound configuration or credentials enter the store.
 type proxyObservation struct {
 	ID              string             `json:"id"`
@@ -195,12 +197,11 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	if !known {
 		basis += "事件时未读取到该出站配置，分类未确认。"
 	}
-	if meta.iface != "" {
+	if meta.class == "blocked" {
+		exit, result = proxyNoExit, "blocked"
+	} else if meta.iface != "" {
 		exit = meta.iface + "（配置绑定）"
 		basis += "传输出口为事件时配置绑定，未获得逐报文接口证据。"
-	}
-	if meta.class == "blocked" {
-		exit, result = "不发出", "blocked"
 	}
 	domain := ""
 	if domainsEnabled {

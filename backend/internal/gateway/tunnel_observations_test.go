@@ -71,7 +71,7 @@ func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing
 		t.Fatal(items)
 	}
 	got := s.detail(initial.ID)
-	if got.FlowClass != "访问本机" || got.Exit != "访问本机" || got.ExitExpected || got.Outbound != "本机服务" || got.Entry != "WireGuard / wg0" || got.Rule != "不适用" {
+	if got.FlowClass != "访问本机" || got.Exit != "无" || got.ExitExpected || got.Outbound != "本机服务" || got.Entry != "WireGuard / wg0" || got.Rule != "不适用" {
 		t.Fatal(got)
 	}
 	edges := view["edges"].([]*dnsTopologyEdge)
@@ -80,7 +80,7 @@ func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing
 		if e.Expected {
 			t.Fatal("inferred link for a confirmed local path", e)
 		}
-		found = found || e.To == "exit:访问本机"
+		found = found || e.To == "exit:无"
 	}
 	if !found {
 		t.Fatal("missing local exit node")

@@ -123,3 +123,7 @@
 
 - 核验 connections_business.go 安装的 inet foxray_business_v1 集合，与 routing_webhook.go 通过 routing.sock 提供的 rule_snapshots.flow_classes 比对。两机各有 4 个 input 集合。环境 1 走 GoHome 请求管理页时，input 元组与「访问本机」均由 1 增至 2。环境 2 未观察到 WireGuard 业务报文。集合按超时淘汰，拓扑按展示保留窗口统计，两者不保证数量一致。
 - 复验监控写入时，按迁移记录核验时间选择新桶，查询 business_quality 对应服务无维度合计及 traffic_samples。主机与三项服务均有新样本。图表采用 flow_chart.tsx、views.tsx、host.tsx 共享的趋势边距与样式，实际汇总粒度随查询结果显示在标题 ⓘ。实测视口、样本和限制见[验证记录](VERIFICATION_v0.9.282.md)。
+
+## 2026-12-18 · v0.9.283 · 无传输出口
+
+proxy_observations.go 和 tunnel_observations.go 对阻断与本机接收使用同一个出口值。proxyObservationPath 使用该值生成节点 ID，view 按节点汇总并保留两条出站连线。proxy_live.tsx 的路径选择、记录和详情使用同一个字段。以合成观测复验，阻断 80 条和本机服务 14 条合为「无」94 条，另有 1 条「未确认」。选择该节点并按「访问本机」筛选返回 14 条。正式前端构建在 1440、390 px 通过验证。部署验证见[部署记录](DEPLOYMENT_v0.9.283.md)。

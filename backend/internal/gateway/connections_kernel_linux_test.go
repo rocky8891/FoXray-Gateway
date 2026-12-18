@@ -137,7 +137,7 @@ socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(b'redirect',('198.18.0.2'
 			}
 			continue
 		}
-		if obs.FlowClass != "访问本机" || obs.Exit != "访问本机" || obs.ExitExpected {
+		if obs.FlowClass != "访问本机" || obs.Exit != "无" || obs.ExitExpected {
 			t.Fatal("inbound echo traffic", row, obs)
 		}
 	}

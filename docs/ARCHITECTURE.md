@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.282。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.282.md)。
+适用版本 v0.9.283。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.283.md)。
 
 ## 进程与数据路径
 
@@ -55,10 +55,11 @@ flowchart LR
 - [隧道计数与方向](../backend/internal/gateway/connections_business.go)保留原有双向字节计数。附加的被动集合仅匹配 ct direction original，按设备、地址族、协议和原方向端点记录 60 秒，每集合上限 4096。WireGuard 看 prerouting 入接口、postrouting 出接口及 forward 转发。WARP 在独立命名空间区分 output 本地和 forward 转发。附加规则安装失败保留原统计。仅方向集合中的记录不能单独生成业务流。
 - [隧道归因](../backend/internal/gateway/tunnel_observations.go)区分接口方向与实际出站。WireGuard 仅有入站证据时只标入口，回包不能证明出口。WARP 排除已识别的 DNS 上游，核对探测、本地发包、主机接管、Xray 套接字和转发链。仅匹配隧道地址不认定为本地进程。列表和详情提供 flow_class，支持按流量类型排序、筛选。
 - v0.9.282 增加 WireGuard 的 input 被动集合。原始方向报文的 DNAT 状态位为零、目标地址精确匹配网关接口地址且无转发或出站冲突时，标记为「访问本机」。复用同轮 WARP 采集的主机地址。没有 WARP 采集时，仅在出现 input 候选时批量读取一次主机地址。地址读取失败时保留已有方向证据。此分类不代表应用成功应答。
+- v0.9.283 中，Xray 阻断与 WireGuard 访问本机共用传输出口「无」。代理拓扑按出口聚合，路径筛选返回两类连接，实际出站和流量类型可进一步区分。证据不足的出口仍为「未确认」。
 - [实时窗口](../backend/internal/gateway/proxy_observations.go)按连接键及可用的 conntrack ID 区分连接，首次关联优先使用已知首次时间，缺失时取首轮最后报文时间。后续证据可原位补齐保留行，保持原标识和时间。唯一核心事件与隧道关联后合并重复观测，多个候选保留待确认。回调关联窗口为 15 秒。缺失跟踪 ID 时无法排除同一元组快速复用。
 - [顶栏用户菜单](../frontend/src/management_security.tsx)读取管理会话已有用户名，复用[操作菜单](../frontend/src/action_menu.tsx)与页面导航。外部主页和反馈链接固定指向公开项目，不携带会话或配置。关闭认证时隐藏菜单。
 
-### v0.9.282 监控数据流
+### v0.9.283 监控数据流
 
 ```mermaid
 flowchart LR
@@ -101,7 +102,7 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.282.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.283.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 

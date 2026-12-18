@@ -143,7 +143,7 @@ func TestProxyObservationClassesPrivacyAndCollectionFailure(t *testing.T) {
 		a.observeProxyRoute(e)
 	}
 	rows := a.proxyObservations.snapshot()
-	if len(rows) != 4 || rows[0].Outbound != "直连" || rows[1].Result != "blocked" || rows[1].Exit != "不发出" || rows[3].Exit != "未确认" {
+	if len(rows) != 4 || rows[0].Outbound != "直连" || rows[1].Result != "blocked" || rows[1].Exit != "无" || rows[1].ExitExpected || rows[3].Exit != "未确认" {
 		t.Fatalf("classes: %+v", rows)
 	}
 	a.proxyObservations.clearDomains()

@@ -64,7 +64,7 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 		obs.evidence = proofFinal
 		obs.Basis += "已通过内核转发链，最终出口和分流规则仍需独立证据。"
 	} else if input && yes(r["_local_destination"]) {
-		obs.FlowClass, obs.Exit, obs.ExitExpected = "访问本机", "访问本机", false
+		obs.FlowClass, obs.Exit, obs.ExitExpected = "访问本机", proxyNoExit, false
 		obs.Rule, obs.Outbound, obs.evidence = "不适用", "本机服务", proofFinal
 		obs.Basis = "原始报文从 " + iface + " 进入本机 INPUT 链，目标为网关本机地址，未发生目标地址转换。仅确认本机接收路径，服务是否响应需另行核实。"
 	}
