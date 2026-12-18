@@ -214,3 +214,7 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 - topology.go 的 cachedTopology 遇空接口或网段时最多每秒重试一次，完整快照仍在本进程内复用。workerStatus → dnsLANAddress 复用实际来源检查，maintainDNSWorker → /api/health 报告最近的已确认状态。CheckDNSWorker 读回 systemd 依赖，并在适用时用空问题报文验证本机 LAN UDP 与 TCP 回包，不向上游发送自检请求。
 - 复验 TestDNSLifecycleMigrationAndRollback、TestDNSReadinessHealth、独立网络命名空间 TestIsolatedDNSWorkerLifecycle。真实 WSL systemd 用临时单元验证启动顺序和管理独立重启。详见[验证记录](VERIFICATION_v0.9.289.md)。实际主机升级、真实客户端、冷启动尚未验证；显式排除本机地址时必须从受信客户端测。
 - 安装验收复核：ServeDNSWorker 能在管理端启动前从磁盘恢复旧策略，仅靠独立 DNS 自检不能确认管理已接入。安装脚本 verify_foxray_dns 在配置 dnsmasq 前还需核对管理端 ok、dns_ready、两端版本及 DNS MainPID；模拟管理不可用、版本错配及 PID 不一致均未通过验收。
+
+### 同日环境 1 部署复核
+
+23:15:30 v0.9.289 实机升级通过。旧网络排序片段与新受管依赖共存。脚本通过 CheckDNSWorker 比对管理单独重启前后的独立 DNS 进程号，LAN PC 双协议连续采样均收到有效应答。dns_worker.go 中队列满或 forwardDNSEvents 向管理端转交失败都会增加 dropped；本次为 8，不能用它推算 DNS 查询失败数，也无法只凭此值区分两条路径。复验可对照同一进程的计数差值、服务日志和客户端探针。详见[现场验收](VERIFICATION_v0.9.289.md)。自然冷启动及真实 VPN 客户端仍待验证。
