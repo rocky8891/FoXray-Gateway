@@ -260,7 +260,7 @@ func managerHealth(address, version string) bool {
 		return false
 	}
 	var state M
-	return json.Unmarshal(raw, &state) == nil && str(state["version"]) == version
+	return json.Unmarshal(raw, &state) == nil && yes(state["ok"]) && str(state["version"]) == version
 }
 func applyManagerPlan(base string, plan M, runner Runner, healthy func(string, string) bool) error {
 	for _, key := range []string{"binary", "web", "previous_binary", "previous_web"} {

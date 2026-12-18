@@ -276,6 +276,23 @@ func TestIsolatedDNSWorkerLifecycle(t *testing.T) {
 	}
 	both(1053, 0)
 	both(1057, 0)
+	// Cold boot with only loopback: a valid policy and working local DNS
+	// must not mask a resolver which rejects every LAN source.
+	if a.dnsControl.ready() {
+		t.Fatal("loopback alone reported LAN ready")
+	}
+	if _, err := CheckDNSWorker(base); err == nil {
+		t.Fatal("deployment accepted missing LAN topology")
+	}
+	firstPID := child.Process.Pid
+	run("ip", "link", "add", "testlan", "type", "dummy")
+	run("ip", "addr", "add", "192.0.2.1/24", "dev", "testlan")
+	run("ip", "link", "set", "testlan", "up")
+	run("ip", "route", "add", "default", "dev", "testlan")
+	wait(func() bool {
+		status, err := CheckDNSWorker(base)
+		return err == nil && status["pid"] == firstPID && status["lan_probe"] == "udp_tcp" && a.dnsControl.ready()
+	})
 	wait(func() bool { return len(a.dnsObservations.snapshot(time.Now())) >= 4 })
 	lookup := a.lookupDNSDomains([]M{{"module": "xray", "id": "x", "source": "127.0.0.1:40001", "destination": "203.0.113.8:443", "last_packet": now()}}, true, now())
 	if lookup["x"] != "fixture.example.org" {

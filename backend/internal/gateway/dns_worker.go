@@ -37,10 +37,13 @@ type dnsEvent struct {
 	Generation uint64
 }
 type dnsStatus struct {
-	PID       int
-	Policy    string
-	Listeners map[int]M
-	Dropped   uint64
+	PID           int
+	Policy        string
+	Listeners     map[int]M
+	Dropped       uint64
+	LANAddress    string
+	RestrictedLAN bool
+	checked       time.Time // manager's local receive time, never supplied by IPC
 }
 type dnsMessage struct {
 	Protocol                int
@@ -172,6 +175,9 @@ func (a *App) workerStatus() *dnsStatus {
 	}
 	for port := 1053; port <= 1057; port++ {
 		s.Listeners[port] = a.resolverAt(port).status()
+	}
+	if yes(s.Listeners[1053]["ready"]) || yes(s.Listeners[1055]["ready"]) || yes(s.Listeners[1056]["ready"]) {
+		s.LANAddress, s.RestrictedLAN = dnsLANAddress()
 	}
 	return s
 }
@@ -410,13 +416,36 @@ func CheckDNSWorker(base string) (M, error) {
 	if e != nil || stored.digest != s.Policy {
 		return nil, errors.New("DNS 落盘策略与活动策略不一致")
 	}
+	if stored.enabled && !yes(s.Listeners[1053]["ready"]) {
+		return nil, errors.New("智能 DNS 监听尚未就绪")
+	}
+	if !s.lanReady() {
+		return nil, errors.New("独立 DNS 未识别可接受的 LAN 地址")
+	}
+	if base == "/opt/foxray" {
+		if err := verifyDNSOrder(); err != nil {
+			return nil, err
+		}
+	}
+	if stored.enabled && !s.RestrictedLAN {
+		if err := probeDNSIngress(s.LANAddress); err != nil {
+			return nil, err
+		}
+	}
 	ports := []int{}
 	for port := 1053; port <= 1057; port++ {
 		if yes(s.Listeners[port]["ready"]) {
 			ports = append(ports, port)
 		}
 	}
-	return M{"pid": s.PID, "version": Version, "ports": ports, "dropped": s.Dropped, "protocol": dnsProtocol}, nil
+	probe := "not_applicable"
+	if stored.enabled {
+		probe = "udp_tcp"
+		if s.RestrictedLAN {
+			probe = "client_required"
+		}
+	}
+	return M{"pid": s.PID, "version": Version, "ports": ports, "dropped": s.Dropped, "protocol": dnsProtocol, "lan_probe": probe}, nil
 }
 func (a *App) effectiveDNSObservationMode() (bool, uint64) {
 	if w := a.dnsWorker; w != nil {

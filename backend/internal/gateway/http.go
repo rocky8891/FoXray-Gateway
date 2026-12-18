@@ -232,7 +232,17 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/monitoring/revisions":
 		writeResponse(w, 200, a.revisions.snapshot())
 	case path == "/api/health":
-		writeResponse(w, 200, M{"ok": true, "version": Version, "backend": "Go"})
+		state := M{"ok": true, "version": Version, "backend": "Go"}
+		if a.dnsControl != nil {
+			ready := a.dnsControl.ready()
+			state["dns_ready"] = ready
+			if !ready {
+				state["ok"] = false
+				writeResponse(w, http.StatusServiceUnavailable, state)
+				return
+			}
+		}
+		writeResponse(w, 200, state)
 	case path == "/api/modules":
 		writeResponse(w, 200, a.moduleInventory())
 	case path == "/api/migration/check" && a.readonly:

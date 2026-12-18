@@ -22,7 +22,7 @@ import (
 func main() {
 	dnsWorker := flag.Bool("dns-worker", false, "run only the isolated DNS service")
 	dnsCheck := flag.Bool("dns-worker-status", false, "verify DNS worker version, policy and active listeners")
-	dnsInstall := flag.String("dns-worker-unit", "", "install or remove the managed DNS systemd unit")
+	dnsInstall := flag.String("dns-worker-unit", "", "check, install or remove managed DNS startup units")
 	rollbackManagerUpdate := flag.Bool("rollback-manager-update", false, "run independent upgrade rollback")
 	captureMaintenance := flag.String("capture-maintenance", "", "root-only capture transaction: checkpoint, reconcile, verify, rollback, commit")
 	captureRecord := flag.String("capture-record", "", "private capture transaction record")

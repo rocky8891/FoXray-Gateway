@@ -11,9 +11,28 @@ import (
 )
 
 type dnsManager struct {
-	mu     sync.Mutex
-	status atomic.Pointer[dnsStatus]
-	dirty  chan struct{}
+	mu       sync.Mutex
+	status   atomic.Pointer[dnsStatus]
+	expected atomic.Pointer[dnsExpectation]
+	dirty    chan struct{}
+}
+
+type dnsExpectation struct {
+	pid       int
+	policy    string
+	lan, warp bool
+}
+
+func (m *dnsManager) matches(s *dnsStatus) bool {
+	want := m.expected.Load()
+	return want != nil && s != nil && s.PID == want.pid && s.Policy == want.policy &&
+		yes(s.Listeners[1057]["ready"]) && (!want.lan || yes(s.Listeners[1053]["ready"])) &&
+		(!want.warp || yes(s.Listeners[1054]["ready"]))
+}
+
+func (m *dnsManager) ready() bool {
+	s := m.status.Load()
+	return m.matches(s) && s.lanReady() && time.Since(s.checked) < 12*time.Second
 }
 
 func (m *dnsManager) statusAt(port int) M {
@@ -86,6 +105,8 @@ func (a *App) syncDNSPolicy() error {
 		return errors.New("独立 DNS 服务监听核验失败")
 	}
 	a.registerDNSWireSnapshots(p)
+	m.expected.Store(&dnsExpectation{pid: status.Status.PID, policy: digest, lan: p.LAN, warp: warp})
+	status.Status.checked = time.Now()
 	m.status.Store(status.Status)
 	return nil
 }
@@ -173,8 +194,9 @@ func (a *App) maintainDNSWorker() {
 				retry = true
 				continue
 			}
+			status.Status.checked = time.Now()
 			prev := m.status.Swap(status.Status)
-			if prev == nil || prev.PID != status.Status.PID || prev.Policy != status.Status.Policy || !yes(status.Status.Listeners[1057]["ready"]) {
+			if prev == nil || !m.matches(status.Status) {
 				retry = true
 			}
 		}
@@ -234,7 +256,7 @@ func (a *App) lookupDNSDomains(rows []M, enabled bool, stamp float64) map[string
 	return result
 }
 
-const dnsManagedUnit = "/etc/systemd/system/foxray-dns.service"
+// Keep the managed v1 unit byte-for-byte compatible with old installers.
 const dnsUnitText = `# FoXray managed DNS v1
 [Unit]
 Description=FoXray policy DNS
@@ -267,29 +289,5 @@ func DNSWorkerUnit(base, op string) error {
 	if info, e := os.Lstat(filepath.Dir(flag)); e != nil || !info.IsDir() || !securePlan(info) {
 		return errors.New("安装私有目录权限无效")
 	}
-	if info, e := os.Lstat(dnsManagedUnit); e == nil {
-		saved, err := os.ReadFile(dnsManagedUnit)
-		if !info.Mode().IsRegular() || err != nil || string(saved) != dnsUnitText {
-			return errors.New("已有非受管 DNS 单元，未覆盖")
-		}
-	} else if !os.IsNotExist(e) {
-		return e
-	}
-	switch op {
-	case "install":
-		if err := atomicFile(dnsManagedUnit, []byte(dnsUnitText), 0644); err != nil {
-			return err
-		}
-		return atomicFile(flag, []byte("1\n"), 0600)
-	case "remove":
-		if err := os.Remove(flag); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if err := os.Remove(dnsManagedUnit); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	default:
-		return errors.New("DNS 单元操作无效")
-	}
+	return manageDNSUnits("/etc/systemd/system", flag, op)
 }

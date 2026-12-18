@@ -7,6 +7,9 @@ func (a *App) managerServiceStatus() M {
 	status["unit"] = "foxray.service"
 	status["version"] = Version
 	status["available"] = str(status["state"]) != "unknown"
+	if a.dnsControl != nil {
+		status["dns_ready"] = a.dnsControl.ready()
+	}
 	return status
 }
 

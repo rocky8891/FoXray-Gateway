@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.288。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.288.md)。
+适用版本 v0.9.289（本地候选）。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.289.md)。
 
 ## 进程与数据路径
 
@@ -13,7 +13,8 @@ flowchart LR
     M --> S[订阅预览与到期任务]
     S -->|保留本地策略并校验| P
     S --> V[(订阅状态与上一版匹配数据)]
-    M -->|策略准备和提交| D[foxray-dns.service]
+    M -->|启动依赖、策略准备和提交| D[foxray-dns.service]
+    D -->|等待网络在线| N[network-online.target]
     M -->|配置接管| K[内核策略路由与 nftables]
     L[客户端和本机] --> F[dnsmasq]
     F -->|系统入口 1057| D
@@ -115,7 +116,7 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.288.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.289.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 
@@ -144,3 +145,11 @@ flowchart LR
 
 - [受管 DNS 单元](../backend/internal/gateway/dns_manager.go)原本只排在 network.target 之后。环境 1 用独立 drop-in 等待 network-online.target，保留受管单元的精确文本校验。[拓扑探测](../backend/internal/gateway/topology.go)在各进程内只执行一次；未指定 LAN 时依赖默认出口和接口 IPv4 地址。[来源校验](../backend/internal/gateway/lan_dns.go)始终允许回环，其他来源须属于识别到的网段。网络目标达到、进程运行和回环应答均不能替代 LAN 客户端 UDP/TCP 验收。
 - /run 在开机时重建。环境 1 由 tmpfiles 在 SELinux Enforcing 下创建专用目录，供 [WireGuardNetwork](../backend/internal/gateway/wgnetwork.go) 保存每接口的锁与回退状态。目录就绪、接口启动、客户端握手及 VPN 内 DNS 分别验收。
+
+### v0.9.289 受管 DNS 与管理服务联动
+
+启动顺序为 network-online.target → foxray-dns.service → foxray.service。由[受管片段](../backend/internal/gateway/dns_lifecycle.go)同时声明 Wants 和 After，主单元保持 v1。管理单独停止或重启时解析进程继续按现有策略服务；DNS 进程异常退出由其 Restart 策略恢复。独立标记存在时，管理入口先完成同版 IPC 握手、策略与监听确认、观测开关同步，再提供 HTTP。未启用独立 DNS 的旧实例保留嵌入路径。dnsmasq 是另一个本机入口，不加入管理进程的重启事务。
+
+- 安装器和脚本升级走 DNSWorkerUnit；现有网页升级调用候选程序的 SetupCaptureTUN，在共用管理服务排序阶段仅为已启用独立 DNS 的实例补齐依赖。安装和移除前逐一检查受管文件，保留其他片段。部署自检从 systemd 读取生效的 Wants 和 After。
+- [拓扑发现](../backend/internal/gateway/topology.go)仅长期缓存完整的接口与 LAN 结果，失败或缺少地址时按需重试，最快每秒一次。未发现 LAN 时继续仅放行回环。已有有效快照不会因断网自动切换网段。
+- 独立 DNS 每次回复控制状态时核对 LAN 监听所需的接口地址与实际准入规则。管理端沿用三秒轮询，GET /api/health 只读内存；控制中断、状态超过 12 秒、已确认的 PID、策略或必要监听与实况不符、LAN 未就绪时返回 503。不暴露地址或策略摘要。部署命令另做[局域网入口自检](../backend/internal/gateway/dns_readiness.go)，与普通域名解析和真实客户端验收分开。

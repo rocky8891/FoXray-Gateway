@@ -9,13 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // Topology is shared by the manager and its standalone network helpers.
 type Topology struct {
-	Interface string `json:"interface"`
-	LAN       string `json:"lan_cidr"`
-	DNS       string `json:"upstream_dns"`
+	Interface   string `json:"interface"`
+	LAN         string `json:"lan_cidr"`
+	DNS         string `json:"upstream_dns"`
+	explicitLAN bool
 }
 
 func defaultRouteInterface(raw string) string {
@@ -39,7 +42,36 @@ func usableDNS(value string) bool {
 	return ip != nil && ip.IsGlobalUnicast()
 }
 
-var topologyCache = sync.OnceValues(func() (Topology, error) {
+var topologyCache = cachedTopology(discoverTopology, time.Now)
+
+// A process may receive its first DNS request before the default route or
+// interface address exists. Cache complete results as before, but rate limit
+// retries of incomplete discovery even during a burst of client requests.
+func cachedTopology(discover func() (Topology, error), now func() time.Time) func() (Topology, error) {
+	var ready atomic.Pointer[Topology]
+	var mu sync.Mutex
+	var last Topology
+	var err error
+	var next time.Time
+	return func() (Topology, error) {
+		if t := ready.Load(); t != nil {
+			return *t, nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if ready.Load() == nil && !now().Before(next) {
+			last, err = discover()
+			if err == nil && last.Interface != "" && last.LAN != "" {
+				ready.Store(&last)
+			} else {
+				next = now().Add(time.Second)
+			}
+		}
+		return last, err
+	}
+}
+
+func discoverTopology() (Topology, error) {
 	var t Topology
 	data, err := os.ReadFile("/etc/foxray/topology.json")
 	if err == nil {
@@ -56,6 +88,7 @@ var topologyCache = sync.OnceValues(func() (Topology, error) {
 	if t.Interface != "" && (!safeName.MatchString(t.Interface) || t.Interface == "lo") {
 		return t, errors.New("无效的出口接口")
 	}
+	t.explicitLAN = t.LAN != ""
 	if t.LAN == "" && t.Interface != "" {
 		if iface, err := net.InterfaceByName(t.Interface); err == nil {
 			addresses, _ := iface.Addrs()
@@ -93,7 +126,7 @@ var topologyCache = sync.OnceValues(func() (Topology, error) {
 		return t, errors.New("上游 DNS 须为非回环单播 IP")
 	}
 	return t, nil
-})
+}
 
 func CheckTopology() (Topology, error) {
 	t, err := topologyCache()
