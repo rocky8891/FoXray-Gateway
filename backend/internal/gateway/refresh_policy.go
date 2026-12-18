@@ -18,7 +18,7 @@ func (a *App) realtimeInterval(fallback float64) float64 {
 func (a *App) displayPolicy() M {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return M{"status_refresh_seconds": first(a.settings["status_refresh_seconds"], 5), "chart_refresh_seconds": first(a.settings["chart_refresh_seconds"], 15), "live_refresh_seconds": first(a.settings["live_refresh_seconds"], 5), "live_sampling_seconds": first(a.settings["live_sampling_seconds"], 0), "traffic_chart_window_seconds": first(a.settings["traffic_chart_window_seconds"], 30), "traffic_chart_window_overrides": clone(obj(a.settings["traffic_chart_window_overrides"]))}
+	return M{"status_refresh_seconds": first(a.settings["status_refresh_seconds"], 5), "chart_refresh_seconds": first(a.settings["chart_refresh_seconds"], 15), "live_refresh_seconds": first(a.settings["live_refresh_seconds"], 5), "live_sampling_seconds": first(a.settings["live_sampling_seconds"], 0), "traffic_chart_window_seconds": first(a.settings["traffic_chart_window_seconds"], 60), "traffic_chart_window_overrides": clone(obj(a.settings["traffic_chart_window_overrides"]))}
 }
 func (a *App) saveServiceTrafficWindow(module string, data M) error {
 	switch module {

@@ -1247,7 +1247,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   };
   const detectDefaults = {
     latency_enabled: true,
-    interval: 30,
+    interval: 60,
     timeout: 10,
     latency_url: "https://www.google.com/generate_204",
     latency_concurrency: 4,
@@ -1606,7 +1606,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               restoreCard(detectDefaults);
               setIcmpDraft({
                 enabled: false,
-                interval: 300,
+                interval: 60,
                 count: 20,
                 size: 56,
                 timeout: 2,
@@ -1796,7 +1796,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
           hint={dirty || canSaveWarp ? "代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。" : undefined}
           feedback={<ErrorLine error={warpModeError}/>}>
-            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:300,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
+            <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:60,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃保存</Button>
             <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
         </SettingsSavePanel>}
@@ -2307,7 +2307,7 @@ export function ICMPSettings({
           defaults={() =>
             setIcmp({
               enabled: false,
-              interval: 300,
+              interval: 60,
               count: 20,
               size: 56,
               timeout: 2,
@@ -2324,7 +2324,7 @@ export function ICMPSettings({
           defaults={() =>
             setIcmp({
               enabled: false,
-              interval: 300,
+              interval: 60,
               count: 20,
               size: 56,
               timeout: 2,

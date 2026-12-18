@@ -4,15 +4,15 @@ import { choices, flowActions, MonitorActions } from "./monitor_actions";
 import { SettingInfo, Button, Field, Modal } from "./ui";
 import type { TimeRange } from "./time_range";
 import { createContext, useContext, useState } from "react";
-export const TrafficWindowContext = createContext({ global: 30, overrides: {} as Record<string, unknown> });
+export const TrafficWindowContext = createContext({ global: 60, overrides: {} as Record<string, unknown> });
 export function useTrafficWindow(module?: string) {
   const { global, overrides } = useContext(TrafficWindowContext);
   const value = Number(module ? overrides[module] : 0);
   return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : global;
 }
-export function trafficWindow(_range: TimeRange, value = "auto", minimum = 30) {
-  if (value !== "auto") return Math.min(3600, Math.max(1, Number(value) || 30));
-  return Math.min(3600, Math.max(1, Number(minimum) || 30));
+export function trafficWindow(_range: TimeRange, value = "auto", minimum = 60) {
+  if (value !== "auto") return Math.min(3600, Math.max(1, Number(value) || 60));
+  return Math.min(3600, Math.max(1, Number(minimum) || 60));
 }
 const presets = ["auto", "1", "5", "15", "30", "60", "300"];
 function windowLabels(seconds: number) {
@@ -119,7 +119,7 @@ export function TrafficWindowControl({
           onBlur={() =>
             onChange(
               String(
-                Math.min(3600, Math.max(1, Math.round(Number(value) || 30))),
+                Math.min(3600, Math.max(1, Math.round(Number(value) || 60))),
               ),
             )
           }

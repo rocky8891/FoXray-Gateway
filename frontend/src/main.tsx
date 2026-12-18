@@ -778,7 +778,7 @@ function App() {
       {state && <NetworkPending act={act} readOnly={state.read_only} />}
       <TrafficWindowContext.Provider
         value={{
-          global: Number(state?.manager_settings.traffic_chart_window_seconds || 30),
+          global: Number(state?.manager_settings.traffic_chart_window_seconds || 60),
           overrides: record(state?.manager_settings.traffic_chart_window_overrides),
         }}
       >

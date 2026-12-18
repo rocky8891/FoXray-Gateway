@@ -5,8 +5,8 @@ import "testing"
 func TestTrafficChartWindowIsDisplayOnlyAndValidated(t *testing.T) {
 	a, f := fixture(t)
 	before := fingerprint(a.settings)
-	if num(a.displayPolicy()["traffic_chart_window_seconds"]) != 30 || fingerprint(a.settings) != before {
-		t.Fatal("default must be 30 and read-only")
+	if num(a.displayPolicy()["traffic_chart_window_seconds"]) != 60 || fingerprint(a.settings) != before {
+		t.Fatal("default must be 60 and read-only")
 	}
 	cfg, monitor, history := fingerprint(a.cfg), fingerprint(a.monitorData), fingerprint(a.traffic.policy)
 	calls := len(f.calls)

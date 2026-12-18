@@ -3,7 +3,8 @@ import { ManagementUserSettings, ManagementHTTPSSettings } from "./management_se
 import { ConfigBackupSettings } from "./config_backup";
 import { hasChanges } from "./settings_save";
 import type { OverviewView } from "./overview_policy";
-import { ProbeIntervalField } from "./probe_interval_settings";
+import { useProbeIntervals } from "./probe_interval_settings";
+import { daily, IntervalPreset, type MonitorPreset } from "./monitor_intervals";
 import { PresentationSettings } from "./presentation_settings";
 import { DataPolicyCard } from "./data_policy";
 import { MonitorItemsSettings } from "./monitor_items";
@@ -27,7 +28,7 @@ function TrafficSettings({
 }) {
   const display = useResource<Dict>("/api/monitoring/display", 15000);
   const [windowDraft, setWindowDraft] = useState<string>();
-  const globalWindow = Number(display.data?.traffic_chart_window_seconds ?? 30);
+  const globalWindow = Number(display.data?.traffic_chart_window_seconds ?? daily.window);
   const savedWindow = String(record(display.data?.traffic_chart_window_overrides)[module] ?? "");
   const chartWindow = windowDraft ?? savedWindow;
   return (
@@ -36,6 +37,7 @@ function TrafficSettings({
       kind={module === "host" ? "metrics" : "traffic"}
       title={module === "host" ? "监控数据" : "流量"}
       act={act}
+      chart={{ value: chartWindow, inherited: globalWindow, set: setWindowDraft }}
       fields={
         <>
           <TrafficWindowField value={chartWindow} onChange={setWindowDraft} inherited={globalWindow} disabled={!display.data} />
@@ -44,7 +46,7 @@ function TrafficSettings({
       }
       ready={Boolean(display.data)}
       extraDirty={chartWindow !== savedWindow}
-      extraDefaults={() => setWindowDraft("")}
+      extraDefaults={() => setWindowDraft(globalWindow === daily.window ? "" : String(daily.window))}
       extraDiscard={() => setWindowDraft(undefined)}
       validate={() => {
         const seconds = Number(chartWindow);
@@ -74,7 +76,7 @@ function TrafficWindowField({ value, onChange, disabled, inherited }: {
     <Field
       label="流量曲线汇总间隔（秒）"
       info={inherited === undefined
-        ? "默认应用于服务器网卡、Xray、WARP 和 WireGuard。服务如有独立值则优先采用。范围为 1～3600 秒，默认 30 秒。"
+        ? "默认应用于服务器网卡、Xray、WARP 和 WireGuard。服务如有独立值则优先采用。范围为 1～3600 秒，默认 60 秒。"
         : `填入 1～3600 秒可单独设置本服务，留空跟随全局（${inherited} 秒）。长时间范围可能进一步合并数据。`}
     >
       <NumberInput
@@ -94,30 +96,40 @@ function NodeDetectionSettings({
   act,
   module = "xray",
 }: {
-  state: State;
   act: Act;
   module?: string;
 }) {
+  const probe = useProbeIntervals(module, act);
   return (
     <DataPolicyCard
       module={module}
       kind="latency"
-      fields={<ProbeIntervalField module={module} act={act} />}
+      probe={probe}
+      ready={probe.ready}
+      extraDirty={probe.dirty}
+      extraDiscard={probe.discard}
+      extraSave={probe.save}
+      validate={probe.validate}
       title="延迟"
       act={act}
     />
   );
 }
 
+function refreshIntervals(preset: MonitorPreset) {
+  return {
+    status_refresh_seconds: preset.status,
+    live_refresh_seconds: preset.live,
+    chart_refresh_seconds: preset.chart,
+  };
+}
+
 export function DisplaySettings({ act }: { act: Act }) {
   const r = useResource<Dict>("/api/monitoring/display", 15000),
     [draft, setDraft] = useState<Dict | null>(null);
   const p = {
-    status_refresh_seconds: 5,
-    chart_refresh_seconds: 15,
-    live_refresh_seconds: 5,
-    live_sampling_seconds: 0,
-    traffic_chart_window_seconds: 30,
+    ...refreshIntervals(daily),
+    traffic_chart_window_seconds: daily.window,
     ...r.data,
     ...draft,
   };
@@ -128,6 +140,12 @@ export function DisplaySettings({ act }: { act: Act }) {
         description="只控制浏览器读取已采集数据的频率，不改变后台采集、主动探测或历史写入。"
       />
       <div className="form-grid">
+        <IntervalPreset
+          info="同时设置页面状态、实时指标和历史图的刷新频率。流量曲线汇总间隔单独设置。"
+          disabled={!r.data}
+          matches={preset => p.status_refresh_seconds === preset.status && p.live_refresh_seconds === preset.live && p.chart_refresh_seconds === preset.chart}
+          onSelect={preset => setDraft(old => ({ ...old, ...refreshIntervals(preset) }))}
+        />
         <Field
           label="页面状态刷新（秒）"
           info="每 1～3600 秒获取节点、服务和配置状态，默认 5 秒。"
@@ -175,6 +193,9 @@ export function DisplaySettings({ act }: { act: Act }) {
           onChange={value => setDraft(old => ({ ...old, traffic_chart_window_seconds: Number(value) }))}
         />
       </div>
+      {p.chart_refresh_seconds < p.live_refresh_seconds && (
+        <p className="feedback-message fair" role="status">历史图刷新比实时指标更频繁。若无需频繁回看，可调长历史图刷新间隔，减少页面请求。</p>
+      )}
       <ErrorLine error={r.error} />
       <SaveCard
         dirty={hasChanges(draft, r.data)}
@@ -182,10 +203,8 @@ export function DisplaySettings({ act }: { act: Act }) {
         title="显示与刷新"
         defaults={() =>
           setDraft({
-            status_refresh_seconds: 5,
-            chart_refresh_seconds: 15,
-            live_refresh_seconds: 5,
-            traffic_chart_window_seconds: 30,
+            ...refreshIntervals(daily),
+            traffic_chart_window_seconds: daily.window,
           })
         }
         discard={() => setDraft(null)}
@@ -318,11 +337,7 @@ export function MonitoringSettings({
                   title="活动连接"
                   act={act}
                 />
-                <NodeDetectionSettings
-                  state={state}
-                  act={act}
-                  module={active}
-                />
+                <NodeDetectionSettings act={act} module={active} />
               </>
             )}
           </>

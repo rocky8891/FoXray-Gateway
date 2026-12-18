@@ -18,7 +18,7 @@ func (a *App) loadMonitorData() {
 	if n := num(a.settings["measurement_retention_days"]); n >= 1 && n <= 365 {
 		defaults["retention_days"] = n
 	}
-	overrides := M{"host:metrics": M{"interval": 5}, "xray:traffic": M{"max_storage_mb": 1024}}
+	overrides := M{"xray:traffic": M{"max_storage_mb": 1024}}
 	add := func(key string, legacy M) {
 		row := clone(obj(overrides[key]))
 		for _, field := range []string{"interval", "retention_days", "max_storage_mb"} {
@@ -60,7 +60,7 @@ func (a *App) loadMonitorData() {
 			history[module+":traffic"] = v
 		}
 	}
-	a.monitorData = M{"defaults": defaults, "overrides": overrides, "history_intervals": history, "history_default": 30}
+	a.monitorData = M{"defaults": defaults, "overrides": overrides, "history_intervals": history, "history_default": 60}
 	var persisted M
 	if readJSON(filepath.Join(a.base, "monitor-data-policy.json"), &persisted) == nil && persisted != nil {
 		a.monitorData = persisted

@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.283。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.283.md)。
+适用版本 v0.9.284。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。版本对应的功能说明见[产品手册](PRODUCT_v0.9.284.md)。
 
 ## 进程与数据路径
 
@@ -50,6 +50,8 @@ flowchart LR
 ## 监控、存储和界面
 
 - 管理服务读主机计数器、服务统计及连接信息。监控库 `latency-history.sqlite3` 保存主机、流量、延迟和连接历史。[主机图](../backend/internal/gateway/host_chart_history.go)使用数值派生表。[流量记录](../backend/internal/gateway/traffic.go)按对象存储时间、上下行量和采样时长。历史写入间隔在监控设置调整。趋势卡片的汇总窗口只控制曲线。每日样本规模取决于活动对象数和实际记录间隔，文件增量还受索引、保留期、WAL、空闲页等影响。
+- **v0.9.284 监控参数组合。** [组合表](../frontend/src/monitor_intervals.tsx)只在前端使用，[监控设置](../frontend/src/monitoring_settings.tsx)根据当前草稿和继承值识别组合。[数据卡片](../frontend/src/data_policy.tsx)先保存采集、保留、历史写入到 `/api/monitoring/data-policy`，再按变化调用 `/api/monitoring/display` 保存服务汇总窗口，或调用 `/api/monitoring/probe-intervals` 保存主动探测间隔。沿用分步提交，后一项失败时前一项已生效，未保存的间隔留在草稿中。刷新组合只修改页面读取频率。存储中没有组合名，重启沿用已保存值。
+- 日常运行的新装默认值为 10 秒采集、60 秒历史和流量汇总、60 秒主动探测、300 秒延迟历史，页面状态、实时指标和历史图分别每 5、5、15 秒刷新。[历史间隔](../backend/internal/gateway/history_intervals.go)优先采用显式项。服务器指标和连接无独立值时使用全局写入间隔，服务器指标下限为 10 秒。三服务流量与连接缺省 60 秒，延迟缺省 300 秒。延迟按节点和探测类型在达到间隔后的下一次结果建点。曲线查询可能因时间跨度或点数预算进一步合并。
 - [日志已读状态](../backend/internal/gateway/log_read.go)使用 `operation-history.sqlite3` 中的 `log_read_cutoffs` 和 `log_read_entries`，在同一安装的管理用户之间共享。操作日志自动已读。
 - DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。
 - [隧道计数与方向](../backend/internal/gateway/connections_business.go)保留原有双向字节计数。附加的被动集合仅匹配 ct direction original，按设备、地址族、协议和原方向端点记录 60 秒，每集合上限 4096。WireGuard 看 prerouting 入接口、postrouting 出接口及 forward 转发。WARP 在独立命名空间区分 output 本地和 forward 转发。附加规则安装失败保留原统计。仅方向集合中的记录不能单独生成业务流。

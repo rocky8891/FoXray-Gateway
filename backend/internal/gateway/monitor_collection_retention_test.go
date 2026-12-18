@@ -7,6 +7,40 @@ import (
 	"testing"
 )
 
+func TestDailyMonitorDefaultsAndSavedOverrides(t *testing.T) {
+	a, _ := fixture(t)
+	for _, module := range []string{"host", "xray", "warp", "wireguard"} {
+		for _, kind := range []string{"metrics", "traffic", "connections", "latency"} {
+			if !validMonitorData(module, kind) {
+				continue
+			}
+			history := 60.
+			if kind == "latency" {
+				history = 300
+				if num(a.probeIntervals(module)["interval"]) != 60 {
+					t.Fatalf("%s probe interval", module)
+				}
+			} else if num(a.monitorDataPolicy(module, kind)["interval"]) != 10 {
+				t.Fatalf("%s %s sampling", module, kind)
+			}
+			if a.historyInterval(module, kind) != history {
+				t.Fatalf("%s %s history", module, kind)
+			}
+		}
+	}
+	if num(a.monitorDataPolicy("xray", "traffic")["max_storage_mb"]) != 1024 {
+		t.Fatal("Xray traffic capacity changed")
+	}
+	if err := a.saveMonitorData("host", "metrics", M{"independent": true, "interval": 5, "retention_days": 12, "max_storage_mb": 500, "storage_interval": 30}); err != nil {
+		t.Fatal(err)
+	}
+	a.loadMonitorData()
+	p := a.monitorDataPolicy("host", "metrics")
+	if num(p["interval"]) != 5 || num(p["retention_days"]) != 12 || a.historyInterval("host", "metrics") != 30 {
+		t.Fatal("reload overwrote user settings", p)
+	}
+}
+
 func TestMonitorDefaultsAndIndependentPrecedence(t *testing.T) {
 	a, f := fixture(t)
 	probeInterval := num(a.cfg["interval"])
