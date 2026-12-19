@@ -32,6 +32,15 @@ def save(path, value):
         json.dump(value, stream, indent=2)
     path.chmod(0o600)
 
+def interface_digest(rows):
+    # Kernel enumeration order changes when a TUN is recreated. Preserve
+    # all interface attributes and multiplicity, independent of ifindex.
+    fields = ("ifname", "flags", "mtu", "operstate", "address")
+    items = [{k: row.get(k) for k in fields} for row in rows]
+    items.sort(key=lambda row: row["ifname"])
+    return digest(json.dumps(items, sort_keys=True).encode())
+
+
 def protected_snapshot(base, include_dns=True):
     base = Path(base)
     files = [base / name for name in ("config.json", "native.json", "engine.json", "manager-settings.json",
@@ -45,8 +54,7 @@ def protected_snapshot(base, include_dns=True):
                      for u in ("foxray-engine", "warp-svc")},
         "routes": {family + kind: digest(run("ip", family, kind, "show").encode())
                    for family in ("-4", "-6") for kind in ("route", "rule")},
-        "interfaces": digest(json.dumps([{k: row.get(k) for k in ("ifname", "flags", "mtu", "operstate", "address")}
-                                for row in json.loads(run("ip", "-j", "link", "show"))], sort_keys=True).encode()),
+        "interfaces": interface_digest(json.loads(run("ip", "-j", "link", "show"))),
         "nft_tables": digest(run("nft", "list", "tables").encode()),
     }
 

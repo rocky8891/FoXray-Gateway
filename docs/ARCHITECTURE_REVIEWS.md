@@ -358,3 +358,6 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 ### 2026-12-19 · v0.9.293 断网复核与故障保护
 
 对照本页第三轮中断。LANResolver.resolve / resolveWarpHost → queryDirect → directRound / probeDirect；代理 admitProxy → finishProxy → probeProxy。五个无响应上游在虚拟时钟的首次失败由 4.5 秒缩为 2.7 秒，连续两组后 600 次直连没有新增业务拨号。探测收到 SERVFAIL 保持暂停，轮换成功后恢复。覆盖事务 ID、不同问题类型、取消隔离、慢备、策略失效、并发拒绝和授权回退。复验 go test -race ./internal/gateway -run 'Test(DirectGuard|ProxyGuard|ProxyDNS)'。实际网络 RTT、WARP 长期留存与内存收益另见同版验收，不能从短时重启数据推算。
+
+
+v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算接口摘要，仅将 vpm-tun 从索引 10 移回 7 即匹配升级前摘要。protected_snapshot 改为按接口名排序再核对，保留数量、名称、flags、MTU、operstate、地址及独立路由与接管核验。复验见 test_dns_unification_v293.py。

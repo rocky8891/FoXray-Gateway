@@ -16,6 +16,16 @@ d = m.dns
 
 
 class DNSMigrationTest(unittest.TestCase):
+    def test_recreated_tun_preserves_attributes_not_enumeration_order(self):
+        tun = dict(ifname="vpm-tun", flags=["UP"], mtu=1280, operstate="UNKNOWN", address=None)
+        lan = dict(ifname="ens16", flags=["UP"], mtu=1500, operstate="UP", address="00:00:00:00:00:01")
+        before = d.interface_digest([tun,lan])
+        self.assertEqual(before, d.interface_digest([lan,tun]))
+        for change in [dict(flags=[]),dict(mtu=1400),dict(address="00:00:00:00:00:02"),dict(operstate="DOWN"),dict(ifname="other")]:
+            self.assertNotEqual(before, d.interface_digest([lan,dict(tun,**change)]))
+        self.assertNotEqual(before, d.interface_digest([lan]))
+        self.assertNotEqual(before, d.interface_digest([lan,tun,tun]))
+
     def test_retirement_and_exact_restore(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
