@@ -384,6 +384,17 @@
   #root .page-heading:has(.chart-inline-stats) .page-title-row { display: contents; }
   #root .page-heading:has(.chart-inline-stats) > .actions { grid-area: 1 / 2; }
   #root .page-heading .chart-inline-stats { grid-area: 2 / 1 / auto / -1; }
+  #root .warp-latency-card > .page-heading:has(.time-range-custom) > .actions {
+    grid-area: 3 / 1 / auto / -1; width: 100%;
+  }
+}
+@container monitor-card (width < 430px) {
+  #root .warp-latency-card > .page-heading:has(.chart-inline-stats) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #root .warp-latency-card > .page-heading:has(.chart-inline-stats) > .actions {
+    grid-area: 3 / 1; width: 100%; justify-content: flex-start;
+  }
 }
 @container monitor-card (width < 1040px) {
   #root .traffic-history > .page-heading:has(.chart-title-stats) {

@@ -85,12 +85,14 @@ func (a *App) recentLatency(ctx context.Context, q url.Values) M {
 		for _, node := range batch {
 			if table == "samples" {
 				parts = append(parts, `SELECT * FROM (SELECT s.node,COALESCE(a.last,s.t) AS t,
- CASE WHEN f.t IS NULL THEN s.latency ELSE f.latest END AS latency, f.t IS NOT NULL
+ CASE WHEN f.t IS NULL THEN s.latency ELSE f.latest END AS latency, f.t IS NOT NULL,
+ r.total*1.0/NULLIF(r.successes,0),r.attempts,r.successes,a.attempts,a.successes
  FROM samples s LEFT JOIN latency_phases f ON f.node=s.node AND f.t=s.t AND f.phase=0
+ LEFT JOIN latency_phases r ON r.node=s.node AND r.t=s.t AND r.phase=1
  LEFT JOIN latency_stats a ON a.kind='samples' AND a.node=s.node AND a.t=f.t
  WHERE s.node=? ORDER BY s.t DESC LIMIT ?)`)
 			} else {
-				parts = append(parts, "SELECT * FROM (SELECT node,t,latency,0 FROM "+table+" WHERE node=? ORDER BY t DESC LIMIT ?)")
+				parts = append(parts, "SELECT * FROM (SELECT node,t,latency,0,NULL,NULL,NULL,NULL,NULL FROM "+table+" WHERE node=? ORDER BY t DESC LIMIT ?)")
 			}
 			args = append(args, node, limit)
 		}
@@ -103,13 +105,20 @@ func (a *App) recentLatency(ctx context.Context, q url.Values) M {
 			var stamp float64
 			var latency sql.NullFloat64
 			var initial bool
-			if err = rows.Scan(&node, &stamp, &latency, &initial); err != nil {
+			var reuse sql.NullFloat64
+			var tried, ok, total, success sql.NullInt64
+			if err = rows.Scan(&node, &stamp, &latency, &initial, &reuse, &tried, &ok, &total, &success); err != nil {
 				rows.Close()
 				return failure
 			}
 			item := M{"time": stamp, "ok": latency.Valid && latency.Float64 >= 0}
 			if initial {
 				item["first_request"] = true
+				item["reuse_attempts"], item["reuse_successes"] = tried.Int64, ok.Int64
+				item["attempts"], item["successes"] = total.Int64, success.Int64
+				if reuse.Valid {
+					item["reuse_ms"] = reuse.Float64
+				}
 			}
 			if latency.Valid {
 				item["latency"] = latency.Float64

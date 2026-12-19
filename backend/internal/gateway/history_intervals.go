@@ -107,7 +107,7 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	} else if strings.HasPrefix(node, "wg:") {
 		module = "wireguard"
 	}
-	if !a.monitorModuleEnabled(module) || module == "warp" && !a.monitorEnabled("warp", "latency") {
+	if !a.monitorModuleEnabled(module) || !icmp && !a.recordHTTPHistory(module) {
 		return nil
 	}
 	interval := a.historyInterval(module, "latency")

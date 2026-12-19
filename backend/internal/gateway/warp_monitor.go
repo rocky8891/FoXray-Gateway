@@ -45,7 +45,7 @@ func (a *App) warpRecordingActive(origin context.Context) bool {
 }
 
 func (a *App) warpMonitorPolicy() M {
-	p := M{"enabled": true, "speed_enabled": true, "interval": 60, "timeout": 10, "latency_url": "https://www.google.com/generate_204", "speed_url": "https://speed.cloudflare.com/__down?bytes=10000000", "speed_timeout": 15, "speed_size_mb": 50}
+	p := M{"enabled": true, "health_only": false, "speed_enabled": true, "interval": 60, "timeout": 10, "latency_url": "https://www.google.com/generate_204", "speed_url": "https://speed.cloudflare.com/__down?bytes=10000000", "speed_timeout": 15, "speed_size_mb": 50}
 	a.mu.RLock()
 	for k, v := range obj(a.settings["warp_monitor"]) {
 		p[k] = v
@@ -64,6 +64,9 @@ func (a *App) warpMonitorPolicy() M {
 func (a *App) saveWarpMonitor(input M) error {
 	a.monitorWriteMu.Lock()
 	defer a.monitorWriteMu.Unlock()
+	return a.saveWarpMonitorLocked(input)
+}
+func (a *App) saveWarpMonitorLocked(input M) error {
 	p := a.warpMonitorPolicy()
 	for k, v := range input {
 		if _, ok := p[k]; !ok {
@@ -73,6 +76,9 @@ func (a *App) saveWarpMonitor(input M) error {
 	}
 	if _, ok := p["speed_enabled"].(bool); !ok {
 		return errors.New("速度检测启用状态无效")
+	}
+	if _, ok := p["health_only"].(bool); !ok {
+		return errors.New("仅健康检测必须是开关值")
 	}
 	if _, ok := p["enabled"].(bool); !ok {
 		return errors.New("探测启用状态无效")

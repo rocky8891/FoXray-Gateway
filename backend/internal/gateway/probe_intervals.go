@@ -7,13 +7,8 @@ import (
 
 func (a *App) probeIntervals(module string) M {
 	switch module {
-	case "xray":
-		a.mu.RLock()
-		defer a.mu.RUnlock()
-		return M{"interval": a.cfg["interval"], "enabled": latencyDetectionEnabled(a.cfg), "icmp_interval": a.icmp["interval"], "icmp_enabled": a.icmp["enabled"], "min": 0, "max": 3600}
-	case "warp":
-		p := a.warpMonitorPolicy()
-		return M{"interval": p["interval"], "enabled": a.monitorEnabled("warp", "latency"), "timeout": p["timeout"], "latency_url": p["latency_url"], "min": 10, "max": 3600}
+	case "xray", "warp":
+		return a.trueProbeView(module)
 	case "wireguard":
 		p := a.wgMonitorPolicy()
 		return M{"interval": p["interval"], "enabled": p["enabled"], "min": 10, "max": 3600}
@@ -22,6 +17,9 @@ func (a *App) probeIntervals(module string) M {
 }
 
 func (a *App) saveProbeIntervals(module string, data M, uiAction ...string) error {
+	if _, ok := data["changes"]; ok {
+		return a.saveTrueProbe(module, data, uiAction...)
+	}
 	minValue := 10
 	if module == "xray" {
 		minValue = 0

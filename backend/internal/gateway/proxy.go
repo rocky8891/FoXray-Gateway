@@ -823,6 +823,11 @@ func validateConfig(c M) error {
 		}
 	}
 
+	if value, exists := c["latency_health_only"]; exists {
+		if _, ok := value.(bool); !ok {
+			return errors.New("仅健康检测必须是开关值")
+		}
+	}
 	if value, exists := c["latency_enabled"]; exists {
 		if _, ok := value.(bool); !ok {
 			return errors.New("真连接检测开关必须为布尔值")

@@ -94,6 +94,8 @@ type App struct {
 	warpConnectedSince                      float64
 	warpConnectionKey                       string
 	probeMu                                 sync.Mutex
+	xrayProbeCtx                            context.Context
+	stopXrayProbe                           context.CancelFunc
 	warpProbeMu                             sync.Mutex
 	warpMonitorCtx                          context.Context
 	stopWarpMonitor                         context.CancelFunc

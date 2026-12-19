@@ -19,7 +19,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { Search } from "lucide-react";
 import { ProductIcon } from "./product_icons";
 import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS } from "./xray_observation_policy";
-import { ListFilter, MonitorSearchRow, ResetFilters, SortHeading } from "./list_controls";
+import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { MarkAllReadButton, ReadBadge, logReadKeys, switchReadKeys, useReadState } from "./read_state";
 import { hasChanges } from "./settings_save";
 import { ExportButton, PaginatedCards } from "./resource_controls";
@@ -36,7 +36,7 @@ import { LogRetentionSettings } from "./log_settings";
 import { NumberInput } from "./ui";
 import { labelIcon } from "./ui_icons";
 import { VersionPanel, versionLabel } from "./version_panel";
-import { GlobalPreferencesCards } from "./monitoring_settings";
+import { NodeDetectionSettings, GlobalPreferencesCards } from "./monitoring_settings";
 import { useTimeRange, TimeRangeControl, type TimeRange } from "./time_range";
 import { TimeAxisTick, timeTicks, formatAxisTime } from "./chart_layout";
 import { ModuleSettings } from "./modules";
@@ -109,7 +109,7 @@ import {
   type Act,
   type Filters,
 } from "./nodes";
-import { latencyText, latencySeries, LatencyStats, LatencyTip, phases, type Phase } from "./latency_phases";
+import { latencyText, latencySeries, LatencyStats, LatencyTip, NodeLatencyTip, phaseHelp, phases, type Phase } from "./latency_phases";
 
 function RecentDots({ rows, kind, warp }: { rows: Dict[]; kind: string; warp: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -140,7 +140,7 @@ function RecentDots({ rows, kind, warp }: { rows: Dict[]; kind: string; warp: bo
           key={String(r.time) + "-" + i}
           className={
             "dot " +
-            (r.first_request && r.latency == null ? "unmeasured" : (
+            (r.first_request ? (!r.attempts ? "unmeasured" : !r.successes ? "bad" : r.successes < r.attempts ? "partial" : "") : (
               kind === "https"
                 ? r.ok
                 : r.latency != null && Number(r.latency) >= 0
@@ -148,8 +148,10 @@ function RecentDots({ rows, kind, warp }: { rows: Dict[]; kind: string; warp: bo
               ? ""
               : "bad")
           }
-          title={timestamp(r.time) + " · " + (r.first_request ? "首次访问 " : warp ? "旧口径 " : "") +
-            (validMonitorLatency(r.latency) ? latencyText(r.latency) : r.first_request && r.latency == null ? "未检测" : "检测失败")}
+          title={timestamp(r.time) + " · " + (r.first_request ?
+            "复用均值 "+(validMonitorLatency(r.reuse_ms) ? latencyText(r.reuse_ms) : r.reuse_attempts ? "检测失败" : "无复用样本")+
+            " · 请求成功 "+r.successes+"/"+r.attempts+" · 末轮首访 "+(validMonitorLatency(r.latency) ? latencyText(r.latency) : r.latency==null ? "未检测" : "失败")
+            : (warp || kind==="https" ? "旧口径 " : "") + (validMonitorLatency(r.latency) ? latencyText(r.latency) : "检测失败"))}
         />
       ))}
     </div>
@@ -184,12 +186,18 @@ export function History({
     status: module !== "xray" ? "all" : "enabled",
   };
   const [filters, setFilters] = useState<Filters>(defaults),
-    [selectedKind, setKind] = useState("https"),
+    [selectedKind, setKind] = useState("reuse"),
     [target, setTarget] = useState("all"),
     [peerTarget, setPeerTarget] = useState("all");
   const kind = isWireGuard || !isWarp && selectedKind === "icmp" ? "icmp" : "https";
-  const dual = kind === "https" && (isWarp || selectedKind !== "compare");
-  const [hidden, setHidden] = useState<Phase[]>([]);
+  const dual = isWarp;
+  const monitor = record(state.monitoring_items);
+  const paused = isWarp ? record(monitor.warp).latency === false
+    : state.config.latency_enabled === false || Number(state.config.interval) === 0;
+  const healthOnly = isWarp ? monitor._warp_health_only : state.config.latency_health_only;
+  const byNode = !isWarp && kind === "https";
+  const nodeMetric = selectedKind==="first" ? "首次访问" : selectedKind==="compare" ? "全部请求" : "连接复用";
+  const [hidden, setHidden] = useState<Phase[]>(["first","legacy"]);
 
   const query =
     "/api/latency-history?module=" +
@@ -271,7 +279,8 @@ export function History({
       }).sort(compareRecentWireGuard)
     : nodes;
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
-  const {points, summary, keys} = latencySeries(!dual ? [] : isWarp ? [series.warp || []] : nodes.map(n => series[n.id] || []));
+  const tunnel = latencySeries(isWarp ? [series.warp || []] : []);
+  const {points, keys} = tunnel;
   const enabledKeys = keys.filter(k => !hidden.includes(k));
   const visible = enabledKeys.length ? enabledKeys : keys;
   const toggle = (key: Phase) => {
@@ -282,7 +291,7 @@ export function History({
     Number(data?.start || Date.now() / 1000 - 86400),
     Number(data?.end || Date.now() / 1000),
   ];
-  const chart = dual ? points : nodes
+  const otherChart = dual ? points : byNode ? [] : nodes
     .flatMap((n) => data?.series[n.id] || [])
     .map((r) => ({ time: r.time }))
     .sort((a, b) => Number(a.time) - Number(b.time));
@@ -298,9 +307,23 @@ export function History({
     "#38c5cd",
     "#da83cb",
   ];
+  const perNode = byNode ? nodes.map((node,index)=>{
+    const rows = series[node.id] || [];
+    const metric = (row: Dict) => selectedKind==="compare" ? row.latency : record(row[selectedKind]).latency;
+    const line = rows.map(row=>({time:Number(row.time), value:validMonitorLatency(metric(row)) ? metric(row) : null}));
+    return {node,index,rows,line,color:colors[index % colors.length],data:latencySeries([rows])};
+  }) : [];
+  const atTime = new Map<number,{name:string;color:string;row:Dict}[]>();
+  for(const {node,rows,color} of perNode) for(const row of rows){
+    const time=Number(row.time), entries=atTime.get(time) || [];
+    entries.push({name:node.name,color,row});
+    atTime.set(time,entries);
+  }
+  const chart = byNode ? Array.from(atTime.keys(),time=>({time})).sort((a,b)=>a.time-b.time) : otherChart;
+  const hasMetric = !byNode || perNode.some(n=>n.line.some(r=>r.value!=null));
   return (
     <>
-      <Panel className="latency-controls">
+      {!isWarp && <Panel className="latency-controls">
         <PageHeader
           title="延迟监控"
           titleControl={viewControl}
@@ -310,14 +333,7 @@ export function History({
             ? "排序控件调整曲线图例。最近检测按有效延迟升序排列，检测失败与待检测随后，未启用排最后。"
             : "最近检测显示最新记录，时间范围用于历史曲线。"}
         />
-        {isWarp ? (
-          <MonitorSearchRow
-            refresh={<Button onClick={() => { void refresh(); void recent.refresh(); }}><RefreshCw size={14} /> 刷新</Button>}
-            reset={<ResetFilters active={timeRange.isChanged} summary={timeRange.label} onClick={timeRange.reset} />}
-            sort={null}
-            range={<TimeRangeControl range={timeRange} />}
-          >{null}</MonitorSearchRow>
-        ) : <FilterBar
+        <FilterBar
           state={state}
           value={filters}
           onChange={setFilters}
@@ -348,6 +364,7 @@ export function History({
                   filters.status !== defaults.status ||
                   filters.sort !== defaults.sort ||
                   filters.direction !== defaults.direction ||
+                  (byNode && selectedKind!=="reuse") || kind==="icmp" && !isWireGuard ||
                   target !== "all" ||
                   peerTarget !== "all" ||
                   timeRange.isChanged
@@ -363,6 +380,7 @@ export function History({
                   .join(" · ")}
                 onClick={() => {
                   setFilters(defaults);
+                  setKind("reuse");
                   setTarget("all");
                   setPeerTarget("all");
                   timeRange.reset();
@@ -393,19 +411,25 @@ export function History({
           </Field>}
           {!isWireGuard && <Field label="指标">
             <select value={selectedKind} onChange={(e) => setKind(e.target.value)}>
-              <option value="https">首访与复用</option>
-              <option value="compare">真连接 · 按节点对比</option>
+              <option value="reuse">连接复用</option>
+              <option value="first">首次访问</option>
+              <option value="compare">全部请求（含旧记录）</option>
               <option value="icmp">ICMP 延迟</option>
             </select>
           </Field>}
-        </FilterBar>}
-
+        </FilterBar>
         <ErrorLine error={error || recent.error} />
-      </Panel>
+      </Panel>}
       <div className="monitor-view-layout" data-module={module} data-view="latency">
-        <Panel className="monitor-chart-card">
+        <Panel className={"monitor-chart-card"+(isWarp?" warp-latency-card":"")}>
           <PageHeader
-            title={dual ? "首访与复用延迟" : kind === "https" ? "真连接延迟" : "ICMP 延迟"}
+            title={dual ? "延迟监控" : byNode ? nodeMetric+"延迟" : "ICMP 延迟"}
+            actions={isWarp && <>
+              <Button onClick={() => { void refresh(); void recent.refresh(); }}><RefreshCw size={14} /> 刷新</Button>
+              <ResetFilters active={timeRange.isChanged || hidden.join()!=="first,legacy"} summary={timeRange.label}
+                onClick={()=>{timeRange.reset();setHidden(["first","legacy"]);}} />
+              <TimeRangeControl range={timeRange} />
+            </>}
             icon={
               kind === "https" ? (
                 <TrueLatencyIcon size={20} />
@@ -414,14 +438,14 @@ export function History({
               )
             }
             tone={kind === "https" ? "blue" : "purple"}
-            titleExtra={dual ? <LatencyStats summary={summary}/> :
+            titleExtra={dual ? <LatencyStats data={tunnel}/> :
               <div className="inline-metrics chart-inline-stats">
                 <span>
                   <NodeManagementIcon size={14} className="traffic-total" />
-                  {isWireGuard ? "有记录的曲线" : "可读取节点"}{" "}
+                  {isWireGuard ? "有记录的曲线" : "有数据的节点"}{" "}
                   <strong>
                     {
-                      nodes.filter(
+                      byNode ? perNode.filter(n=>n.line.some(r=>r.value!=null)).length : nodes.filter(
                         (n) => (data?.series[n.id] || []).length > 0,
                       ).length
                     }{" "}
@@ -430,12 +454,18 @@ export function History({
                 </span>
               </div>
             }
-            description={dual
-              ? "每轮最多 3 次。首访取第一笔，复用只统计确认沿用连接的后续请求。按筛选范围内成功请求数加权；成功率包含重连和失败，排除未测与旧数据。旧口径为原真连接均值。点击图例切换曲线，最近检测显示每个时段最后一轮的首访。"
-              : kind === "https" ? "每轮最多请求 3 次。曲线显示时间段内成功请求的平均耗时，包含建连、握手和响应时间；复用连接时无需重新握手。旧记录仅有当轮代表值。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+            description={kind==="https" ? phaseHelp+(dual?" 点击图例查看首访和旧口径。":" 每条曲线对应一个节点，缺少该指标的窗口不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
           />
+          {isWarp && <ErrorLine error={error} />}
+          {kind === "https" && (paused || healthOnly === true) && <small className="muted">
+            {paused ? "真连接检测已关闭" : "仅健康检测"}，仅显示已有历史
+          </small>}
+          {dual && points.length > 0 && !points.some(point => visible.some(k => point[k] != null)) &&
+            <small className="muted">{visible.length === 1 && visible[0] === "reuse"
+              ? tunnel.summary.reuse.attempts ? "复用请求均失败" : "暂无确认复用的请求"
+              : "所选指标暂无有效样本"}，可点击图例切换指标</small>}
           <div className="host-chart">
-            {chart.length ? (
+            {chart.length && hasMetric ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chart} margin={TREND_MARGIN}>
                   <CartesianGrid stroke="var(--line)" vertical={false} />
@@ -459,7 +489,8 @@ export function History({
                   />
                   {dual ? <Tooltip filterNull={false} content={({active,activeIndex}) =>
                     active ? <LatencyTip point={points[Number(activeIndex)]} visible={visible}/> : null
-                  }/> : <Tooltip
+                  }/> : byNode ? <Tooltip filterNull={false} content={({active,label})=>active ?
+                    <NodeLatencyTip time={Number(label)} entries={atTime.get(Number(label)) || []}/> : null}/> : <Tooltip
                     labelFormatter={(v) => timestamp(v)}
                     formatter={(value) => latencyText(value)}
                     contentStyle={{background: "var(--card)", border: "1px solid var(--line)", borderRadius: "var(--radius)"}}
@@ -469,7 +500,7 @@ export function History({
                       <i style={{borderColor: phases[key].color, borderTopStyle: key === "legacy" ? "dashed" : "solid"}} />
                       {phases[key].name}
                     </button>)}
-                  </div>}/> : <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
+                  </div>}/> : byNode ? null : <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
                     ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
                     : "value"} />}
                   {dual && visible.map(key => <Line key={key} name={phases[key].name} dataKey={key}
@@ -479,7 +510,17 @@ export function History({
                       if (cx == null || cy == null || points[index]?.[key] == null || (!isolated && points.length >= 60)) return null;
                       return <circle key={index} cx={cx} cy={cy} r={2} fill={phases[key].color}/>;
                     }} connectNulls={false} isAnimationActive={false}/>)}
-                  {!dual && nodes.map((n, i) => (
+                  {byNode && perNode.map(({node,index,color,line})=>(
+                    <Line key={node.id} name={node.name} dataKey={node.id}
+                      data={line.map(r=>({time:r.time,[node.id]:r.value}))}
+                      stroke={color} strokeWidth={1.8} isAnimationActive={false} connectNulls={false}
+                      dot={({cx,cy,index:i})=>{
+                        if(cx==null||cy==null||line[i]?.value==null||
+                          (line.length>=60 && (line[i-1]?.value!=null || line[i+1]?.value!=null)))return null;
+                        return <circle key={index+"-"+i} cx={cx} cy={cy} r={2} fill={color}/>;
+                      }}/>
+                  ))}
+                  {!dual && !byNode && nodes.map((n, i) => (
                     <Line
                       key={n.id}
                       data={(data?.series[n.id] || []).map((r) => ({
@@ -501,14 +542,21 @@ export function History({
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <Empty>所选时间范围暂无检测记录</Empty>
+              <Empty>{byNode && chart.length && selectedKind!=="compare" ? "所选时段没有有效的"+nodeMetric+"样本，可切换至「全部请求」查看旧记录。" : "所选时间范围暂无检测记录"}</Empty>
             )}
           </div>
+          {byNode && !!perNode.length && <div className="node-latency-summary">
+            {perNode.map(({node,data,color})=><div key={node.id}>
+              <b title={node.name}><i style={{background:color}}/>{node.name}</b>
+              <LatencyStats data={data}/>
+            </div>)}
+          </div>}
         </Panel>
         <Panel className="monitor-chart-card">
           <h3 className="metric-heading tone-blue">
             <Timer size={20} />
             最近检测
+            {kind==="https" && <SettingInfo label="最近检测" text="每个点对应一个历史窗口。绿色为全部请求成功，橙色为部分失败，红色为全部失败，灰色为未检测。悬浮查看复用均值、请求成功数与末轮首访。旧点仅有代表值。"/>}
           </h3>
           <ErrorLine error={recent.error} />
           <PaginatedCards
@@ -1259,11 +1307,6 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     dns_proxy_servers: DEFAULT_PROXY_DNS,
   };
   const detectDefaults = {
-    latency_enabled: true,
-    interval: 60,
-    timeout: 10,
-    latency_url: "https://www.google.com/generate_204",
-    latency_concurrency: 4,
     speed_url: "https://cachefly.cachefly.net/100mb.test",
     speed_timeout: 15,
     speed_enabled: true,
@@ -1539,39 +1582,11 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
         </Panel>}
         {network && proxyTab === "dns-diagnostic" && <DNSDiagnostic state={state} act={act} draft={draft} initial={simulation} />}
         {network && proxyTab === "path-diagnostic" && <Diagnostics act={act} />}
-        {!network && state.components.xray && <Panel className="xray-detection-panel">
-          <PageHeader
-            title="节点检测"
-            description="真连接延迟和 ICMP 独立采集；关闭周期检测后仍可手动检测"
-          />
-          <SettingsSection className="detection-section" title="真连接延迟检测">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={draft.latency_enabled !== false}
-                disabled={state.read_only}
-                onChange={(e) => update("latency_enabled", e.target.checked)}
-              />
-              启用真连接延迟检测
-            </label>
-            <Field label="真连接检测地址">
-              <AddressInput
-                kind="latency"
-                value={draft.latency_url}
-                disabled={state.read_only}
-                onChange={(v) => update("latency_url", v)}
-              />
-            </Field>
-            {numbers(
-              [
-                ["interval", "检测间隔（秒）", 0, 3600],
-                ["timeout", "单次超时（秒）", 1, 60],
-              ],
-              draft.latency_enabled === false,
-            )}
-            {numbers([["latency_concurrency", "延迟检测并发数", 1, 10]])}
-          </SettingsSection>
-          <SettingsSection className="detection-section" title="速度检测">
+        {!network && state.components.xray && <SettingsSaveProvider expected={3}>
+          <NodeDetectionSettings module="xray" act={act} serviceView />
+          <Panel className="xray-detection-panel">
+          <PageHeader title="速度检测" description="单独设置按需测速，不影响真连接延迟检测。" />
+          <SettingsSection className="detection-section">
             <label className="check">
               <input
                 type="checkbox"
@@ -1595,58 +1610,19 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
               ["speed_concurrency", "测速并发数", 1, 4],
             ])}
           </SettingsSection>
-          <ICMPSettings
-            state={state}
-            act={act}
-            embedded
-            value={icmpDraft}
-            onChange={(value) => {
-              setIcmpDraft(value);
-              setDirty(true);
-            }}
-          />
           <SaveCard
-            dirty={
-              hasChanges(
-                Object.fromEntries(
-                  Object.keys(detectDefaults).map((k) => [k, draft[k]]),
-                ),
-                state.config,
-              ) || hasChanges(icmpDraft, state.icmp_policy)
-            }
-            title="节点检测"
-            defaults={() => {
-              restoreCard(detectDefaults);
-              setIcmpDraft({
-                enabled: false,
-                interval: 60,
-                count: 20,
-                size: 56,
-                timeout: 2,
-              });
-            }}
-            discard={() => {
-              restoreCard(detectDefaults, true);
-              setIcmpDraft(structuredClone(state.icmp_policy));
-            }}
+            dirty={Object.keys(detectDefaults).some(key=>draft[key]!==state.config[key])}
+            title="速度检测"
+            defaults={()=>restoreCard(detectDefaults)}
+            discard={()=>restoreCard(detectDefaults,true)}
             disabled={state.read_only}
-            save={() =>
-              act("/api/config", {
-                speed_enabled: draft.speed_enabled !== false,
-                speed_url: draft.speed_url,
-                speed_timeout: draft.speed_timeout,
-                speed_size_mb: draft.speed_size_mb,
-                speed_concurrency: draft.speed_concurrency,
-                latency_concurrency: draft.latency_concurrency,
-                latency_enabled: draft.latency_enabled !== false,
-                interval: draft.interval,
-                timeout: draft.timeout,
-                latency_url: draft.latency_url,
-                icmp_policy: icmpDraft,
-              })
-            }
+            save={()=>act("/api/config",Object.fromEntries(Object.keys(detectDefaults)
+              .filter(k=>draft[k]!==state.config[k]).map(k=>[k,draft[k]])))}
           />
-        </Panel>}
+          </Panel>
+          <ICMPSettings state={state} act={act} value={icmpDraft}
+            onChange={setIcmpDraft} save={()=>act("/api/config",{icmp_policy:icmpDraft})} />
+        </SettingsSaveProvider>}
         {state.components.xray && automatic && <Panel className="xray-selection-panel">
           <PageHeader
             title="自动切换"

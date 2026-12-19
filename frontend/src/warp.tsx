@@ -1,3 +1,4 @@
+import { NodeDetectionSettings } from "./monitoring_settings";
 import { rememberTab } from "./navigation";
 import { allowLeave } from "./drafts";
 import { hasChanges } from "./settings_save";
@@ -442,7 +443,7 @@ export function WarpPage({ act }: { act: Act }) {
   );
   useEffect(()=>rememberTab(tab),[tab]);
   return (
-    <>
+    <div className="module-page">
       <SecondaryNav label="WARP">
         <div className="module-tabs" role="tablist">
           {[
@@ -1092,7 +1093,7 @@ export function WarpPage({ act }: { act: Act }) {
         />
       )}
       {tab === "settings" && <WarpSettings act={act} />}
-    </>
+    </div>
   );
 }
 export function WarpSettings({ act }: { act: Act }) {
@@ -1103,7 +1104,7 @@ export function WarpSettings({ act }: { act: Act }) {
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   return (
     <div className="module-service-settings warp-service-settings">
-    <SettingsSaveProvider expected={2}>
+    <SettingsSaveProvider expected={3}>
       <ServicePanel
         service="warp"
         data={services.data?.services.warp}
@@ -1117,6 +1118,7 @@ export function WarpSettings({ act }: { act: Act }) {
           actions={<Button onClick={openProxyRouting}>前往代理</Button>}
         />
       </Panel>
+      <NodeDetectionSettings module="warp" act={act} serviceView />
       <WarpMonitorSettings act={act} />
       <ErrorLine error={scout.error} />
       <WarpPolicy data={scout.data} act={act} refresh={scout.refresh} />
@@ -1139,9 +1141,9 @@ function WarpPolicy({
   return (
     <Panel>
       <PageHeader
-        title="切换模式"
-        description="手动模式保持当前端点。自动模式需开启 WARP 延迟监控，并满足保持时间和改善阈值。"
-        titleExtra={draft.auto && data?.latency_enabled === false ? <small className="muted">延迟监控已关闭，自动优选已暂停</small> : undefined}
+        title="端点优选策略"
+        description="手动模式保持当前端点。自动模式需选择「完整监控」或「仅健康检测」，并满足保持时间和改善阈值。"
+        titleExtra={draft.auto && data?.latency_enabled === false ? <small className="muted">真连接检测已关闭，自动优选已暂停</small> : undefined}
       />
       <div className="form-grid">
         <Field label="优选策略" hint="速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
@@ -1180,7 +1182,7 @@ function WarpPolicy({
       </div>
       <SaveCard
         dirty={hasChanges(policy, original)}
-        title="切换模式"
+        title="端点优选策略"
         disabled={!data}
         defaults={() =>
           setPolicy({
@@ -1294,8 +1296,8 @@ function WarpMonitorSettings({ act }: { act: Act }) {
     speed_size_mb: 50,
   };
   const saved = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, r.data?.[key] ?? value]));
-  const p = draft || saved;
-  const set = (key: string, value: unknown) => setDraft({ ...p, [key]: value });
+  const p = {...saved,...draft};
+  const set = (key: string, value: unknown) => setDraft({ ...draft, [key]: value });
   const numeric = (
     key: string,
     label: string,
@@ -1317,13 +1319,11 @@ function WarpMonitorSettings({ act }: { act: Act }) {
   return (
     <Panel className="warp-detection-settings">
       <PageHeader
-        title="隧道测速"
-        description="测速与延迟监控独立。延迟监控统一在「监控 → 设置 → WARP」配置。"
+        title="速度检测"
+        description="按需执行测速；关闭后不执行当前隧道及候选端点的下载测速。"
       />
       <SettingsSection
         className="detection-section"
-        title="速度检测"
-        info="按需执行测速；关闭后不执行当前隧道及候选端点的下载测速。"
       >
         <label className="check">
           <input
@@ -1354,12 +1354,12 @@ function WarpMonitorSettings({ act }: { act: Act }) {
       <ErrorLine error={r.error} />
       <SaveCard
         dirty={hasChanges(draft, saved)}
-        title="隧道测速"
+        title="速度检测"
         disabled={!r.data}
         defaults={() => setDraft(defaults)}
         discard={() => setDraft(null)}
         save={async () => {
-          const ok = await act("/api/warp/monitor-policy", p);
+          const ok = await act("/api/warp/monitor-policy", Object.fromEntries(Object.entries(p).filter(([k,v])=>saved[k]!==v)));
           if (ok) {
             await r.refresh();
             setDraft(null);

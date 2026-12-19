@@ -7239,3 +7239,44 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .inline-visibility-control > .button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
 
 .diagnostic-target-port:disabled { opacity: .5; cursor: not-allowed; }
+
+.recent-node-list .dots .dot.partial {background:var(--fair, #e29b38);}
+.node-latency-summary {
+  display: grid; gap: 6px; margin-block-start: 10px;
+  padding-block-start: 10px; border-top: 1px solid var(--line);
+  max-height: 260px; overflow: auto;
+}
+.node-latency-summary > div {
+  display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap;
+  min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.node-latency-summary > div > b {
+  flex: 1 1 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.node-latency-summary b i {
+  display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-pill); margin-right: 8px;
+}
+.node-latency-summary .latency-stats {
+  display: grid; grid-template-columns: repeat(3,minmax(142px,1fr)); gap: 8px;
+  margin: 0; min-width: 0;
+}
+.node-latency-summary .latency-stats > span { white-space: nowrap; }
+.node-latency-summary > div { min-height: 32px; }
+.node-latency-tip { overflow-wrap: anywhere; max-width: min(335px,80vw); }
+#root .warp-latency-card > .page-heading {
+  height: auto; min-height: 42px; align-items: center; flex-wrap: wrap; gap: 12px;
+}
+#root .warp-latency-card > .page-heading > .actions {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px;
+  margin-inline-start:auto; max-width:100%;
+}
+#root .warp-latency-card .filter-reset { order:0; margin:0; }
+#root .warp-latency-card .time-range-control { margin:0; min-width:0; max-width:100%; }
+#root .warp-latency-card .time-range-control .field { margin:0; }
+#root .warp-latency-card .time-range-control:has(.time-range-custom) { flex-wrap:wrap; }
+@container monitor-card (width < 660px) {
+  #root :is(.warp-latency-card,.node-latency-summary) .latency-stats {
+    display:flex; flex-wrap:wrap; gap:6px 12px; margin:0; min-width:0;
+  }
+  .node-latency-summary > div + div { border-top:1px solid var(--line); padding-top:8px; }
+}

@@ -99,6 +99,9 @@ func (a *App) saveMonitorData(module, kind string, data M) error {
 		return errors.New("监控数据类型无效")
 	}
 	allowed := map[string]bool{"interval": true, "retention_days": true, "max_storage_mb": true, "independent": true, "storage_interval": true, "history_only": true}
+	if kind == "latency" && (module == "xray" || module == "warp") {
+		allowed["expected_storage_interval"] = true
+	}
 	for key := range data {
 		if !allowed[key] {
 			return errors.New("监控数据设置包含未知字段")
@@ -135,6 +138,12 @@ func (a *App) saveMonitorData(module, kind string, data M) error {
 	}
 	a.dataMu.Lock()
 	defer a.dataMu.Unlock()
+	if expected, guard := data["expected_storage_interval"]; guard {
+		current := num(obj(a.monitorData["history_intervals"])[module+":"+kind])
+		if !hasStorage || current != num(expected) && current != num(storage) {
+			return fmt.Errorf("历史写入间隔已在其他入口修改，请放弃草稿后重新核对")
+		}
+	}
 	next := clone(a.monitorData)
 	policy := M{"interval": data["interval"], "retention_days": data["retention_days"], "max_storage_mb": data["max_storage_mb"]}
 	if historyOnly {

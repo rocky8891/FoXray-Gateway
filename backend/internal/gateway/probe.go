@@ -317,6 +317,18 @@ func (a *App) measureICMP(ctx context.Context, host string) M {
 	return r
 }
 func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) error {
+	return a.detectBatch(ctx, j, speed, ids, nil)
+}
+func (a *App) detectBatch(ctx context.Context, j *Job, speed bool, ids []string, batch context.Context) error {
+	if batch != nil {
+		if batch.Err() != nil {
+			return batch.Err()
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(batch, cancel)()
+	}
 	a.mu.RLock()
 	c, native := a.probeConfigLocked(), clone(a.native)
 	a.mu.RUnlock()
@@ -442,7 +454,11 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 					}
 				}
 			}
-			a.recordProbeResult(origin, identity, speed, result)
+			source := origin
+			if identity != "warp" {
+				source = batch
+			}
+			a.recordProbeResult(source, identity, speed, result)
 			if yes(result["ok"]) {
 				countMu.Lock()
 				passed++
@@ -463,7 +479,7 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 	wg.Wait()
 	a.saveMetrics()
 	a.stage(j, fmt.Sprintf("已完成 %d / %d 项，成功 %d 项", len(eps), len(eps), passed))
-	if !speed && len(ids) == 0 {
+	if !speed && len(ids) == 0 && ctx.Err() == nil && (batch == nil || batch.Err() == nil) {
 		a.autoSelect()
 	}
 	if passed == 0 {
@@ -473,14 +489,18 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 }
 
 func (a *App) recordProbeResult(origin context.Context, identity string, speed bool, result M) {
-	if identity == "warp" && !speed {
+	if !speed {
 		a.monitorWriteMu.Lock()
 		defer a.monitorWriteMu.Unlock()
-		if !a.warpRecordingActive(origin) {
+		if identity == "warp" && !a.warpRecordingActive(origin) || identity != "warp" && (origin != nil && origin.Err() != nil || !a.monitorModuleEnabled("xray")) {
 			return
 		}
 	}
 	a.mu.Lock()
+	if !speed && identity != "warp" && !a.xrayDetectionLocked() {
+		a.mu.Unlock()
+		return
+	}
 	old := a.results[identity]
 	if old == nil {
 		old = M{}
@@ -544,11 +564,13 @@ func (a *App) periodic() {
 				next = time.Now().Add(time.Duration(max(1., interval)) * time.Second)
 			}
 			lastInterval = interval
-			if latencyDetectionEnabled(c) && interval > 0 && (a.moduleEnabled("xray") || a.moduleEnabled("warp")) && time.Now().After(next) {
+			if latencyDetectionEnabled(c) && interval > 0 && a.moduleEnabled("xray") && a.monitorModuleEnabled("xray") && time.Now().After(next) {
 				next = nextMonitorSlot(next, time.Now(), time.Duration(interval)*time.Second)
 				if a.probeMu.TryLock() {
 					a.probeMu.Unlock()
-					_, _ = a.submitAutomatic("周期节点检测", "probe.latency", func(ctx context.Context, j *Job) error { return a.detect(ctx, j, false, nil) })
+					if batch := a.xrayBackground(); batch != nil {
+						_, _ = a.submitAutomatic("周期节点检测", "probe.latency", func(ctx context.Context, j *Job) error { return a.detectBatch(ctx, j, false, nil, batch) })
+					}
 				}
 			}
 			for _, v := range arr(native["subscriptions"]) {
@@ -576,7 +598,7 @@ func (a *App) autoSelect() {
 		return
 	}
 	a.mu.Lock()
-	if a.recoveryIssue != "" || !yes(a.components["xray"]) || (!a.applied && !yes(a.cfg["fallback_active"])) || !latencyDetectionEnabled(a.cfg) || num(a.cfg["interval"]) == 0 {
+	if a.recoveryIssue != "" || !yes(a.components["xray"]) || (!a.applied && !yes(a.cfg["fallback_active"])) || !a.xrayDetectionLocked() {
 		a.mu.Unlock()
 		return
 	}
@@ -631,7 +653,7 @@ func (a *App) autoSelect() {
 			a.mutate.Lock()
 			defer a.mutate.Unlock()
 			a.mu.RLock()
-			allowed := a.applied || yes(a.cfg["fallback_active"])
+			allowed := a.xrayDetectionLocked() && (a.applied || yes(a.cfg["fallback_active"]))
 			if target == "warp" {
 				enabled, failed := 0, true
 				for _, v := range arr(a.cfg["endpoints"]) {

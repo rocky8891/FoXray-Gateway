@@ -57,7 +57,7 @@ func orderedExitReady(c M, id string, available map[string]bool, health map[stri
 	return available[id] && yes(row["ok"]) && age >= 0 && age <= max(180, 3*num(c["interval"])) && num(row["success_streak"]) >= max(1, num(c["confirmations"]))
 }
 func (a *App) orderedExitLocked() string {
-	if !a.applied || !yes(a.components["xray"]) || str(a.cfg["mode"]) != "ordered" || !latencyDetectionEnabled(a.cfg) || num(a.cfg["interval"]) <= 0 {
+	if !a.applied || !yes(a.components["xray"]) || str(a.cfg["mode"]) != "ordered" || !a.xrayDetectionLocked() {
 		return ""
 	}
 	allowed := map[string]bool{"warp": yes(a.components["warp"]) && !a.warpDisabled}

@@ -176,10 +176,16 @@ func (a *App) commitMonitorSettings(next M, details bool) error {
 		a.detailGate.Lock()
 	}
 	a.configureObservationStores(next, generation)
+	masterChanged := a.monitorModuleEnabled("xray") != (obj(next["_modules"])["xray"] != false)
 	a.monitorMu.Lock()
 	a.monitoringItems = next
 	a.updateWarpMonitorContextLocked()
 	a.monitorMu.Unlock()
+	if masterChanged {
+		a.mu.Lock()
+		a.resetXrayProbeLocked()
+		a.mu.Unlock()
+	}
 	if details {
 		a.detailGate.Unlock()
 	}

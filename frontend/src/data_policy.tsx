@@ -27,6 +27,7 @@ export function DataPolicyCard({
   title,
   act,
   chart,
+  serviceView = false,
   probe,
   fields,
   extraSave,
@@ -41,6 +42,7 @@ export function DataPolicyCard({
   title: string;
   act: Act;
   chart?: { value: string; inherited: number; set: (value: string) => void };
+  serviceView?: boolean;
   probe?: ReturnType<typeof useProbeIntervals>;
   fields?: ReactNode;
   extraSave?: () => Promise<boolean>;
@@ -56,7 +58,14 @@ export function DataPolicyCard({
   );
   const [draft, setDraft] = useState<Dict | null>(null);
   const [showError, setShowError] = useState(false);
-  const [historyDraft, setHistoryDraft] = useState<string>();
+  const [historyDraft, setHistory] = useState<string>();
+  const [historyBase, setHistoryBase] = useState<string>();
+  const setHistoryDraft = (next?: string) => {
+    const changed = next !== undefined && next !== savedHistory;
+    setHistory(changed ? next : undefined);
+    setHistoryBase(changed ? historyBase ?? savedHistory : undefined);
+  };
+  const shared = !!probe && (module === "warp" || module === "xray");
   const globalHistory = module === "all";
   const savedHistory = globalHistory || resource.data?.storage_override
     ? String(resource.data?.storage_interval ?? "")
@@ -75,7 +84,8 @@ export function DataPolicyCard({
   const independent = policy.independent;
   const set = (key: string, value: unknown) =>
     setDraft({ ...policy, [key]: value });
-  const policyDirty = history !== savedHistory || hasChanges(draft, savedPolicy);
+  const retentionDirty = !serviceView && hasChanges(draft, savedPolicy);
+  const policyDirty = history !== savedHistory || retentionDirty;
   const loaded = Boolean(resource.data) && ready;
   const effectiveHistory = history === "" ? Number(inheritedHistory ?? (probe ? daily.latency : daily.history)) : Number(history);
   const effectiveWindow = chart ? Number(chart.value || chart.inherited) : undefined;
@@ -96,7 +106,7 @@ export function DataPolicyCard({
   };
   const usingFallback = (!probe && !independent) || history === "" || chart?.value === "";
   const presetInfo = probe
-    ? "同时设置主动检测和历史写入间隔。保留检测开关、已暂停的 0 秒和历史保留设置。"
+    ? "同时设置主动检测和历史写入间隔。保留检测模式和历史保留设置。"
     : globalHistory
       ? "设置全局采集和默认历史写入间隔。服务流量、连接和延迟各有自己的历史默认值。"
       : "同步设置后台采集、历史写入" + (chart ? "和曲线汇总" : "") + "间隔。自动开启独立设置，沿用当前保留天数和容量。";
@@ -111,11 +121,11 @@ export function DataPolicyCard({
             ? Waypoints
             : ChartNoAxesCombined;
   return (
-    <Panel className="data-policy-card">
+    <Panel className={"data-policy-card" + (shared ? " true-probe-card" : "")}>
       <PageHeader
         title={title}
         icon={<Icon size={20} />}
-        description={module === "all" ? (
+        description={shared ? "此服务的设置与监控设置共用同一份检测配置。恢复默认仅重置参数，不会开启已关闭的检测。" : module === "all" ? (
           <ul>
             <li><strong>默认值按「服务 × 监控数据类型」应用</strong>。服务器指标（CPU、负载、内存、磁盘等）共用一组，服务器连接另算一组。Xray、WARP、WireGuard 各自的流量、延迟、连接分别计算，同组的节点或接口共用上限。启用「独立设置」的项目优先使用自己的配置。</li>
             <li><strong>历史保留天数</strong>。每组清理超过保留天数的记录。如果先达到容量上限，更早的记录会提前清理。</li>
@@ -125,7 +135,7 @@ export function DataPolicyCard({
         ) : undefined}
       />
       <SettingsSection>
-        {module !== "all" && (
+        {!serviceView && module !== "all" && (
           <label className="check policy-inheritance">
             <input
               type="checkbox"
@@ -142,6 +152,7 @@ export function DataPolicyCard({
           </label>
         )}
         <div className="data-policy-fields">
+          {probe?.modeField}
           <IntervalPreset
             info={presetInfo}
             disabled={!loaded}
@@ -187,8 +198,9 @@ export function DataPolicyCard({
             />
           </Field>
           {probe?.timeoutField}
+          {probe?.concurrencyField}
           {fields}
-          {(
+          {!serviceView && (
             [
               ["retention_days", "历史保留天数（天）", 1, 365],
               ["max_storage_mb", "历史保留上限（MiB）", 1, 10240],
@@ -228,6 +240,7 @@ export function DataPolicyCard({
           probe?.apply(daily.probe, true);
           const defaultHistory = probe ? daily.latency : daily.history;
           setHistoryDraft(!globalHistory && inheritedHistory === defaultHistory ? "" : String(defaultHistory));
+          if (serviceView) return;
           const global = record(resource.data?.global);
           const xrayTraffic = module === "xray" && kind === "traffic";
           setDraft(globalHistory
@@ -248,13 +261,17 @@ export function DataPolicyCard({
         save={async () => {
           setShowError(true);
           if (error) return false;
+          if (shared && extraSave && !(await extraSave())) return false;
           if (policyDirty) {
             const ok = await act(
               "/api/monitoring/data-policy?module=" + module + "&kind=" + kind,
               {
+                ...(shared && !retentionDirty ? {history_only:true} : {
                 interval: Number(policy.interval),
                 retention_days: Number(policy.retention_days),
                 max_storage_mb: Number(policy.max_storage_mb),
+                }),
+                ...(shared && history !== savedHistory ? {expected_storage_interval: historyBase === "" ? null : Number(historyBase)} : {}),
                 ...(module === "all" ? {} : { independent }),
                 ...(history !== savedHistory ? { storage_interval: history === "" ? null : Number(history) } : {}),
               },
@@ -264,7 +281,7 @@ export function DataPolicyCard({
             setDraft(null);
             setHistoryDraft(undefined);
           }
-          return extraSave ? extraSave() : true;
+          return !shared && extraSave ? extraSave() : true;
         }}
       />
     </Panel>

@@ -424,3 +424,16 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 ## 2026-12-19 · v0.9.294 Xray 与 WARP 延迟分项
 
 [探测](../backend/internal/gateway/probe.go)逐请求附加 GotConn 并保留现有 WARP 流归因钩子。首笔失败仍占首访尝试，后续必须全部观察到 Reused 才归入复用，混合重试及未取得连接单列在总体。沿用 3 次预算，不能推断客户端应用或整条上游隧道复用。原有实时最快值与优选不变。[分项窗口](../backend/internal/gateway/latency_phases.go)取代未部署的单独 WARP 首访草稿；升级遇旧窗口新建记录，不推算旧历史。历史读取同快照、同查询预算；[前端](../frontend/src/latency_phases.tsx)按实际成功数加权。复验见[本地验证](VERIFICATION_v0.9.294.md)与[部署记录](DEPLOYMENT_v0.9.294.md)。长期高频写入的额外数据库增量未实测。
+
+## 2026-12-19 · v0.9.294 延迟分项存储成本与 Xray 开关边界
+
+- [探测及选路](../backend/internal/gateway/probe.go) periodic → detect → latencyWithClient 沿用每轮至多三次主动尝试。recordProbeResult 保留每节点最近 120 轮摘要并调度 measurements.json；[storeMeasurement](../backend/internal/gateway/history_intervals.go) → storeLatencyStats → [storeLatencyPhases](../backend/internal/gateway/latency_phases.go) 在同一事务内给 HTTP 的 samples、latency_stats 每窗口各一行增加两行分项，每轮更新，窗口内复用已有行，不补算旧数据。ICMP 不走分项。删除原窗口触发清理。[容量估算](../backend/internal/gateway/retention.go)仍按 samples 和 icmp_samples 总行数 × 256 字节，非文件硬限；[周期清理](../backend/internal/gateway/history_usage.go)每 5 分钟按保留期、估算上限分批处理。
+- 北京时间 23:10:39 两环境只读核对：周期 60 秒、历史 300 秒、延迟保留 30 天及 256 MiB。环境 1 Xray 手动、3 个启用节点、ICMP 关闭。新分项连接 latency_stats（kind=samples，按 node、t，轮数与尝试只计 phase=0）：23:03:15–23:10:17，Xray 24 轮 72 次、6 窗口 12 分项；WARP 8 轮 24 次、2 窗口 4 分项。环境 2 仅 WARP，5 轮 15 次、1 窗口 2 分项。23:11 分按节点索引复查环境 1 近 24 小时原始窗口 Xray 783、WARP 261，跨升级。Xray 计数 1,048,579，比策略估算阈值多 3；升级以来仅 6 个新原始窗口。最早 1,000 条跨 11 月 20 日 16:47:37–16:56:04、涉及 7 个节点，不能将旧存量归因于双曲线。
+- 复验：使用当前 latency_phases DDL、本地内存 SQLite 4 KiB 页、三组 17 字节匿名标识与 WARP，按每组 288 个窗口/天 × 30 天、每窗 5 轮两行插入。整数毫秒与按浮点宽度模拟的分项表净分配分别约 3.48 和 5.21 MiB。属于量级估算，不含 WAL、其他表、空闲页等；线上短样本仅 1 页，长期文件增长和写入开销尚未实测。
+- [Xray 延迟单项](../frontend/src/hubs.tsx)控制展示。模块监控总开关控制历史、流量和连接监控，周期探测取决于组件及检测策略，独立于模块监控。关闭真连接延迟检测或将间隔置 0，暂停新周期和 autoSelect（含[顺序选路](../backend/internal/gateway/exit_order.go)、全部失败时的 WARP 兜底和恢复判断）；手动检测可用，模块监控开时可写入历史。[评分](../backend/internal/gateway/score.go)要求最近检测不超过 max(120, 3 × 间隔 + 超时) 秒。[独立 ICMP](../backend/internal/gateway/automatic.go)仍按自身策略执行。开关影响根据 v0.9.294 源码核对，未在线切换。
+
+## 2026-12-19 · v0.9.295 连接复用、稳定性与共享检测配置
+
+- [统一设置卡](../frontend/src/monitoring_settings.tsx) → [增量提交](../frontend/src/probe_interval_settings.tsx) → [校验和保存](../backend/internal/gateway/true_probe.go)。服务与监控入口共用同一后端状态；单改探测不提交保留策略。历史间隔另行保存并校验旧值，第二步失败时第一步可能已生效。保留 Xray 原零间隔暂停语义。模块总开关关闭时不再启动 Xray 周期真连接，取消旧批次；自动切换重新检查有效状态。WARP 停用沿用原上下文取消。
+- periodic → detectBatch / WARP 独立周期 → 健康缓存 → storeMeasurement。仅健康模式仍维护健康和近轮摘要，跳过 HTTP 历史写入。原三次预算、分项表和健康评分口径不变。监控曲线按节点或隧道独立，查询复用时不使用实时最快值；[最近检测](../backend/internal/gateway/recent_latency.go)联查分项与请求计数。
+- 复验：相同窗口给三个节点不同的复用耗时，以 8/10 与 10/10 成功交替验证加权，5 桶以下不算 P95，旧点无复用，全部失败保留 0% 成功率。浏览器用模拟 API 分别从服务、全局与监控入口回读；后端覆盖旧值冲突、零间隔、三种模式与写入边界。P95 只描述有效时间桶均值的高位，无法复原单次请求分布或代表整条客户端链路。见[验收](VERIFICATION_v0.9.295.md)。

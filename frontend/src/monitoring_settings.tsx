@@ -92,12 +92,13 @@ function TrafficWindowField({ value, onChange, disabled, inherited }: {
   );
 }
 
-function NodeDetectionSettings({
+export function NodeDetectionSettings({
   act,
-  module = "xray",
+  module = "xray", serviceView = false,
 }: {
   act: Act;
   module?: string;
+  serviceView?: boolean;
 }) {
   const probe = useProbeIntervals(module, act);
   return (
@@ -110,7 +111,8 @@ function NodeDetectionSettings({
       extraDiscard={probe.discard}
       extraSave={probe.save}
       validate={probe.validate}
-      title="延迟"
+      serviceView={serviceView}
+      title={module === "wireguard" ? "延迟" : "真连接延迟检测"}
       act={act}
     />
   );
@@ -330,7 +332,7 @@ export function MonitoringSettings({
               </>
             ) : (
               <>
-                {active === "warp" && <NodeDetectionSettings act={act} module={active} />}
+                {active !== "wireguard" && <NodeDetectionSettings act={act} module={active} />}
                 <TrafficSettings act={act} module={active} />
                 <DataPolicyCard
                   module={active === "server" ? "host" : active}
@@ -338,7 +340,7 @@ export function MonitoringSettings({
                   title="活动连接"
                   act={act}
                 />
-                {active !== "warp" && <NodeDetectionSettings act={act} module={active} />}
+                {active === "wireguard" && <NodeDetectionSettings act={act} module={active} />}
               </>
             )}
           </>

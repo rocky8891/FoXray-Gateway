@@ -56,6 +56,7 @@ export function monitorEnabled(state: State, module: string, key: string) {
     record(record(state.monitoring_items)._modules)[module] !== false &&
     (key === "connection_details"
       ? record(record(state.monitoring_items)[module])[key] === true && record(record(state.monitoring_items)[module]).connections !== false
+      : key === "latency" && (module === "xray" || module === "warp") ? true
       : record(record(state.monitoring_items)[module])[key] !== false)
   );
 }
@@ -78,7 +79,8 @@ export function MonitorItemsSettings({
 }) {
   const resource = useResource<Dict>("/api/monitoring/items", 15000);
   const [draft, setDraft] = useState<Dict | null>(null);
-  const options = MONITOR_ITEMS[module] || [];
+  const shared = module === "xray" || module === "warp";
+  const options = (MONITOR_ITEMS[module] || []).filter(([key])=>!shared||key!=="latency");
   const defaults: Dict = {
     ...Object.fromEntries(options.map(([key]) => [key, key !== "connection_details"])),
     ...(module === "host" && layoutEditor
@@ -103,8 +105,8 @@ export function MonitorItemsSettings({
           title={module === "host" ? "监控指标采集与展示" : "监控项开关"}
           description={
             <>
-              {(module === "warp"
-                ? "关闭延迟监控会停止定时检测和记录，暂停自动优选，仍可手动检测。关闭活动连接后停止连接采集。"
+              {(shared
+                ? "真连接检测模式在下方卡片设置。关闭活动连接后停止该模块的连接采集。"
                 : "关闭后隐藏对应卡片并将监控菜单置灰，保留已有历史，不修改代理、自动选路、探测策略或网络连接。关闭活动连接后停止该模块的连接采集。") +
                 (module === "host"
                   ? "各指标开关控制卡片显示，隐藏卡片不会关闭服务器指标采集；下方“采集服务器指标”决定是否采集，默认指标决定首次显示内容。采集频率、保留和历史写入间隔在监控数据卡片中管理。磁盘使用率仅在服务器运行状态和服务总览显示，不生成历史图，也不参与历史卡片排序。"
@@ -152,20 +154,6 @@ export function MonitorItemsSettings({
                     }
                   />
                 )}
-                {key === "latency" && module === "warp" && (
-                  <SettingInfo
-                    label="WARP 延迟监控"
-                    text={
-                      <ul>
-                        <li>关闭后停止周期检测和记录，暂停自动优选，保留已有历史及当前隧道。</li>
-                        <li>仍可手动检测。关闭期间的结果只在任务或端点中查看。</li>
-                        <li>重新开启后按原设置运行。检测间隔和目标可在下方「延迟」卡片调整。</li>
-                      </ul>
-                    }
-                  />
-                )}
-                {module === "warp" && key === "latency" && record(resource.data?._modules).warp === false &&
-                  <small className="muted">总开关已关闭</small>}
               </div>
             ))}
           </div>
@@ -261,9 +249,11 @@ export function MonitorItemsSettings({
           defaults={() => setDraft(defaults)}
           discard={() => setDraft(null)}
           save={async () => {
+            const payload = {...values};
+            if (shared) delete payload.latency;
             const ok = await act(
               "/api/monitoring/items?module=" + module,
-              values,
+              payload,
             );
             if (ok) {
               await resource.refresh();

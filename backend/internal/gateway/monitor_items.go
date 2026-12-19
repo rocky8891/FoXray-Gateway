@@ -31,6 +31,8 @@ func (a *App) monitorItemsSnapshot() M {
 }
 func (a *App) publicMonitorItems() M {
 	out := a.monitorItemsSnapshot()
+	// The chart needs the mode, not the private probe URLs or speed policy.
+	out["_warp_health_only"] = yes(obj(out["_warp_probe"])["health_only"])
 	delete(out, "_warp_probe")
 	return out
 }
@@ -123,6 +125,10 @@ func (a *App) saveMonitorItems(module string, input M) error {
 	}
 	if module != "host" {
 		input = clone(input)
+		// The shared probe card owns latency. Older clients still send the switch.
+		if _, exists := input["latency"]; !exists && (module == "xray" || module == "warp") {
+			input["latency"] = obj(next[module])["latency"] != false
+		}
 		if _, exists := input["connection_details"]; !exists {
 			input["connection_details"] = yes(obj(next[module])["connection_details"])
 		}
