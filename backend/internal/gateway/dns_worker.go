@@ -451,6 +451,13 @@ func CheckDNSWorker(base string) (M, error) {
 		}
 	}
 	out := M{"pid": s.PID, "version": Version, "ports": ports, "dropped": s.Dropped, "protocol": dnsProtocol, "lan_probe": probe}
+	directGuards := M{}
+	for _, port := range ports {
+		if guard := s.Listeners[port]["direct_guard"]; guard != nil {
+			directGuards[fmt.Sprint(port)] = guard
+		}
+	}
+	out["direct_guards"] = directGuards
 	if stored.enabled {
 		out["proxy_guard"] = s.Listeners[1053]["proxy_guard"]
 	}

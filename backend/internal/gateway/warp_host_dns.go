@@ -56,6 +56,8 @@ func exchangeDNSAddressWithMode(ctx context.Context, dialer *net.Dialer, server,
 			return nil, err
 		}
 		defer conn.Close()
+		stop := context.AfterFunc(callCtx, func() { conn.Close() })
+		defer stop()
 		if conn.LocalAddr() != nil {
 			lastLocalAddr = conn.LocalAddr().String()
 		}
@@ -146,6 +148,9 @@ func warpPrivateName(config M, name string) bool {
 }
 
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
+	d.mu.Lock()
+	generation := d.policyGeneration
+	d.mu.Unlock()
 	c := d.requestPolicy(ctx)
 	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
 	privateSuffix, privateServers := dnsPrivateMatch(c, name)
@@ -232,7 +237,13 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 			servers, dialer = direct, directDialer()
 		}
 	}
-	if response := tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw); response != nil {
+	var response []byte
+	if action == "direct" && !private && publicDNSGroup(servers) {
+		response, _ = d.queryDirect(ctx, generation, servers, raw)
+	} else {
+		response = tryWarpDNSUpstreams(dnsTraceAction(ctx, action), dialer, servers, raw)
+	}
+	if response != nil {
 		if !private {
 			response = capWarpDNSTTL(response)
 			if err := d.app.rememberWarpDNS(c, response); err != nil {

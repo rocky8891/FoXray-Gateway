@@ -305,3 +305,56 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 - 复验：TestWarpIPOnlyMetricsAndReconnect、TestWarpFailureHistoryAndManualGuard、TestWarpColdCandidateAndGuardReset 和竞态回归；浏览器合成数据复验暂停、基线缺失、状态标题、任务阅读和窄屏。真实 H2 失败的网络层原因未确定；部署检查不主动切换正式隧道。详见[验收](VERIFICATION_v0.9.292.md)。
 - 生产复验：两台按 [v0.9.292 记录](DEPLOYMENT_v0.9.292.md)逐一升级。管理、独立 DNS 与静态网页版本一致。环境 1 读取升级前后保留的失败时间，按 6 小时窗口推算 H2 暂停至北京时间 21:36:33.683；两台未触发 WARP 或 Xray 进程重启，绑定 WARP 出口检测正常。环境 1 切换期 LAN DNS 一次 UDP 重置，稳定后 UDP 与 TCP 各 60/60；环境 2 回环各 90/90。无远程客户端体验或正式 H2 恢复证据。
 - [storeLatencyStats](../backend/internal/gateway/latency_rollup.go) 同桶冲突时更新 last 和 rounds，t 仍为原桶起点。环境 2 迁移后按 t 计 0 桶、按 last 有 1 桶更新。后续验收应以 last 判断延迟写入，不能由 t 的间隔推断真实探测频率。
+
+### 2026-12-19 · v0.9.292 环境 1 管理网页按 IP 访问的 TLS 错误
+
+- [管理 HTTPS](../backend/internal/gateway/management_tls.go) handlePlainHTTP 对跳转端口 GET/HEAD 优先使用请求主机名，合法 IP 保持原值，307 转向该 IP 和 HTTPS 端口。证书域名不是默认跳转替换值；证书握手失败早于页面登录。指定域名上游并不等同于写入该域名的静态 A 记录。
+- 北京时间 16:58:03–16:59:14 对应客户端有 6 条 remote error: tls: unknown certificate。现场只读复核 systemctl、ss、firewalld 生效规则、journalctl，openssl x509 -checkip 确认现有证书仍在有效期且 SAN 为域名、不覆盖管理 IP。另一台 LAN PC 严格校验证书：按 IP 报 SEC_E_WRONG_PRINCIPAL；按证书域名并用 curl --resolve 指到内网管理 IP 返回 200。Resolve-DnsName 指向网关得到公网地址，该 PC 默认解析未连通管理端口。不能由此证明公网回流失败的具体原因。
+- 建议仅在内网为管理域名设置静态 A 记录并使用匹配域名。未改部署、DNS、证书或防火墙，原客户端修正后的实际访问待验。
+- 续查（北京时间 17:14）：原客户端在 17:06:02–17:06:05 又有 6 次相同告警，16:50 起合计 12 次。对照机 Chrome 与管理端口有已建立连接；同机 curl 以 IP 严格校验失败，服务端也记为 unknown certificate，而以证书域名指定同一内网地址严格校验返回 200。该日志能定位到客户端证书校验阶段，不能单独区分名称、信任链或浏览器策略。仍需原客户端按域名指定内网地址复验。
+- 17:19 现场更正：两组来源是同一台 PC 切换 Wi-Fi，.119 为直连地址，.252 为另一台路由器 SNAT 后的地址。PC 在 192.168.13.0/24 时，Find-NetRoute 对管理 IP 选择 VONE-Wintun 的 192.168.0.0/16 而非 WLAN 默认网关；此时无需为跨网段目标建立 PC 本地 ARP。默认 ping 0/3，22、18443、18880 均超时。仅为测试指定 WLAN 源地址和接口后，ping 3/3、SSH-2.0、按证书域名严格校验 TLS 后 HTTP 200、明文 HTTP 307。区分 VPN 选路超时与已到达服务端的 IP 证书名称不符；后者不能解释 ICMP/SSH。ens18 对本机地址冲突探测有应答，无证据与本次超时相关。未修改系统路由、VPN 或服务配置。
+
+### 2026-12-19 · v0.9.292 环境 1 第三轮出口中断与自动恢复
+
+**保留代理 DNS 保护。** Xray 持续积压没有复现。故障时直连域名失败返回慢，恢复后仍有代理 DNS 并发拒绝，WARP 的 UDP 套接字停止增长后仍长期可见。仅观察环境 1，用户控制网络。未改配置、服务、路由、端点或核心。
+
+**时间和口径**（北京时间，构建 4feefe8）
+
+- 以 warp-svc 首次断连与超时 17:25:48 为参照，取至 18:25:48 的固定一小时，前一小时为基线。[主机采集](../backend/internal/gateway/host.go) → [质量聚合](../backend/internal/gateway/host_quality.go) → host_chart_samples 与 host_quality。按桶结束时间纳入 60 桶、360 个有效样本、缺测标记 0。按 cpu_percent_s 和相邻时间差较小值算覆盖，边缘按重叠秒数折算桶均值，基线与故障各覆盖 3600 秒。整机 CPU 均值 7.40% → 6.45%，故障期完整桶内 CPU 样本峰值 18.37%，MemAvailable 样本最低 2291.97 MiB，约占 62.8%。18:06 起观察到的换入换出和 OOM 计数无新增。
+- business_quality 按分钟起点计，WARP 有效 0/360，Xray、WireGuard 及主机各 360/360。[真连接统计](../backend/internal/gateway/latency_rollup.go) 按 kind=samples 且 t、last 均在窗口内，前一小时 653/654 次成功，故障期 43 桶 232 轮，56 轮未知，实际探测 0/528 成功。采集状态与实际可达性分开判断。
+- 进程详采覆盖 17:43:38–18:24:31 共 218 个时点，首段缺失，采样最长间隔 270 秒。以 /proc 进程 FD 与该命名空间 TCP、UDP 双栈表取交集，按 PID 和启动时刻识别代次。服务 CPU 来自 cgroup cpu.stat 增量除以两逻辑 CPU 总时长，独立 DNS 1.62%、管理 1.25%、WARP 0.47%、Xray 0.09%。PSS 与服务组内存分开看，采样最大值不代表全时峰值。
+
+**三轮对齐比较**。参照 [v0.9.289](MEMORY_OPTIMIZATION_v0.9.289.md) 和 [v0.9.290](OUTAGE_FIELD_v0.9.290.md)。按各轮首次超时后的相对时间约第 18–59 分钟，每 10 秒取最近且不复用的 ±5 秒样本，三轮共同匹配 177 组。内存单位 MiB。
+
+| 指标 | v0.9.289 | v0.9.290 | v0.9.292 |
+|---|---:|---:|---:|
+| Xray CLOSE_WAIT 采样最高 | 10539 | 1 | 1 |
+| Xray FD 采样最高 | 18819 | 252 | 69 |
+| Xray 服务组首 → 末 | 202.57 → 450.68 | 306.73 → 306.77 | 307.30 → 307.29 |
+| 管理进程 PSS 均值 | 257.82 | 228.74 | 217.17 |
+| WARP 进程 PSS 均值 | 144.17 | 157.59 | 117.95 |
+| WARP UDP 拟合增速（个/分钟） | 5.17 | 5.00 | 5.32 |
+
+- Xray 仍运行官方 26.11.9，未替换 850 ms 试验核心。此次 PSS 均值 300.78，已有内存基线未明显下降。[v0.9.291](DEPLOYMENT_v0.9.291.md) 调整管理与 WARP 内存策略后，两者匿名大页均值分别从 133.29、77.64 降至 4、0。WARP 已在该版重启，各轮初始状态和负载不同，PSS 差值不作为单一优化的净收益。
+- [LAN 解析](../backend/internal/gateway/lan_dns.go) → [admitProxy、finishProxy、probeProxy](../backend/internal/gateway/dns_proxy_guard.go)。代理组每出口 8、共 32 个并发位，连续 3 组传输失败触发保护，单链路按 8、16、30 秒退避探测。故障详采中 open=1，inflight 最高 1，rejected 4091 → 10434，probes 36 → 115。拒绝数包含限流和熔断，不代表独立客户请求数。状态检查可带本机入口空问题自检，不经上游。
+- 18:29 在回环 1053、1057 以 TCP、UDP 各测两个公开 A 记录，单次等待 9 秒，不重试。8 项均 SERVFAIL，www.baidu.com 为 4542–4566 ms，www.google.com 为 44–57 ms，含命令开销。直连候选冷却 30 秒仅调整顺序，逐个等待，单次默认 900 ms，直连 TCP 优先 1500 ms，总预算 7 秒。时延与多次串行超时相符，未从个别域名反推全部路由、上游数或耗时分布。
+
+**恢复验收与新发现**
+
+- 18:32:56 直连、代理、WARP 和 12 项 DNS 尚未通过。18:33:43 代理保护仍打开。WARP 在 18:34 这一分钟由失败转为 4 次有效、2 次失败。18:35:32 已见 open=0、trips=1、recovered=1，18:35:38 首次复测三条业务路径及回环 DNS 全过。物理出口恢复时刻未知，无法从采样间隔算出软件重连耗时。
+- 18:35:38–18:46:50 共 5 轮，指定 ens16 直连 HTTPS 200、127.0.0.1:16954 代理 HTTPS 204、WARP 命名空间绑定隧道验证出口均各 5/5。回环 53、1053、1057 × TCP、UDP × 两域名合计 60/60 有正常答案。18:42:30、18:46:52 局域网 PC 直查网关 53，独立校验两域名、双协议的事务 ID、问题和 A 或别名链，8/8 通过。18:35–18:45 按上文统计口径，四类采集各 60/60，窗口内真连接 24 轮 72/72 成功。六个服务 active，启动代次保持，NRestarts 均为 0。
+- 18:35:32–18:46:49 共 65 个进程样本，Xray CLOSE_WAIT 最高 2，结束为 0。代理保护未再次打开，18:39:16–18:39:26 的 rejected 从 12114 增至 12130。按同一进程内 trips 未变且 open 始终为 0 及当前代码，符合并发限流，无法区分单出口和总额度，也无法确认受影响的独立客户端数。
+- WARP 在一小时详采首末 UDP 94 → 306，PSS 116.49 → 119.08 MiB。延长观察到 18:33:34 曾达 356，恢复后 65 个样本均为 353，352 个收发队列为空。独立对照 18:36:49–18:49:34 各采样点均见相同的 353 个套接字，末次 FD 653，进程软限 524288。只保留集合统计，未逐一关联断网前的套接字，尚不能判定永久泄漏。[官方切换冷却](../backend/internal/gateway/warp_official_results.go) 约束 FoXray 的候选操作，无法据此判断厂商进程内部的重连回收。
+
+**建议和复验顺序**
+
+1. 公网直连 DNS 按策略代次、出口、上游组及等价请求合并在途查询，设置独立并发上限。只在整组传输失败时短暂熔断，以单个成功探测恢复。覆盖主故备好、慢响应、私有解析、授权回退、全断和恢复，核对失败等待 P95 及正常成功率，不能跨策略复用或绕开分流。
+2. 将代理拒绝分为单出口、总量、熔断三类，增加峰值并发、探测耗时和恢复时刻。先取 24 小时正常流量及突发回放验证，再决定是否调整并发上限。
+3. 在隔离环境分别固定 WARP 版本或协议，重复中断，恢复后 10、30、60 分钟跟踪同批 UDP、FD、内存和出口验证。避免单看 FD 自动重启。Xray 存量内存可单独对照进程大页策略与握手延迟，保留慢握手兼容性。
+
+本机复算材料在 output/outage-292-20261219-1725，包含 samples.jsonl、matched.json、history.jsonl、weighted.jsonl、transition.jsonl、checks.jsonl、lan-strict.jsonl、warp-followup.jsonl、log-counts.jsonl。前两轮对照取自 output/memory-route-20261219/samples.csv、output/memory-route-290-20261219/main.jsonl。日志关键字只用于对齐时刻，行数不能当作重连次数。
+
+
+### 2026-12-19 · v0.9.293 断网复核与故障保护
+
+对照本页第三轮中断。LANResolver.resolve / resolveWarpHost → queryDirect → directRound / probeDirect；代理 admitProxy → finishProxy → probeProxy。五个无响应上游在虚拟时钟的首次失败由 4.5 秒缩为 2.7 秒，连续两组后 600 次直连没有新增业务拨号。探测收到 SERVFAIL 保持暂停，轮换成功后恢复。覆盖事务 ID、不同问题类型、取消隔离、慢备、策略失效、并发拒绝和授权回退。复验 go test -race ./internal/gateway -run 'Test(DirectGuard|ProxyGuard|ProxyDNS)'。实际网络 RTT、WARP 长期留存与内存收益另见同版验收，不能从短时重启数据推算。

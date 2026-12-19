@@ -7050,7 +7050,6 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
   border: 0;
   padding: 2px 0;
   background: none;
-  color: var(--accent);
   font: inherit;
   text-align: start;
   cursor: pointer;

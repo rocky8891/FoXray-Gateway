@@ -20,7 +20,10 @@ const (
 
 type dnsProxyGuard struct {
 	exits                              map[string]*dnsProxyExit
-	inflight                           int
+	inflight, peak, peakExit           int
+	limitedExit, limitedTotal, paused  uint64
+	lastProbeMS                        float64
+	lastRecovery                       int64
 	rejected, trips, probes, recovered uint64
 }
 
@@ -53,6 +56,7 @@ func (d *LANResolver) admitProxy(ctx context.Context, policy M, generation uint6
 		return nil, "代理 DNS 策略已更新"
 	}
 	if d.proxy.inflight >= proxyDNSTotal {
+		d.proxy.limitedTotal++
 		d.proxy.rejected++
 		return nil, "代理 DNS 并发已满"
 	}
@@ -65,15 +69,19 @@ func (d *LANResolver) admitProxy(ctx context.Context, policy M, generation uint6
 		d.proxy.exits[key] = e
 	}
 	if e.cancel != nil {
+		d.proxy.paused++
 		d.proxy.rejected++
 		return nil, "代理 DNS 出口暂停，等待恢复探测"
 	}
 	if e.inflight >= proxyDNSLimit {
+		d.proxy.limitedExit++
 		d.proxy.rejected++
 		return nil, "代理 DNS 并发已满"
 	}
 	e.inflight++
+	d.proxy.peakExit = max(d.proxy.peakExit, e.inflight)
 	d.proxy.inflight++
+	d.proxy.peak = max(d.proxy.peak, d.proxy.inflight)
 	return e, key
 }
 
@@ -134,12 +142,13 @@ func (d *LANResolver) probeProxy(ctx context.Context, e *dnsProxyExit, key, acti
 			continue
 		}
 		d.proxy.inflight++
+		d.proxy.peak = max(d.proxy.peak, d.proxy.inflight)
 		d.proxy.probes++
 		d.mu.Unlock()
 
 		// A fixed IN/A question, independent of the user and their DNS history.
-		query := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
-		rand.Read(query[:2])
+		query := dnsRecoveryQuestion()
+		started := time.Now()
 		probe, cancel := context.WithTimeout(ctx, proxyDNSTimeout)
 		server := servers[next]
 		reply, err := d.exchange(probe, action, server, query)
@@ -152,7 +161,9 @@ func (d *LANResolver) probeProxy(ctx context.Context, e *dnsProxyExit, key, acti
 			d.mu.Unlock()
 			return
 		}
+		d.proxy.lastProbeMS = float64(time.Since(started).Microseconds()) / 1000
 		if healthy {
+			d.proxy.lastRecovery = time.Now().Unix()
 			e.cancel()
 			delete(d.proxy.exits, key)
 			delete(d.cooldown, action+"|"+server)
@@ -164,6 +175,12 @@ func (d *LANResolver) probeProxy(ctx context.Context, e *dnsProxyExit, key, acti
 		next = (next + 1) % len(servers)
 		delay = min(2*delay, 30*time.Second)
 	}
+}
+
+func dnsRecoveryQuestion() []byte {
+	query := []byte{0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	rand.Read(query[:2])
+	return query
 }
 
 func validProxyProbe(query, reply []byte) bool {

@@ -60,6 +60,23 @@ const descriptions: Record<NetworkKind, string> = {
   rules: "按优先级查看策略路由 · 保护代理和 VPN 专用规则",
   firewall: "识别 firewalld 与 nftables 规则来源 · 变更采用预览与自动回退",
 };
+function peerStatus(peer: Dict) {
+  if (peer.disabled) return "已停用";
+  return String(record(peer.health).status || (Number(peer.handshake) > 0 ? "握手成功" : "未握手"));
+}
+function peerTone(status: string) {
+  switch (status) {
+    case "已启用": case "握手成功": case "已握手": case "隧道正常": case "目标可达":
+      return "accent";
+    case "未握手": case "无法探测":
+      return "metric-orange";
+    case "隧道不可达": case "目标不可达":
+      return "poor";
+    default:
+      return "muted";
+  }
+}
+
 export function NetworkPage({
   kind,
   act,
@@ -144,7 +161,6 @@ export function NetworkPage({
     const current=list(row.addresses).flatMap(address=>list(address.addr_info).map(ip=>String(ip.local||"")+"/"+String(ip.prefixlen??"")));
     return current.length?current:Array.isArray(row.configured_addresses)?row.configured_addresses.map(String):[];
   };
-  const peerStatus = (peer:Dict) => String(record(peer.health).status || (peer.disabled ? "已停用" : Number(peer.handshake) ? "握手成功" : "未握手"));
   const filterText = (row:Dict,key:string):string => {
     const peers=list(row.peers);
     switch(key){
@@ -351,8 +367,8 @@ export function NetworkPage({
         label: "Peer / 隧道状态",
         render: (r) => {
           const peers = list(r.peers);
-          const healthy = peers.filter(peer => ["隧道正常", "目标可达"].includes(String(record(peer.health).status))).length;
-          const disconnected = peers.filter(peer => ["隧道不可达", "目标不可达"].includes(String(record(peer.health).status))).length;
+          const healthy = peers.filter(peer => ["隧道正常", "目标可达"].includes(peerStatus(peer))).length;
+          const disconnected = peers.filter(peer => ["隧道不可达", "目标不可达"].includes(peerStatus(peer))).length;
           return <>
             <small>{peers.length} 个 Peer{healthy > 0 && ` · ${healthy} 正常`}{disconnected > 0 && ` · ${disconnected} 不可达`}</small>
             {peers.map((peer, index) => {
@@ -360,7 +376,7 @@ export function NetworkPage({
               const status = peerStatus(peer);
               const label = [`Peer ${index + 1}`, health.tunnel, status].filter(Boolean).join(" · ");
               return <div className="wg-peer-status-entry" key={String(peer.public_key || index)}>
-                <button type="button" className="wg-peer-status-line"
+                <button type="button" className={`wg-peer-status-line ${peerTone(status)}`}
                   onClick={() => setPeerDetails({ name: String(r.name), key: String(peer.public_key), label })}>
                   {label}
                 </button>
@@ -927,7 +943,7 @@ function WireGuardPeerManager({ name, peers, onClose, onToggle }: {
       {!peers.length && <p className="muted">此接口尚未配置 Peer。</p>}
       {peers.map((peer, i) => (
         <section className="peer-card" key={String(peer.public_key)}>
-          <strong>Peer {i + 1} · {peer.disabled ? "已停用" : "已启用"}</strong>
+          <strong>Peer {i + 1} · <span className={peer.disabled ? "muted" : "accent"}>{peer.disabled ? "已停用" : "已启用"}</span></strong>
           <p>AllowedIPs：{Array.isArray(peer.allowed_ips) ? peer.allowed_ips.join(", ") : String(peer.allowed_ips || "—")}</p>
           <p>Endpoint：{String(peer.endpoint || "未配置／等待对端")}</p>
           {peer.configured === false && <p className="hint">仅运行时存在，尚未写入此接口配置，暂不支持保存启停状态。</p>}
@@ -1505,7 +1521,7 @@ function WireGuardPeerStatusDetail({ name, label, peer, onClose }: {
   return <Modal title={`${name} · ${label}`} onClose={onClose} wide>
     {!peer ? <p>此 Peer 当前不可用。</p> : <>
       <dl>
-        <dt>状态</dt><dd>{text(health.status)}{health.reason ? ` · ${text(health.reason)}` : ""}</dd>
+        <dt>状态</dt><dd><span className={peerTone(peerStatus(peer))}>{peerStatus(peer)}</span>{health.reason ? ` · ${text(health.reason)}` : ""}</dd>
         <dt>最近握手</dt><dd>{timestamp(peer.handshake)}</dd>
         <dt>累计接收／发送</dt><dd>{transfer.length === 2 ? `${formatCapacity(Number(transfer[0]))} / ${formatCapacity(Number(transfer[1]))}` : "—"}</dd>
         {probe.enabled ? <>
@@ -1562,7 +1578,7 @@ function PeerEditor({
       </div>
       {peers.map((peer, i) => (
         <section className="peer-card" key={i}>
-          <p className="hint">Peer {i+1} · {peer.disabled ? "已停用（保留配置）" : "已启用"}</p>
+          <p className="hint">Peer {i+1} · <span className={peer.disabled ? "muted" : "accent"}>{peer.disabled ? "已停用（保留配置）" : "已启用"}</span></p>
           <div className="form-grid">
             <Field label={"Peer " + (i + 1) + " 公钥"}>
               <WireGuardPublicKey value={String(peer.public_key || "")} onChange={key => change(i, "public_key", key)} />

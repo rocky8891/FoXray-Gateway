@@ -40,6 +40,7 @@ type LANResolver struct {
 	policyGeneration             uint64
 	cooldown                     map[string]time.Time
 	proxy                        dnsProxyGuard
+	direct                       dnsDirectGuard
 	connectionDNS                dnsConnectionCache
 	exchange                     func(context.Context, string, string, []byte) ([]byte, error)
 }
@@ -55,6 +56,7 @@ func (d *LANResolver) invalidate() {
 	d.systemRouteAt = time.Time{}
 	d.policyGeneration++
 	d.clearProxyLocked()
+	d.clearDirectLocked()
 	d.cooldown = map[string]time.Time{}
 	d.mu.Unlock()
 }
@@ -142,6 +144,9 @@ func (d *LANResolver) status() M {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := M{"ready": d.udp != nil && d.tcp != nil, "error": d.issue, "queries": d.queries, "answers": d.answers, "failovers": d.failovers}
+	if !d.systemDNS {
+		s["direct_guard"] = d.direct.statusLocked()
+	}
 	if !d.systemDNS && !d.warpHost {
 		open := 0
 		for _, e := range d.proxy.exits {
@@ -149,7 +154,9 @@ func (d *LANResolver) status() M {
 				open++
 			}
 		}
-		s["proxy_guard"] = M{"open": open, "inflight": d.proxy.inflight, "trips": d.proxy.trips, "rejected": d.proxy.rejected, "probes": d.proxy.probes, "recovered": d.proxy.recovered}
+		s["proxy_guard"] = M{"open": open, "inflight": d.proxy.inflight, "trips": d.proxy.trips, "rejected": d.proxy.rejected, "probes": d.proxy.probes, "recovered": d.proxy.recovered,
+			"rejected_exit": d.proxy.limitedExit, "rejected_total": d.proxy.limitedTotal, "rejected_open": d.proxy.paused,
+			"peak_inflight": d.proxy.peak, "peak_exit": d.proxy.peakExit, "last_probe_ms": d.proxy.lastProbeMS, "last_recovery_unix": d.proxy.lastRecovery}
 	}
 	return s
 }
@@ -162,6 +169,7 @@ func (d *LANResolver) stop() {
 	defer d.mu.Unlock()
 	d.policyGeneration++
 	d.clearProxyLocked()
+	d.clearDirectLocked()
 	if d.stopOnCancel != nil {
 		d.stopOnCancel()
 		d.stopOnCancel = nil
@@ -381,6 +389,26 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	if action == "direct" {
 		servers, _ = directDNSServers(c)
 	}
+	transportMode := dnsUpstreamTransport(c)
+	ctx = withDNSTransportMode(ctx, transportMode)
+	request := ctx
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	directFailed := false
+	if action == "direct" && publicDNSGroup(servers) {
+		answer, mayFallback := d.queryDirect(ctx, generation, servers, raw)
+		if answer != nil {
+			d.mu.Lock()
+			d.answers++
+			d.mu.Unlock()
+			return answer
+		}
+		if !mayFallback || !fallbackProxy {
+			return dnsErrorReply(raw, 2, false)
+		}
+		directFailed = true
+		servers = nil
+	}
 	candidates := []M{}
 	for _, server := range servers {
 		candidates = append(candidates, M{"action": action, "server": server})
@@ -415,11 +443,6 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		start = end
 	}
 	d.mu.Unlock()
-	transportMode := dnsUpstreamTransport(c)
-	ctx = withDNSTransportMode(ctx, transportMode)
-	request := ctx
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
 	var exit *dnsProxyExit
 	var replied, transportFailure bool
 	for i, candidate := range candidates {
@@ -489,7 +512,7 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 			delete(d.cooldown, key)
 		}
 		d.answers++
-		if i > 0 {
+		if i > 0 || directFailed {
 			d.failovers++
 		}
 		d.mu.Unlock()

@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.292.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.293.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -178,5 +178,44 @@ class UpgradeSwitchTest(unittest.TestCase):
     def test_health_failure_rolls_back(self): self.scenario(True)
     def test_warp_migration_preserves_original(self): self.scenario(False, True)
     def test_warp_migration_rolls_back(self): self.scenario(True, True)
+
+class ProcessMemoryTests(unittest.TestCase):
+    def test_only_owned_drop_rolled_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "drop.conf"
+            with patch.object(m,"ENGINE_DROP",target),patch.object(m,"command") as command:
+                record={"engine_memory":{"previous_pid":"777"}}
+                target.write_text("operator change")
+                with self.assertRaises(RuntimeError):
+                    m.restore_engine_memory(record)
+                self.assertEqual(target.read_text(),"operator change")
+                command.assert_not_called()
+                target.write_text(m.ENGINE_START)
+                m.restore_engine_memory(record)
+                self.assertFalse(target.exists())
+                command.assert_called_with("systemctl","restart",m.ENGINE_UNIT)
+
+    def test_engine_generation_and_recovery_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            target=base/"drop.conf"
+            record={}
+            with patch.object(m,"ENGINE_DROP",target),patch.object(m,"command"),patch.object(m,"memory_preflight",return_value="123"),patch.object(m,"verify_engine_memory",return_value="456"):
+                m.activate_engine_memory(base,record,base/"record.json","123")
+                self.assertEqual(json.loads((base/"record.json").read_text())["engine_memory"]["previous_pid"],"123")
+                self.assertEqual(record["engine_memory"]["pid"],"456")
+                self.assertEqual(target.read_text(),m.ENGINE_START)
+                self.assertIn(m.ENGINE_ARGS.split()[0],target.read_text())
+                m.restore_engine_memory(record)
+                self.assertFalse(target.exists())
+
+    def test_warp_only_same_persistent_sockets(self):
+        spec=importlib.util.spec_from_file_location("warp_mem",Path(__file__).parents[1]/"warp_memory_v0.9.293.py")
+        warp=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(warp)
+        self.assertFalse(warp.retained([(300,set(range(i,i+300))) for i in (0,100,200)]))
+        self.assertFalse(warp.retained([(500,set(range(300)))]*3))
+        self.assertFalse(warp.retained([(3,set(range(3)))]*3))
+        self.assertTrue(warp.retained([(353,set(range(352)))]*3))
 
 if __name__ == "__main__": unittest.main()
