@@ -284,3 +284,8 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 - [管理启动](../backend/cmd/foxray/main.go) → tuneManagerMemory；[状态](../backend/internal/gateway/app.go) → buildSnapshot → stateJSON。独立 DNS、命令助手先分流，后台接管检查和主动刷新保留。warp-svc 经独立受管片段设置进程 THP 标志再 exec，检查 /proc/PID/status、smaps_rollup、命名空间出口和进程号；进程重启后的下降不能等同长期节省。
 - [发现](../backend/internal/gateway/warp_discovery.go) → WarpScout JSON → SOCKS 真连接 → [质量](../backend/internal/gateway/warp_quality.go) → SQLite → /api/warp/quality。按协议存储；无完整 3/3 样本的一轮不记入稳定率，缺带宽不填虚构测值。日预算按北京时间预留，手动单项测速除外。只在明确开启自动选择时由 [调度](../backend/internal/gateway/automatic.go) 触发重新发现、复测和连续确认；应用前后经 [官方验证](../backend/internal/gateway/warp_verify_best.go) 再比较，基线不足或策略变更不保留新端点。
 - 复验：后端全量回归、隔离 TestWarpQualityIsolatedLive、浏览器桌面和窄屏。环境 1 独立 MASQUE TCP 成功，环境 2 首轮 UDP 两端均仅 1/3，不进入推荐。通过预检不代表真实业务更快。未在生产强制切换或注入故障，长期 UDP 留存和运行内存需继续同负载对照。
+
+### 2026-12-19 · v0.9.291 部署复核与 MASQUE UDP 结果边界
+
+- [部署](DEPLOYMENT_v0.9.291.md)与[验收](VERIFICATION_v0.9.291.md)。两个环境进程级 THP 禁用均已生效，独立 DNS、Xray 与全局设置不变。复核 /proc/PID/status 与 smaps_rollup，进程启动后的禁用标志不代表存量匿名大页为零，管理进程分别仍有 6、2 MiB。监控活动连接按 business_quality 与 business_samples 核验，不能用早期 connection_samples 表判断。
+- 环境 1 生产发现 14 组 UDP 全部未通过，旧候选保留；同一出口再次用独立账号测 2 个 UDP 目标，WarpScout 0.19.0 均返回 JSON v1、working=0，TCP 对照 working=1。外层 probe_timeout 只表示子进程上下文截止；工具内部未获得工作隧道时即使超时计数为 0 也不代表成功。环境 2 单独复测 .2:500 可用。无法从一次检测确定 UDP 失败的网络层次，不能跨环境复用排名。
