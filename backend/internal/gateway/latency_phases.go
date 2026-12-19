@@ -56,8 +56,12 @@ func storeLatencyPhases(tx *sql.Tx, node string, t float64, row M) error {
 // Use the original query's snapshot, bounds and bucket width. No attempt
 // ordering can be inferred from legacy totals, so leave those points alone.
 func queryLatencyPhases(ctx context.Context, tx *sql.Tx, node string, start, end float64, width int64) (map[int64][2]M, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT CAST(t/? AS INTEGER),phase,SUM(rounds),SUM(attempts),SUM(successes),SUM(total),MIN(low),MAX(high)
- FROM latency_phases WHERE node=? AND t>=? AND t<=? GROUP BY 1,2`, width, node, start, end)
+	rows, err := tx.QueryContext(ctx, `WITH grouped AS (
+ SELECT CAST(t/? AS INTEGER) bucket,phase,SUM(rounds) rounds,SUM(attempts) attempts,SUM(successes) successes,
+ SUM(total) total,MIN(low) low,MAX(high) high,MAX(t) latest
+ FROM latency_phases WHERE node=? AND t>=? AND t<=? GROUP BY 1,2)
+ SELECT g.bucket,g.phase,g.rounds,g.attempts,g.successes,g.total,g.low,g.high,s.last
+ FROM grouped g LEFT JOIN latency_stats s ON g.phase=0 AND s.kind='samples' AND s.node=? AND s.t=g.latest`, width, node, start, end, node)
 	if err != nil {
 		return nil, err
 	}
@@ -67,13 +71,17 @@ func queryLatencyPhases(ctx context.Context, tx *sql.Tx, node string, start, end
 		var bucket, phase, rounds, attempts, successes int64
 		var total float64
 		var low, high sql.NullFloat64
-		if err := rows.Scan(&bucket, &phase, &rounds, &attempts, &successes, &total, &low, &high); err != nil {
+		var last sql.NullFloat64
+		if err := rows.Scan(&bucket, &phase, &rounds, &attempts, &successes, &total, &low, &high, &last); err != nil {
 			return nil, err
 		}
 		if phase < 0 || phase > 1 || len(out) > historyPointLimit {
 			return nil, errors.New("invalid latency phase history")
 		}
 		item := M{"rounds": rounds, "attempts": attempts, "successes": successes}
+		if last.Valid {
+			item["last_probe_at"] = last.Float64
+		}
 		if successes > 0 && low.Valid && high.Valid {
 			item["latency"] = total / float64(successes)
 			item["min_ms"], item["max_ms"] = low.Float64, high.Float64

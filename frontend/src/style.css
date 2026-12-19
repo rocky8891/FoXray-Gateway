@@ -7241,28 +7241,49 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .diagnostic-target-port:disabled { opacity: .5; cursor: not-allowed; }
 
 .recent-node-list .dots .dot.partial {background:var(--fair, #e29b38);}
-.node-latency-summary {
-  display: grid; gap: 6px; margin-block-start: 10px;
-  padding-block-start: 10px; border-top: 1px solid var(--line);
-  max-height: 260px; overflow: auto;
+.node-plot-hit { cursor: crosshair; touch-action: pan-y; }
+.node-readout { position: relative; height: 0; z-index: 3; pointer-events: none; }
+.node-readout .node-tip {
+  position: absolute; bottom: 52px; right: 12px; width: 300px;
+  font-variant-numeric: tabular-nums; line-height: 1.6; overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px #0002;
 }
-.node-latency-summary > div {
-  display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap;
-  min-width: 0; font-size: 13px; font-variant-numeric: tabular-nums;
+.node-readout.on-left .node-tip { right: auto; left: 58px; }
+.node-tip b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; }
+.node-tip small { display:block; color:var(--muted); font-size:12px; margin-bottom:4px; }
+.node-tip small:last-of-type { border-top:1px solid var(--line); padding-top:6px; margin-top:6px; }
+.node-tip > div { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.node-legend { display:flex; gap:4px 12px; align-items:center; justify-content:center; flex-wrap:wrap; }
+.node-legend button {
+  display:inline-flex; gap:6px; align-items:center; padding:3px 6px; max-width:min(100%,280px);
+  border:0; border-radius:var(--radius-xs); background:transparent; color:var(--text); font-size:13px; cursor:pointer;
 }
-.node-latency-summary > div > b {
-  flex: 1 1 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+.node-legend button:is(:hover,[aria-pressed=true]) { background:var(--line); }
+.node-legend i { width:9px; height:9px; flex:none; border-radius:var(--radius-pill); }
+.node-legend span,.node-compare label span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.node-compare { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; }
+.node-compare summary { text-align:center; font-size:13px; cursor:pointer; color:var(--muted); }
+.node-compare summary:hover { color:var(--text); }
+.node-compare-tools { display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin:12px 0; color:var(--muted); }
+.node-compare-tools input { max-width:100%; width:240px; }
+.node-compare-scroll { max-height:300px; overflow:auto; max-width:900px; margin:auto; }
+.node-compare table { width:100%; table-layout:fixed; min-width:0; font-variant-numeric:tabular-nums; }
+.node-compare :is(th,td) { text-align:right; font-size:13px; padding:8px; white-space:nowrap; }
+.node-compare :is(th,td):first-child { text-align:left; width:40%; }
+.node-compare th { position:sticky; top:0; z-index:1; background:var(--card); }
+.node-compare label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+.node-compare input[type=checkbox] { flex:none; }
+@container monitor-card (width < 720px) {
+  .node-readout { height:auto; }
+  .node-readout .node-tip { position:static; width:100%; margin:4px 0 10px; box-shadow:none; }
+  .node-compare :is(th,td):first-child { width:32%; }
+  .node-compare :is(th,td) { font-size:12px; padding:6px 2px; }
 }
-.node-latency-summary b i {
-  display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-pill); margin-right: 8px;
+@container monitor-card (width < 390px) {
+  .node-compare :is(th,td):first-child { width:27%; }
+  .node-compare :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
+  .node-compare label span { white-space:normal; overflow-wrap:anywhere; }
 }
-.node-latency-summary .latency-stats {
-  display: grid; grid-template-columns: repeat(3,minmax(142px,1fr)); gap: 8px;
-  margin: 0; min-width: 0;
-}
-.node-latency-summary .latency-stats > span { white-space: nowrap; }
-.node-latency-summary > div { min-height: 32px; }
-.node-latency-tip { overflow-wrap: anywhere; max-width: min(335px,80vw); }
 #root .warp-latency-card > .page-heading {
   height: auto; min-height: 42px; align-items: center; flex-wrap: wrap; gap: 12px;
 }
@@ -7275,8 +7296,7 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 #root .warp-latency-card .time-range-control .field { margin:0; }
 #root .warp-latency-card .time-range-control:has(.time-range-custom) { flex-wrap:wrap; }
 @container monitor-card (width < 660px) {
-  #root :is(.warp-latency-card,.node-latency-summary) .latency-stats {
+  #root .warp-latency-card .latency-stats {
     display:flex; flex-wrap:wrap; gap:6px 12px; margin:0; min-width:0;
   }
-  .node-latency-summary > div + div { border-top:1px solid var(--line); padding-top:8px; }
 }

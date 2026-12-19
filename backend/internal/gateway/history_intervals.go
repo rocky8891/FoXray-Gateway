@@ -92,6 +92,10 @@ func (a *App) saveHistoryInterval(module, kind string, value any) error {
 // History throttling never schedules an active probe. Each protocol/node keeps
 // its own timestamp and live measurements continue to update at their old rate.
 func (a *App) storeMeasurement(node string, icmp bool, row M) error {
+	return a.storeMeasurementAt(node, icmp, row, 0)
+}
+
+func (a *App) storeMeasurementAt(node string, icmp bool, row M, batchStart float64) error {
 	table := "samples"
 	stamp := num(row["time"])
 	if icmp {
@@ -111,6 +115,11 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 		return nil
 	}
 	interval := a.historyInterval(module, "latency")
+	aligned := module == "xray" && !icmp
+	anchor := stamp
+	if aligned && batchStart > 0 && batchStart <= stamp {
+		anchor = batchStart
+	}
 	a.measurementMu.Lock()
 	defer a.measurementMu.Unlock()
 	tx, err := a.histdb.Begin()
@@ -122,10 +131,15 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	if err = tx.QueryRow("SELECT MAX(t) FROM "+table+" WHERE node=?", node).Scan(&last); err != nil {
 		return err
 	}
-	if last.Valid && stamp <= last.Float64 {
+	if last.Valid && (stamp <= last.Float64 || anchor < last.Float64) {
 		return nil
 	}
 	current := !last.Valid || stamp-last.Float64 >= interval
+	if aligned && last.Valid {
+		// Keep the real first batch timestamp as the primary key. Only the
+		// window comparison is quantized; latency_stats.last is the actual finish.
+		current = int64(anchor)/int64(interval) != int64(last.Float64)/int64(interval)
+	}
 	if !current {
 		var exists bool
 		query := "SELECT EXISTS(SELECT 1 FROM latency_stats WHERE kind=? AND node=? AND t=?)"
@@ -143,12 +157,12 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 		if icmp {
 			_, err = tx.Exec("INSERT INTO icmp_samples(node,t,latency,success,sent,received,status) VALUES(?,?,?,?,?,?,?)", node, stamp, first(row["icmp_average_ms"], -1), row["icmp_success_pct"], row["icmp_sent"], row["icmp_received"], row["packet_loss_status"])
 		} else {
-			_, err = tx.Exec("INSERT INTO samples(node,t,latency) VALUES(?,?,?)", node, stamp, row["latency"])
+			_, err = tx.Exec("INSERT INTO samples(node,t,latency) VALUES(?,?,?)", node, anchor, row["latency"])
 		}
 		if err != nil {
 			return err
 		}
-		last.Float64 = stamp
+		last.Float64 = anchor
 	}
 	if err = storeLatencyStats(tx, table, node, last.Float64, stamp, row); err != nil {
 		return err

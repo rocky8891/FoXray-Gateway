@@ -108,7 +108,7 @@ func TestWarpMonitorDisabledAllowsOnlyManual(t *testing.T) {
 	}
 	a.recordWarpRound(previous, M{"time": 1300., "latency": 20})
 	a.recordWarpMetrics(previous, M{"time": 1301., "latency": 20}, nil)
-	a.recordProbeResult(nil, "warp", false, M{"time": 1302., "latency": 20})
+	a.recordProbeResult(nil, "warp", false, M{"time": 1302., "latency": 20}, 1300)
 	var count int
 	if err = a.histdb.QueryRow("SELECT COUNT(*) FROM samples WHERE node='warp'").Scan(&count); err != nil || count != 0 || len(a.history["warp"]) != 0 {
 		t.Fatal("obsolete measurement", err, count)

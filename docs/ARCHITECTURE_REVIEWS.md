@@ -438,3 +438,15 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - periodic → detectBatch / WARP 独立周期 → 健康缓存 → storeMeasurement。仅健康模式仍维护健康和近轮摘要，跳过 HTTP 历史写入。原三次预算、分项表和健康评分口径不变。监控曲线按节点或隧道独立，查询复用时不使用实时最快值；[最近检测](../backend/internal/gateway/recent_latency.go)联查分项与请求计数。
 - 复验：相同窗口给三个节点不同的复用耗时，以 8/10 与 10/10 成功交替验证加权，5 桶以下不算 P95，旧点无复用，全部失败保留 0% 成功率。浏览器用模拟 API 分别从服务、全局与监控入口回读；后端覆盖旧值冲突、零间隔、三种模式与写入边界。P95 只描述有效时间桶均值的高位，无法复原单次请求分布或代表整条客户端链路。见[验收](VERIFICATION_v0.9.295.md)。
 - 升级前基线（北京时间 2026-12-19 23:26:11 至 23:56:11，环境 2 晚 1 秒），按原始窗口建点时间落窗，只读联查 latency_stats 和 latency_phases。环境 1 三个匿名节点复用均值 139.83、291.65、333.48 ms，成功请求 87/87、78/78、90/90；环境 2 WARP 全请求 82/87，确认复用 53/53，另 5 次失败不能单凭总量归为首访。验收跨北京时间午夜完成，详见[部署记录](DEPLOYMENT_v0.9.295.md)。
+
+## 2026-12-20 · v0.9.295 Xray 延迟时间点和悬浮范围复核
+
+- [detectBatch → latencyWithClient](../backend/internal/gateway/probe.go) 限并发，每节点正常完成一轮后取时间。请求有先后，但 [storeMeasurement](../backend/internal/gateway/history_intervals.go) 按节点上一窗口起点和历史间隔判断是否新建，窗口内各轮共用起点；[首访和确认复用](../backend/internal/gateway/latency_phases.go) 共用 node、t，分 phase。没有复用样本时不能拿首访填补。
+- [历史接口](../backend/internal/gateway/recent_latency.go) 对同一查询统一分桶，返回时间为桶左边界（首桶裁到查询起点），不是单次请求时刻。[曲线](../frontend/src/views.tsx) 各画各的序列，悬浮内容按 atTime 精确取键；[提示与统计](../frontend/src/latency_phases.tsx) 分别取对应时间的行及该节点所选范围内的数据。即使选首访，下方也固定为复用均值、复用桶均值 P95、全请求成功率。
+- 复验方法：按 [historyBucketWidth](../backend/internal/gateway/monitor_runtime.go) 对 3 个节点、整 1 小时计算，查询桶宽 6 秒。两节点窗口起点若分别为整分钟后 11、12 秒，分到 06、12 秒，后者精确查询不会列出前者。对比同一行的 first、reuse 和 time，再核对节点筛选或长时间范围改变桶宽后的统计。基于源码和截图，未读取当时生产逐轮数据，不能据悬浮缺项断言漏采，也不能将相邻窗口当成同轮。
+
+## 2026-12-20 · v0.9.296 Xray 时间轴和节点对比
+
+- [批次](../backend/internal/gateway/probe.go)起点在并发排队前确定，[写入](../backend/internal/gateway/history_intervals.go)按固定间隔比较批次所在时段，同一事务的延迟统计和分项仍共用窗口。真实完成时间保留在 last；[查询](../backend/internal/gateway/recent_latency.go)按记录间隔整数倍归组，将末窗口完成时间作为 last_probe_at。没有新增探测、迁移或回填。历史旧窗口内部的实际每次耗时和时刻不能还原。
+- [节点图](../frontend/src/node_latency_chart.tsx)按统一时间网格在当前时段内选曲线，空位只用于定位和断线。可选 1–5 个节点；同一节点整段统计使用相同的统计函数，不跨节点合并。无复用样本不代表请求失败。长时段的 P95 仍随展示粒度变化。
+- [回归](../backend/internal/gateway/latency_alignment_test.go)：同批 1198 秒开始，1199 与 1203 秒完成，均归到 900 秒起始的窗口；相同完成记录重放不重复计数。复验和限制见[验收](VERIFICATION_v0.9.296.md)。

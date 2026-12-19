@@ -152,7 +152,12 @@ func (a *App) queryLatencyHistory(ctx context.Context, q url.Values, start, end 
 		return M{"error": "序列过多，请选择单个节点", "complete": false}
 	}
 	width := int64(historyBucketWidth(start, end, 1, len(nodes)))
-	if width >= 900 {
+	step := int64(1)
+	if table == "samples" && q.Get("module") == "xray" {
+		step = int64(a.historyInterval("xray", "latency"))
+	}
+	width = (width + step - 1) / step * step
+	if width >= 900 && 900%step == 0 {
 		width = (width + 899) / 900 * 900
 	}
 	series := M{}
@@ -208,6 +213,10 @@ func (a *App) queryLatencyHistory(ctx context.Context, q url.Values, start, end 
 			}
 			if pair, ok := phases[bucket]; ok {
 				row["first"], row["reuse"] = pair[0], pair[1]
+				if pair[0] != nil {
+					row["last_probe_at"] = pair[0]["last_probe_at"]
+					delete(pair[0], "last_probe_at")
+				}
 			}
 			items = append(items, row)
 		}
@@ -227,7 +236,7 @@ func latencyHistorySQL(ctx context.Context, tx *sql.Tx, table, node string, star
 	tail := ") GROUP BY 1 ORDER BY 1"
 	raw := latencyRawSQL(table, "") + " WHERE s.node=? AND s.t>=? AND s.t<=?"
 	args := []any{width, node, start, end}
-	if width < 900 {
+	if width%900 != 0 {
 		return head + raw + tail, args, nil
 	}
 	var since int64

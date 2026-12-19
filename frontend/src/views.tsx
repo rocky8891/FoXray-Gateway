@@ -109,7 +109,8 @@ import {
   type Act,
   type Filters,
 } from "./nodes";
-import { latencyText, latencySeries, LatencyStats, LatencyTip, NodeLatencyTip, phaseHelp, phases, type Phase } from "./latency_phases";
+import { NodeLatencyChart, nodeSeries } from "./node_latency_chart";
+import { latencyText, latencySeries, LatencyStats, LatencyTip, phaseHelp, phases, type Phase } from "./latency_phases";
 
 function RecentDots({ rows, kind, warp }: { rows: Dict[]; kind: string; warp: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -207,6 +208,7 @@ export function History({
     (!isWireGuard && target !== "all" ? "&node=" + encodeURIComponent(target) : "");
   const { data, error, refresh } = useResource<{
     series: Record<string, Dict[]>;
+    bucket_seconds?: number;
     start: number;
     end: number;
   }>(query + "&" + timeRange.query, 10000);
@@ -291,7 +293,7 @@ export function History({
     Number(data?.start || Date.now() / 1000 - 86400),
     Number(data?.end || Date.now() / 1000),
   ];
-  const otherChart = dual ? points : byNode ? [] : nodes
+  const chart = dual ? points : byNode ? [] : nodes
     .flatMap((n) => data?.series[n.id] || [])
     .map((r) => ({ time: r.time }))
     .sort((a, b) => Number(a.time) - Number(b.time));
@@ -307,20 +309,8 @@ export function History({
     "#38c5cd",
     "#da83cb",
   ];
-  const perNode = byNode ? nodes.map((node,index)=>{
-    const rows = series[node.id] || [];
-    const metric = (row: Dict) => selectedKind==="compare" ? row.latency : record(row[selectedKind]).latency;
-    const line = rows.map(row=>({time:Number(row.time), value:validMonitorLatency(metric(row)) ? metric(row) : null}));
-    return {node,index,rows,line,color:colors[index % colors.length],data:latencySeries([rows])};
-  }) : [];
-  const atTime = new Map<number,{name:string;color:string;row:Dict}[]>();
-  for(const {node,rows,color} of perNode) for(const row of rows){
-    const time=Number(row.time), entries=atTime.get(time) || [];
-    entries.push({name:node.name,color,row});
-    atTime.set(time,entries);
-  }
-  const chart = byNode ? Array.from(atTime.keys(),time=>({time})).sort((a,b)=>a.time-b.time) : otherChart;
-  const hasMetric = !byNode || perNode.some(n=>n.line.some(r=>r.value!=null));
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const perNode = byNode ? nodes.map(n=>nodeSeries(n, series[n.id] || [], selectedKind)) : [];
   return (
     <>
       {!isWarp && <Panel className="latency-controls">
@@ -364,7 +354,7 @@ export function History({
                   filters.status !== defaults.status ||
                   filters.sort !== defaults.sort ||
                   filters.direction !== defaults.direction ||
-                  (byNode && selectedKind!=="reuse") || kind==="icmp" && !isWireGuard ||
+                  (byNode && (selectedKind!=="reuse" || selection!=null)) || kind==="icmp" && !isWireGuard ||
                   target !== "all" ||
                   peerTarget !== "all" ||
                   timeRange.isChanged
@@ -381,6 +371,7 @@ export function History({
                 onClick={() => {
                   setFilters(defaults);
                   setKind("reuse");
+                  setSelection(null);
                   setTarget("all");
                   setPeerTarget("all");
                   timeRange.reset();
@@ -445,7 +436,7 @@ export function History({
                   {isWireGuard ? "有记录的曲线" : "有数据的节点"}{" "}
                   <strong>
                     {
-                      byNode ? perNode.filter(n=>n.line.some(r=>r.value!=null)).length : nodes.filter(
+                      byNode ? perNode.filter(n=>n.valid).length : nodes.filter(
                         (n) => (data?.series[n.id] || []).length > 0,
                       ).length
                     }{" "}
@@ -454,7 +445,7 @@ export function History({
                 </span>
               </div>
             }
-            description={kind==="https" ? phaseHelp+(dual?" 点击图例查看首访和旧口径。":" 每条曲线对应一个节点，缺少该指标的窗口不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+            description={kind==="https" ? phaseHelp+(dual?" 点击图例查看首访和旧口径。":" 每条曲线对应一个节点。点按曲线或图例固定提示，按 Esc 关闭。在下方展开全部节点统计，最多对比 5 个节点。按批次开始时间归组，最后检测为实际完成时间。缺测不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
           />
           {isWarp && <ErrorLine error={error} />}
           {kind === "https" && (paused || healthOnly === true) && <small className="muted">
@@ -464,8 +455,10 @@ export function History({
             <small className="muted">{visible.length === 1 && visible[0] === "reuse"
               ? tunnel.summary.reuse.attempts ? "复用请求均失败" : "暂无确认复用的请求"
               : "所选指标暂无有效样本"}，可点击图例切换指标</small>}
-          <div className="host-chart">
-            {chart.length && hasMetric ? (
+          {byNode ? <NodeLatencyChart key={timeRange.query+"|"+target+"|"+selectedKind}
+            all={perNode} metric={selectedKind} domain={domain} label={timeRange.active} step={Number(data?.bucket_seconds || 0)}
+            selection={selection} onSelect={setSelection}/> : <div className="host-chart">
+            {chart.length ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chart} margin={TREND_MARGIN}>
                   <CartesianGrid stroke="var(--line)" vertical={false} />
@@ -489,8 +482,7 @@ export function History({
                   />
                   {dual ? <Tooltip filterNull={false} content={({active,activeIndex}) =>
                     active ? <LatencyTip point={points[Number(activeIndex)]} visible={visible}/> : null
-                  }/> : byNode ? <Tooltip filterNull={false} content={({active,label})=>active ?
-                    <NodeLatencyTip time={Number(label)} entries={atTime.get(Number(label)) || []}/> : null}/> : <Tooltip
+                  }/> : <Tooltip
                     labelFormatter={(v) => timestamp(v)}
                     formatter={(value) => latencyText(value)}
                     contentStyle={{background: "var(--card)", border: "1px solid var(--line)", borderRadius: "var(--radius)"}}
@@ -500,7 +492,7 @@ export function History({
                       <i style={{borderColor: phases[key].color, borderTopStyle: key === "legacy" ? "dashed" : "solid"}} />
                       {phases[key].name}
                     </button>)}
-                  </div>}/> : byNode ? null : <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
+                  </div>}/> : <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
                     ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
                     : "value"} />}
                   {dual && visible.map(key => <Line key={key} name={phases[key].name} dataKey={key}
@@ -510,17 +502,7 @@ export function History({
                       if (cx == null || cy == null || points[index]?.[key] == null || (!isolated && points.length >= 60)) return null;
                       return <circle key={index} cx={cx} cy={cy} r={2} fill={phases[key].color}/>;
                     }} connectNulls={false} isAnimationActive={false}/>)}
-                  {byNode && perNode.map(({node,index,color,line})=>(
-                    <Line key={node.id} name={node.name} dataKey={node.id}
-                      data={line.map(r=>({time:r.time,[node.id]:r.value}))}
-                      stroke={color} strokeWidth={1.8} isAnimationActive={false} connectNulls={false}
-                      dot={({cx,cy,index:i})=>{
-                        if(cx==null||cy==null||line[i]?.value==null||
-                          (line.length>=60 && (line[i-1]?.value!=null || line[i+1]?.value!=null)))return null;
-                        return <circle key={index+"-"+i} cx={cx} cy={cy} r={2} fill={color}/>;
-                      }}/>
-                  ))}
-                  {!dual && !byNode && nodes.map((n, i) => (
+                  {!dual && nodes.map((n, i) => (
                     <Line
                       key={n.id}
                       data={(data?.series[n.id] || []).map((r) => ({
@@ -542,14 +524,8 @@ export function History({
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <Empty>{byNode && chart.length && selectedKind!=="compare" ? "所选时段没有有效的"+nodeMetric+"样本，可切换至「全部请求」查看旧记录。" : "所选时间范围暂无检测记录"}</Empty>
+              <Empty>所选时间范围暂无检测记录</Empty>
             )}
-          </div>
-          {byNode && !!perNode.length && <div className="node-latency-summary">
-            {perNode.map(({node,data,color})=><div key={node.id}>
-              <b title={node.name}><i style={{background:color}}/>{node.name}</b>
-              <LatencyStats data={data}/>
-            </div>)}
           </div>}
         </Panel>
         <Panel className="monitor-chart-card">

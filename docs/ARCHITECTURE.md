@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.295。本版[双环境部署](DEPLOYMENT_v0.9.295.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.295_README.md)。
+适用版本 v0.9.296。本版[双环境部署](DEPLOYMENT_v0.9.296.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.295_README.md)。
 
 ## 进程与数据路径
 
@@ -105,6 +105,8 @@ flowchart LR
 - **真连接策略（v0.9.295）。** 服务及监控设置使用同一 [检测卡](../frontend/src/monitoring_settings.tsx)，GET/POST /api/monitoring/probe-intervals?module=xray 或 warp。新界面以 changes、expected 只提交变动字段，[保存](../backend/internal/gateway/true_probe.go)在写锁下检查冲突。Xray 使用 config.json 的 latency_enabled、latency_health_only 及间隔，旧零秒保持暂停；WARP 使用 monitoring-items.json 的 warp.latency 和 _warp_probe.health_only，沿用原迁移逻辑。状态快照只公开 WARP 健康模式布尔值，不携带私有探测参数。历史间隔通过 data-policy 独立保存，用 expected_storage_interval 校验旧值；两次提交不是跨文件事务。
 - **Xray 与 WARP 首访和连接复用（v0.9.294）。** [探测](../backend/internal/gateway/probe.go)使用原有每轮最多 3 次 GET。第一笔即首访，后续每个请求在 httptrace.GotConn 均确认复用时才计为复用；重试、重定向混入新连接或无证据时不计入复用。位掩码随 WARP 子进程结果传回。这里观察的是检测客户端到目标的 HTTP 连接，不代表上游隧道重新握手或浏览器整页加载。
 - [分项聚合](../backend/internal/gateway/latency_phases.go)按节点、建点时间、类型保存计数、总耗时、最小、最大及末值；每个 HTTP 窗口两行，同事务更新，随原样本删除或替换失效。旧窗口无分项则另起点；历史 API 在同一快照和粒度附加 first/reuse，兼容原有 latency。旧记录不能还原分项，混合桶仅对有分项记录的部分计算两类耗时。最近记录使用各窗口最新一轮首访，旧点沿用建点代表值。原健康判断、优选与评分不变。
+- **Xray HTTP 时间轴（v0.9.296）**：[detectBatch](../backend/internal/gateway/probe.go) 在并发队列前取批次起点 → [storeMeasurementAt](../backend/internal/gateway/history_intervals.go) 按起点除以历史间隔向下取整判定窗口，samples.t 保留该窗口首次批次的真实起点，latency_stats.last 保存末轮完成时间。旧窗口继续按原 t 读取，不改表、不回填。WARP 和 ICMP 沿用原记录策略。
+- [历史接口](../backend/internal/gateway/recent_latency.go) 在 module=xray 的 HTTP 查询中将展示桶宽向上取整为历史间隔的倍数，整 900 秒倍数可使用预聚合，其他粒度按原始窗口读取；first/reuse 与总量共用边界，last_probe_at 来自末窗口的 last。[节点图](../frontend/src/node_latency_chart.tsx) 最多绘制五条，空位仅用于断线和悬浮定位，统计只使用返回的实际记录。
 - [曲线与标题](../frontend/src/latency_phases.tsx)以复用为主，Xray 分节点统计，WARP 合并操作栏和隧道趋势。复用均值按成功次数加权，复用 P95 为至少 5 个有效展示桶均值按升序第 ceil(0.95×桶数) 个，不是单请求分位数。成功率分母为含分项的桶内已计数的实际请求，包含重连。[最近检测](../backend/internal/gateway/recent_latency.go)在同一查询取复用均值和窗口内成功及尝试数，区分部分失败、全部失败和未测。
 
 ```mermaid

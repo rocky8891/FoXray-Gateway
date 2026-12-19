@@ -389,6 +389,9 @@ func (a *App) detectBatch(ctx context.Context, j *Job, speed bool, ids []string,
 		}
 	}
 	origin := a.warpBackground()
+	// Queueing or a slow handshake can cross a wall-clock boundary. All
+	// Xray endpoints in this batch share its start, not its completion.
+	batchStart := now()
 	gate := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	passed := 0
@@ -458,7 +461,7 @@ func (a *App) detectBatch(ctx context.Context, j *Job, speed bool, ids []string,
 			if identity != "warp" {
 				source = batch
 			}
-			a.recordProbeResult(source, identity, speed, result)
+			a.recordProbeResult(source, identity, speed, result, batchStart)
 			if yes(result["ok"]) {
 				countMu.Lock()
 				passed++
@@ -488,7 +491,7 @@ func (a *App) detectBatch(ctx context.Context, j *Job, speed bool, ids []string,
 	return taskCompletionError(passed, len(eps), fmt.Sprintf("检测完成，成功%d项，失败%d项", passed, len(eps)-passed))
 }
 
-func (a *App) recordProbeResult(origin context.Context, identity string, speed bool, result M) {
+func (a *App) recordProbeResult(origin context.Context, identity string, speed bool, result M, batchStart float64) {
 	if !speed {
 		a.monitorWriteMu.Lock()
 		defer a.monitorWriteMu.Unlock()
@@ -534,7 +537,7 @@ func (a *App) recordProbeResult(origin context.Context, identity string, speed b
 	a.results[identity] = old
 	a.mu.Unlock()
 	if !speed {
-		_ = a.storeMeasurement(identity, false, result)
+		_ = a.storeMeasurementAt(identity, false, result, batchStart)
 		if result["packet_loss_at"] != nil {
 			_ = a.storeMeasurement(identity, true, result)
 		}

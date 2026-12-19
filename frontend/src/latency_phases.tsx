@@ -85,34 +85,21 @@ function successRate(successes: number, attempts: number) {
   return pct + "%";
 }
 
-export function LatencyStats({ data }: { data: ReturnType<typeof latencySeries> }) {
+export function latencySummary(data: ReturnType<typeof latencySeries>) {
   const s=data.summary;
   const {count,p95}=reuseStats(data.points);
-  return <div className="inline-metrics chart-inline-stats latency-stats">
-    <span>复用均值 <strong>{latencyText(average(s.reuse))}</strong></span>
-    <span title={"有效时间桶 "+count}>复用 P95 <strong>{latencyText(p95)}</strong></span>
-    <span title={"成功 "+s.successes+" / "+s.attempts+" 次"}>请求成功率 <strong>{successRate(s.successes,s.attempts)}</strong></span>
-  </div>;
+  return {
+    mean: latencyText(average(s.reuse)), p95: latencyText(p95), count,
+    rate: successRate(s.successes, s.attempts), successes: s.successes, attempts: s.attempts,
+  };
 }
 
-export function NodeLatencyTip({time,entries}:{
-  time:number;
-  entries: {name:string;color:string;row:Dict}[];
-}) {
-  if(!entries.length) return null;
-  return <div className="flow-chart-tooltip latency-tooltip node-latency-tip">
-    <strong>{timestamp(time)}</strong>
-    {entries.slice(0,8).map(({name,color,row},i)=>{
-      const reuse=record(row.reuse), first=record(row.first);
-      return <div key={i}>
-        <b style={{color}}>{name}</b>
-        {row.first ? <>
-          <div>复用 {latencyText(reuse.latency)} · 首访 {latencyText(first.latency)}</div>
-          <div>{reuse.attempts ? "复用成功 "+reuse.successes+" / "+reuse.attempts : "无复用样本"} · 请求成功 {Number(row.successes)} / {Number(row.attempts)}</div>
-        </> : <div>旧口径 {latencyText(row.latency)}</div>}
-      </div>;
-    })}
-    {entries.length>8&&<div>另有 {entries.length-8} 个节点，可筛选查看</div>}
+export function LatencyStats({ data }: { data: ReturnType<typeof latencySeries> }) {
+  const s = latencySummary(data);
+  return <div className="inline-metrics chart-inline-stats latency-stats">
+    <span>复用均值 <strong>{s.mean}</strong></span>
+    <span title={"有效时间桶 "+s.count}>复用 P95 <strong>{s.p95}</strong></span>
+    <span title={"成功 "+s.successes+" / "+s.attempts+" 次"}>请求成功率 <strong>{s.rate}</strong></span>
   </div>;
 }
 
