@@ -218,3 +218,47 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 ### 同日环境 1 部署复核
 
 23:15:30 v0.9.289 实机升级通过。旧网络排序片段与新受管依赖共存。脚本通过 CheckDNSWorker 比对管理单独重启前后的独立 DNS 进程号，LAN PC 双协议连续采样均收到有效应答。dns_worker.go 中队列满或 forwardDNSEvents 向管理端转交失败都会增加 dropped；本次为 8，不能用它推算 DNS 查询失败数，也无法只凭此值区分两条路径。复验可对照同一进程的计数差值、服务日志和客户端探针。详见[现场验收](VERIFICATION_v0.9.289.md)。自然冷启动及真实 VPN 客户端仍待验证。
+
+## 2026-12-19 · v0.9.289 环境 1 内存优化调研
+
+- host_chart_samples 与 host_quality 按 t 关联。12 月 18 日 12:42–19:16，394 桶可用内存斜率 −236.57 MiB/小时。WARP 服务日志与 business_quality 均在 19:16 附近变化。systemd 记录的管理服务重启在 19:25:32，晚于主机内存回升。无服务级同期曲线，不能定位泄漏。
+- periodic → detect → latencyWithClient 和 warpMonitorLoop → isolatedWarpProbeMode 分别控制主动检测，不能控制外部守护进程内部重试。23:58:50 起 37 次同进程采样，管理 PSS 均值 210.8 MiB，Xray 76.3，WARP 110.6；现场没有注入故障。
+- observationWindow.prepare → copyLocked → 两侧 view → 路径构建。隔离重复 BenchmarkTopologyViewCold、临时改变装填条数并用 pprof alloc_space 归因。结果、复验口径、限制及试验顺序见[内存调研](MEMORY_OPTIMIZATION_v0.9.289.md)。未更改架构、产品或部署。
+
+## 2026-12-19 · v0.9.289 环境 1 定向断网和自然恢复实测
+
+- 00:21:29–00:51:29，仅阻断 warp-svc 隔离上联和 foxray-engine 服务组的公网 TCP/UDP；未断物理网卡。丢包前后合计 260 个 10 秒样本，核对 MainPID、进程启动时间与 cgroup；服务无重启。恢复后两轮代理、隧道及客户端 UDP/TCP DNS 均正常，已撤销并清理实验。
+- warpMonitorLoop 的主动探测与 WARP 守护进程内重连独立。按进程 FD 和 netns UDP inode 求交，2→151→150，恢复约 10 分钟仍有 147 个在断网期已存在；connections.go → filterXrayBusiness → connections_peaks.go 的业务量及缺测不表示进程的套接字数量。
+- Xray 的 memstats 与 smaps_rollup 对照：恢复后曾归还 11.62 MiB，随后 20 秒内 Go 运行时估计不变，PSS +14.13 MiB，同期 Xray 大页 +16 MiB、全机合并 +8 次。支持隔离验证单进程 THP；未证明原长断网内存增长全部来源。方法、口径、限制和复验见[内存报告第 5 节](MEMORY_OPTIMIZATION_v0.9.289.md)。未改应用架构。
+
+## 2026-12-19 · v0.9.289 环境 1 出口路由中断：DNS 拨号等待与透明大页
+
+- 部署 b00c1e2，仓库 8eac413。以 09:25:36–10:25:06 为故障观测窗，区别于凌晨网关定向丢包。LANResolver.resolve → 候选组内冷却 → exchangeLANQuery → 16954 HTTP CONNECT → Xray 26.11.9 HTTP 入口 → Hysteria 共享拨号客户端。DNS 超时会关闭本地连接，不能保证核心立即取消等待。334 个 TCP 快照中智能 DNS 入口占 CLOSE_WAIT 至少 98.35%，10:24:55 共 18,924 个 HTTP → Hysteria 等待协程；恢复后 3 秒内 FD 从 19,057 回落至 51。
+- 内存回收分层复验：Go memstats 对照 smaps_rollup、cgroup v2 及就地页归属聚合。10:31:23 Xray 部分映射大页内未映射容量 192.8 MiB，与服务组分项差额一致；10:35:23–10:37:03 PSS +139.68 MiB，服务组基本不变，Go 运行时估计不变，服务组大页合并 +76。不能按 PSS 单独判断恢复、泄漏或容量收益。
+- WARP 进程自有 UDP 与业务图分开。物理口和隔离上联同窗先均只见发包、后均双向；10:31:28 自动重连。重连后仍见 492 个 UDP 套接字，未定位用户态保留机制。没有上游观测，不能把未收到回包归咎于特定设备。
+- 用相同二进制在本机回环模拟 Hysteria 无响应，600 次请求机会，不限流 / 单并发 / 单并发加退避的残留分别为 574 / 94 / 0。优先验证按出口限制新请求、失败退避与有效 DNS 响应恢复，再隔离比较单进程 THP。未据此判定前一天长中断的全部原因。版本、证据、实验和验收边界见[内存调研第 6 节](MEMORY_OPTIMIZATION_v0.9.289.md)。本轮未改变产品架构。
+
+## 2026-12-19 · v0.9.289 环境 1：WireGuard 运行时防火墙规则
+
+- 只读比对 public 区的运行时和永久 rich rules。四条差异均与 /run/foxray-wireguard/wg-zstack.json 中同区的撤销动作逐条匹配；主路由表对应 WireGuard 接口。北京时间 12 月 18 日 22:32:11 的 wg-quick 服务日志确认调用 FoXray 的接口 up 钩子，接口服务已启用自启。未读取隧道密钥，未重载或改写防火墙。
+- [WireGuard 配置生成](../backend/internal/gateway/wireguard.go) → PostUp / PreDown → [WireGuardNetwork](../backend/internal/gateway/wgnetwork.go) → wgDirectionFlows → 按入口区域、来源和显式目标或已启用 Peer 的 AllowedIPs 动态放行。仅记录本次新增的规则，停止时逆序撤销。永久配置应保留在接口转发策略；不要把动态放行另存为永久规则。
+- [防火墙列表](../frontend/src/firewall.tsx)按 managed 判定归属，按 runtime / permanent 判定状态。系统／外部配置不等同于非 FoXray 创建。独立执行 firewalld 重载与接口自启不同，不保证触发 PostUp；[跨区策略重载](../backend/internal/gateway/firewall_cross_reload.go)仅在符合条件时临时保护差异。未通过线上重载做破坏性验证。
+
+## 2026-12-19 · v0.9.290 开发候选：DNS、Hysteria 断网联测
+
+- 系统 DNS → LANResolver.resolve → 按真实代理端口共享额度 → exchangeLANQuery → HTTP CONNECT → Hysteria。系统入口的外层 7 秒预算有独立原因，避免与调用方中止混淆；已耗尽本地预算的长候选组可以计入熔断。通过旧投影兼容、同出口合并、独立出口及直连、全局并发、错误回包、CNAME、取消与策略更换测试。WSL Ubuntu 24.04、Go 1.27.4，root 后端全量测试 142.092 秒、独立 netns 生命周期 3.981 秒、DNS 专项竞态 17.047 秒、go vet 和 Linux 构建通过。普通账号运行回退用例因 securePlan 需要 root 属主而失败，未放宽权限。
+- [回环脚本与复验步骤](../third_party/xray/loopback_v0.9.290_README.md)，本次记录位于 output/memory-route-20261219/{gateway,burst,healthy}-final.txt。每秒 5 次共 600 次，两个候选入口的拨号终止中位数 851.5 / 851.4 毫秒，结束后 CLOSE_WAIT 0 / 0，FD 7 / 7；同源无补丁对照 575、584。两个候选入口接通后间隔 11 秒同流仍可收发。在正常分组中每入口 300 次、其中一半半关闭写方向，全部通过。
+- 真实解析器与候选核心联测：每秒 5 次共 600 次，590 次快速拒绝，22 次上游尝试含 5 次探测；仅恢复模拟服务，客户端静默约 29.95 秒自动恢复，随后业务解析通过。每秒 50 次、600 次指定节点故障用例共 19 次上游尝试，第二次探测恢复。测试地址只在回环，不能据此承诺真实链路恢复耗时。
+- Linux 进程 THP_enabled 候选 0、继承对照 1，WSL 默认为 madvise，尚未验证现场 always 下的物理内存收益。独立核心为修改构建，默认官方安装与升级无此补丁。未部署。
+- 现场 WARP 单独复查：10:31:28 自动重连，11:31:43（+60 分 15 秒）PID 1253 自有 UDP 492，双向空队列 490，FD 798 / 524288，PSS 160.43 MiB，服务组 218.00 MiB。11:31:45 隔离出口 trace 仍为 WARP。11:17:33、11:28:43、11:31:08 开始的 40、90、35 秒窗口各自保留 492/492；跨窗口只比较总数，未连续追踪同一批一小时。就地扫描留存日志，10:32 后未匹配到 MASQUE retry 或握手超时。见 output/memory-route-20261219/warp-recheck-1131.jsonl 与[脚本说明](../tests/warp_reclaim_v0.9.290_README.md)。未强关套接字，未确认第三方进程内部原因。
+
+### 2026-12-19 · v0.9.290 同编译参数复验与 WARP 一小时复查
+
+- [断网保护与恢复实测](OUTAGE_GUARD_v0.9.290.md)补充 matched-* 对照：统一 CGO_ENABLED=0，600 次无响应后原版 CLOSE_WAIT 569、候选两个入口均为 0；正常和半关闭请求每组 600 次均通过。最终以相同构建参数对照为准。Go 全量、DNS 竞态、go vet 和 Linux 候选构建通过。
+- 现场 v0.9.289 的 WARP 由外部进程重连，FoXray 只读交叉核验进程 FD 与 UDP 表。11:31:40 距 10:31:28 重连已超过一小时，仍有 492 个 UDP，末段 105 秒内起点集合无减少。11:31:45 实际隧道出口通过；未证明永久泄漏，未强制回收。
+
+### 2026-12-19 · v0.9.290 候选：防火墙规则状态口径
+
+- [域内清单](../backend/internal/gateway/firewall_inventory.go)按出现的配置写标记，外部规则未出现的一侧可能省略字段。仅在完整清单内判断临时规则；[受管规则](../backend/internal/gateway/firewall_all_zones.go)还要检查多端口的 partial_runtime、partial_permanent 和 drift。停用后 FoXray 仍可保留定义。
+- [域间清单](../backend/internal/gateway/firewall_cross_zone.go)的受管策略以指纹匹配期望状态，停用策略无子规则，runtime=true 也可能表示已正确停用。外部同名策略两份都存在时仍可能不同。[模块快照](../backend/internal/gateway/firewall_origins.go)只读到内核规则时不推断配置已保存或仅临时存在。
+- [状态展示](../frontend/src/firewall_rule_status.tsx)供列表、详情和筛选共用。正式构建配合合成 API，Chromium 1600 / 390 像素复验域内、域间、SNAT、DNAT，另测读取不完整。截图见 output/playwright/fw-status-290-*.png。未改变后端接口、规则归属、保存或恢复机制，未在现场执行写操作或重载。

@@ -21,6 +21,7 @@ service-history.json
 service-preferences.json
 service-rollback.json
 xray
+!third_party/xray/
 xray.*
 packages/
 

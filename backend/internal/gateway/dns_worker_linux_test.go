@@ -68,6 +68,36 @@ func TestIsolatedDNSMinimalPolicy(t *testing.T) {
 	}
 }
 
+func TestProxyDNSPortProjection(t *testing.T) {
+	a := &App{base: t.TempDir(), active: "node", cfg: M{"endpoints": []any{M{"id": "node", "enabled": true}}}}
+	if err := writeJSON(filepath.Join(a.base, "engine.json"), M{"inbounds": []any{
+		M{"tag": "probe-node", "protocol": "http", "listen": "127.0.0.1", "port": 16103},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := a.dnsWireSnapshot(false)
+	if err != nil || wire.ProxyPort != 16103 {
+		t.Fatal("active alias missing", err)
+	}
+	rt, err := wire.compile()
+	if err != nil || rt.lan["_dns_proxy_port"] != 16103 {
+		t.Fatal("alias lost in worker", err)
+	}
+	wire.ProxyPort = 16104
+	if _, err := wire.compile(); err == nil {
+		t.Fatal("accepted port absent from projection")
+	}
+	wire.ProxyPort = 0
+	raw, err := json.Marshal(wire)
+	if err != nil || strings.Contains(string(raw), "ProxyPort") {
+		t.Fatal("changed legacy projection")
+	}
+	legacy, err := wire.compile()
+	if err != nil || legacy.lan["_dns_proxy_port"] != nil || legacy.digest == rt.digest {
+		t.Fatal("legacy policy or active change invalid", err)
+	}
+}
+
 func TestIsolatedDNSManagerRejectsBrokenActivation(t *testing.T) {
 	base := t.TempDir()
 	if err := atomicFile(filepath.Join(base, "private", "dns-worker.enabled"), []byte("0"), 0600); err != nil {

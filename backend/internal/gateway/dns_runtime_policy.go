@@ -38,6 +38,7 @@ type dnsPolicyWire struct {
 	Rules                                       []dnsRuleWire
 	Warp                                        []dnsRuleWire
 	WarpVersion, WarpFallback                   string
+	ProxyPort                                   int `json:",omitempty"`
 }
 type dnsRuntimePolicy struct {
 	digest    string
@@ -108,8 +109,9 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 	a.mu.RLock()
 	cfg := dnsCompileConfig(a.cfg)
 	applied := a.applied
+	selected := a.active
 	a.mu.RUnlock()
-	tmp := &App{base: a.base, cfg: cfg}
+	tmp := &App{base: a.base, cfg: cfg, active: selected}
 	x := newLANResolver(tmp).policySnapshot()
 	if yes(x["geo_error"]) {
 		return nil, errors.New("DNS 规则未完成编译")
@@ -133,6 +135,7 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 	for id, port := range obj(x["_dns_node_ports"]) {
 		p.Ports[id] = int(num(port))
 	}
+	p.ProxyPort = p.Ports[selected]
 	w, err := a.compileWarpRoutingPolicy(cfg)
 	if err != nil && warpRequired {
 		return nil, err
@@ -206,6 +209,19 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 		ports[k] = v
 	}
 	x["_dns_node_ports"] = ports
+	if p.ProxyPort != 0 {
+		found := false
+		for _, port := range p.Ports {
+			if port == p.ProxyPort {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, errors.New("DNS 默认代理端口未对应已启用节点")
+		}
+		x["_dns_proxy_port"] = p.ProxyPort
+	}
 	id := fingerprint(p)
 	x["_dns_policy_version"] = id[:16]
 	w := M{}

@@ -1,0 +1,166 @@
+--- a/transport/internet/hysteria/dialer.go
++++ b/transport/internet/hysteria/dialer.go
+@@ -8,7 +8,9 @@
+ 	"reflect"
+ 	"runtime"
+ 	"strconv"
++	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/apernet/quic-go"
+@@ -17,6 +19,7 @@
+ 	"github.com/xtls/xray-core/common/errors"
+ 	"github.com/xtls/xray-core/common/net"
+ 	"github.com/xtls/xray-core/common/net/cnc"
++	"github.com/xtls/xray-core/common/session"
+ 	"github.com/xtls/xray-core/core"
+ 	"github.com/xtls/xray-core/transport/internet"
+ 	"github.com/xtls/xray-core/transport/internet/finalmask"
+@@ -27,6 +30,7 @@
+ )
+ 
+ type client struct {
++	pending      atomic.Int32
+ 	lock         chan struct{}
+ 	instance     *core.Instance
+ 	forced       bool
+@@ -241,8 +245,13 @@
+ 		defer c.unlock()
+ 	}
+ 
+-	err := c.dial(ctx)
+-	if err != nil {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	if err := c.dial(ctx); err != nil {
++		return nil, err
++	}
++	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -269,8 +278,13 @@
+ 		defer c.unlock()
+ 	}
+ 
+-	err := c.dial(ctx)
+-	if err != nil {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
++	if err := c.dial(ctx); err != nil {
++		return nil, err
++	}
++	if err := ctx.Err(); err != nil {
+ 		return nil, err
+ 	}
+ 
+@@ -365,6 +379,25 @@
+ 		manager.Unlock()
+ 	}
+ 
++	return c.boundedDial(ctx, datagram)
++}
++
++// Limit only acquisition and establishment. The returned stream or datagram
++// session must not inherit this deadline. Never infer cancellation from EOF.
++func (c *client) boundedDial(ctx context.Context, datagram bool) (stat.Connection, error) {
++	defer c.pending.Add(-1)
++	if c.pending.Add(1) > 64 {
++		return nil, errors.New("Hysteria pending dial limit reached")
++	}
++	budget := 10 * time.Second
++	in := session.InboundFromContext(ctx)
++	out := session.OutboundsFromContext(ctx)
++	if in != nil && (in.Tag == "smartdns-proxy" || strings.HasPrefix(in.Tag, "probe-")) &&
++		len(out) > 0 && out[len(out)-1] != nil && out[len(out)-1].Target.Port == 53 {
++		budget = 850 * time.Millisecond
++	}
++	ctx, cancel := context.WithTimeout(ctx, budget)
++	defer cancel()
+ 	if datagram {
+ 		return c.udp(ctx)
+ 	}
+--- /dev/null
++++ b/main/foxray_thp_linux.go
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: MPL-2.0
++package main
++
++import (
++	"fmt"
++	"golang.org/x/sys/unix"
++	"os"
++)
++
++func init() {
++	if os.Getenv("FOXRAY_XRAY_THP") == "inherit" {
++		return
++	}
++	if err := unix.Prctl(unix.PR_SET_THP_DISABLE, 1, 0, 0, 0); err != nil {
++		fmt.Fprintln(os.Stderr, "FoXray: cannot disable transparent huge pages for Xray:", err)
++	}
++}
+--- /dev/null
++++ b/transport/internet/hysteria/foxray_wait_test.go
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MPL-2.0
++package hysteria
++
++import (
++	"context"
++	"errors"
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++	"testing"
++	"testing/synctest"
++	"time"
++)
++
++func TestFoXrayDialBudget(t *testing.T) {
++	synctest.Test(t, func(t *testing.T) {
++		c := &client{lock: make(chan struct{}, 1)}
++		c.lock <- struct{}{}
++		for _, tc := range []struct {
++			tag  string
++			port net.Port
++			want time.Duration
++		}{
++			{"smartdns-proxy", 53, 850 * time.Millisecond}, {"probe-node", 53, 850 * time.Millisecond}, {"probe-node", 443, 10 * time.Second}, {"tun", 53, 10 * time.Second},
++		} {
++			ctx := session.ContextWithInbound(context.Background(), &session.Inbound{Tag: tc.tag})
++			ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{Target: net.Destination{Port: tc.port}}})
++			for _, udp := range []bool{false, true} {
++				start := time.Now()
++				_, err := c.boundedDial(ctx, udp)
++				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != tc.want || c.pending.Load() != 0 {
++					t.Fatal(tc, err)
++				}
++			}
++		}
++		ctx, cancel := context.WithCancel(context.Background())
++		for range 64 {
++			go func() {
++				_, err := c.boundedDial(ctx, false)
++				if !errors.Is(err, context.Canceled) {
++					t.Error(err)
++				}
++			}()
++		}
++		synctest.Wait()
++		if c.pending.Load() != 64 {
++			t.Fatal("queue")
++		}
++		if _, err := c.boundedDial(ctx, true); err == nil || errors.Is(err, context.DeadlineExceeded) {
++			t.Fatal("unbounded queue")
++		}
++		cancel()
++		synctest.Wait()
++		if c.pending.Load() != 0 || len(c.lock) != 1 {
++			t.Fatal("leaked permits")
++		}
++	})
++}

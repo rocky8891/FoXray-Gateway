@@ -14,3 +14,6 @@
 *.mjs text eol=lf
 
 *.json text eol=lf
+
+# Unified diff context lines have a required space before tabs or blank lines.
+third_party/xray/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

@@ -39,6 +39,7 @@ type LANResolver struct {
 	policy                       M
 	policyGeneration             uint64
 	cooldown                     map[string]time.Time
+	proxy                        dnsProxyGuard
 	connectionDNS                dnsConnectionCache
 	exchange                     func(context.Context, string, string, []byte) ([]byte, error)
 }
@@ -53,6 +54,7 @@ func (d *LANResolver) invalidate() {
 	d.policy = nil
 	d.systemRouteAt = time.Time{}
 	d.policyGeneration++
+	d.clearProxyLocked()
 	d.cooldown = map[string]time.Time{}
 	d.mu.Unlock()
 }
@@ -66,6 +68,7 @@ func (d *LANResolver) policySnapshot() M {
 	}
 	d.app.mu.RLock()
 	fullConfig := dnsCompileConfig(d.app.cfg)
+	selected := d.app.active
 	d.app.mu.RUnlock()
 	plan := compileRoutingPlan(fullConfig)
 	c := M{"dns_private_upstreams": fullConfig["dns_private_upstreams"], "dns_direct_servers": fullConfig["dns_direct_servers"], "dns_upstream_transport": dnsUpstreamTransport(fullConfig), "dns_proxy_servers": fullConfig["dns_proxy_servers"], "dns_force_proxy": fullConfig["dns_force_proxy"], "dns_direct_fallback": fullConfig["dns_direct_fallback"] != false, "_explicit_rules": plan.explicit, "_default_action": plan.fallback, "_vpn_domains": plan.excluded}
@@ -95,6 +98,9 @@ func (d *LANResolver) policySnapshot() M {
 		}
 	}
 	c["_dns_node_ports"] = ports
+	if port, ok := ports[selected]; ok {
+		c["_dns_proxy_port"] = port
+	}
 	dnsRules := plan.dnsRules()
 	c["geo_library"] = fullConfig["geo_library"]
 	if rows, err := d.app.resolveGeoRules(c, dnsRules); err == nil {
@@ -135,7 +141,17 @@ func (d *LANResolver) status() M {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return M{"ready": d.udp != nil && d.tcp != nil, "error": d.issue, "queries": d.queries, "answers": d.answers, "failovers": d.failovers}
+	s := M{"ready": d.udp != nil && d.tcp != nil, "error": d.issue, "queries": d.queries, "answers": d.answers, "failovers": d.failovers}
+	if !d.systemDNS && !d.warpHost {
+		open := 0
+		for _, e := range d.proxy.exits {
+			if e.cancel != nil {
+				open++
+			}
+		}
+		s["proxy_guard"] = M{"open": open, "inflight": d.proxy.inflight, "trips": d.proxy.trips, "rejected": d.proxy.rejected, "probes": d.proxy.probes, "recovered": d.proxy.recovered}
+	}
+	return s
 }
 func (d *LANResolver) stop() {
 	if d.app.dnsControl != nil {
@@ -144,6 +160,8 @@ func (d *LANResolver) stop() {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.policyGeneration++
+	d.clearProxyLocked()
 	if d.stopOnCancel != nil {
 		d.stopOnCancel()
 		d.stopOnCancel = nil
@@ -324,6 +342,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		return d.resolveWarpHost(ctx, raw, question.name, original)
 	}
 	dnsTraceStage(ctx, "FoXray 智能 DNS 解析器 :1053")
+	d.mu.Lock()
+	generation := d.policyGeneration
+	d.mu.Unlock()
 	c := d.requestPolicy(ctx)
 	if !d.captureEnabled(ctx) {
 		return dnsErrorReply(raw, 5, false)
@@ -396,19 +417,43 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	d.mu.Unlock()
 	transportMode := dnsUpstreamTransport(c)
 	ctx = withDNSTransportMode(ctx, transportMode)
+	request := ctx
 	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
+	var exit *dnsProxyExit
+	var replied, transportFailure bool
 	for i, candidate := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
-		dnsTraceAttempt(ctx, str(candidate["action"]), str(candidate["server"]))
+		act := str(candidate["action"])
+		if exit == nil && proxyDNSAction(act) {
+			e, key := d.admitProxy(ctx, c, generation, act)
+			if e == nil {
+				dnsTraceStage(ctx, key)
+				return dnsErrorReply(raw, 2, false)
+			}
+			exit = e
+			defer func() {
+				ownBudget := request.Err() == nil || context.Cause(request) == errSystemDNSBudget
+				d.finishProxy(e, key, act, proxyServers, replied, transportFailure && ownBudget)
+			}()
+		} else if exit != nil {
+			// Another caller may have tripped the breaker during this attempt.
+			d.mu.Lock()
+			abort := generation != d.policyGeneration || exit.cancel != nil
+			d.mu.Unlock()
+			if abort {
+				break
+			}
+		}
+		dnsTraceAttempt(ctx, act, str(candidate["server"]))
 		started := time.Now()
-		attemptTimeout := 900 * time.Millisecond
+		attemptTimeout := proxyDNSTimeout
 		if transportMode == "tcp_prefer" && (candidate["action"] == "direct" || candidate["action"] == "private" || candidate["action"] == "warp") {
 			attemptTimeout = 1500 * time.Millisecond
 		}
-		child, cancel := context.WithTimeout(ctx, attemptTimeout)
+		child, cancelAttempt := context.WithTimeout(ctx, attemptTimeout)
 		before := 0
 		if row := dnsQueryObservationFrom(ctx); row != nil {
 			before = len(row.Attempts)
@@ -417,18 +462,20 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 		if row := dnsQueryObservationFrom(ctx); row != nil && len(row.Attempts) == before {
 			dnsObserveAttempt(child, str(candidate["action"]), str(candidate["server"]), "tcp", started, response, err, validDNSReply(raw, response))
 		}
-		cancel()
+		cancelAttempt()
 		key := str(candidate["action"]) + "|" + str(candidate["server"])
-		if err != nil || !validDNSReply(raw, response) {
-			d.mu.Lock()
-			d.cooldown[key] = time.Now().Add(30 * time.Second)
-			d.mu.Unlock()
-			continue
+		valid := err == nil && validDNSReply(raw, response)
+		if exit != nil {
+			// A long list can exhaust the request deadline. Count only failures
+			// completed before it; a short client deadline alone is not a fault.
+			replied = replied || valid
+			transportFailure = transportFailure || (!valid && ctx.Err() == nil)
 		}
-		code := response[3] & 15
-		if code == 2 || code == 5 {
+		if !valid || response[3]&15 == 2 || response[3]&15 == 5 {
 			d.mu.Lock()
-			d.cooldown[key] = time.Now().Add(30 * time.Second)
+			if generation == d.policyGeneration && ctx.Err() == nil {
+				d.cooldown[key] = time.Now().Add(30 * time.Second)
+			}
 			d.mu.Unlock()
 			continue
 		}
@@ -438,7 +485,9 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 			trace.mu.Unlock()
 		}
 		d.mu.Lock()
-		delete(d.cooldown, key)
+		if generation == d.policyGeneration {
+			delete(d.cooldown, key)
+		}
 		d.answers++
 		if i > 0 {
 			d.failovers++

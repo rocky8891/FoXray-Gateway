@@ -1,4 +1,5 @@
 import { CrossZoneIcon } from "./cross_zone_icon";
+import { firewallRuleStatus, FirewallStatusCell, FirewallStatusFacts, FirewallStatusOptions, matchesStatus, statusText } from "./firewall_rule_status";
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { api, errorMessage, list, text, type Dict, type Plan } from "./api";
@@ -12,7 +13,8 @@ import type { Act } from "./nodes";
 const completeRows = (data: Dict | null, error: string) => data?.complete === true && !error ? list(data.items) : [];
 const policyTargets: Record<string, string> = { ACCEPT: "允许", DROP: "丢弃", REJECT: "拒绝", CONTINUE: "继续匹配" };
 const actions: Record<string,string> = {accept:"允许",drop:"丢弃",reject:"拒绝并回应"};
-export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule = ""}: {
+export function CrossZoneRules({act, resource, originsComplete, filter, resetFilter, linkedRule = ""}: {
+  originsComplete: boolean;
   linkedRule?: string;
   act: Act;
   resource: ReturnType<typeof useResource<Dict>>;
@@ -23,16 +25,17 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
   const [priorityOrder,setPriorityOrder] = useState(1);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const actionValue = (row: Dict) => String(row.action || row.policy_target || "").toLowerCase();
+  const complete=resource.data?.complete===true&&!resource.error;
+  const statusOf = (row: Dict) => firewallRuleStatus(row, row.rule_origin ? originsComplete : complete);
   const facets: Record<string, (row: Dict) => string> = {
     source: row => String(row.ingress_zone || ""),
     destination: row => String(row.egress_zone || ""),
     protocol: row => String(row.protocol || ""),
     action: actionValue,
-    state: row => row.enabled ? "enabled" : "disabled",
+    state: row => statusText(statusOf(row)),
   };
   const items = completeRows(resource.data, resource.error);
-  const facetLabel = (key: string, value: string) => key === "state" ? (value === "enabled" ? "启用" : "停用")
-    : key === "action" ? actions[value] || policyTargets[value.toUpperCase()] || value
+  const facetLabel = (key: string, value: string) => key === "action" ? actions[value] || policyTargets[value.toUpperCase()] || value
     : key === "protocol" ? (value === "all" ? "全部协议" : value.toUpperCase()) : value;
   const filterSummary = [
     query.trim() && `搜索：${query.trim()}`,
@@ -46,7 +49,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
   const [form,setForm]=useState<Dict|null>(null),[operation,setOperation]=useState("add"),[ack,setAck]=useState(false);
   const [plan,setPlan]=useState<Plan|null>(null),[failure,setFailure]=useState(""),[busy,setBusy]=useState(false),[detail,setDetail]=useState<Dict|null>(null);
   const zones=Array.isArray(resource.data?.zones)?resource.data.zones.map(String):[];
-  const complete=resource.data?.complete===true&&!resource.error;
+  const detailStatus = detail && statusOf(detail);
   const update=(key:string,value:unknown)=>setForm(current=>current?{...current,[key]:value}:null);
   const start=(op:string,item?:Dict)=>{setFailure("");setAck(false);setOperation(op);setForm(item?{...item,apply_mode:"permanent",reload_ack:false}:{kind:"cross-zone",driver:"firewalld",name:"",ingress_zone:zones.includes("public")?"public":zones[0]||"",egress_zone:zones.includes("home-vpn")?"home-vpn":zones[1]||"",source:"",destination:"",protocol:"all",port:"",action:"accept",enabled:true,priority:-1,apply_mode:"permanent",reload_ack:false});};
   const [batch, setBatch] = useState<{operation:string; ids:string[]; mode:string} | null>(null);
@@ -66,7 +69,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
       {r.masquerade === true && <small>已启用地址伪装</small>}
       {Array.isArray(r.policy_rules) && r.policy_rules.length > 0 && <small>{r.policy_rules.length} 条富规则</small>}
     </>},
-    {key:"state",label:"状态 / 配置",render:r=><><span className={!r.enabled?"muted":r.managed&&!r.runtime?"fair":"accent"}>{r.managed?(r.enabled?(r.runtime?"已生效":"待生效"):"配置停用"):(r.enabled?"启用":"停用")}</span><small>{r.runtime?"运行时已载入":"运行时未同步"} · {r.permanent?"永久已保存":"永久未保存"}{r.drift?" · 存在差异":""}</small></>},
+    {key:"state",label:"状态",render:r=><FirewallStatusCell status={statusOf(r)} />},
     {key:"actions",label:"操作",render:r=><div className="row-actions"><Button size="compact" onClick={()=>setDetail(r)}>详情</Button>{!!r.managed&&<><Button size="compact" disabled={!complete} onClick={()=>start("replace",r)}>编辑</Button><Button size="compact" disabled={!complete} onClick={()=>start("replace",{...r,enabled:!r.enabled})}>{r.enabled?"停用":"启用"}</Button><Button size="compact" variant="danger" disabled={!complete} onClick={()=>start("delete",r)}>删除</Button></>}</div>},
   ];
   const rows = items.filter(row => {
@@ -74,7 +77,11 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
       (filter === "managed" && row.managed) ||
       (filter === "external" && !row.managed) ||
       (filter === "blocked" && ["drop", "reject"].includes(actionValue(row)));
-    return matchesFilter && Object.entries(filters).every(([key, value]) => !value || facets[key](row) === value) && (linkedRule && query === linkedRule ? text(row.id) === linkedRule : JSON.stringify(row).toLowerCase().includes(query.trim().toLowerCase()));
+    if (!matchesFilter || !Object.entries(filters).every(([key, value]) =>
+      !value || (key === "state" ? matchesStatus(statusOf(row), value) : facets[key](row) === value))) return false;
+    if (linkedRule && query === linkedRule) return text(row.id) === linkedRule;
+    const term = query.trim().toLowerCase();
+    return !term || facets.state(row).toLowerCase().includes(term) || JSON.stringify(row).toLowerCase().includes(term);
   }).sort((a,b)=>(Number(a.priority ?? -1)-Number(b.priority ?? -1))*priorityOrder);
   const selection = useRowSelection(rows, row => text(row.id));
   const batchLabels: Record<string,string> = {enable:"启用",disable:"停用",delete:"删除"};
@@ -89,7 +96,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
   return <Panel className="firewall-main-panel management-panel">
     <div className="firewall-rules-heading" id="cross-zone-rules">
       <h3><CrossZoneIcon size={20} className="firewall-heading-icon"/>域间规则<SettingInfo label="域间规则" text={<ul><li><strong>匹配条件：</strong>入口区域、出口区域、来源、目标、协议和端口。</li><li><strong>处理范围：</strong>用于跨区域转发流量，不等同于访问网关本机的域内规则。</li></ul>} /></h3>
-      <span className="muted">运行时与永久配置 · 合并展示</span>
+      <span className="muted">当前配置与已保存配置</span>
     </div>
     <CompactFilters
       reset={<ResetFilters active={!!filterSummary} summary={filterSummary} selectedCount={selection.chosen.length} onClick={() => {selection.setSelected(new Set()); setQuery(""); setFilters({}); setPriorityOrder(1); resetFilter()}} />} label="域间规则筛选"
@@ -109,7 +116,7 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
     <Table columnSizingKey="cross-zone-rules" keepHeaders rows={rows} total={items.length} selectedCount={selection.chosen.length} columns={[selection.column, ...columns.map(column => {
       const facet = facets[column.key];
       if (!facet) return column;
-      const options = [...new Set(items.map(facet).filter(Boolean))].sort();
+      const options = column.key === "state" ? [] : [...new Set(items.map(facet).filter(Boolean))].sort();
       return {...column, heading: <span className="table-heading-tools">{column.label}
         <ListFilter label={column.label + "筛选"} column active={!!filters[column.key]}>
           <Field label={column.label}><select value={filters[column.key] || ""} onChange={event => {
@@ -117,7 +124,9 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
             selection.setSelected(new Set());
           }}>
             <option value="">全部</option>
-            {options.map(value => <option key={value} value={value}>{facetLabel(column.key, value)}</option>)}
+            {column.key === "state"
+              ? <FirewallStatusOptions rows={items} statusOf={statusOf} value={filters.state} />
+              : options.map(value => <option key={value} value={value}>{facetLabel(column.key, value)}</option>)}
           </select></Field>
           <Button disabled={!filters[column.key]} onClick={() => {
             setFilters(previous => ({...previous, [column.key]: ""}));
@@ -160,6 +169,11 @@ export function CrossZoneRules({act, resource, filter, resetFilter, linkedRule =
       <pre className="command-preview">{plan.preview.join("\n")}</pre><details><summary>回退命令</summary><pre className="command-preview">{plan.rollback?.join("\n")}</pre></details>
       <ErrorLine error={failure}/><div className="modal-actions"><Button disabled={busy} onClick={()=>setPlan(null)}>取消</Button><Button variant="primary" disabled={busy} onClick={()=>{setBusy(true);void act("/api/network/apply",{id:plan.id}).then(ok=>{if(ok){setPlan(null);void resource.refresh()}}).finally(()=>setBusy(false))}}>应用变更</Button></div>
     </Modal>}
-    {detail&&<Modal title="域间规则详情" onClose={()=>setDetail(null)} wide><p className="hint">{detail.managed?"本应用管理的独立域间规则。":"系统或外部策略，只读展示，保留原有配置。"}</p><pre className="command-preview">{JSON.stringify(detail,null,2)}</pre></Modal>}
+    {detail && detailStatus && <Modal title="域间规则详情" onClose={()=>setDetail(null)} wide>
+      <p className="hint">{detail.managed?"本应用管理的独立域间规则。":"系统或外部策略，只读展示，保留原有配置。"}</p>
+      <dl className="firewall-rule-facts"><FirewallStatusFacts status={detailStatus} /></dl>
+      {detailStatus.hint && <p className="hint">{detailStatus.hint}</p>}
+      <pre className="command-preview">{JSON.stringify(detail,null,2)}</pre>
+    </Modal>}
   </Panel>;
 }

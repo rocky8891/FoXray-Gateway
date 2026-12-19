@@ -5,6 +5,7 @@ import { FirewallServiceSelect } from "./firewall_service_select";
 import { AdaptiveSearch } from "./adaptive_search";
 import { FirewallAuditFields,FirewallDestinationField,ZoneSourceEditor,ZonePolicyEditor,RichRuleEditor,FirewallChangeDetails,FirewallRuleSummary } from "./firewall_editors";
 import { FirewallWorkspace } from "./firewall_workspace";
+import { firewallRuleStatus, FirewallStatusCell, FirewallStatusOptions, matchesConfigScope, matchesStatus, statusText } from "./firewall_rule_status";
 import { ALL_FIREWALL_ZONES, firewallBindings, firewallRuleOrigin, firewallRuleOriginLabel, firewallViewState } from "./firewall_view_state";
 import { MultiSelect } from "./multi_select";
 import { ResetFilters } from "./list_controls";
@@ -92,11 +93,14 @@ export function FirewallPage({ act }: { act: Act }) {
     [plan, setPlan] = useState<Plan | null>(null),
     [failure, setFailure] = useState(""),
     [formFailure, setFormFailure] = useState(""),
-    [detail, setDetail] = useState<unknown>(null),
+    [detail, setDetail] = useState<Dict | null>(null),
     [ack, setAck] = useState(false),
     [sort, setSort] = useState({ key: "priority", direction: 1 });
   const allZones = driver === "firewalld" && zone === ALL_FIREWALL_ZONES;
   const view = firewallViewState(resource.data, driver, zone, resource.error || "");
+  const originsComplete = originResource.data?.complete === true && !originResource.error;
+  const completeFor = (row: Dict) => row.rule_origin ? originsComplete : view.complete;
+  const statusOf = (row: Dict) => firewallRuleStatus(row, completeFor(row));
   const moduleRows = driver === "firewalld" && origin !== "firewalld"
     ? list(originResource.data?.entries).filter(row => origin === "all" || firewallRuleOrigin(row, driver) === origin)
     : [];
@@ -110,7 +114,7 @@ export function FirewallPage({ act }: { act: Act }) {
   const crossDisplay = crossResource.data ? {...crossResource.data, items: crossItems} : null;
   const scopedModules = moduleRows.filter(row => row.kind !== "cross-zone" && (allZones || row.zone === zone));
   const zoneRows = view.current && !resource.error && (origin === "all" || origin === "firewalld") ? list(resource.data?.entries) : [];
-  const all = [...zoneRows, ...scopedModules].filter(r=>configScope==="runtime" ? !!(r.runtime||r.partial_runtime) : configScope==="permanent" ? !!(r.permanent||r.partial_permanent) : configScope==="difference" ? !!(r.drift||r.partial_runtime||r.partial_permanent||!!r.runtime!==!!r.permanent) : true),
+  const all = [...zoneRows, ...scopedModules].filter(row => matchesConfigScope(row, configScope, completeFor(row))),
     zones = Array.isArray(resource.data?.zones) ? resource.data.zones.map(String) : allZones ? [] : [zone],
     running = view.native ? view.canManage : view.running,
     native = view.native,
@@ -135,21 +139,24 @@ export function FirewallPage({ act }: { act: Act }) {
   const categoryLabel = categories.find(([key]) => key === category)?.[1] ?? "域内规则";
   const ruleHeading = category === "masquerade" || category === "forward" ? `${categoryLabel} 规则` : categoryLabel;
   const ruleAnchor = useRef<HTMLDivElement>(null);
+  const categoryRows = all.filter(row => category === "all"
+    ? !["forward", "masquerade"].includes(String(ruleCategory(row))) : ruleCategory(row) === category);
   const rows = useMemo(
     () =>
-      all
+      categoryRows
         .filter(
           (r) =>
-            (category === "all" ? !["forward", "masquerade"].includes(String(ruleCategory(r))) && (ruleType === "all" || (ruleType === "system" ? r.editable === false : r.kind === ruleType)) : ruleCategory(r) === category) &&
+            (category !== "all" || ruleType === "all" || (ruleType === "system" ? r.editable === false : r.kind === ruleType)) &&
             (protocol === "all" || r.protocol === protocol) &&
-            (status === "all" || !!r.enabled === (status === "enabled")) &&
+            (status === "all" || matchesStatus(statusOf(r), status)) &&
             (owner === "all" || !!r.managed === (owner === "managed")) &&
             (ruleAction === "all" || (ruleAction === "blocked" ? ["drop","reject"].includes(String(r.action).toLowerCase()) : (category === "masquerade" ? (r.action === "snat" ? "snat" : "masquerade") : String(r.action).toLowerCase()) === ruleAction)) &&
-            (linkedRule && query === linkedRule ? String(r.id) === linkedRule : JSON.stringify(r).toLowerCase().includes(query.toLowerCase())),
+            (!query || (linkedRule && query === linkedRule ? String(r.id) === linkedRule :
+              statusText(statusOf(r)).toLowerCase().includes(query.toLowerCase()) || JSON.stringify(r).toLowerCase().includes(query.toLowerCase()))),
         )
         .sort((a, b) => {
-          const x = a[sort.key],
-            y = b[sort.key];
+          const x = sort.key === "state" ? statusText(statusOf(a)) : a[sort.key],
+            y = sort.key === "state" ? statusText(statusOf(b)) : b[sort.key];
           if (sort.key === "priority") {
             if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
             return (Number(x) - Number(y)) * sort.direction;
@@ -161,7 +168,7 @@ export function FirewallPage({ act }: { act: Act }) {
             );
           return text(x).localeCompare(text(y), "zh-CN") * sort.direction;
         }),
-    [all, category, ruleType, native, protocol, status, owner, ruleAction, query, sort, linkedRule],
+    [categoryRows, category, ruleType, protocol, status, owner, ruleAction, query, sort, linkedRule],
   );
   const { chosen, setSelected, column: selectionColumn } = useRowSelection(rows, rowKey);
   const managedChosen = chosen.filter((row) => row.managed);
@@ -364,8 +371,7 @@ export function FirewallPage({ act }: { act: Act }) {
           onChange={(e) => setStatus(e.target.value)}
         >
           <option value="all">全部状态</option>
-          <option value="enabled">已启用</option>
-          <option value="disabled">已停用</option>
+          <FirewallStatusOptions rows={categoryRows} statusOf={statusOf} value={status === "all" ? "" : status} />
         </select>
       </Field>
     ),
@@ -524,21 +530,7 @@ export function FirewallPage({ act }: { act: Act }) {
     {
       key: "state",
       label: "状态",
-      render: (r) => (
-        <>
-          {r.enabled ? (
-            <span className={r.runtime ? "accent" : "fair"}>
-              {r.runtime ? "已生效" : "待生效／状态偏差"}
-            </span>
-          ) : (
-            <span className="muted">已停用</span>
-          )}
-          <small>
-            {r.permanent ? "已持久化" : r.runtime ? "仅运行时" : "未载入"}
-            {r.drift ? " · 与运行状态不一致" : ""}
-          </small>
-        </>
-      ),
+      render: r => <FirewallStatusCell status={statusOf(r)} />,
     },
     {
       key: "owner",
@@ -596,12 +588,12 @@ export function FirewallPage({ act }: { act: Act }) {
           editPolicy={()=>{const policy=record(resource.data?.zone_policy),runtime=record(policy.runtime),permanent=record(policy.permanent);start("add",{kind:"zone-policy",driver,zone,target:String(permanent.target||runtime.target||"default"),target_apply:"permanent",target_ack:false,reload_ack:false,masquerade:runtime.masquerade===true,icmp_blocks:Array.isArray(runtime.icmp_blocks)?runtime.icmp_blocks:[],icmp_inversion:runtime.icmp_inversion===true,forward:typeof runtime.forward==="boolean"?runtime.forward:undefined})}}
         />}
       {originsNotice && !diagnosing && <ErrorLine error={originsNotice} />}
-      {diagnosing ? <FirewallDiagnosis act={act} /> : crossZone ? <CrossZoneRules linkedRule={linkedCategory === "cross-zone" ? linkedRule : ""} act={act} resource={{...crossResource,data:crossDisplay}} filter={crossFilter} resetFilter={()=>setCrossFilter("all")} /> : <Panel className="firewall-main-panel management-panel">
+      {diagnosing ? <FirewallDiagnosis act={act} /> : crossZone ? <CrossZoneRules linkedRule={linkedCategory === "cross-zone" ? linkedRule : ""} act={act} resource={{...crossResource,data:crossDisplay}} originsComplete={originsComplete} filter={crossFilter} resetFilter={()=>setCrossFilter("all")} /> : <Panel className="firewall-main-panel management-panel">
         <ErrorLine error={resource.error || failure} />
         {!!resource.data?.error && (
           <p className="hint">{text(resource.data.error)}</p>
         )}
-        <div className="firewall-rules-heading" ref={ruleAnchor}><h3>{labelIcon(categoryLabel, 20)}{ruleHeading} <span>{native ? driver : allZones ? "所有区域" : zone}</span></h3><span className="muted">{native ? "当前工具规则快照" : ({all:"运行时与永久配置 · 合并展示",runtime:"运行时配置",permanent:"永久配置",difference:"存在差异的配置"} as Record<string,string>)[configScope]}</span></div>
+        <div className="firewall-rules-heading" ref={ruleAnchor}><h3>{labelIcon(categoryLabel, 20)}{ruleHeading} <span>{native ? driver : allZones ? "所有区域" : zone}</span></h3><span className="muted">{native ? "当前工具规则快照" : ({all:"当前配置与已保存配置",runtime:"当前配置",permanent:"已保存配置",difference:"存在差异的配置"} as Record<string,string>)[configScope]}</span></div>
         <CompactFilters
           reset={<ResetFilters
                 active={
@@ -721,7 +713,7 @@ export function FirewallPage({ act }: { act: Act }) {
 
         <Table columnSizingKey="firewall-rules"
           rows={rows}
-          total={all.filter(row=>category === "all" ? !["forward","masquerade"].includes(String(ruleCategory(row))) : ruleCategory(row) === category).length}
+          total={categoryRows.length}
           selectedCount={chosen.length}
           keepHeaders
           columns={columns.map((c) =>
@@ -732,11 +724,7 @@ export function FirewallPage({ act }: { act: Act }) {
                     <span className="table-heading-tools">
                       {c.heading ||
                         heading(
-                          c.key === "state"
-                            ? "enabled"
-                            : c.key === "owner"
-                              ? "managed"
-                              : c.key,
+                          c.key === "owner" ? "managed" : c.key,
                           c.label,
                         )}
                       <ListFilter
@@ -903,7 +891,7 @@ export function FirewallPage({ act }: { act: Act }) {
                     {change.interface} → {change.target_zone}
                   </h4>
                   <p className="small muted">
-                    运行区域：{change.runtime_zone || "未绑定"} · 永久区域：
+                    当前区域：{change.runtime_zone || "未绑定"} · 已保存区域：
                     {change.permanent_zone || "未绑定"}
                   </p>
                   <strong>变更命令</strong>
@@ -954,7 +942,7 @@ export function FirewallPage({ act }: { act: Act }) {
           onClose={() => setDetail(null)}
           wide
         >
-          <FirewallRuleSummary value={record(detail)} />
+          <FirewallRuleSummary value={detail} status={statusOf(detail)} />
           {!!record(detail).native_summary && <p>{text(record(detail).native_summary)}</p>}
           {record(detail).editable === false && !!record(detail).table && !!record(detail).raw && (
             <details>

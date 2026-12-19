@@ -256,8 +256,13 @@ func (a *App) workerReconcile(p *dnsRuntimePolicy, wire *dnsPolicyWire) error {
 			return err
 		}
 	}
-	w.policy.Store(p)
-	a.invalidateDNSPolicies()
+	if w.policy.Load() != p {
+		w.policy.Store(p)
+		a.invalidateDNSPolicies()
+	} else {
+		// Rechecking listeners must not defeat an ongoing outage backoff.
+		a.systemDNS.invalidate()
+	}
 	for port := 1053; port <= 1056; port++ {
 		if !want[port] {
 			a.resolverAt(port).stop()
@@ -445,7 +450,11 @@ func CheckDNSWorker(base string) (M, error) {
 			probe = "client_required"
 		}
 	}
-	return M{"pid": s.PID, "version": Version, "ports": ports, "dropped": s.Dropped, "protocol": dnsProtocol, "lan_probe": probe}, nil
+	out := M{"pid": s.PID, "version": Version, "ports": ports, "dropped": s.Dropped, "protocol": dnsProtocol, "lan_probe": probe}
+	if stored.enabled {
+		out["proxy_guard"] = s.Listeners[1053]["proxy_guard"]
+	}
+	return out, nil
 }
 func (a *App) effectiveDNSObservationMode() (bool, uint64) {
 	if w := a.dnsWorker; w != nil {

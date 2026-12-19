@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/user"
@@ -13,6 +14,9 @@ import (
 const systemDNSPort = 1057
 const managedDNSMasqFile = "/etc/dnsmasq.d/80-foxray-managed.conf"
 const managedDNSMasqMarker = "# FoXray managed DNS entry"
+
+// Distinguish the local adapter's budget from a caller cutting a request short.
+var errSystemDNSBudget = errors.New("system DNS lookup budget exhausted")
 
 func managedDNSMasq() bool {
 	raw, e := os.ReadFile(managedDNSMasqFile)
@@ -51,7 +55,7 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 			d.mu.Unlock()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	ctx, cancel := context.WithTimeoutCause(ctx, 7*time.Second, errSystemDNSBudget)
 	defer cancel()
 	warp, routeError := d.systemRoute(ctx)
 	if routeError {
