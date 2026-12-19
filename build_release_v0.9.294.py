@@ -46,19 +46,28 @@ def license_files(go):
     for path in node.rglob("*"):
         if path.is_file() and path.name.lower() in {"license", "license.txt", "license.md", "copying", "notice", "notice.txt"}:
             result["third_party/licenses/npm/" + path.relative_to(node).as_posix()] = path.read_bytes()
-    metadata = command(go, "-C", "backend", "list", "-m", "-json", "all").decode()
+    build = command(go, "version", "-m", str(ROOT / "output" / ("foxray_v" + VERSION))).decode()
+    linked = dict(re.findall(r"^\s*dep\s+(\S+)\s+(\S+)", build, re.MULTILINE))
+    if not linked or "=>" in build:
+        raise ValueError("missing dependency metadata or unsupported module replacement")
+    metadata = command(go, "-C", "backend", "list", "-m", "-json", *linked).decode()
     decoder = json.JSONDecoder()
     while metadata.strip():
         metadata = metadata.lstrip()
         module, offset = decoder.raw_decode(metadata)
         metadata = metadata[offset:]
-        if module.get("Main") or not module.get("Dir"):
-            continue
+        if not module.get("Dir") or linked.pop(module["Path"]) != module.get("Version"):
+            raise ValueError("dependency does not match compiled version: " + module["Path"])
         directory = Path(module["Dir"])
+        before = len(result)
         for pattern in ["LICENSE*", "COPYING*", "NOTICE*"]:
             for path in directory.glob(pattern):
                 if path.is_file():
                     result["third_party/licenses/go/" + module["Path"] + "/" + path.name] = path.read_bytes()
+        if len(result) == before:
+            raise ValueError("missing license: " + module["Path"])
+    if linked:
+        raise ValueError("missing modules: " + ", ".join(linked))
     goroot = Path(command(go, "env", "GOROOT").decode().strip())
     result["third_party/licenses/go-toolchain/LICENSE"] = (goroot / "LICENSE").read_bytes()
     return result
