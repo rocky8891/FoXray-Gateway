@@ -262,3 +262,7 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 - [域内清单](../backend/internal/gateway/firewall_inventory.go)按出现的配置写标记，外部规则未出现的一侧可能省略字段。仅在完整清单内判断临时规则；[受管规则](../backend/internal/gateway/firewall_all_zones.go)还要检查多端口的 partial_runtime、partial_permanent 和 drift。停用后 FoXray 仍可保留定义。
 - [域间清单](../backend/internal/gateway/firewall_cross_zone.go)的受管策略以指纹匹配期望状态，停用策略无子规则，runtime=true 也可能表示已正确停用。外部同名策略两份都存在时仍可能不同。[模块快照](../backend/internal/gateway/firewall_origins.go)只读到内核规则时不推断配置已保存或仅临时存在。
 - [状态展示](../frontend/src/firewall_rule_status.tsx)供列表、详情和筛选共用。正式构建配合合成 API，Chromium 1600 / 390 像素复验域内、域间、SNAT、DNAT，另测读取不完整。截图见 output/playwright/fw-status-290-*.png。未改变后端接口、规则归属、保存或恢复机制，未在现场执行写操作或重载。
+
+### 2026-12-19 · v0.9.290 双环境部署复核
+
+- [部署与回退](DEPLOYMENT_v0.9.290.md)、[验收记录](VERIFICATION_v0.9.290.md)。管理 → 独立 DNS 的启动依赖、单独管理重启时 DNS 继续运行、双协议解析、原网络基线均已核验。环境 1 通过 1053 暴露 proxy_guard；环境 2 使用 WARP 1054/1055，不以缺少该字段判定异常。未在生产模拟断网，独立 Xray 拨号及 THP 补丁未切换。
