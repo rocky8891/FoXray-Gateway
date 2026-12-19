@@ -64,7 +64,7 @@ func RunWarpProbe(kind string, p M) M {
 		if value, exists := p["speed_enabled"]; exists && !yes(value) {
 			return M{"ok": false, "error": "WARP 速度检测已关闭"}
 		}
-		return finish(bandwidthWithPolicy(ctx, 0, "warp", p))
+		return finish(warpSpeedTest(ctx, 0, "warp", p))
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
@@ -72,10 +72,25 @@ func RunWarpProbe(kind string, p M) M {
 	defer t.CloseIdleConnections()
 	return finish(latencyWithClient(ctx, &http.Client{Transport: t, Timeout: time.Duration(num(p["timeout"])) * time.Second}, str(p["latency_url"])))
 }
+func warpSpeedTest(ctx context.Context, p int, scheme string, policy M) M {
+	r := bandwidthWithPolicy(ctx, p, scheme, policy)
+	// Do not silently replace user-specified measurement destinations.
+	if yes(r["rate_limited"]) && str(policy["speed_url"]) == "https://speed.cloudflare.com/__down?bytes=10000000" && ctx.Err() == nil {
+		other := clone(policy)
+		other["speed_url"] = "https://proof.ovh.net/files/10Mb.dat"
+		fallback := bandwidthWithPolicy(ctx, p, scheme, other)
+		if yes(fallback["ok"]) {
+			fallback["source"] = "OVH（主测速源限流）"
+			return fallback
+		}
+		r["error"] = "主测速源 HTTP 429；备用源：" + str(fallback["error"])
+	}
+	return r
+}
 func (a *App) isolatedWarpProbe(ctx context.Context, kind string) M {
 	return a.isolatedWarpProbeMode(ctx, kind, true)
 }
-func (a *App) isolatedWarpProbeMode(ctx context.Context, kind string, wait bool) M {
+func (a *App) isolatedWarpProbeMode(ctx context.Context, kind string, wait bool, budget ...int) M {
 	for !a.warpProbeMu.TryLock() {
 		if !wait {
 			return M{"busy": true}
@@ -94,6 +109,10 @@ func (a *App) isolatedWarpProbeMode(ctx context.Context, kind string, wait bool)
 	}
 
 	p := a.warpMonitorPolicy()
+	if len(budget) > 0 {
+		p["speed_size_mb"] = budget[0]
+		p["speed_timeout"] = min(6., num(p["speed_timeout"]))
+	}
 	if kind == "speed" && !yes(p["speed_enabled"]) {
 		return M{"ok": false, "error": "WARP 速度检测已关闭", "time": now()}
 	}

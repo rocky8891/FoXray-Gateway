@@ -117,6 +117,9 @@ func (a *App) scoutStatus() M {
 	}
 	policy := M{}
 	_ = readJSON(filepath.Join(a.base, "warp-endpoints.json"), &policy)
+	for protocol, values := range collection {
+		a.rankWarp(protocol, arr(values), policy)
+	}
 	m["policy"] = policy
 	return m
 }
@@ -136,6 +139,19 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 	if path == "/api/warp/policy" {
 		if _, e := integer(d["interval"], 60, 86400); e != nil {
 			return nil, e
+		}
+		if d["quality_mode"] != nil && d["quality_mode"] != warpMode(d) {
+			return nil, errors.New("优选模式无效")
+		}
+		for k, limits := range map[string][2]int{"daily_mib": {0, 4096}, "hold": {60, 86400}, "confirmations": {1, 10}, "improvement": {1, 100}} {
+			if d[k] != nil {
+				if _, err := integer(d[k], limits[0], limits[1]); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if _, ok := d["auto"].(bool); !ok {
+			return nil, errors.New("切换模式无效")
 		}
 		return M{"ok": true}, writeJSON(filepath.Join(a.base, "warp-endpoints.json"), d)
 	}
@@ -174,16 +190,28 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !yes(a.warpMonitorPolicy()["enabled"]) {
+			return nil, errors.New("请先启用 WARP 真连接检测")
+		}
+		if options != nil {
+			options.deep = yes(d["deep"])
+			options.smart = yes(d["smart"]) && options.source == "builtin"
+		}
 		job, err := a.submitUI(uiActionID(uiAction...), "WARP 优选端点发现", "warp.discover", func(ctx context.Context, j *Job) error {
 			return a.discoverWarp(ctx, j, protocol, p, options)
 		})
 		return M{"ok": err == nil, "id": job}, err
 	}
 	if op == "verify-best" {
+		if !yes(a.warpMonitorPolicy()["enabled"]) {
+			return nil, errors.New("请先启用 WARP 真连接检测")
+		}
 		if !yes(d["confirmed"]) {
 			return nil, errors.New("实际优选会短暂切换 WARP，请先确认")
 		}
-		job, err := a.submitUI(uiActionID(uiAction...), "WARP 官方端点验证优选", "warp.verify", func(ctx context.Context, j *Job) error { return a.verifyBestWarp(ctx, j, protocol) })
+		job, err := a.submitUI(uiActionID(uiAction...), "WARP 官方端点验证优选", "warp.verify", func(ctx context.Context, j *Job) error {
+			return a.verifyBestWarp(ctx, j, protocol, str(d["candidate"]))
+		})
 		return M{"ok": err == nil, "id": job}, err
 	}
 	if op == "restore" {
@@ -425,6 +453,7 @@ func parseScoutReport(raw, protocol, target string) M {
 	}
 	return r
 }
+
 type warpScanTarget struct {
 	protocol string
 	endpoint string
@@ -457,6 +486,7 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 	state := a.scoutStatus()
 	collections := obj(state["collections"])
 	touched := map[string]bool{}
+	history := map[string][]M{}
 	passed, speedFailed, successfulMetrics := 0, 0, 0
 	for index, item := range targets {
 		if ctx.Err() != nil {
@@ -487,6 +517,7 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 				measured = a.scoutTrueLatency(ctx, protocol, target, env)
 			}
 			applyScoutTrueLatency(r, measured)
+			history[protocol] = append(history[protocol], r)
 		}
 		if speed {
 			bandwidth := M{"ok": false, "error": "候选隧道未通过，未执行下载"}
@@ -521,6 +552,9 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 	}
 	for protocol := range touched {
 		rows := arr(collections[protocol])
+		if err := a.saveWarpQuality(protocol, history[protocol]); err != nil {
+			return err
+		}
 		sort.SliceStable(rows, func(i, j int) bool {
 			l, r := obj(rows[i]), obj(rows[j])
 			if yes(l["durable"]) != yes(r["durable"]) {
@@ -557,10 +591,26 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 
 func (a *App) scoutBandwidth(ctx context.Context, protocol, target, binary, account, uid, gid string) M {
 	policy := a.warpMonitorPolicy()
-	return a.scoutSOCKS(ctx, protocol, target, binary, account, uid, gid, num(policy["speed_timeout"]), func(child context.Context, p int) M { return bandwidthWithPolicy(child, p, "socks5", policy) })
+	return a.candidateSpeed(ctx, protocol, target, scoutProbeEnvironment{binary: binary, account: account, uid: uid, gid: gid}, policy)
+}
+func (a *App) candidateSpeed(ctx context.Context, protocol, target string, env scoutProbeEnvironment, policy M) M {
+	binary, account, uid, gid := env.binary, env.account, env.uid, env.gid
+	return a.scoutSOCKS(ctx, protocol, target, binary, account, uid, gid, num(policy["speed_timeout"]), func(child context.Context, p int) M { return warpSpeedTest(child, p, "socks5", policy) })
 }
 
 func (a *App) scoutSOCKS(ctx context.Context, protocol, target, binary, account, uid, gid string, seconds float64, probe func(context.Context, int) M) M {
+	r := a.scoutSOCKSOnce(ctx, protocol, target, binary, account, uid, gid, seconds, probe)
+	if r["error"] == "独立隧道启动失败" || r["error"] == "独立 SOCKS 入口未就绪" {
+		select {
+		case <-ctx.Done():
+			return r
+		case <-time.After(500 * time.Millisecond):
+		}
+		return a.scoutSOCKSOnce(ctx, protocol, target, binary, account, uid, gid, seconds, probe)
+	}
+	return r
+}
+func (a *App) scoutSOCKSOnce(ctx context.Context, protocol, target, binary, account, uid, gid string, seconds float64, probe func(context.Context, int) M) M {
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return M{"ok": false, "error": "无法分配探测端口"}

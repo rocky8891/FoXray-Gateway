@@ -248,6 +248,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/migration/check" && a.readonly:
 		writeResponse(w, 200, a.migrationCheck())
 	case path == "/api/state":
+		a.buildSnapshot(false)
 		if b, ok := a.stateJSON.Load().([]byte); ok {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
@@ -335,6 +336,13 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeResponse(w, 200, status)
+	case path == "/api/warp/quality":
+		data, err := a.warpHistory(q.Get("protocol"), q.Get("endpoint"))
+		if err != nil {
+			writeResponse(w, 400, M{"error": "查询端点质量失败"})
+			return
+		}
+		writeResponse(w, 200, data)
 	case path == "/api/warp/scout":
 		writeResponse(w, 200, a.scoutStatus())
 	case path == "/api/config-backup":

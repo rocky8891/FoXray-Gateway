@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.290。[双环境部署](DEPLOYMENT_v0.9.290.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.290_README.md)。
+适用版本 v0.9.291。上版[双环境部署](DEPLOYMENT_v0.9.290.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.291_README.md)。
 
 ## 进程与数据路径
 
@@ -178,3 +178,23 @@ flowchart LR
 - 新装时，独立 DNS 可能先载入已保存的策略。安装器同时检查本机管理健康接口、两端版本与独立 DNS 的 systemd MainPID，全部通过后才配置 dnsmasq。
 - [拓扑发现](../backend/internal/gateway/topology.go)仅长期缓存完整的接口与 LAN 结果，失败或缺少地址时按需重试，最快每秒一次。未发现 LAN 时继续仅放行回环。已有有效快照不会因断网自动切换网段。
 - 独立 DNS 每次回复控制状态时核对 LAN 监听所需的接口地址与实际准入规则。管理端沿用三秒轮询，GET /api/health 只读内存；控制中断、状态超过 12 秒、已确认的 PID、策略或必要监听与实况不符、LAN 未就绪时返回 503。不暴露地址或策略摘要。部署命令另做[局域网入口自检](../backend/internal/gateway/dns_readiness.go)，与普通域名解析和真实客户端验收分开。
+
+## v0.9.291 管理进程内存与端点选择
+
+管理进程 Linux 启动时关闭本进程透明大页，未显式设置 GOMEMLIMIT 时使用 192 MiB Go 运行时软目标；不是进程 RSS 上限。每秒仍检查接管，/api/state 的完整快照改为请求触发、锁内二次检查，1 秒内共享结果，保留事件强制刷新。独立 DNS 和 Xray 不经过这段管理初始化。WARP 单独选择 [启动片段](../warp_memory_v0.9.291_README.md)，不改系统 THP。
+
+~~~mermaid
+flowchart LR
+  U[一键或自定义发现] --> P[按协议候选池]
+  T[自动计划] --> P
+  T --> R[复测]
+  P --> S[独立 WarpScout]
+  R --> S
+  S --> H[HTTPS 成功率、中位数、P95、抖动及限额测速]
+  H --> Q[(warp_quality)]
+  Q --> V[历史与候选排名]
+  V --> C[手工确认或自动连续确认]
+  C --> O[原隧道基线、实际切换、复核或回退]
+~~~
+
+[发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。3 次 HTTPS 成功值取中位数，P95 是小样本尾延迟，非长期分位数。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。自动计划在手动模式、断联、维护、关闭真连接检测时暂停。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。

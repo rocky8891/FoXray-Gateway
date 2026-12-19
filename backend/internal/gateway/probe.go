@@ -225,6 +225,11 @@ func bandwidthWithPolicy(ctx context.Context, p int, scheme string, c M) M {
 			t.CloseIdleConnections()
 			continue
 		}
+		if res.StatusCode == http.StatusTooManyRequests {
+			_ = res.Body.Close()
+			t.CloseIdleConnections()
+			return M{"ok": false, "rate_limited": true, "time": now(), "error": "测速源限流 HTTP 429，带宽未测得"}
+		}
 		if res.StatusCode != 200 && res.StatusCode != 206 || strings.Contains(res.Header.Get("Content-Type"), "text/html") || strings.Contains(res.Header.Get("Content-Type"), "application/json") {
 			lastFailure = fmt.Sprintf("测速地址返回 HTTP %d", res.StatusCode)
 			if strings.Contains(res.Header.Get("Content-Type"), "text/html") {

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,7 +16,10 @@ import (
 const scoutMASQUESNI = "consumer-masque.cloudflareclient.com"
 const scoutProbeProfile = "official-sni-v1"
 
-type scoutProbeEnvironment struct{ binary, account, uid, gid string }
+type scoutProbeEnvironment struct {
+	binary, account, uid, gid string
+	jsonReport                bool
+}
 
 func scoutMASQUEArgs(protocol string) []string {
 	if protocol == "masque-h2" || protocol == "masque" {
@@ -27,6 +31,17 @@ func (a *App) prepareScoutProbe() (scoutProbeEnvironment, func(), error) {
 	env := scoutProbeEnvironment{binary: filepath.Join(a.base, "probe-tools", "warpscout"), account: "/var/lib/foxray-scout/account.json"}
 	if !regular(env.binary) {
 		return env, nil, errors.New("WARPSCOUT 未安装，无法进行独立隧道预检")
+	}
+	version, err := a.command(4, "", env.binary, "version")
+	if err != nil {
+		return env, nil, errors.New("无法确认 WarpScout 版本")
+	}
+	switch strings.TrimPrefix(strings.TrimSpace(version), "v") {
+	case "0.16.1":
+	case "0.19.0":
+		env.jsonReport = true
+	default:
+		return env, nil, errors.New("WarpScout 版本不受支持，请安装 0.19.0")
 	}
 	u, err := user.Lookup("foxray-scout")
 	if err != nil {
@@ -54,6 +69,9 @@ func (a *App) prepareScoutProbe() (scoutProbeEnvironment, func(), error) {
 func scoutScanArgs(env scoutProbeEnvironment, protocol, target, report string, latency bool) []string {
 	host, port, _ := net.SplitHostPort(target)
 	args := []string{"setpriv", "--reuid", env.uid, "--regid", env.gid, "--clear-groups", "--inh-caps=+net_raw", "--ambient-caps=+net_raw", env.binary, "scan", "--proto", protocol, "--target", host, "--port", port, "--interface", uplink(), "--account", env.account, "--tunnel-jobs", "1", "--timeout", "2", "--plain", "--output", report}
+	if env.jsonReport {
+		args = append(args[:len(args)-3], "--json", "--no-report")
+	}
 	if latency {
 		args = append(args, "--tun-ping-count", "10")
 	}
@@ -64,9 +82,19 @@ func (a *App) probeScoutCandidate(ctx context.Context, env scoutProbeEnvironment
 	defer os.Remove(report)
 	child, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
-	_, runErr := a.runner.Run(child, scoutScanArgs(env, protocol, target, report, latency), "")
-	raw, readErr := os.ReadFile(report)
-	result := parseScoutReport(string(raw), protocol, target)
+	stdout, runErr := a.runner.Run(child, scoutScanArgs(env, protocol, target, report, latency), "")
+	var result M
+	var readErr error
+	if env.jsonReport {
+		result = parseScoutJSON(stdout, protocol, target)
+	} else {
+		var raw []byte
+		raw, readErr = os.ReadFile(report)
+		result = parseScoutReport(string(raw), protocol, target)
+	}
+	if latency && (result["loss_pct"] == nil || result["rtt_ms"] == nil || num(result["loss_pct"]) >= 100) {
+		result["durable"] = false
+	}
 	result["probe_profile"], result["probe_sni"] = scoutProbeProfile, scoutMASQUESNI
 	if runErr != nil || readErr != nil || child.Err() != nil {
 		result["durable"] = false
@@ -81,6 +109,38 @@ func (a *App) probeScoutCandidate(ctx context.Context, env scoutProbeEnvironment
 	}
 	return result
 }
+func parseScoutJSON(raw, protocol, target string) M {
+	r := M{"endpoint": target, "protocol": protocol, "tested": true, "tested_at": now(), "durable": false}
+	var doc struct {
+		Version int
+		Proto   string
+		Working []struct {
+			Endpoint string
+			Torn     bool
+			RTT      *float64 `json:"tun_ping_ms"`
+			Loss     *float64 `json:"loss_pct"`
+			Node     string
+		}
+	}
+	if json.Unmarshal([]byte(raw), &doc) != nil || doc.Version != 1 || doc.Proto != protocol {
+		return r
+	}
+	for _, row := range doc.Working {
+		if row.Endpoint != target || row.Torn {
+			continue
+		}
+		r["handshake"], r["durable"] = true, true
+		if row.RTT != nil && row.Loss != nil && *row.RTT >= 0 && *row.Loss >= 0 && *row.Loss <= 100 {
+			r["rtt_ms"], r["loss_pct"] = *row.RTT, *row.Loss
+		}
+		if len(row.Node) == 3 {
+			r["colo"] = row.Node
+		}
+		break
+	}
+	return r
+}
+
 func (a *App) preflightWarpCandidate(ctx context.Context, endpoint string) error {
 	if !a.scoutOperate.TryLock() {
 		return errors.New("已有候选检测进行中，原隧道未更改")

@@ -38,11 +38,15 @@ func validateWarpMetrics(data M, policy M) ([]string, error) {
 }
 
 func applyScoutTrueLatency(result, measured M) {
+	warpLatencyStats(result, measured)
 	result["true_latency_attempt_at"], result["true_latency_attempt_ok"] = now(), yes(measured["ok"])
 	if yes(measured["ok"]) {
 		result["true_latency_ms"], result["true_latency_at"] = measured["latency"], measured["time"]
 		if count := num(measured["probe_count"]); count > 0 {
 			result["true_latency_success_pct"] = num(measured["probe_successes"]) / count * 100
+		}
+		if result["median_ms"] != nil {
+			result["true_latency_ms"] = result["median_ms"]
 		}
 		delete(result, "true_latency_error")
 	} else {

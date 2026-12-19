@@ -594,7 +594,7 @@ func (a *App) ensureScout(ctx context.Context, j *Job) error {
 			}
 			return limitedRead(r.Body, max)
 		}
-		raw, e := fetch("https://api.github.com/repos/vernette/warpscout/releases/tags/v0.16.1", 1048576)
+		raw, e := fetch("https://api.github.com/repos/vernette/warpscout/releases/tags/v0.19.0", 1048576)
 		if e != nil {
 			return e
 		}
@@ -602,7 +602,7 @@ func (a *App) ensureScout(ctx context.Context, j *Job) error {
 		if json.Unmarshal(raw, &release) != nil {
 			return errors.New("WARPSCOUT 元数据无效")
 		}
-		asset := "warpscout_0.16.1_linux_" + arch + ".tar.gz"
+		asset := "warpscout_0.19.0_linux_" + arch + ".tar.gz"
 		address, digest := "", ""
 		for _, v := range arr(release["assets"]) {
 			m := obj(v)

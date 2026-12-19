@@ -101,6 +101,8 @@ type App struct {
 	candidateStreak                         int
 	started                                 sync.Once
 	stateJSON                               atomic.Value
+	snapshotAt                              atomic.Int64
+	scoutBudgetMu                           sync.Mutex
 }
 
 func New(base, ui string, readonly bool) (*App, error) {
@@ -245,6 +247,9 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a.network = NewNetwork(a)
 	a.host, e = NewHostMonitor(a)
 	if e != nil {
+		return nil, e
+	}
+	if _, e = a.histdb.Exec(qualitySchema); e != nil {
 		return nil, e
 	}
 	if e = installBusinessHistory(a.histdb); e != nil {
@@ -442,6 +447,9 @@ func (a *App) maintenance() {
 			return
 		case <-timer.C:
 			_ = a.pruneLogs(true)
+			if a.histdb != nil {
+				_, _ = a.histdb.ExecContext(a.ctx, "DELETE FROM warp_quality WHERE t < ?", time.Now().Unix()-30*86400)
+			}
 		}
 	}
 }
@@ -597,7 +605,6 @@ func (a *App) Start() {
 					return
 				case <-t.C:
 					a.refreshCaptureAdoption()
-					a.refreshSnapshot()
 				}
 			}
 		}()
@@ -630,11 +637,21 @@ func (a *App) Start() {
 		}
 	})
 }
-func (a *App) refreshSnapshot() {
+func (a *App) refreshSnapshot() { a.buildSnapshot(true) }
+
+// No periodic full configuration/history copies without active readers.
+func (a *App) buildSnapshot(force bool) {
+	if !force && time.Since(time.UnixMilli(a.snapshotAt.Load())) < time.Second {
+		return
+	}
 	a.snapshotMu.Lock()
 	defer a.snapshotMu.Unlock()
+	if !force && time.Since(time.UnixMilli(a.snapshotAt.Load())) < time.Second {
+		return
+	}
 	b, e := json.Marshal(a.state())
 	if e == nil {
 		a.stateJSON.Store(b)
+		a.snapshotAt.Store(time.Now().UnixMilli())
 	}
 }

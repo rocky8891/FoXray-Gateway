@@ -100,6 +100,8 @@ export function WarpPage({ act }: { act: Act }) {
     [selected, setSelected] = useState<Set<string>>(new Set()),
     [confirm, setConfirm] = useState<Dict | null>(null),
     [failure, setFailure] = useState("");
+  const [historyTarget, setHistoryTarget] = useState<Dict | null>(null);
+  const [deep,setDeep] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [discoveryProtocol, setDiscoveryProtocol] = useState(protocol);
   const [discoveryPort, setDiscoveryPort] = useState(String(port || ""));
@@ -131,7 +133,8 @@ export function WarpPage({ act }: { act: Act }) {
   const feedDirty = feedURLs.trim() !== savedURLs || feedInterval !== savedInterval;
   const defaultDiscoveryRanges = discoveryProtocol === "wg"
     ? "162.159.192.0/24"
-    : "162.159.198.0/24, 162.159.197.0/24";
+    : discoveryProtocol === "masque" ? "162.159.198.1/32, 162.159.198.2/32"
+    : "162.159.198.0/24, 162.159.199.0/24";
   const candidateRanges = candidateRangesDraft ?? (candidateSource === "builtin" ? defaultDiscoveryRanges : "");
   const [submitting, setSubmitting] = useState(false),
     [pendingTask, setPendingTask] = useState<string | null>(null);
@@ -232,6 +235,7 @@ export function WarpPage({ act }: { act: Act }) {
     discoveryPorts = Array.isArray(protocols[discoveryProtocol])
       ? (protocols[discoveryProtocol] as number[])
       : [discoveryProtocol === "wg" ? 2408 : 443];
+  const recommendation = list(collections[effectiveProtocol]).find(r=>r.recommended);
   const queryTerm = candidateQuery.trim().toLowerCase();
   const rows: Dict[] = sourceRows
     .filter(
@@ -315,7 +319,7 @@ export function WarpPage({ act }: { act: Act }) {
         setSort({
           key,
           direction:
-            sort.key === key ? -sort.direction : key === "speed_kib_s" ? -1 : 1,
+            sort.key === key ? -sort.direction : key === "speed_kib_s" || key === "quality_score" ? -1 : 1,
         })
       }
     />
@@ -570,6 +574,7 @@ export function WarpPage({ act }: { act: Act }) {
       )}
       {tab === "tunnel" && (
         <>
+          {historyTarget && <WarpQualityHistory row={historyTarget} onClose={()=>setHistoryTarget(null)}/>}
           {discoveryOpen && (
             <Modal
               title="发现 WARP 候选端点"
@@ -582,6 +587,11 @@ export function WarpPage({ act }: { act: Act }) {
             >
               {protocolFields}
               <div className="form-grid">
+                <Field label="检测深度" hint="快速最多验证 10 个，深度最多 24 个。仅使用独立隧道。">
+                  <select value={deep?"deep":"quick"} onChange={e=>setDeep(e.target.value==="deep")}>
+                    <option value="quick">快速检测</option><option value="deep">深度检测</option>
+                  </select>
+                </Field>
                 <Field label="候选来源">
                   <select value={candidateSource} disabled={busy || feedSaving} onChange={(e) => {
                     const nextSource = e.target.value;
@@ -651,7 +661,7 @@ export function WarpPage({ act }: { act: Act }) {
                   setProtocol(discoveryProtocol);
                   setPort(selectedPort);
                   setSelected(new Set());
-                  void action("discover", { protocol: discoveryProtocol, port: selectedPort || undefined, use_list_ports: useListPorts, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
+                  void action("discover", { deep, protocol: discoveryProtocol, port: selectedPort || undefined, use_list_ports: useListPorts, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
                 }}>开始发现</Button>
               </div>
             </Modal>
@@ -661,17 +671,19 @@ export function WarpPage({ act }: { act: Act }) {
               title="候选端点"
               description={
                 <>
-                  {"重新发现会扩大采样、初筛连通性、验证真实隧道并按质量排序；保留当前端点，不自动切换。"}
+                  {"智能优选只检测所选协议，不切换业务。MASQUE UDP 比较多个端口；其他协议复测历史候选并发现新端点。"}
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
-                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。重新发现最多抽样测速3个候选，每个最多5MiB；手动检测每批最多10个候选。
+                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；评分参考 30 天历史，推荐需要近 30 分钟的完整检测；手动检测每批最多10个候选。
                   </p>
                 </>
               }
             />
             <div className="management-toolbar">
+              <Button variant="primary" disabled={busy || !scout.data?.installed} onClick={() => void action("discover",{protocol:effectiveProtocol,port:undefined,candidate_source:"builtin",smart:true,deep:true})}>
+                {busy && runningOperation==="discover" ? "优选中…" : "一键智能优选"}
+              </Button>
               <Button
-                variant="primary"
                 disabled={busy}
                 onClick={() => {
                   setDiscoveryProtocol(effectiveProtocol);
@@ -681,14 +693,14 @@ export function WarpPage({ act }: { act: Act }) {
                 }}
               >
                 <RefreshCw size={15} />
-                {busy && runningOperation === "discover" ? "发现中…" : "重新发现"}
+                自定义发现
               </Button>
               <Button disabled={busy} onClick={() => void action("restore", { protocol: effectiveProtocol })}>
                 <RotateCcw size={15} />
                 恢复候选
               </Button>
-              <Button disabled={busy || !current.connected} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,confirmed:true})}>
-                {busy && runningOperation === "verify-best" ? "验证中…" : "验证优选"}
+              <Button disabled={busy || !current.connected || !recommendation || !!recommendation.current || effectiveProtocol!==activeProtocol} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,candidate:recommendation?.endpoint,confirmed:true})}>
+                {busy && runningOperation === "verify-best" ? "验证中…" : "验证并应用推荐"}
               </Button>
               <DetectionControl
                 label="候选端点"
@@ -757,6 +769,9 @@ export function WarpPage({ act }: { act: Act }) {
                 检测进行中，完成后自动更新列表。
               </p>
             )}
+            {!busy && !failure && !scout.error && <p className="small muted" role="status">
+              {warpProtocolLabel(effectiveProtocol)} · {recommendation ? (recommendation.current ? "当前端点排名第一" : "推荐 " + text(recommendation.endpoint) + (activeProtocol !== effectiveProtocol ? "，跨协议请在行菜单中确认切换" : "，待验证")) : "暂无符合条件的近期结果，请运行智能优选"}
+            </p>}
             <Table columnSizingKey="warp-endpoints"
               rows={rows}
               total={sourceRows.length}
@@ -877,6 +892,15 @@ export function WarpPage({ act }: { act: Act }) {
                   </>,
                 },
                 {
+                  key: "quality",
+                  label: "综合评分",
+                  heading: heading("quality_score","综合评分"),
+                  render: r => <>
+                    <strong>{Number(r.quality_score)>=0 ? text(r.quality_score) : "—"}</strong>
+                    <small className={r.recommended?"accent":undefined}>{r.recommended ? "推荐" : r.eligible ? "备用" : "待验证"}</small>
+                  </>,
+                },
+                {
                   key: "rtt",
                   label: "隧道 RTT",
                   heading: heading("rtt_ms", "隧道 RTT"),
@@ -916,8 +940,8 @@ export function WarpPage({ act }: { act: Act }) {
                   heading: heading("speed_kib_s", "最近带宽"),
                   render: (r) => (
                     <>
-                      {r.speed_kib_s == null && r.speed_attempt_ok === false
-                        ? "测速失败"
+                      {r.speed_kib_s == null
+                        ? r.speed_attempt_ok === false ? "测速失败" : "未测"
                         : bandwidth(r.speed_kib_s)}
                       {r.speed_attempt_ok === false && (
                         <SettingInfo
@@ -965,6 +989,9 @@ export function WarpPage({ act }: { act: Act }) {
                       label={text(r.transport) + " " + text(r.endpoint)}
                       items={[
                         {
+                          label: "质量历史", onClick:()=>setHistoryTarget(r),
+                        },
+                        {
                           label: "只复测此端点",
                           disabled: busy,
                           onClick: () =>
@@ -972,7 +999,7 @@ export function WarpPage({ act }: { act: Act }) {
                               protocol: String(r.protocol),
                               items: [{ protocol: String(r.protocol), endpoint: r.endpoint }],
                               endpoints: [r.endpoint],
-                              metrics: ["latency", "loss"],
+                              metrics: ["latency", "loss","true_latency"],
                             }),
                         },
                         {
@@ -1010,7 +1037,7 @@ export function WarpPage({ act }: { act: Act }) {
             <>
               <p>
                 {confirm.operation === "verify-best"
-                  ? `将按「${warpProtocolLabel(confirm.protocol || effectiveProtocol)}」实际切换最多3个预检候选，测量RTT、丢包、真延迟与已启用的下载速度，期间WARP会短暂中断。只有最终复测稳定改善至少5分才保留新端点，否则恢复并确认原隧道。下载量与时长使用当前测速设置。`
+                  ? `将短暂切换至推荐端点 ${text(confirm.candidate)}，复测真实连接、丢包及可用带宽。只有综合评分相对原端点稳定提升至少 ${Number(record(scout.data?.policy).improvement ?? 10)}% 才会保留，否则恢复原设置。`
                   : confirm.service_action
                   ? "将" +
                     (confirm.service_action === "connect" ? "连接" : "断开") +
@@ -1039,7 +1066,7 @@ export function WarpPage({ act }: { act: Act }) {
               });
               return;
             }
-            void runAction("/api/warp/scout", { ...c, protocol: String(c.protocol || protocol), port: port || undefined });
+            void runAction("/api/warp/scout", { ...c, protocol: String(c.protocol || protocol), port: undefined });
           }}
         />
       )}
@@ -1095,7 +1122,12 @@ function WarpPolicy({
         description="手动模式保持当前端点；自动模式仅在满足检测、保持时间和改善阈值后切换隔离 WARP"
       />
       <div className="form-grid">
-        <Field label="选择模式">
+        <Field label="优选策略" hint="速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
+          <select value={String(draft.quality_mode || "balanced")} onChange={e=>setPolicy({...draft,quality_mode:e.target.value})}>
+            <option value="balanced">均衡优选</option><option value="stable">稳定优先</option><option value="speed">速度优先</option>
+          </select>
+        </Field>
+        <Field label="选择模式" hint="自动模式每 6 小时发现新端点，间隔复测已有候选。达到相对改善阈值才会尝试切换，期间可能短暂中断。">
           <select
             value={draft.auto ? "auto" : "manual"}
             onChange={(e) =>
@@ -1107,6 +1139,7 @@ function WarpPolicy({
           </select>
         </Field>
         {[
+          ["daily_mib", "每日优选测速预算（MiB）", 120],
           ["interval", "检测间隔（秒）", 600],
           ["hold", "最短保持时间（秒）", 600],
           ["improvement", "改善阈值（%）", 10],
@@ -1130,9 +1163,12 @@ function WarpPolicy({
         defaults={() =>
           setPolicy({
             auto: false,
-            interval: 1800,
-            improvement: 15,
-            hold: 300,
+            interval: 600,
+            quality_mode: "balanced",
+            daily_mib: 120,
+            confirmations: 2,
+            improvement: 10,
+            hold: 600,
             metrics: ["latency", "loss"],
           })
         }
@@ -1140,6 +1176,9 @@ function WarpPolicy({
         save={async () => {
           const ok = await act("/api/warp/policy", {
             ...draft,
+            auto: !!draft.auto,
+            quality_mode: String(draft.quality_mode || "balanced"),
+            daily_mib: Number(draft.daily_mib ?? 120),
             interval: Number(draft.interval ?? 600),
             hold: Number(draft.hold ?? 600),
             improvement: Number(draft.improvement ?? 10),
@@ -1332,4 +1371,31 @@ function WarpMonitorSettings({ act }: { act: Act }) {
       />
     </Panel>
   );
+}
+
+function WarpQualityHistory({row,onClose}:{row:Dict;onClose:()=>void}) {
+  const [days,setDays] = useState(1);
+  const path="/api/warp/quality?"+new URLSearchParams({protocol:String(row.protocol),endpoint:String(row.endpoint)});
+  const history=useResource<Dict>(path,60000);
+  const cutoff=Math.floor((Date.now()/1000-days*86400)/3600)*3600;
+  const hours=list(history.data?.rows).filter(r=>Number(r.time)>=cutoff).reverse();
+  const ms=(v:unknown)=>v==null?"—":text(v)+" ms";
+  return <Modal title="端点质量历史" description={text(row.transport)+" · "+text(row.endpoint)} onClose={onClose} wide>
+    <div className="management-toolbar">
+      <select aria-label="历史时间范围" value={days} onChange={e=>setDays(Number(e.target.value))}>
+        <option value={1}>近 24 小时</option><option value={7}>近 7 天</option><option value={30}>近 30 天</option>
+      </select>
+      <SettingInfo label="端点质量统计" text="按小时显示。成功率按三次 HTTPS 均成功的轮次计算；延迟为轮次中位数的均值，P95 为轮次 P95 最大值。整轮全部失败不计入历史。"/>
+    </div>
+    <ErrorLine error={history.error}/>
+    {hours.length>0 ? <Table rows={hours} rowKey={r=>String(r.time)} columns={[
+      {key:"time",label:"小时",render:r=>timestamp(r.time)},
+      {key:"count",label:"轮次",render:r=>text(r.count)},
+      {key:"success",label:"成功率",render:r=>text(r.success)+"%"},
+      {key:"latency",label:"延迟",render:r=>ms(r.latency)},
+      {key:"tail",label:"P95 峰值",render:r=>ms(r.tail)},
+      {key:"jitter",label:"抖动",render:r=>ms(r.jitter)},
+      {key:"speed",label:"平均带宽",render:r=>bandwidth(r.speed)}
+    ]}/> : <Empty>{history.loading?"正在读取…":"所选时段暂无有效检测记录"}</Empty>}
+  </Modal>
 }

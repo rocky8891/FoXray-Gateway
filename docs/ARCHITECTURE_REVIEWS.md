@@ -266,3 +266,21 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 ### 2026-12-19 · v0.9.290 双环境部署复核
 
 - [部署与回退](DEPLOYMENT_v0.9.290.md)、[验收记录](VERIFICATION_v0.9.290.md)。管理 → 独立 DNS 的启动依赖、单独管理重启时 DNS 继续运行、双协议解析、原网络基线均已核验。环境 1 通过 1053 暴露 proxy_guard；环境 2 使用 WARP 1054/1055，不以缺少该字段判定异常。未在生产模拟断网，独立 Xray 拨号及 THP 补丁未切换。
+
+### 2026-12-19 · v0.9.290 环境 1 出口断网 1 小时复核
+
+- [现场、同源对照与复验](OUTAGE_FIELD_v0.9.290.md)。1057 → 1053 → LANResolver.resolve/admitProxy/finishProxy → probeProxy → 原版 Xray 26.11.9。12:23:02–13:23:02 比较窗口内连续主样 346 个；1053 保护拒绝 +12,040、探测 +111，Xray CLOSE_WAIT 峰值 1。第 118 次探测已恢复，13:23 和 13:34 两轮 DNS、HTTPS 与 WARP 实际出口通过。同期 WARP 仍每分钟新增约 4.76 个自有 UDP，留存并不等于进程堆泄漏。
+- 复验用只读 DNS status、进程与网络命名空间套接字交集、页计费、历史采集质量和实际协议测试。回环首批报文增加 860/880 ms 延迟后，850 ms 候选损失部分原本可成功的查询。900 ms 临时实验版释放等待但未通过旧的提前关闭断言。两种均未切换；精确路由操作时刻、长时回收与单进程 THP 收益未确定。未改变产品架构。
+
+### 2026-12-19 · v0.9.290 WARP 端点发现、评估和切换复核
+
+- 环境 1 只读，部署基线 d1fbfbc 与本地 a8b9b30 的相关代码一致，探测工具 warpscout 0.16.1。管理进程 [warpAutomatic](../backend/internal/gateway/automatic.go) 只在策略开启、隧道已连接时复测当前协议已有候选（最多 10 个），不自动重新发现。现场为手动模式。后台检测、候选发现与切换是不同操作。
+- [候选来源](../backend/internal/gateway/warp_discovery_sources.go) → [discoverWarp](../backend/internal/gateway/warp_discovery.go) → [独立隧道](../backend/internal/gateway/warp_candidate_probe.go) → [真连接](../backend/internal/gateway/warp_metrics.go)。内置 MASQUE TCP 和 UDP 共用网段，每轮指定一个端口，最多取 64 个目标；仅 TCP 先按建连时间预筛。含保留对照在内最多验证 10 个，测速开启时最多给前 3 个做下载测试。对照 [WarpScout 协议池](https://github.com/vernette/warpscout/blob/master/docs/en/masque.md) 与 [Cloudflare One 入口说明](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/deployment/firewall/)，不同传输和客户端类型不可直接套用同一网段。12 月 19 日所查 MASQUE 网段内 warp-svc UDP 关联 1 个目标 IP、7 个端口，11 月 19 日的 10 个 UDP 候选全部超时且未包含该 IP；时间和版本不同，不能断言超时原因或认定各端口均有业务。
+- 北京时间 12 月 12 日 17:16:55 保存的 MASQUE TCP 发现结果：64 个目标、63 个 TCP 可达、10 个隧道尝试、7 个通过，5 个 HTTPS 成功；3 个下载尝试均无有效结果（2 个 HTTP 429、1 个独立隧道启动失败）。按 [延迟曲线](../backend/internal/gateway/score.go) 和 scoutQuality 重算，0–150 ms 同分，5 个 90 分、2 个 80 分。[HTTPS](../backend/internal/gateway/probe.go) 三次只取成功最小值，不代表稳定性。自动策略按所选指标算分，[界面](../frontend/src/warp.tsx) 标为改善百分比，实际比较分差；[官方验证](../backend/internal/gateway/warp_verify_best.go) 只取 30 分钟内同协议最多 3 个候选，临时切换，最终复测仍需提高至少 5 分。
+- 复验：读取工具版本及帮助，按协议聚合 warp-scout-results.json 的时间、成功数和错误类别，区分 warp-official-results.json 的实际验证；用隔离命名空间的套接字按进程和目的去重核对。参考 [上游结构化报告](https://github.com/vernette/warpscout/releases/tag/v0.17.0)、[Hiddify 分网络历史](https://github.com/hiddify/hiddify-sing-box/blob/v5/docs/hiddify/features/protocols/warp-scanner.en.md) 和 [Cloudflare 测速方法](https://github.com/cloudflare/speedtest)。未主动扫描、切换或调整部署；当前最佳端点、长期稳定性、独立隧道启动失败原因仍需隔离对照。未改变产品架构。
+
+### 2026-12-19 · v0.9.291 管理端内存与 WARP 智能优选
+
+- [管理启动](../backend/cmd/foxray/main.go) → tuneManagerMemory；[状态](../backend/internal/gateway/app.go) → buildSnapshot → stateJSON。独立 DNS、命令助手先分流，后台接管检查和主动刷新保留。warp-svc 经独立受管片段设置进程 THP 标志再 exec，检查 /proc/PID/status、smaps_rollup、命名空间出口和进程号；进程重启后的下降不能等同长期节省。
+- [发现](../backend/internal/gateway/warp_discovery.go) → WarpScout JSON → SOCKS 真连接 → [质量](../backend/internal/gateway/warp_quality.go) → SQLite → /api/warp/quality。按协议存储；无完整 3/3 样本的一轮不记入稳定率，缺带宽不填虚构测值。日预算按北京时间预留，手动单项测速除外。只在明确开启自动选择时由 [调度](../backend/internal/gateway/automatic.go) 触发重新发现、复测和连续确认；应用前后经 [官方验证](../backend/internal/gateway/warp_verify_best.go) 再比较，基线不足或策略变更不保留新端点。
+- 复验：后端全量回归、隔离 TestWarpQualityIsolatedLive、浏览器桌面和窄屏。环境 1 独立 MASQUE TCP 成功，环境 2 首轮 UDP 两端均仅 1/3，不进入推荐。通过预检不代表真实业务更快。未在生产强制切换或注入故障，长期 UDP 留存和运行内存需继续同负载对照。

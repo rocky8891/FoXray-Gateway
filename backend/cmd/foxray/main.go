@@ -239,6 +239,9 @@ func main() {
 		}
 		return
 	}
+	if !*checkMigration && !*readonly {
+		tuneManagerMemory()
+	}
 	app, err := gateway.New(*base, *ui, *readonly || *checkMigration)
 	if err != nil {
 		log.Fatal("初始化失败：", err)

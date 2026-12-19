@@ -51,26 +51,7 @@ func discoveryTargets(protocol string, port int, current string, previous []any,
 	return rows
 }
 
-func scoutQuality(r M) float64 {
-	if officialWarpCoolingDown(r) {
-		return -2
-	}
-	if !yes(r["durable"]) || str(r["probe_profile"]) != scoutProbeProfile {
-		return -1
-	}
-	if r["rtt_ms"] == nil || r["loss_pct"] == nil {
-		return -1
-	}
-	score := (100-num(r["loss_pct"]))*0.5 + latencyQuality(num(r["rtt_ms"]))*0.3
-	if yes(r["true_latency_attempt_ok"]) {
-		score += latencyQuality(num(r["true_latency_ms"])) * 0.1
-	}
-	if yes(r["speed_attempt_ok"]) && num(r["speed_kib_s"]) > 0 {
-		speed := num(r["speed_kib_s"])
-		score += speed / (speed + 1024) * 10
-	}
-	return score
-}
+func scoutQuality(r M) float64 { return warpScore(r, "balanced", true) }
 
 func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port int, selected ...*warpDiscoveryOptions) error {
 	if !a.scoutOperate.TryLock() {
@@ -95,13 +76,29 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		return err
 	}
 	var targets []string
+	if len(selected) == 0 || selected[0] == nil {
+		options, e := parseWarpDiscoveryOptions(M{"candidate_source": "builtin"}, protocol, port)
+		if e != nil {
+			return e
+		}
+		selected = []*warpDiscoveryOptions{options}
+	}
 	if port != 0 {
 		targets = discoveryTargets(protocol, port, pinned, previous, int(seed.Int64()))
 	}
 	source := "builtin"
+	limitChecks := 10
+	smart := false
+	mode := warpMode(obj(state["policy"]))
+	score := func(r M) float64 { return warpScore(r, mode, false) }
+
 	if len(selected) > 0 && selected[0] != nil {
 		options := selected[0]
 		source = options.source
+		smart = options.smart
+		if options.deep {
+			limitChecks = 24
+		}
 		if source == "online" || source == "bestcf" {
 			var lists []string
 			for _, feed := range a.readWarpFeeds(source).Feeds {
@@ -121,13 +118,17 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		if err != nil {
 			return err
 		}
+		if smart && protocol == "masque" {
+			targets = smartUDP(pinned)
+			limitChecks = len(targets)
+		}
 		if len(targets) == 0 {
 			if port == 0 {
 				return errors.New("清单没有符合网段条件且带端口的公网 IPv4 候选，原候选保留")
 			}
 			return errors.New("所选来源没有符合协议、端口和网段的候选，原候选保留")
 		}
-		if !options.matches(pinned, port) || (port == 0 && !slices.Contains(targets, pinned)) {
+		if !smart && (!options.matches(pinned, port) || (port == 0 && !slices.Contains(targets, pinned))) {
 			pinned = ""
 		}
 	}
@@ -182,7 +183,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		short = append(short, reachable{pinned, 0})
 	}
 	// Recheck recently verified endpoints in the selected built-in scope before sampling new ones.
-	if source == "builtin" {
+	if source == "builtin" && !(smart && protocol == "masque") {
 		for _, value := range previous {
 			row := obj(value)
 			target := str(row["endpoint"])
@@ -196,11 +197,12 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 	}
 	for _, r := range ready {
-		if len(short) < 10 && !slices.ContainsFunc(short, func(existing reachable) bool { return existing.target == r.target }) {
+		if len(short) < limitChecks && !slices.ContainsFunc(short, func(existing reachable) bool { return existing.target == r.target }) {
 			short = append(short, r)
 		}
 	}
 	rows := []any{}
+	var history []M
 	passed, timedOut, tested := 0, 0, 0
 	failedPreviouslyVerified := map[string]bool{}
 	portLabel := strconv.Itoa(port)
@@ -236,6 +238,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			}
 			failedPreviouslyVerified[candidate.target] = !yes(r["durable"])
 		}
+		history = append(history, r)
 		r["tcp_connect_ms"] = candidate.ms
 		for _, oldValue := range previous {
 			old := obj(oldValue)
@@ -248,8 +251,9 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			}
 		}
 		if yes(r["durable"]) {
+			r["rtt_at"], r["loss_at"] = r["tested_at"], r["tested_at"]
 			passed++
-			child, cancel = context.WithTimeout(ctx, 15*time.Second)
+			child, cancel = context.WithTimeout(ctx, 24*time.Second)
 			applyScoutTrueLatency(r, a.scoutTrueLatency(child, protocol, candidate.target, env))
 			cancel()
 			rows = append(rows, r)
@@ -262,7 +266,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if ctx.Err() != nil {
 		return errors.New("端点发现已取消，原候选列表保留")
 	}
-	sort.SliceStable(rows, func(i, k int) bool { return scoutQuality(obj(rows[i])) > scoutQuality(obj(rows[k])) })
+	sort.SliceStable(rows, func(i, k int) bool { return score(obj(rows[i])) > score(obj(rows[k])) })
 	// Bound automatic bandwidth checks to the three best verified tunnels, 5 MiB each.
 	policy := a.warpMonitorPolicy()
 	if yes(policy["speed_enabled"]) {
@@ -270,19 +274,30 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		policy["speed_timeout"], policy["speed_size_mb"] = 5, 5
 		for i := 0; i < len(rows) && i < 3; i++ {
 			r := obj(rows[i])
-			if !yes(r["durable"]) {
+			if !warpEligible(r) {
 				continue
 			}
+			if !a.reserveWarpSpeed(5, obj(state["policy"])) {
+				a.jobDetail(j, "下载预算已用完，跳过测速")
+				break
+			}
 			a.stage(j, fmt.Sprintf("下载测速 %d / %d · 优选候选抽样", i+1, min(3, len(rows))))
-			measured := a.scoutSOCKS(ctx, protocol, str(r["endpoint"]), env.binary, env.account, env.uid, env.gid, 5, func(child context.Context, p int) M { return bandwidthWithPolicy(child, p, "socks5", policy) })
+			measured := a.candidateSpeed(ctx, protocol, str(r["endpoint"]), env, policy)
 			applyScoutBandwidth(r, measured)
 		}
 	}
 	if ctx.Err() != nil {
 		return errors.New("端点发现已取消，原候选列表保留")
 	}
-	sort.SliceStable(rows, func(i, k int) bool { return scoutQuality(obj(rows[i])) > scoutQuality(obj(rows[k])) })
-	if passed == 0 {
+	if err := a.saveWarpQuality(protocol, history); err != nil {
+		return err
+	}
+	a.rankWarp(protocol, rows, obj(state["policy"]))
+	hasHTTPS := false
+	for _, r := range history {
+		hasHTTPS = hasHTTPS || fullWarpHTTPS(r)
+	}
+	if passed == 0 || !hasHTTPS {
 		for _, value := range previous {
 			row := obj(value)
 			if failedPreviouslyVerified[str(row["endpoint"])] {
@@ -294,7 +309,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 				return errors.New("复测状态保存失败，原候选保留")
 			}
 		}
-		return fmt.Errorf("%s · %s：验证 %d 次，超时 %d 次，通过 0 个；原候选与原隧道保留", protocol, portLabel, tested, timedOut)
+		return fmt.Errorf("%s · %s：验证 %d 次，超时 %d 次，没有通过完整连接检测的候选；保留原列表和原隧道", protocol, portLabel, tested, timedOut)
 	}
 	backup := obj(state["previous"])
 	backup[protocol] = clone(previous)

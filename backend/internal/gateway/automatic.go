@@ -2,9 +2,10 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
-	"sort"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -13,6 +14,8 @@ func (a *App) warpAutomatic() {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	due := time.Now().Add(time.Minute)
+	var discoverAt time.Time
+	var failures int
 	for {
 		select {
 		case <-a.ctx.Done():
@@ -35,122 +38,158 @@ func (a *App) warpAutomatic() {
 			a.warpOperate.Unlock()
 			current := a.warp()
 			if !yes(current["connected"]) {
+				a.resetWarpStreak()
+				due = time.Now().Add(time.Minute)
 				continue
 			}
 			protocol := scoutProtocol(current)
 			state := a.scoutStatus()
 			rows := arr(obj(state["collections"])[protocol])
-			targets := []string{}
-			for _, v := range rows {
-				endpoint := str(obj(v)["endpoint"])
-				if endpointValid(endpoint) {
-					targets = append(targets, endpoint)
-				}
-			}
-			if len(targets) > 10 {
-				targets = targets[:10]
-			}
-			if len(targets) == 0 {
+			if !yes(a.warpMonitorPolicy()["enabled"]) {
 				continue
 			}
-			due = time.Now().Add(time.Duration(math.Max(60, num(policy["interval"]))) * time.Second)
-			metrics := []string{}
-			for _, v := range arr(policy["metrics"]) {
-				key := str(v)
-				if key == "latency" || key == "loss" || key == "speed" {
-					metrics = append(metrics, key)
+			// Existing operator settings continue to gate all automatic work.
+			interval := time.Duration(math.Max(60, num(policy["interval"]))) * time.Second
+			due = time.Now().Add(interval)
+			runDiscovery := !time.Now().Before(discoverAt)
+			finished := make(chan error, 1)
+			_, err := a.submitAutomatic("WARP 自动端点评估", "warp.auto", func(ctx context.Context, j *Job) (err error) {
+				defer func() { finished <- err }()
+				ctx, stop := context.WithTimeout(ctx, 8*time.Minute)
+				defer stop()
+				if runDiscovery {
+					port := scoutProtocols[protocol][0]
+					opts, _ := parseWarpDiscoveryOptions(M{"candidate_source": "builtin"}, protocol, port)
+					opts.smart = true
+					if err = a.discoverWarp(ctx, j, protocol, port, opts); err != nil {
+						return err
+					}
+				} else {
+					targets := []string{}
+					for _, v := range rows {
+						row := obj(v)
+						target := str(row["endpoint"])
+						if endpointValid(target) && yes(row["current"]) {
+							targets = append(targets, target)
+							break
+						}
+					}
+					for _, v := range rows {
+						row := obj(v)
+						target := str(row["endpoint"])
+						if endpointValid(target) && !yes(row["current"]) && !officialWarpCoolingDown(row) {
+							targets = append(targets, target)
+						}
+						if len(targets) >= 5 {
+							break
+						}
+					}
+					if len(targets) == 0 {
+						return errors.New("暂时没有可复测的候选")
+					}
+					if err = a.scanWarp(ctx, j, protocol, targets, []string{"latency", "loss", "true_latency"}); err != nil {
+						var partial *partialTaskError
+						if !errors.As(err, &partial) {
+							return err
+						}
+					}
 				}
-			}
-			if len(metrics) == 0 {
-				metrics = []string{"latency", "loss"}
-			}
-			_, _ = a.submitAutomatic("WARP 自动端点评估", "warp.auto", func(ctx context.Context, j *Job) error {
-				if e := a.scanWarp(ctx, j, protocol, targets, metrics); e != nil {
-					return e
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
 				return a.chooseWarp(ctx, j, protocol, policy)
 			})
+			if err != nil {
+				continue
+			}
+			select {
+			case <-a.ctx.Done():
+				return
+			case err = <-finished:
+			}
+			if err != nil {
+				failures = min(failures+1, 5)
+				due = time.Now().Add(max(interval, time.Minute*time.Duration(1<<failures)))
+				a.resetWarpStreak()
+			} else {
+				failures = 0
+				due = time.Now().Add(interval)
+				if runDiscovery {
+					discoverAt = time.Now().Add(6 * time.Hour)
+				}
+			}
 		}
 	}
 }
+
+func (a *App) resetWarpStreak() {
+	path := filepath.Join(a.base, "private", "warp-auto.json")
+	state := M{}
+	if readJSON(path, &state) == nil && num(state["streak"]) > 0 {
+		state["streak"] = 0
+		_ = writeJSON(path, state)
+	}
+}
+
 func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M) error {
-	if captureMaintenanceActive(a.base) {
+	if ctx.Err() != nil || captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") || !yes(a.warpMonitorPolicy()["enabled"]) {
+		a.resetWarpStreak()
 		return nil
 	}
 	fresh := a.scoutStatus()
-	if len(arr(policy["metrics"])) == 0 {
-		policy = clone(policy)
-		policy["metrics"] = []any{"latency", "loss"}
+	if !yes(obj(fresh["policy"])["auto"]) || !reflect.DeepEqual(policy, obj(fresh["policy"])) {
+		a.resetWarpStreak()
+		return nil
 	}
-	current := recordMap(fresh["current"])
+	current := obj(fresh["current"])
+	if !yes(current["connected"]) || scoutProtocol(current) != protocol {
+		a.resetWarpStreak()
+		return nil
+	}
 	endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
-	rows := []M{}
-	quality := func(r M) float64 {
-		score := 0.
-		count := 0.
-		for _, v := range arr(policy["metrics"]) {
-			switch str(v) {
-			case "latency":
-				if r["rtt_ms"] != nil {
-					score += latencyQuality(num(r["rtt_ms"]))
-					count++
-				}
-			case "loss":
-				if r["loss_pct"] != nil {
-					score += 100 - num(r["loss_pct"])
-					count++
-				}
-			case "speed":
-				if num(r["speed_kib_s"]) > 0 {
-					speed := num(r["speed_kib_s"])
-					score += speed / (speed + 1024) * 100
-					count++
-				}
-			}
-		}
-		if count == 0 {
-			return 0
-		}
-		return score / float64(count)
-	}
-	var active M
+	var active, best M
 	for _, v := range arr(obj(fresh["collections"])[protocol]) {
 		r := obj(v)
-		if !officialWarpCoolingDown(r) && str(r["probe_profile"]) == scoutProbeProfile && yes(r["durable"]) && now()-num(r["tested_at"]) < 900 && r["rtt_ms"] != nil && r["loss_pct"] != nil && num(r["loss_pct"]) <= 20 {
-			rows = append(rows, r)
-			if str(r["endpoint"]) == endpoint {
-				active = r
-			}
+		if !yes(r["eligible"]) || num(r["tested_at"]) < j.Started-1 {
+			continue
+		}
+		if r["endpoint"] == endpoint {
+			active = r
+		} else if best == nil {
+			best = r
 		}
 	}
-	if len(rows) == 0 || active == nil {
+	if active == nil || best == nil {
+		a.resetWarpStreak()
+		if active == nil && best == nil {
+			return errors.New("本轮无可比较的完整采样，保留原端点并退避")
+		}
 		return nil
 	}
-	sort.Slice(rows, func(i, j int) bool { return quality(rows[i]) > quality(rows[j]) })
-	best := rows[0]
-	if str(best["endpoint"]) == endpoint {
-		return nil
-	}
+	path := filepath.Join(a.base, "private", "warp-auto.json")
 	state := M{}
-	_ = readJSON(filepath.Join(a.base, "private", "warp-auto.json"), &state)
-	if now()-num(state["last_switch"]) < num(first(policy["hold"], 600)) {
-		return nil
-	}
-	if quality(best)-quality(active) < num(first(policy["improvement"], 10)) {
+	_ = readJSON(path, &state)
+	speed := warpFreshSpeed(active) && warpFreshSpeed(best)
+	mode := warpMode(policy)
+	if now()-num(state["last_switch"]) < num(first(policy["hold"], 600)) || !warpImprovement(warpScore(active, mode, speed), warpScore(best, mode, speed), num(first(policy["improvement"], 10))) {
+		a.resetWarpStreak()
 		return nil
 	}
 	streak := 1.
-	if state["candidate"] == best["endpoint"] {
-		streak = num(state["streak"]) + 1
+	if reflect.DeepEqual(obj(state["policy"]), policy) && state["candidate"] == best["endpoint"] && state["active"] == endpoint && state["protocol"] == protocol && now()-num(state["updated"]) < num(policy["interval"])*2+480 {
+		streak += num(state["streak"])
 	}
-	state["candidate"], state["streak"] = best["endpoint"], streak
-	_ = writeJSON(filepath.Join(a.base, "private", "warp-auto.json"), state)
+	state["policy"] = policy
+	state["active"], state["protocol"], state["candidate"], state["updated"], state["streak"] = endpoint, protocol, best["endpoint"], now(), streak
+	if err := writeJSON(path, state); err != nil {
+		return err
+	}
 	if streak < num(first(policy["confirmations"], 2)) {
-		a.jobDetail(j, "候选更优，等待后续检测确认；当前隧道保持")
+		a.jobDetail(j, "候选更优，等待下一轮确认")
 		return nil
 	}
-	if e := a.verifyBestWarp(ctx, j, protocol); e != nil {
-		return e
+	if err := a.verifyWarpSelection(ctx, j, protocol, policy, endpoint, str(best["endpoint"])); err != nil {
+		return err
 	}
 	a.invalidateWarp()
 	after := a.warp()
@@ -158,7 +197,7 @@ func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M)
 		state["last_switch"] = now()
 	}
 	state["streak"] = 0
-	return writeJSON(filepath.Join(a.base, "private", "warp-auto.json"), state)
+	return writeJSON(path, state)
 }
 func recordMap(v any) M { return obj(v) }
 func (a *App) icmpAutomatic() {

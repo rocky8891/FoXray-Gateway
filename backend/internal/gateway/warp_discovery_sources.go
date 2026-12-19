@@ -14,17 +14,37 @@ import (
 // Built-in discovery samples known WARP ingress networks.
 var warpDiscoveryNetworks = map[string][]string{
 	"wg":        {"162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"},
-	"masque":    {"162.159.198.0/24", "162.159.197.0/24"},
-	"masque-h2": {"162.159.198.0/24", "162.159.197.0/24"},
+	"masque":    {"162.159.198.1/32", "162.159.198.2/32"},
+	"masque-h2": {"162.159.198.0/24", "162.159.199.0/24"},
 }
 
 const bestCFWarpList = "https://bestcf.pages.dev/WARP/WARP-MINI-443.txt"
+
+func smartUDP(pinned string) []string {
+	// Use the actual consumer ingress as a control, then cover every supported
+	// UDP port at both known endpoints. No synthetic /24 sweep.
+	out := []string{}
+	if endpointValid(pinned) {
+		out = append(out, pinned)
+	}
+	for _, p := range scoutProtocols["masque"] {
+		for _, ip := range []string{"162.159.198.1", "162.159.198.2"} {
+			addr := net.JoinHostPort(ip, strconv.Itoa(p))
+			if !slices.Contains(out, addr) {
+				out = append(out, addr)
+			}
+		}
+	}
+	return out
+}
 
 type warpDiscoveryOptions struct {
 	source       string
 	networks     []netip.Prefix
 	entries      string
 	allowedPorts []int
+	deep         bool
+	smart        bool
 }
 
 func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscoveryOptions, error) {
@@ -61,7 +81,8 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 		}
 		prefix = prefix.Masked()
 		if source == "builtin" {
-			supported := false
+			// Preserve explicit legacy /24 selections, never add them to the consumer defaults.
+			supported := protocol != "wg" && (prefix.String() == "162.159.197.0/24" || prefix.String() == "162.159.198.0/24")
 			for _, known := range warpDiscoveryNetworks[protocol] {
 				allowed := netip.MustParsePrefix(known)
 				if prefix.Bits() >= allowed.Bits() && allowed.Contains(prefix.Addr()) {
