@@ -361,3 +361,6 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 
 
 v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算接口摘要，仅将 vpm-tun 从索引 10 移回 7 即匹配升级前摘要。protected_snapshot 改为按接口名排序再核对，保留数量、名称、flags、MTU、operstate、地址及独立路由与接管核验。复验见 test_dns_unification_v293.py。
+
+
+双环境实际运行 v0.9.293。第一次升级因接口顺序保护自动回退，后续两台复核管理、DNS、接管、程序和页面摘要、三类出口及监控写入通过。环境 1 代理 DNS 的 15 次拒绝均为熔断暂停；WARP 显式一次回收 UDP 353 → 1；两台 Xray 独立进程禁用 THP，仍需同工况长时对照。详见[验收记录](VERIFICATION_v0.9.293.md)与[回退命令](DEPLOYMENT_v0.9.293.md)。
