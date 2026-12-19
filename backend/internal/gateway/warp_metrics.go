@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -80,20 +81,53 @@ func parseWarpPing(output string) M {
 	return result
 }
 
+// A configured target is usable for switch/rollback only when its IP agrees
+// with the live tunnel. Measurements require an observed port, not a guess.
+func warpCandidateAddress(current M) string {
+	if !yes(current["connected"]) {
+		return ""
+	}
+	if address := str(current["endpoint_address"]); endpointValid(address) {
+		return address
+	}
+	if target := str(current["override"]); endpointValid(target) && warpEndpointConfirmed(current, target) {
+		return target
+	}
+	return ""
+}
+
+func warpMetricKey(current M) (string, string) {
+	if !yes(current["connected"]) {
+		return "", ""
+	}
+	if addr := str(current["endpoint_address"]); endpointValid(addr) {
+		return addr, addr
+	}
+	ip := net.ParseIP(str(current["endpoint"]))
+	if ip == nil || ip.IsUnspecified() {
+		return "", ""
+	}
+	return "tunnel:" + scoutProtocol(current) + ":" + ip.String(), ip.String() + "（当前隧道，端口未知）"
+}
+
 func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) error {
 	a.warpOperate.Lock()
 	defer a.warpOperate.Unlock()
+	a.invalidateWarp()
 	current := a.warp()
 	if !yes(current["connected"]) {
 		return errors.New("当前 WARP 隧道未连接")
 	}
-	endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
+	endpoint, label := warpMetricKey(current)
 	if endpoint == "" {
 		return errors.New("实际端点未确认，未执行检测")
 	}
 	records := M{}
 	_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &records)
 	result := clone(obj(records[endpoint]))
+	if p := str(result["measured_protocol"]); p != "" && p != scoutProtocol(current) {
+		result = M{}
+	}
 	if result == nil {
 		result = M{}
 	}
@@ -130,9 +164,18 @@ func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) e
 		if yes(result[metric+"_attempt_ok"]) {
 			passed++
 		}
-		a.jobDetail(job, scoutResultSummary(endpoint, result, []string{metric}))
+		a.jobDetail(job, scoutResultSummary(label, result, []string{metric}))
 	}
-	result["origin"] = "official"
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	a.invalidateWarp()
+	after := a.warp()
+	key, _ := warpMetricKey(after)
+	if key != endpoint || scoutProtocol(after) != scoutProtocol(current) || num(after["connected_since"]) != num(current["connected_since"]) {
+		return errors.New("检测期间隧道或端点发生变化，已丢弃本次结果")
+	}
+	result["origin"], result["measured_protocol"] = "official", scoutProtocol(current)
 	records[endpoint] = result
 	if err := writeJSON(filepath.Join(a.base, "warp-endpoint-results.json"), records); err != nil {
 		return errors.New("当前隧道检测结果保存失败")

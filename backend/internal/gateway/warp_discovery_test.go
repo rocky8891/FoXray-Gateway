@@ -51,7 +51,7 @@ func TestOfficialWarpFailureCooldown(t *testing.T) {
 	if !officialWarpCoolingDown(M{"official_ok": false, "official_at": now()}) {
 		t.Fatal("recent failed endpoint not cooled down")
 	}
-	if officialWarpCoolingDown(M{"official_ok": false, "official_at": now() - 901}) {
+	if officialWarpCoolingDown(M{"official_ok": false, "official_at": now() - 3601}) {
 		t.Fatal("cooldown did not expire")
 	}
 	if officialWarpCoolingDown(M{"official_ok": true, "official_at": now()}) || officialWarpCoolingDown(M{}) {

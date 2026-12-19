@@ -11,8 +11,11 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ListTodo,
   LoaderCircle,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { api, errorMessage, timestamp, type Task, type Operation } from "./api";
@@ -482,7 +485,14 @@ export function Tasks({
                     当前任务（{running.length}）
                   </button>
                 </div>
-                <p className="small muted">执行中 {running.length} · 失败待看 {unreadErrors} · 未读结果 {unread.length}</p>
+                <div className="task-center-summary muted">
+                  <span>
+                    {tab === "history"
+                      ? `已加载 ${historyRows.length} 条结果`
+                      : `排队等待 ${running.filter(t => t.status === "queued").length}`}
+                  </span>
+                  <span className={unreadErrors ? "poor" : undefined}>失败待看 {unreadErrors}</span>
+                </div>
                 <ErrorLine error={resource.error || (tab==="history"?failure:"")} />
                 <div className="task-center-rows">
                   {rows.slice(start, start + pageSize).map((t) => (
@@ -492,21 +502,15 @@ export function Tasks({
                       onClick={() => showDetail({ task: t })}
                     >
                       <StatusIcon status={t.status} />
-                      <span>
-                        <strong>{t.title}</strong>
-                        {terminal(t) && <ReadBadge read={isRead(taskReadKeys(t))} />}
-                        <small>
-                          {timestamp(t.finished || t.started)}
-                          {t.source === "automatic"
-                            ? " · 自动"
-                            : t.source === "manual"
-                              ? " · 手动"
-                              : ""}
-                        </small>
-                      </span>
+                      <strong title={t.title}>{t.title}</strong>
                       <span className={statusClass(t.status)}>
                         {statusLabel(t.status)}
                       </span>
+                      <small>
+                        {timestamp(t.finished || t.started)}
+                        {t.source === "automatic" ? " · 自动" : t.source === "manual" ? " · 手动" : ""}
+                      </small>
+                      {terminal(t) && <ReadBadge read={isRead(taskReadKeys(t))} />}
                     </button>
                   ))}
                   {!rows.length && (
@@ -520,41 +524,44 @@ export function Tasks({
                   )}
                 </div>
                 <div className="task-center-footer">
-                  {tab === "history" && <Button size="compact"
+                  {tab === "history" && <Button size="compact" variant="ghost" ariaLabel="全部标为已读"
                     title="仅标记已加载的任务结果。关联日志由服务端确认，未关联日志的任务标记保存在本浏览器。"
                     disabled={!historyRows.some(t => !isRead(taskReadKeys(t)))}
                     onClick={() => markRead(historyRows.flatMap(taskReadKeys))}>
-                    <ReadAllIcon />全部标为已读
+                    <ReadAllIcon /><span>全部标为已读</span>
                   </Button>}
-                  <Button
-                    disabled={!currentPage}
-                    onClick={() => setPage(currentPage - 1)}
-                  >
-                    上一页
-                  </Button>
-                  <span>
-                    {rows.length ? currentPage + 1 : 0} /{" "}
-                    {Math.max(1, Math.ceil(rows.length / pageSize))}
-                  </span>
-                  <Button
-                    disabled={
-                      loading ||
-                      (start + pageSize >= rows.length &&
-                        !(tab === "history" && next))
-                    }
-                    onClick={() => {
-                      if (start + pageSize < rows.length)
-                        setPage(currentPage + 1);
-                      else {
-                        advance.current = true;
-                        setCursor(next);
+                  <nav aria-label="任务分页">
+                    <Button
+                      size="compact" variant="ghost" title="上一页" ariaLabel="上一页"
+                      disabled={!currentPage}
+                      onClick={() => setPage(currentPage - 1)}
+                    >
+                      <ChevronLeft />
+                    </Button>
+                    <span aria-live="polite">
+                      {rows.length ? currentPage + 1 : 0} / {Math.ceil(rows.length / pageSize)}
+                    </span>
+                    <Button
+                      size="compact" variant="ghost" title="下一页" ariaLabel="下一页"
+                      disabled={
+                        loading ||
+                        (start + pageSize >= rows.length &&
+                          !(tab === "history" && next))
                       }
-                    }}
-                  >
-                    下一页
-                  </Button>
+                      onClick={() => {
+                        if (start + pageSize < rows.length)
+                          setPage(currentPage + 1);
+                        else {
+                          advance.current = true;
+                          setCursor(next);
+                        }
+                      }}
+                    >
+                      <ChevronRight />
+                    </Button>
+                  </nav>
                   <Button
-                    variant="ghost"
+                    size="compact" variant="ghost" title="刷新" ariaLabel="刷新"
                     onClick={() => {
                       void resource.refresh();
                       advance.current = false;
@@ -563,7 +570,7 @@ export function Tasks({
                       setHistoryVersion((n) => n + 1);
                     }}
                   >
-                    刷新
+                    <RefreshCw />
                   </Button>
                 </div>
               </>

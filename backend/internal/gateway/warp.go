@@ -60,31 +60,34 @@ func (a *App) scoutStatus() M {
 	_ = readJSON(filepath.Join(a.base, "warp-scout-results.json"), &m)
 	current := a.warp()
 	protocol := scoutProtocol(current)
-	endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
+	endpoint := warpCandidateAddress(current)
 	collection := obj(m["collections"])
 	for _, values := range collection {
 		for _, v := range arr(values) {
 			obj(v)["current"] = false
 		}
 	}
+	records := M{}
+	_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &records)
+	if p := str(obj(records[endpoint])["measured_protocol"]); p != "" && p != protocol {
+		delete(records, endpoint)
+	}
 	if endpoint != "" {
 		rows := arr(collection[protocol])
 		found := false
-		legacy := M{}
-		_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &legacy)
 		for _, v := range rows {
 			r := obj(v)
 			if str(r["endpoint"]) == endpoint {
 				r["current"] = yes(current["connected"])
 				found = true
-				if speed := obj(legacy[endpoint]); speed["speed_at"] != nil && num(speed["speed_at"]) > num(r["speed_at"]) {
+				if speed := obj(records[endpoint]); speed["speed_at"] != nil && num(speed["speed_at"]) > num(r["speed_at"]) {
 					r["speed_kib_s"], r["speed_at"], r["speed_origin"] = speed["speed_kib_s"], speed["speed_at"], "official"
 				}
 			}
 		}
 		if !found {
 			row := M{"endpoint": endpoint, "protocol": protocol, "transport": warpProtocolTransport(protocol), "current": yes(current["connected"]), "pinned": true}
-			speed := obj(legacy[endpoint])
+			speed := obj(records[endpoint])
 			for _, k := range []string{"speed_kib_s", "speed_at", "speed_source"} {
 				row[k] = speed[k]
 			}
@@ -93,28 +96,33 @@ func (a *App) scoutStatus() M {
 		collection[protocol] = rows
 		m["collections"] = collection
 	}
-	records := M{}
-	_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &records)
-	m["current_metrics"] = obj(records[endpoint])
+	key, _ := warpMetricKey(current)
+	metrics := obj(records[key])
+	if p := str(metrics["measured_protocol"]); p != "" && p != protocol {
+		metrics = M{}
+	}
+	m["current_metrics"] = metrics
+	m["tunnel_only"] = key != "" && key != endpoint
+	m["can_compare_current"] = endpoint != ""
 	m["current"] = current
 	m["installed"] = regular(filepath.Join(a.base, "probe-tools", "warpscout"))
 	m["protocols"] = scoutProtocols
-	official := M{}
-	_ = readJSON(filepath.Join(a.base, "warp-official-results.json"), &official)
-	for kind, values := range obj(m["collections"]) {
-		for _, value := range arr(values) {
+	official, err := a.warpOfficialRecords()
+	guards := M{}
+	t := now()
+	for kind := range scoutProtocols {
+		guard := warpProtocolGuard(official, kind, t)
+		if err != nil {
+			guard["unavailable"] = true
+		}
+		guards[kind] = guard
+		for _, value := range arr(collection[kind]) {
 			row := obj(value)
-			row["protocol"] = kind
-			row["transport"] = warpProtocolTransport(kind)
-			if result := obj(official[kind+":"+str(row["endpoint"])]); len(result) > 0 {
-				row["official_ok"], row["official_at"] = result["connected"], result["checked_at"]
-			}
-			if yes(row["current"]) {
-				row["official_ok"] = true
-				row["official_at"] = now()
-			}
+			row["protocol"], row["transport"] = kind, warpProtocolTransport(kind)
+			applyWarpOfficial(row, obj(official[kind+":"+str(row["endpoint"])]), guard, t)
 		}
 	}
+	m["official_guards"] = guards
 	policy := M{}
 	_ = readJSON(filepath.Join(a.base, "warp-endpoints.json"), &policy)
 	for protocol, values := range collection {
@@ -242,37 +250,7 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 			return nil, errors.New("WARP 速度检测已关闭")
 		}
 		j, e := a.submitUI(uiActionID(uiAction...), "WARP 当前隧道测速", "probe.warp_speed", func(ctx context.Context, j *Job) error {
-			current := a.warp()
-			if !yes(current["connected"]) {
-				return errors.New("当前 WARP 隧道未连接，未执行下载")
-			}
-			result := a.warpBandwidth(ctx)
-			if !yes(result["ok"]) {
-				return errors.New(str(result["error"]))
-			}
-			endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
-			if endpoint == "" {
-				return errors.New("未确认实际端点，未将下载结果写入候选列表")
-			}
-			records := M{}
-			_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &records)
-			r := obj(records[endpoint])
-			r["speed_kib_s"], r["speed_at"], r["speed_source"], r["speed_protocol"], r["tunnel_ok"] = result["speed"], result["time"], result["source"], current["transport"], true
-			records[endpoint] = r
-			if e := writeJSON(filepath.Join(a.base, "warp-endpoint-results.json"), records); e != nil {
-				return e
-			}
-			a.mu.Lock()
-			old := a.results["warp"]
-			if old == nil {
-				old = M{}
-			}
-			old["last_speed"], old["last_speed_time"], old["last_speed_source"] = result["speed"], result["time"], result["source"]
-			a.results["warp"] = old
-			a.mu.Unlock()
-			a.saveMetrics()
-			a.stage(j, fmt.Sprintf("当前隧道：%.1f KB/s · %s", num(result["speed"])*1024/1000, endpoint))
-			return nil
+			return a.testCurrentWarp(ctx, j, []string{"speed"})
 		})
 		return M{"ok": e == nil, "id": j}, e
 	}
@@ -340,6 +318,9 @@ func (a *App) activateWarp(ctx context.Context, j *Job, protocol, endpoint strin
 	return a.activateWarpLocked(ctx, j, protocol, endpoint)
 }
 func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint string) error {
+	if err := a.warpSwitchGuard(protocol, endpoint); err != nil {
+		return err
+	}
 	if e := a.verifyWarp(); e != nil {
 		return e
 	}
@@ -351,6 +332,7 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 		}
 		a.jobDetail(j, "独立候选预检通过；官方客户端连接仍需单独确认")
 	}
+	a.invalidateWarp()
 	old := a.warp()
 	set := func(proto, option, target string) error {
 		_, _ = a.warpCommand(ctx, "disconnect")
@@ -384,15 +366,20 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 	e := set(want, option, endpoint)
 	if e == nil {
 		e = a.waitWarp(ctx, j, 45)
+		if e != nil && ctx.Err() == nil {
+			a.recordWarpOfficial(j, protocol, endpoint, false)
+		}
 	}
 	if e == nil {
 		actual := a.warp()
-		if endpoint != "" && !warpEndpointConfirmed(actual, endpoint) {
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		} else if endpoint != "" && (warpCandidateAddress(actual) != endpoint || scoutProtocol(actual) != protocol) {
+			a.recordWarpOfficial(j, protocol, endpoint, false)
 			e = errors.New("客户端未确认目标端点")
 		}
 	}
 	if e != nil {
-		a.recordWarpOfficial(protocol, endpoint, false)
 		a.jobDetail(j, "官方客户端连接未通过："+e.Error())
 		restoreCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -402,6 +389,9 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 		}
 		if yes(old["connected"]) {
 			a.jobDetail(j, "已确认原隧道恢复连接")
+			if str(old["override"]) == "" {
+				return errors.New(e.Error() + "；已恢复自动端点设置并确认隧道重新连接")
+			}
 			return errors.New(e.Error() + "；已恢复原端点并确认原隧道连接")
 		}
 		return errors.New(e.Error() + "；已恢复原端点设置，原隧道保持断开")
@@ -415,7 +405,9 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 		return errors.New("目标隧道已连接，但自动选择策略保存失败，请核对设置")
 	}
 	a.stage(j, "已确认目标隧道连接")
-	a.recordWarpOfficial(protocol, endpoint, true)
+	if j.Group != "warp.verify" && j.Source != "automatic" {
+		a.recordWarpOfficial(j, protocol, endpoint, true)
+	}
 	return nil
 }
 func durationMS(s string) any {

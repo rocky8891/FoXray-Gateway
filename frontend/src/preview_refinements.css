@@ -152,8 +152,7 @@ html:has(main>.overview-page) .exit-chart-section>:is(.chart,.current-flow-chart
 .read-badge.is-unread { color: var(--metric-blue); font-weight: 650; }
 .read-badge > span { font-size: 8px; }
 .task-center-row.unread { background: color-mix(in srgb, var(--metric-blue) 7%, transparent); }
-.task-center-row .read-badge { display: inline-flex; margin-top: 3px; }
-.task-center-panel .task-center-footer { flex-wrap: wrap; gap: 6px; }
+.task-center-row.unread:hover { background: color-mix(in srgb, var(--metric-blue) 12%, transparent); }
 
 /* Task counts occupy their own column instead of covering the caption. */
 header .header-status > .header-tools {

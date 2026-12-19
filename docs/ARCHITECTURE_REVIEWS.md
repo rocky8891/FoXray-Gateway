@@ -289,3 +289,17 @@ MonitoringHub → TrafficPage / History / ConnectionsPage 按固定顺序渲染�
 
 - [部署](DEPLOYMENT_v0.9.291.md)与[验收](VERIFICATION_v0.9.291.md)。两个环境进程级 THP 禁用均已生效，独立 DNS、Xray 与全局设置不变。复核 /proc/PID/status 与 smaps_rollup，进程启动后的禁用标志不代表存量匿名大页为零，管理进程分别仍有 6、2 MiB。监控活动连接按 business_quality 与 business_samples 核验，不能用早期 connection_samples 表判断。
 - 环境 1 生产发现 14 组 UDP 全部未通过，旧候选保留；同一出口再次用独立账号测 2 个 UDP 目标，WarpScout 0.19.0 均返回 JSON v1、working=0，TCP 对照 working=1。外层 probe_timeout 只表示子进程上下文截止；工具内部未获得工作隧道时即使超时计数为 0 也不代表成功。环境 2 单独复测 .2:500 可用。无法从一次检测确定 UDP 失败的网络层次，不能跨环境复用排名。
+
+### 2026-12-19 · v0.9.291 环境 1 手动优选、切换与回退后检测
+
+- 北京时间 15:26:15、15:33:33，两次手动 warp.discover 分别为 MASQUE UDP（2 个 IP × 7 端口）和 MASQUE TCP（清单自带 443 / 8443 端口的 10 个地址端口组合），均无完整结果。第二轮进入了 TCP 初筛之后的独立隧道检测。[discoverWarp](../backend/internal/gateway/warp_discovery.go) → [probeScoutCandidate](../backend/internal/gateway/warp_candidate_probe.go) → [saveWarpQuality](../backend/internal/gateway/warp_quality.go)：超时只计子进程上下文截止，整轮无完整样本保留原列表、不写质量历史；任务摘要未保存失败的内部握手细节。15:35:12 内置 MASQUE TCP 443 采样 64 个，TCP 可达 64 个，独立验证 10 个通过，10 个均有完整 HTTPS 样本。
+- 15:36:42 的操作是手动 warp.activate，不是自动切换或 warp.verify。被推荐的 TCP 目标独立 HTTPS 3/3、中位数 149 ms、P95 1202 ms，切换前再次独立预检通过。[activateWarpLocked](../backend/internal/gateway/warp.go) 对 H2 用独立账号、主机上联与同一 SNI 预检，随后在隔离网络中用正式 warp-svc 强制 H2。15:36:07 和 15:36:29 两轮官方 H2（PQ / 非 PQ）均报 AllChecksFailed，期间同目标 trace 超时，回退开始后的另一条 trace 报拒绝连接。不能将后者直接认作握手失败原因。[waitWarpState](../backend/internal/gateway/services.go) 连续两次读到明确失败即退出；15:36:33 取消端点覆盖，[回退](../backend/internal/gateway/warp_restore.go)恢复原自动端点设置，15:36:40 已连接。最近 8 次手动切换均在 H2 同阶段失败，涉及 7 个地址；[失败冷却](../backend/internal/gateway/warp_official_results.go)按协议和地址保留 900 秒的推荐排除期，手动行菜单未使用该门槛。
+- 15:37:03、10、24 连续三次 warp.current-test 被 [testCurrentWarp](../backend/internal/gateway/warp_metrics.go) 的地址检查挡住，未执行检测。自动模式下官方统计只给 IP，无指定覆盖端点；后续观测同 IP 同时有 443 和 500 两个 warp-svc UDP 套接字，不能任选其一写入排名。15:50:48 仍为 MASQUE UDP、Connected，网络健康标记有波动。后续可将仅有 IP 的当前隧道测量与指定端口的排名分开，保留按协议累计的官方失败证据。
+- 复验：只读对照 operation-history.sqlite3 的 operations 手动任务及结果、warp-scout-results.json、warp-official-results.json、latency-history.sqlite3 的 warp_quality 与 warp-svc 日志；核对 CLI 的协议、覆盖、隧道统计和隔离空间 UDP 对端。无同一时刻两条路径的握手细节，无法区分中间网络、远端拒绝或客户端差异。未重试生产切换。离线 Go 回归覆盖预检、失败冷却、握手失败快速退出、端点确认与回退。
+- 界面：[WARP 标题状态](../frontend/src/warp.tsx)与[任务列表](../frontend/src/task_center.tsx)沿用现有任务和阅读接口。正式构建在 Chromium 合成任务中验证标题、长报错、分页、阅读、详情和窄屏；未改变后端、接口、存储或恢复流程。
+
+### 2026-12-19 · v0.9.292 WARP 官方失败隔离与无端口检测
+
+- [候选状态](../backend/internal/gateway/warp.go) → [正式记录](../backend/internal/gateway/warp_official_results.go) → [评分](../backend/internal/gateway/warp_quality.go) → [验证](../backend/internal/gateway/warp_verify_best.go)。同协议先按上次成功时间界定不同失败目标，再计算冷却。上次成功的同一目标后来失败仍保留成功时间界线。手动指定、计划和验证均在正式操作前复核。发现和预检不清除官方失败。对照旧版，回退自动设置后不再宣称恢复同一地址。
+- 两台 v0.9.291 升级前均为手动模式，官方 MASQUE UDP 在线、只返回 IP。环境 1 近 30 天上次成功后有 7 个不同 H2 目标失败，环境 2 无该记录。[当前检测](../backend/internal/gateway/warp_metrics.go)独立记录无端口测量，检测期间协议、端点或观测连接起点变化即丢弃；[页面](../frontend/src/warp.tsx)缺少可比较原端点时禁用验证。
+- 复验：TestWarpIPOnlyMetricsAndReconnect、TestWarpFailureHistoryAndManualGuard、TestWarpColdCandidateAndGuardReset 和竞态回归；浏览器合成数据复验暂停、基线缺失、状态标题、任务阅读和窄屏。真实 H2 失败的网络层原因未确定；部署检查不主动切换正式隧道。详见[验收](VERIFICATION_v0.9.292.md)。

@@ -146,7 +146,7 @@ func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M)
 		a.resetWarpStreak()
 		return nil
 	}
-	endpoint := firstNonempty(str(current["endpoint_address"]), str(current["override"]))
+	endpoint := warpCandidateAddress(current)
 	var active, best M
 	for _, v := range arr(obj(fresh["collections"])[protocol]) {
 		r := obj(v)
@@ -193,7 +193,7 @@ func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M)
 	}
 	a.invalidateWarp()
 	after := a.warp()
-	if firstNonempty(str(after["endpoint_address"]), str(after["override"])) != endpoint {
+	if warpCandidateAddress(after) != endpoint {
 		state["last_switch"] = now()
 	}
 	state["streak"] = 0

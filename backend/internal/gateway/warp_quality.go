@@ -95,7 +95,11 @@ func warpScore(r M, mode string, speed bool) float64 {
 	if num(r["history_count"]) >= 3 {
 		add(6, num(r["history_success"])/100)
 	}
-	return math.Round(sum/total*1000) / 10
+	score := sum / total * 100
+	// Failed official connections remain below equivalent independent candidates
+	// after the hard cooldown. A successful official retry clears the penalty.
+	score = max(0., score-warpOfficialPenalty(r))
+	return math.Round(score*10) / 10
 }
 func warpFreshSpeed(r M) bool {
 	age := now() - num(r["speed_at"])
@@ -105,6 +109,9 @@ func fullWarpHTTPS(r M) bool {
 	return yes(r["true_latency_attempt_ok"]) && num(r["https_samples"]) >= 3 && num(r["true_latency_success_pct"]) >= 99.99
 }
 func warpEligible(r M) bool {
+	if warpOfficialPenalty(r) > 0 {
+		return false
+	}
 	t := now()
 	for _, k := range []string{"tested_at", "true_latency_attempt_at", "rtt_at", "loss_at"} {
 		if k == "rtt_at" || k == "loss_at" {

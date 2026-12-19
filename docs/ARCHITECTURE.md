@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.291。本版[双环境部署](DEPLOYMENT_v0.9.291.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.291_README.md)。
+适用版本 v0.9.292。本版[双环境部署](DEPLOYMENT_v0.9.292.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.292_README.md)。
 
 ## 进程与数据路径
 
@@ -179,9 +179,9 @@ flowchart LR
 - [拓扑发现](../backend/internal/gateway/topology.go)仅长期缓存完整的接口与 LAN 结果，失败或缺少地址时按需重试，最快每秒一次。未发现 LAN 时继续仅放行回环。已有有效快照不会因断网自动切换网段。
 - 独立 DNS 每次回复控制状态时核对 LAN 监听所需的接口地址与实际准入规则。管理端沿用三秒轮询，GET /api/health 只读内存；控制中断、状态超过 12 秒、已确认的 PID、策略或必要监听与实况不符、LAN 未就绪时返回 503。不暴露地址或策略摘要。部署命令另做[局域网入口自检](../backend/internal/gateway/dns_readiness.go)，与普通域名解析和真实客户端验收分开。
 
-## v0.9.291 管理进程内存与端点选择
+## v0.9.292 管理进程内存与端点选择
 
-管理进程 Linux 启动时关闭本进程透明大页，未显式设置 GOMEMLIMIT 时使用 192 MiB Go 运行时软目标；不是进程 RSS 上限。每秒仍检查接管，/api/state 的完整快照改为请求触发、锁内二次检查，1 秒内共享结果，保留事件强制刷新。独立 DNS 和 Xray 不经过这段管理初始化。WARP 单独选择 [启动片段](../warp_memory_v0.9.291_README.md)，不改系统 THP。
+管理进程 Linux 启动时关闭本进程透明大页，未显式设置 GOMEMLIMIT 时使用 192 MiB Go 运行时软目标；不是进程 RSS 上限。每秒仍检查接管，/api/state 的完整快照改为请求触发、锁内二次检查，1 秒内共享结果，保留事件强制刷新。独立 DNS 和 Xray 不经过这段管理初始化。WARP 单独选择 [启动片段](../warp_memory_v0.9.292_README.md)，不改系统 THP。
 
 ~~~mermaid
 flowchart LR
@@ -193,8 +193,22 @@ flowchart LR
   S --> H[HTTPS 成功率、中位数、P95、抖动及限额测速]
   H --> Q[(warp_quality)]
   Q --> V[历史与候选排名]
-  V --> C[手工确认或自动连续确认]
-  C --> O[原隧道基线、实际切换、复核或回退]
+  F[(本机官方验证记录)] --> V
+  V --> C[同协议比较与确认]
+  C --> G{端点和协议冷却检查}
+  M[手动指定目标] --> G
+  G -->|通过| O[官方客户端切换、确认或回退]
+  G -->|暂停| B[保留原隧道]
+  O --> F
+  N[当前隧道检测] --> K{实测端口}
+  K -->|已知| A[端点指标]
+  K -->|未知| I[按协议和 IP 保存，不参与排名]
 ~~~
 
 [发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。3 次 HTTPS 成功值取中位数，P95 是小样本尾延迟，非长期分位数。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。自动计划在手动模式、断联、维护、关闭真连接检测时暂停。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### v0.9.292 正式验证与当前隧道测量
+
+- 独立预检、正式客户端切换和当前隧道检测分别采证。[官方结果](../backend/internal/gateway/warp_official_results.go)按本机、协议、IP:端口维护上次验证状态和时间、连续失败次数、最近成功边界。旧条目按一次处理，不读取任务日志补造次数。独立预检、取消、恢复旧配置不写为目标的官方成功。手动指定目标按建连确认，比较优选还需隧道质量复核。
+- GET /api/warp/scout 由 [scoutStatus](../backend/internal/gateway/warp.go) 每次重新计算 official_guards、行内冷却、可推荐性与 can_compare_current。失败后 1/2/4/8/16/24 小时禁止指定该端点；30 天内未恢复时每次失败扣 10 分、最多 30 分，排除推荐。近 30 天同协议最后一次成功后至少 3 个不同目标失败，最近失败后 6 小时禁止该协议指定目标切换。后端在 warpOperate 锁内重新读取记录，早于预检和断开；原隧道恢复不经此门槛。
+- [testCurrentWarp](../backend/internal/gateway/warp_metrics.go) 在采样前后核对协议、端点、观测连接起点。warp-endpoint-results.json 在没有实际端口时按 tunnel:协议:IP 保存，接口以 tunnel_only 和 current_metrics 展示，不注入端口测速、候选或 warp_quality；端口可见时沿用旧键并核对协议。未观测到的瞬时同地址重连无法完全识别。

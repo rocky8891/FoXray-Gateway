@@ -64,12 +64,17 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	}
 	defer cleanup()
 	state := a.scoutStatus()
+	official, err := a.warpOfficialRecords()
+	if err != nil {
+		return err
+	}
+	guard := warpProtocolGuard(official, protocol, now())
 	collections := obj(state["collections"])
 	previous := arr(collections[protocol])
 	current := obj(state["current"])
 	pinned := ""
 	if scoutProtocol(current) == protocol {
-		pinned = firstNonempty(str(current["endpoint_address"]), str(current["override"]))
+		pinned = warpCandidateAddress(current)
 	}
 	seed, err := rand.Int(rand.Reader, big.NewInt(254))
 	if err != nil {
@@ -215,7 +220,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		if ctx.Err() != nil {
 			return errors.New("端点发现已取消，原候选列表保留")
 		}
-		a.stage(j, fmt.Sprintf("检测端点 %d / %d · 官方同域名隧道验证", i+1, len(short)))
+		a.stage(j, fmt.Sprintf("检测端点 %d / %d · 独立隧道预检", i+1, len(short)))
 		child, cancel := context.WithTimeout(ctx, 20*time.Second)
 		r := a.probeScoutCandidate(child, env, protocol, candidate.target, true)
 		cancel()
@@ -240,16 +245,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		history = append(history, r)
 		r["tcp_connect_ms"] = candidate.ms
-		for _, oldValue := range previous {
-			old := obj(oldValue)
-			if str(old["endpoint"]) == candidate.target {
-				for _, key := range []string{"official_ok", "official_at"} {
-					if value, ok := old[key]; ok {
-						r[key] = value
-					}
-				}
-			}
-		}
+		applyWarpOfficial(r, obj(official[protocol+":"+candidate.target]), guard, now())
 		if yes(r["durable"]) {
 			r["rtt_at"], r["loss_at"] = r["tested_at"], r["tested_at"]
 			passed++
@@ -309,7 +305,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 				return errors.New("复测状态保存失败，原候选保留")
 			}
 		}
-		return fmt.Errorf("%s · %s：验证 %d 次，超时 %d 次，没有通过完整连接检测的候选；保留原列表和原隧道", protocol, portLabel, tested, timedOut)
+		return fmt.Errorf("%s · %s：验证 %d 次，外层超时 %d 次，独立隧道通过 %d 个，均未达到完整 HTTPS 检测要求；保留原列表和原隧道", protocol, portLabel, tested, timedOut, passed)
 	}
 	backup := obj(state["previous"])
 	backup[protocol] = clone(previous)
@@ -319,6 +315,6 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 		return err
 	}
-	a.stage(j, fmt.Sprintf("%s · %s：验证 %d 次，超时 %d 次，通过 %d 个；候选已按质量排序，当前端点未切换", protocol, portLabel, tested, timedOut, passed))
+	a.stage(j, fmt.Sprintf("%s · %s：验证 %d 次，外层超时 %d 次，独立隧道通过 %d 个；候选已按质量排序，当前端点未切换", protocol, portLabel, tested, timedOut, passed))
 	return nil
 }

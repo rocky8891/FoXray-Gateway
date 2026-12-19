@@ -186,6 +186,7 @@ header .header-tools .task-center-trigger {
     max-width: var(--button-height-compact) !important;
   }
   :is(tbody td, .resource-pagination, .service-overview-pagination) :is(.button, button.page-number):not(.firewall-stat-button),
+  .task-center-footer .button[data-control-size="compact"],
   .modal > .modal-heading > .button:not(.firewall-stat-button) {
     --control-height: var(--button-height-compact) !important;
   }

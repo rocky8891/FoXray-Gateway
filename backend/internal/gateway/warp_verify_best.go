@@ -26,7 +26,7 @@ func (a *App) measureOfficialWarp(ctx context.Context, j *Job, target string, po
 	}
 	a.invalidateWarp()
 	current := a.warp()
-	r["durable"] = warpEndpointConfirmed(current, target) && r["rtt_ms"] != nil && r["loss_pct"] != nil && fullWarpHTTPS(r) && num(r["loss_pct"]) <= 20
+	r["durable"] = warpCandidateAddress(current) == target && r["rtt_ms"] != nil && r["loss_pct"] != nil && fullWarpHTTPS(r) && num(r["loss_pct"]) <= 20
 	return r
 }
 
@@ -50,7 +50,7 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 	if !yes(original["connected"]) || scoutProtocol(original) != protocol {
 		return errors.New("请先连接当前协议的隧道，再验证优选")
 	}
-	originalTarget := firstNonempty(str(original["endpoint_address"]), str(original["override"]))
+	originalTarget := warpCandidateAddress(original)
 	if !endpointValid(originalTarget) {
 		return errors.New("无法确认原端点，未进行切换")
 	}
@@ -107,7 +107,7 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 	if !yes(baseline["durable"]) {
 		return errors.New("原隧道质量基线不完整，未开始切换；请先检查当前隧道")
 	}
-	a.recordWarpOfficial(protocol, originalTarget, true)
+
 	bestTarget, bestScore := originalTarget, scoreOf(baseline)
 	initialScore := bestScore
 	a.jobDetail(j, fmt.Sprintf("原端点 %s；实际质量评分 %.1f", originalTarget, bestScore))
@@ -142,6 +142,7 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 		} else {
 			measured := a.measureOfficialWarp(ctx, j, target, policy)
 			if yes(measured["durable"]) {
+				a.recordWarpOfficial(j, protocol, target, true)
 				verified++
 				score := scoreOf(measured)
 				a.jobDetail(j, fmt.Sprintf("候选 %s；实际评分 %.1f", target, score))
@@ -149,7 +150,9 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 					bestTarget, bestScore = target, score
 				}
 			} else {
-				a.recordWarpOfficial(protocol, target, false)
+				if ctx.Err() == nil {
+					a.recordWarpOfficial(j, protocol, target, false)
+				}
 				a.jobDetail(j, "候选连接后质量校验未通过："+target)
 			}
 		}
@@ -170,6 +173,9 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 			keepBest = true
 			a.stage(j, fmt.Sprintf("已保留更优端点 %s；原评分 %.1f，新评分 %.1f", bestTarget, initialScore, scoreOf(confirmed)))
 			return nil
+		}
+		if !yes(confirmed["durable"]) && ctx.Err() == nil {
+			a.recordWarpOfficial(j, protocol, bestTarget, false)
 		}
 		a.jobDetail(j, "最终复测改善不足，恢复原端点")
 	}

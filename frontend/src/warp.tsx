@@ -236,6 +236,27 @@ export function WarpPage({ act }: { act: Act }) {
       ? (protocols[discoveryProtocol] as number[])
       : [discoveryProtocol === "wg" ? 2408 : 443];
   const recommendation = list(collections[effectiveProtocol]).find(r=>r.recommended);
+  const candidateError = failure || scout.error;
+  const guard = record(record(scout.data?.official_guards)[effectiveProtocol]);
+  const missingBaseline = scout.data?.can_compare_current === false;
+  let candidateStatusText = "暂无符合条件的近期结果，请运行智能优选";
+  if (recommendation?.current) {
+    candidateStatusText = "当前端点排名第一";
+  } else if (recommendation) {
+    const next = activeProtocol !== effectiveProtocol ? "跨协议切换需手动确认"
+      : missingBaseline ? "原端点未确认，暂不能对比" : "待验证";
+    candidateStatusText = `${recommendation.official_ok ? "官方已验证" : "独立预选"} ${text(recommendation.endpoint)}，${next}`;
+  }
+  if (guard.unavailable) candidateStatusText = "无法读取官方连接记录，已暂停切换";
+  else if (guard.until) candidateStatusText = `${guard.failed_endpoints} 个端点官方连接失败，暂停切换至 ${timestamp(guard.until)}，仍可独立检测`;
+  candidateStatusText = `${warpProtocolLabel(effectiveProtocol)} · ${candidateStatusText}`;
+  if (busy && runningOperation === "activate") {
+    candidateStatusText = "正在切换端点，等待官方客户端确认。";
+  } else if (busy && runningOperation === "verify-best") {
+    candidateStatusText = "正在验证推荐端点，完成后自动更新列表。";
+  } else if (busy && runningScope === "candidate") {
+    candidateStatusText = "检测进行中，完成后自动更新列表。";
+  }
   const queryTerm = candidateQuery.trim().toLowerCase();
   const rows: Dict[] = sourceRows
     .filter(
@@ -459,7 +480,7 @@ export function WarpPage({ act }: { act: Act }) {
                 </strong>
               </div>
               <div>
-                <span className="small muted">实际端点／配置端点</span>
+                <span className="small muted">{scout.data?.tunnel_only ? "当前隧道 IP（端口未知）" : "实际端点／配置端点"}</span>
                 <strong className={current.connected && (current.endpoint_address || current.endpoint || current.override) ? "accent" : "muted"}>
                   {text(current.endpoint_address || current.endpoint || current.override)}
                 </strong>
@@ -669,9 +690,15 @@ export function WarpPage({ act }: { act: Act }) {
           <Panel className="management-panel warp-candidates-panel">
             <PageHeader
               title="候选端点"
+              titleExtra={candidateError ? (
+                <ErrorLine error={candidateError} />
+              ) : (
+                <span role="status">{candidateStatusText}</span>
+              )}
               description={
                 <>
-                  {"智能优选只检测所选协议，不切换业务。MASQUE UDP 比较多个端口；其他协议复测历史候选并发现新端点。"}
+                  {"独立预选使用独立账号，不能保证官方客户端连通。实际端口未知时，当前隧道仍可检测，结果不计入候选。"}
+                  <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
                     100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；评分参考 30 天历史，推荐需要近 30 分钟的完整检测；手动检测每批最多10个候选。
@@ -699,7 +726,7 @@ export function WarpPage({ act }: { act: Act }) {
                 <RotateCcw size={15} />
                 恢复候选
               </Button>
-              <Button disabled={busy || !current.connected || !recommendation || !!recommendation.current || effectiveProtocol!==activeProtocol} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,candidate:recommendation?.endpoint,confirmed:true})}>
+              <Button disabled={busy || !current.connected || missingBaseline || !!guard.until || !!guard.unavailable || !recommendation || !!recommendation.current || effectiveProtocol!==activeProtocol} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,candidate:recommendation?.endpoint,confirmed:true,official_ok:recommendation?.official_ok})}>
                 {busy && runningOperation === "verify-best" ? "验证中…" : "验证并应用推荐"}
               </Button>
               <DetectionControl
@@ -763,15 +790,6 @@ export function WarpPage({ act }: { act: Act }) {
               />
             </div>
 
-            <ErrorLine error={failure || scout.error} />
-            {busy && (
-              <p className="small muted" role="status">
-                检测进行中，完成后自动更新列表。
-              </p>
-            )}
-            {!busy && !failure && !scout.error && <p className="small muted" role="status">
-              {warpProtocolLabel(effectiveProtocol)} · {recommendation ? (recommendation.current ? "当前端点排名第一" : "推荐 " + text(recommendation.endpoint) + (activeProtocol !== effectiveProtocol ? "，跨协议请在行菜单中确认切换" : "，待验证")) : "暂无符合条件的近期结果，请运行智能优选"}
-            </p>}
             <Table columnSizingKey="warp-endpoints"
               rows={rows}
               total={sourceRows.length}
@@ -874,7 +892,7 @@ export function WarpPage({ act }: { act: Act }) {
                     r.current
                       ? "当前已连接"
                       : r.official_ok === false
-                        ? "官方连接未通过"
+                        ? `官方验证失败${Number(r.official_failures)>1 ? " × " + r.official_failures : ""}`
                       : r.official_ok === true
                         ? "官方连接已验证"
                       : r.discovery_unconfirmed
@@ -889,6 +907,7 @@ export function WarpPage({ act }: { act: Act }) {
                             ? "未建连"
                             : "未检测"}</span>
                     {!!r.official_at && <small>{"官方验证：" + timestamp(r.official_at)}</small>}
+                    {!!(r.cooldown_until || r.protocol_until) && <small className="fair">暂停切换至 {timestamp(Math.max(Number(r.cooldown_until || 0), Number(r.protocol_until || 0)))}</small>}
                   </>,
                 },
                 {
@@ -897,7 +916,7 @@ export function WarpPage({ act }: { act: Act }) {
                   heading: heading("quality_score","综合评分"),
                   render: r => <>
                     <strong>{Number(r.quality_score)>=0 ? text(r.quality_score) : "—"}</strong>
-                    <small className={r.recommended?"accent":undefined}>{r.recommended ? "推荐" : r.eligible ? "备用" : "待验证"}</small>
+                    <small className={r.recommended?"accent":undefined}>{r.official_blocked ? "暂停切换" : r.recommended ? (r.current || r.official_ok ? "推荐" : "独立预选") : r.eligible ? "备用" : "待验证"}</small>
                   </>,
                 },
                 {
@@ -1003,13 +1022,14 @@ export function WarpPage({ act }: { act: Act }) {
                             }),
                         },
                         {
-                          label: r.current ? "当前隧道" : "切换",
-                          disabled: busy || !!r.current || !r.durable,
+                          label: r.current ? "当前隧道" : r.official_blocked ? "暂停切换" : "切换",
+                          disabled: busy || !!r.current || !!r.official_blocked || !r.durable,
                           onClick: () =>
                             setConfirm({
                               operation: "activate",
                               protocol: String(r.protocol),
                               endpoint: r.endpoint,
+                              official_ok: r.official_ok,
                             }),
                         },
                       ]}
@@ -1048,9 +1068,10 @@ export function WarpPage({ act }: { act: Act }) {
                     text(confirm.endpoint || "自动端点") +
                     "。"}
               </p>
-              <p>
-                切换只影响隔离 WARP；失败恢复原设置，Xray 与 VPN 路由不回退。
-              </p>
+              {(confirm.operation === "activate" || confirm.operation === "verify-best") && confirm.official_ok !== true && (
+                <p className="fair">{confirm.official_ok === false ? "上次官方验证失败。" : "目前仅通过独立探测。"}正式客户端可能无法连接，切换会暂时中断 WARP 流量。</p>
+              )}
+              <p>切换只影响隔离 WARP；失败恢复原设置，Xray 与 VPN 路由不回退。</p>
             </>
           }
           onClose={() => setConfirm(null)}

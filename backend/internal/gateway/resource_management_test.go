@@ -44,8 +44,7 @@ func TestWarpMetricValidationAndIndependentLatency(t *testing.T) {
 func TestCurrentWarpMetricsAreBoundToTunnelAndRecordedIndependently(t *testing.T) {
 	a, f := fixture(t)
 	a.components["warp"] = true
-	a.warpCache = M{"connected": true, "endpoint_address": "162.159.198.87:443"}
-	a.warpAt = time.Now()
+	f.responses = map[string]string{"warp-cli --accept-tos status": "Status update: Connected", "warp-cli --accept-tos tunnel stats": "Endpoints: 162.159.198.87:443"}
 	a.results["warp"] = M{"last_speed": 999., "last_speed_time": 1.}
 	a.runner = warpProbeTestRunner(func(ctx context.Context, args []string, input string) (string, error) {
 		command := strings.Join(args, " ")
