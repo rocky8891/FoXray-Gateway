@@ -24,9 +24,6 @@ func validateWarpMetrics(data M, policy M) ([]string, error) {
 		if metric == "speed" && !yes(policy["speed_enabled"]) {
 			return nil, errors.New("WARP 速度检测已关闭")
 		}
-		if metric == "true_latency" && !yes(policy["enabled"]) {
-			return nil, errors.New("WARP 真连接检测已关闭")
-		}
 		if !seen[metric] {
 			metrics = append(metrics, metric)
 			seen[metric] = true
@@ -111,6 +108,7 @@ func warpMetricKey(current M) (string, string) {
 }
 
 func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) error {
+	origin := a.warpBackground()
 	a.warpOperate.Lock()
 	defer a.warpOperate.Unlock()
 	a.invalidateWarp()
@@ -180,6 +178,21 @@ func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) e
 	if err := writeJSON(filepath.Join(a.base, "warp-endpoint-results.json"), records); err != nil {
 		return errors.New("当前隧道检测结果保存失败")
 	}
+	a.recordWarpMetrics(origin, latencyResult, speedResult)
+	message := fmt.Sprintf("当前隧道检测完成，成功%d项，失败%d项", passed, len(metrics)-passed)
+	a.stage(job, message)
+	return taskCompletionError(passed, len(metrics), message)
+}
+
+func (a *App) recordWarpMetrics(origin context.Context, latencyResult, speedResult M) {
+	a.monitorWriteMu.Lock()
+	defer a.monitorWriteMu.Unlock()
+	if !a.warpRecordingActive(origin) {
+		latencyResult = nil // The manual result belongs to this endpoint only.
+	}
+	if latencyResult == nil && speedResult == nil {
+		return
+	}
 	a.mu.Lock()
 	existing := a.results["warp"]
 	if existing == nil {
@@ -212,7 +225,4 @@ func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) e
 		_ = a.storeMeasurement("warp", false, latencyResult)
 	}
 	a.saveMetrics()
-	message := fmt.Sprintf("当前隧道检测完成，成功%d项，失败%d项", passed, len(metrics)-passed)
-	a.stage(job, message)
-	return taskCompletionError(passed, len(metrics), message)
 }

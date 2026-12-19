@@ -95,6 +95,8 @@ type App struct {
 	warpConnectionKey                       string
 	probeMu                                 sync.Mutex
 	warpProbeMu                             sync.Mutex
+	warpMonitorCtx                          context.Context
+	stopWarpMonitor                         context.CancelFunc
 	probeFlows                              probeEvidence
 	pendingImports                          map[string]M
 	lastCandidate                           string
@@ -117,6 +119,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 		// Do not collect details or live events if a saved opt-out cannot be read.
 		a.monitoringItems = defaultMonitorItems()
 		a.monitoringItems["_modules"] = M{"live_topology": false}
+		obj(a.monitoringItems["warp"])["latency"] = false
 	}
 	a.monitoringItems["host"] = canonicalHostMonitorItems(obj(a.monitoringItems["host"]))
 	a.cfg = M{"enabled": false, "mode": "manual", "fallback_active": false, "exit_order": []any{}, "selected": "direct", "interval": 60, "latency_enabled": true, "latency_concurrency": 4, "speed_url": "https://cachefly.cachefly.net/100mb.test", "speed_timeout": 15, "speed_enabled": true, "speed_size_mb": 50, "speed_concurrency": 1, "timeout": 10, "failures": 3, "hold": 300, "improvement": 5, "confirmations": 3, "route_profile": "bypass_cn", "capture_host": true, "capture_lan": true, "score_latency_window_minutes": 30, "score_latency_min_samples": 1, "score_metrics": []any{"latency"}, "score_weights": M{"latency": 80, "loss": 10, "speed": 10}, "latency_url": "https://www.google.com/generate_204", "custom_rules": []any{}, "rule_sets": []any{}, "geo_library": M{}, "geo_strategy": "", "active_rule_set": "", "bypass_ips": []any{}, "vpn_exclusions": defaultVPNExclusions(), "capture_exclusions": []any{}, "subscription_download_route": "current", "dns_private_upstreams": []any{}, "dns_direct_servers": defaultDirectDNSServers(), "dns_upstream_transport": defaultDNSUpstreamTransport, "domain_identification": false, "dns_force_proxy": false, "dns_direct_fallback": true, "block_proxy_quic": false, "lan_dns_intercept": true, "dns_proxy_servers": defaultProxyDNSServers(), "endpoints": []any{}}
@@ -135,8 +138,9 @@ func New(base, ui string, readonly bool) (*App, error) {
 		return nil, errors.New("节点数据无法读取")
 	}
 	a.settings = M{"log_retention_days": 30, "measurement_retention_days": 30, "log_max_rows": 10000, "chart_refresh_seconds": 15}
-	_ = readJSON(filepath.Join(base, "manager-settings.json"), &a.settings)
+	settingsErr := readJSON(filepath.Join(base, "manager-settings.json"), &a.settings)
 	a.initLiveTopology()
+	a.initWarpMonitoring(settingsErr != nil && !os.IsNotExist(settingsErr))
 	normalizeRetiredOverview(obj(a.settings["presentation"]))
 	a.loadMonitorData()
 	a.icmp = M{"enabled": false, "interval": 60, "count": 20, "size": 56, "timeout": 2}
@@ -559,7 +563,9 @@ func (a *App) state() M {
 	}
 	components := clone(a.components)
 	components["komari_url"], components["komari_url_has_query"] = komariURLSummary(str(a.components["komari_url"]))
-	return M{"capture": a.capturePublicStateLocked(), "dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorStateSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": copyMetricHistory(a.history)}, "components": components, "manager_settings": clone(a.settings), "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
+	settings := clone(a.settings)
+	delete(settings, "warp_monitor") // Legacy migration input, not the live policy.
+	return M{"capture": a.capturePublicStateLocked(), "dns_proxy": a.lanDNS.status(), "monitoring_items": a.monitorStateSnapshot(), "connection_monitor": M{"xray": connections["module:xray"], "warp": connections["module:warp"], "wireguard": connections["module:wireguard"]}, "version": Version, "backend": "Go", "frontend": "TypeScript/React", "read_only": a.readonly, "config": a.publicConfigLocked(), "nodes": nodes, "native": native, "scores": scores, "state": M{"active": a.active, "applied": a.applied, "last_switch": a.lastSwitch, "active_since": a.activeSince, "recovery_issue": a.recoveryIssue, "history": copyMetricHistory(a.history)}, "components": components, "manager_settings": settings, "icmp_policy": clone(a.icmp), "proxy": M{"enabled": a.applied, "host_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_host"])], "lan_exit": map[bool]string{true: a.active, false: fallback}[a.applied && yes(a.cfg["capture_lan"])], "route_profile": a.cfg["route_profile"]}}
 }
 func first(a, b any) any {
 	if a != nil {

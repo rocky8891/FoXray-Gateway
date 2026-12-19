@@ -897,6 +897,48 @@ td .score {
 .dot.bad {
   background: #ca637d;
 }
+.dot.unmeasured {
+  background: var(--line);
+}
+.latency-stats i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+.phase-legend {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+.phase-legend button {
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.phase-legend button[aria-pressed="false"] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.phase-legend i {
+  width: 14px;
+  border-top-width: 2px;
+}
+.latency-tooltip > div {
+  margin-top: 5px;
+}
+.latency-tooltip {
+  max-width: min(260px, 78vw);
+  line-height: 1.5;
+}
 .state-label {
   font-size: 10px;
 }

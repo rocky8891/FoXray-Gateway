@@ -364,3 +364,63 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 
 双环境实际运行 v0.9.293。第一次升级因接口顺序保护自动回退，后续两台复核管理、DNS、接管、程序和页面摘要、三类出口及监控写入通过。环境 1 代理 DNS 的 15 次拒绝均为熔断暂停；WARP 显式一次回收 UDP 353 → 1；两台 Xray 独立进程禁用 THP，仍需同工况长时对照。详见[验收记录](VERIFICATION_v0.9.293.md)与[回退命令](DEPLOYMENT_v0.9.293.md)。
+
+### 2026-12-19 · v0.9.293 环境 1 第四轮出口中断与自动恢复复核
+
+仅环境 1，构建 a1a9635，用户控制出口。现场只读检查、合成公开域名和 HTTPS 连通验证；未切路由、重启、回收、调参或替换核心。北京时间 19:56:19 首见 WARP 超时重试，19:56:24 首次断连并进入可达性检查。后者与分钟质量由成功转失败一致，取作比较起点，非路由器操作时间。
+
+**路径与口径**：[智能 DNS](../backend/internal/gateway/lan_dns.go) 在分流后先检查 [直连保护](../backend/internal/gateway/dns_direct_guard.go)，组暂停且授权回退时还会检查 [代理保护](../backend/internal/gateway/dns_proxy_guard.go)。同一查询可同时命中两处暂停，计数不相加；1057 可转 1053，也不相加。用 [DNS worker](../backend/internal/gateway/dns_worker.go) 的 status 读取进程内统计。19:52:53 代理已有 1 次熔断、1 次恢复、1 次探测、15 次暂停；直连未打开；均按增量。dropped 为观测丢弃。探测间隔上限直连 12 秒、代理 30 秒，另加实际探测耗时。熔断后测得的失败时间不代表首次冷失败延迟；2.7 秒来自五上游隔离测试。
+
+19:58:59 首次补测，19:59:57 起按约 10 秒详采；20:02:07 至 20:02:28 改为直接请求只读状态，新增监听器计数及 SYN_SENT 同批核对，避免反复入口自检。前段未采到的进程时点不插值。按 PID 和启动时刻识别代次，进程 FD 与同网络命名空间 TCP/UDP 双栈表按 inode 取交集，保留聚合和本地必要标识；队列为零不代表套接字失效。进程 PSS、cgroup memory.current 不相加；服务 CPU 为 cpu.stat usage_usec 增量除以两逻辑 CPU 墙钟总时间。
+
+**观察窗口**：至直连 DNS 首次记恢复 20:55:04，共 3,520 秒。前推等长基线含上线及回退，CPU 覆盖 3,468.42 秒、7 个缺测标记，均值 6.11%，不能直接做版本 A/B。按 [主机历史](../backend/internal/gateway/host_quality.go) 的有效秒数与相邻时间差取较小值，边缘按重叠比例折算。故障窗 CPU 覆盖 3,520 秒，按桶结束时间 59 桶 354 个有效样本、缺测标记 0，整机 CPU 均值 7.17%，完整桶采样峰值 29.43%，MemAvailable 均值 2,623.04 MiB，完整桶最低 2,600.55 MiB。固定 60 分钟含恢复后 80 秒，360 个有效样本、均值 7.13%，不作全断。58 个完整自然分钟内 WARP 业务采集 0/348 有效，主机、Xray、WireGuard 均 348/348；latency_stats 中 kind=samples 且 t、last 落窗，218 轮、54 轮未知，实际探测 0/492 成功。
+
+**进程详采**：19:59:57–20:54:58 共 330 组，最长间隔 21.04 秒。管理、独立 DNS、Xray、WARP 的整机 CPU 分别 1.24%、2.89%、0.19%、0.35%，平均 PSS 201.33、25.87、68.77、110.17 MiB。管理 PSS 199.08 → 201.30 MiB、峰值 227.61 MiB，服务组 259.24 → 296.16 MiB，其中 file 67.93 → 102.50 MiB。Xray 早段 FD 峰值 232、SYN_SENT 峰值 170，20:03:28 已见归零；全段 CLOSE_WAIT 最高 1。20:20:29 起只取本机 Xray /debug/vars 堆计数，故障窗 HeapAlloc 22.69–26.69 MiB。未见换页、OOM 或持续积压。
+
+**四轮共同样本**：分别从 09:25:36、12:23:02、17:25:48、19:56:24 起算，按第 1,070–3,510 秒每 10 秒最近 ±5 秒且不重复，取交集 174 组。均为采样统计，不含早段峰值；进程代次、负载不同，不能把重启差值归功于禁用大页。
+
+| 指标 | v0.9.289 | v0.9.290 | v0.9.292 | v0.9.293 |
+|---|---:|---:|---:|---:|
+| Xray CLOSE_WAIT 最高 | 10523 | 1 | 1 | 1 |
+| Xray FD 最高 | 18756 | 252 | 69 | 60 |
+| Xray 服务组首 → 末 MiB | 202.57 → 450.15 | 306.73 → 306.73 | 307.30 → 307.26 | 38.93 → 39.20 |
+| 管理 PSS 均值 MiB | 258.06 | 228.57 | 217.25 | 203.52 |
+| WARP PSS 均值 MiB | 144.18 | 157.59 | 117.93 | 110.43 |
+| WARP UDP 拟合增速，个/分钟 | 5.16 | 5.00 | 5.32 | 0 |
+
+**故障响应与恢复**：回环 53、1053、1057 × UDP/TCP × 两个公开 A 查询，校验事务 ID、问题、返回码与 A 或 CNAME 链。20:00:47–20:54:33 共 10 轮，120/120 返回 SERVFAIL，均值 9.83 ms，P95 24.89 ms，最大 34.02 ms。20:11:35 局域网 PC 直查网关 53，4/4 返回 SERVFAIL，4.81–40.73 ms。对照上轮 1053/1057 的单组直连域名约 4.56 秒（含工具开销），只能比较量级。回环 53 可能命中缓存。另测绑定 ens16 的公网 UDP/53，恢复后仍超时，同一请求不绑定约 21 ms 成功；[本机 DNS 重定向](../backend/internal/gateway/lan_dns.go) 可能干扰此法，edge 系列不能作为独立物理出口证据。
+
+20:54:33 开始的业务探测全部失败；20:55:04、20:55:07 直连和代理先后记恢复，最近成功探测约 9、418 ms，各新增 1 次熔断和 1 次恢复。与 19:52:53 计数比，恢复初期直连暂停 +23,934、代理暂停 +27,613，探测 +274、+115；单出口、代理总额度、直连并发超限均 +0。20:55:09 开始普通 HTTPS 200、指定 ens16 HTTPS 200、127.0.0.1:16954 代理 HTTPS 204、foxray-warp 命名空间绑定隧道确认 warp=on 或 plus，12 项回环 DNS 同轮通过。20:55:48 PC 4/4 通过。两 DNS 计数相差 3 秒，不是从路由放通到自愈的耗时。
+
+**WARP**：故障期间进程持有同一批 3 个 UDP，采样时队列均空。按 journalctl -u warp-svc 同时命中 MASQUE 与 retry 的行数，同长 3,520 秒 v0.9.292 有 313 条，此次只 4 条，最后一条在断连后 37 秒左右；此后仍有网络和门户检测超时。最有力的解释是两次重试行为不同，不能据此认定 WARP 已修复套接字留存，也不能视为完全相同的故障注入。20:55:08 初次恢复样本有 5 个，故障期 3 个全部仍在。
+
+**复验**：以 journalctl -u warp-svc -o short-unix 的断连时间与业务采集分钟质量对齐。读取 /proc、服务组 memory.current、memory.stat、cpu.stat、memory.events 和独立 DNS 状态；历史库用 mode=ro 只读查询。按上述口径复查，不能把网关代测当作真实客户端。恢复后分开记录 DNS、出口、同一批 UDP 和内存变化。现场证据仅保存在本机 output/outage-293-20261219-1956/，包括 samples.jsonl、history.jsonl、checks.jsonl、lan.jsonl、comparelogs.jsonl、heap.jsonl、cw.jsonl、outage.jsonl、followup.jsonl 和 outage-293.png。
+
+**恢复后的可达性与质量要分开**：[WARP 命名空间探测](../backend/internal/gateway/warp_monitor.go) → [latencyWithClient](../backend/internal/gateway/probe.go) 每轮最多 3 次 GET，返回最快的成功值。任一成功即可判该轮成功；[写历史](../backend/internal/gateway/history_intervals.go) → [storeLatencyStats](../backend/internal/gateway/latency_rollup.go) 逐次累加 attempts 和 successes，无可用值才累加 failed。按 node 为 warp、wg: 前缀、其余分别归类。故障窗口上文 0/492 全为 Xray 三节点；WARP 54 轮未知，实际尝试 0，不能当作 162 次失败。恢复后按整桶落窗统计，滚动查询时桶可能还会补入新轮次。
+
+21:34:18 尚未暂停，21:34:28 与 21:34:38 代理 DNS 再次 open=1，第一次恢复探测约 901 ms，21:34:46 第二次探测约 146 ms 成功。期间未新增暂停拒绝或并发拒绝，无法定位到具体出口。峰值并发达到 8 不等于触发限流。
+
+21:38:54–21:47:05 六轮低频分段对照（phases.jsonl），WARP 绑定隧道访问 www.gstatic.com/generate_204 有 1 次解析约 17 ms 后在 10 秒内未完成 TCP 建连；另 5 次 204 耗时 2.96–5.37 秒，慢在 TCP、TLS 和等待首字节，而非解析。同期 Xray 代理同网址 6/6 返回 204，276–356 ms；WARP Cloudflare trace 6/6 返回 200，0.96–2.02 秒。代理本机建连和隧道直连口径不同，仅比端到端，未确认两出口解析到相同地址。50 个重叠样本 WARP UDP 恒 5，PSS 112.19–112.35 MiB，无新增 DNS 熔断；不支持将长尾归因于内存压力或早先短时暂停。不可把独立目标等同现场配置目标，未定位至具体端点。
+
+**恢复后 60 分钟验收（北京时间 20:55:04–21:55:04）**：主机时间加权覆盖 3,600 秒、360 个有效采样，CPU 均值 4.12%、采样峰值 12.74%，MemAvailable 最低 2,595.06 MiB。独立进程详采至 21:55:07 共 354 组，最大间隔 87.94 秒，不能排除间隙内的尖峰。WARP PSS 首末 110.89 → 112.51 MiB，原 3 个 UDP 一直留存且采样时队列为空，总数通常 5，两个采样点为 6；不能据此认定泄漏。Xray PSS 68.18 → 70.24 MiB，CLOSE_WAIT 峰值 6、末值 0。管理服务 PSS 204.36 → 228.12 MiB，需更长基线区分缓存和持续增长。独立 DNS 25.41 → 28.67 MiB，直连新增合并 119、无熔断；代理新增熔断和恢复各 1、无新增拒绝。网关 13 轮各 16 项、PC 5 轮各 4 项均通过，末次 21:55:09。按 21:55:27 查询时落窗的完整桶，WARP 60 轮均有成功，但仅 176/180 次成功；Xray 三节点共 504/504。尾桶仍可能更新。
+
+**后续建议**：保留现有 DNS 限额、官方核心和进程级大页策略。先将网关可用、隧道可用、不同目标可用性分开展示；按实际尝试数展示部分失败与最大成功延迟，不能由历史桶还原真实 P95。分开记录 TCP/TLS/首字节与探测失败阶段。DNS 优先补充按出口的失败组、暂停起止及恢复原因，按匿名聚合判断是否有同请求重试放大；直连熔断时仍需尊重私有路径、策略代次和授权回退。WARP 在隔离环境固定版本与协议，对比全网不可达和仅握手失败，至少三轮追踪同一批套接字、FD 与内存；本次不支持按 FD 自动重启或直接换端点。
+
+## 2026-12-19 · v0.9.293 环境 1 WARP 真连接延迟、开关和单位
+
+- [监控视图](../frontend/src/hubs.tsx)判断单项显示；[warpMonitorLoop](../backend/internal/gateway/warp_monitor.go)只按功能模块、隧道检测策略、时间和运行状态调度。关闭 WARP 模块监控总开关时，[storeMeasurement](../backend/internal/gateway/history_intervals.go)跳过 SQLite 延迟历史，但结果与最多 120 轮近期记录仍由 [writeMetrics](../backend/internal/gateway/app.go)保存到 measurements.json。关闭隧道真连接检测后不再调度新一轮，也阻止新自动端点评估；未取消已在途检测。专用当前隧道和候选测试检查 [validateWarpMetrics](../backend/internal/gateway/warp_metrics.go)，通用手动 /api/probe 显式指定 warp 时 [detect](../backend/internal/gateway/probe.go) 未校验该策略，仍可能探测和记录。常规批量未指定节点时跳过 warp；[配置快照](../backend/internal/gateway/monitor_snapshots.go)当前未复制 mode，不能依据 ordered 分支认定周期任务重复检测。现场未切换任何开关，以上为源码核验。
+- 现场 WARP 显示、模块监控和真连接检测均开启，周期 60 秒、单次超时 10 秒。历史库只读筛选 latency_stats 的 kind=samples、node=warp，图示 21:36:00 对应实际记录 21:36:02–21:40:54。6 轮 18 次，成功 15 次，337–9,073 ms，22,963 ÷ 15 = 1,530.87 ms，去掉最慢一次约 992.14 ms。仅提取近期 WARP 各轮时间、代表值和耗时数组核验：每轮首请求 3 次失败，另 3 次耗时 2,040、9,073、2,252 ms；末次 337–471 ms。详见 warpdetails.jsonl。
+- 21:55:27 及 21:56:06 起使用同一实际目标 Google 204，curl 绑定隧道的 4 次 IPv4 请求均未在 10 秒内完成 TCP 建连；同期经 Xray 均返回 204。但 curl 系统解析路径与隧道探测程序不同。21:57:10、21:57:52 在 foxray-warp 内绑定 CloudflareWARP，按专用拨号器使用相同标记及隧道内 1.1.1.1 解析 A 记录，建立校验证书的 HTTPS 连接，首次 1,555 / 2,223 ms（DNS 241 / 309、TCP 357 / 415、TLS 367 / 755、响应 591 / 743 ms），复用后 350–432 ms。21:58:52 单次 DNS 超时。此为独立 IPv4、HTTP/1.1 分段探测，与 Go 地址选择、重试、协议协商有别。同期实际程序 21:55:54–21:58:53 四轮首请求 1,574–3,050 ms，后两次均 324–427 ms。证明新连接开销和路径波动，原始历史没有分段信息，不能确定 9,073 ms 发生在哪个阶段，也不能锁定特定端点。证据见同目录 google.jsonl、google3.jsonl、google-tunnel.jsonl。
+- [延迟图和近期点](../frontend/src/views.tsx)本地修复单位与精度，补充[显示开关说明](../frontend/src/monitor_items.tsx)。正式构建以模拟 API 在 Chromium 实测 WARP 1440 / 390 px、Xray 和 WireGuard，悬停显示 1.53 s，零值、失败、缺测、微小值、单位切换及开关说明键盘操作通过。截图 output/playwright/latency-293-*、warp-help-293-*。未更改探测或历史逻辑，未部署。
+
+## 2026-12-19 · v0.9.293 环境 1 Xray 低延迟复核，WARP 首访及统一开关（本地待发布）
+
+- 北京时间 22:11:42–43，Xray 与 WARP 均以 Google generate_204 为目标，每 60 秒一轮，单次超时 10 秒，约 300 秒建点。按匿名节点顺序，Xray 的三次耗时为 1779/257/269、1654/263/272、327/145/143 ms；实时最快 257、263、143 ms；单轮均值 768.33、729.67、205 ms。22:12 只读查询时最新存储窗口分别为 768.33（1 轮）、717.08（4 轮）、204.17 ms（2 轮）；窗口尚可能继续更新。证据：output/outage-293-20261219-1956/xraylatency.jsonl。
+- 复核 [periodic → detect → probePortLocked → measureLatency → latencyWithClient](../backend/internal/gateway/probe.go)，Xray 自身代理入口转发 HTTPS 请求，2xx 成功；同轮可复用连接。独立请求复测同目标约 302/144/145 ms，后两次新建连接数为 0。首访与复用请求混合会压低均值，但不能由三次耗时确定具体慢在哪一段，也不能代表所有客户端与站点。[storeMeasurement](../backend/internal/gateway/history_intervals.go) → [storeLatencyStats](../backend/internal/gateway/latency_rollup.go) → [queryLatencyHistory](../backend/internal/gateway/recent_latency.go) 按成功尝试累计；Xray 最近检测取各窗口建点轮代表值。没有更改 Xray 探测、历史均值或评分。
+- 用户选择 WARP 延迟关闭也暂停自动优选，仅允许手动。新版 [initWarpMonitoring](../backend/internal/gateway/warp_monitor.go) → commitMonitorSettings → warpMonitorLoop / [warpAutomatic](../backend/internal/gateway/automatic.go) 共用可取消上下文。旧显示或旧检测任一关闭即迁移为关闭。通用批量只在明确指定时包含 WARP；关闭时手动结果限于任务和端点，不补写延迟历史；速度设置独立。停用期间不清除存量历史。
+- [首访聚合](../backend/internal/gateway/warp_first_latency.go)从原始数组下标 0 取值，不取首个成功。21:36 桶回放均值为 (2040+9073+2252)/3 = 4455 ms，成功 3/6，最慢 9073 ms；旧 15 次成功均值 1530.87 ms。没有数组的旧历史无法回算。图表虚线标识旧口径；同桶重复时间戳不重复计数。
+- 本地 WSL 后端 go test ./... -count=1 -timeout 300s 通过，重点复验 [首访、迁移及快速启停](../backend/internal/gateway/warp_first_latency_test.go)。前端 npm run build 通过，Chromium 用模拟 API 验证 1440、390 px：关闭后改参数、恢复默认、单独保存测速均不重开延迟，暂停提示、首访/旧口径/全失败/无样本、Xray 与 WireGuard 单位通过。图见 output/playwright/warp-first-*、warp-param-*。未部署，未在线验证自动优选运行中取消、实际升级或长周期存储增量。
+
+## 2026-12-19 · v0.9.294 Xray 与 WARP 延迟分项
+
+[探测](../backend/internal/gateway/probe.go)逐请求附加 GotConn 并保留现有 WARP 流归因钩子。首笔失败仍占首访尝试，后续必须全部观察到 Reused 才归入复用，混合重试及未取得连接单列在总体。沿用 3 次预算，不能推断客户端应用或整条上游隧道复用。原有实时最快值与优选不变。[分项窗口](../backend/internal/gateway/latency_phases.go)取代未部署的单独 WARP 首访草稿；升级遇旧窗口新建记录，不推算旧历史。历史读取同快照、同查询预算；[前端](../frontend/src/latency_phases.tsx)按实际成功数加权。复验见[本地验证](VERIFICATION_v0.9.294.md)与[部署记录](DEPLOYMENT_v0.9.294.md)。长期高频写入的额外数据库增量未实测。

@@ -129,6 +129,7 @@ func (a *App) scoutStatus() M {
 		a.rankWarp(protocol, arr(values), policy)
 	}
 	m["policy"] = policy
+	m["latency_enabled"] = a.monitorEnabled("warp", "latency")
 	return m
 }
 func endpointValid(address string) bool {
@@ -198,9 +199,6 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !yes(a.warpMonitorPolicy()["enabled"]) {
-			return nil, errors.New("请先启用 WARP 真连接检测")
-		}
 		if options != nil {
 			options.deep = yes(d["deep"])
 			options.smart = yes(d["smart"]) && options.source == "builtin"
@@ -211,9 +209,6 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		return M{"ok": err == nil, "id": job}, err
 	}
 	if op == "verify-best" {
-		if !yes(a.warpMonitorPolicy()["enabled"]) {
-			return nil, errors.New("请先启用 WARP 真连接检测")
-		}
 		if !yes(d["confirmed"]) {
 			return nil, errors.New("实际优选会短暂切换 WARP，请先确认")
 		}

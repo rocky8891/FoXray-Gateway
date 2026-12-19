@@ -1140,7 +1140,8 @@ function WarpPolicy({
     <Panel>
       <PageHeader
         title="切换模式"
-        description="手动模式保持当前端点；自动模式仅在满足检测、保持时间和改善阈值后切换隔离 WARP"
+        description="手动模式保持当前端点。自动模式需开启 WARP 延迟监控，并满足保持时间和改善阈值。"
+        titleExtra={draft.auto && data?.latency_enabled === false ? <small className="muted">延迟监控已关闭，自动优选已暂停</small> : undefined}
       />
       <div className="form-grid">
         <Field label="优选策略" hint="速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
@@ -1161,7 +1162,7 @@ function WarpPolicy({
         </Field>
         {[
           ["daily_mib", "每日优选测速预算（MiB）", 120],
-          ["interval", "检测间隔（秒）", 600],
+          ["interval", "优选评估间隔（秒）", 600],
           ["hold", "最短保持时间（秒）", 600],
           ["improvement", "改善阈值（%）", 10],
           ["confirmations", "连续确认次数", 2],
@@ -1287,16 +1288,13 @@ function WarpMonitorSettings({ act }: { act: Act }) {
   const r = useResource<Dict>("/api/warp/monitor-policy", 15000);
   const [draft, setDraft] = useState<Dict | null>(null);
   const defaults: Dict = {
-    enabled: true,
     speed_enabled: true,
-    interval: 60,
-    timeout: 10,
-    latency_url: "https://www.google.com/generate_204",
     speed_url: "https://speed.cloudflare.com/__down?bytes=10000000",
     speed_timeout: 15,
     speed_size_mb: 50,
   };
-  const p = { ...defaults, ...(draft || r.data) };
+  const saved = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, r.data?.[key] ?? value]));
+  const p = draft || saved;
   const set = (key: string, value: unknown) => setDraft({ ...p, [key]: value });
   const numeric = (
     key: string,
@@ -1319,30 +1317,9 @@ function WarpMonitorSettings({ act }: { act: Act }) {
   return (
     <Panel className="warp-detection-settings">
       <PageHeader
-        title="隧道检测"
-        description="真连接检测与测速分别控制；仅通过 WARP 隧道检测，不会自动连接隧道。"
+        title="隧道测速"
+        description="测速与延迟监控独立。延迟监控统一在「监控 → 设置 → WARP」配置。"
       />
-      <SettingsSection className="detection-section" title="真连接延迟检测">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!!p.enabled}
-            onChange={(e) => set("enabled", e.target.checked)}
-          />
-          启用真连接延迟检测
-        </label>
-        <Field label="真连接检测地址">
-          <AddressInput
-            kind="latency"
-            value={String(p.latency_url)}
-            onChange={(v) => set("latency_url", v)}
-          />
-        </Field>
-        <div className="form-grid">
-          {numeric("interval", "检测间隔（秒）", 10, 3600, !p.enabled)}
-          {numeric("timeout", "单次超时（秒）", 1, 60, !p.enabled)}
-        </div>
-      </SettingsSection>
       <SettingsSection
         className="detection-section"
         title="速度检测"
@@ -1376,8 +1353,8 @@ function WarpMonitorSettings({ act }: { act: Act }) {
       </SettingsSection>
       <ErrorLine error={r.error} />
       <SaveCard
-        dirty={hasChanges(draft, { ...defaults, ...r.data })}
-        title="隧道检测"
+        dirty={hasChanges(draft, saved)}
+        title="隧道测速"
         disabled={!r.data}
         defaults={() => setDraft(defaults)}
         discard={() => setDraft(null)}

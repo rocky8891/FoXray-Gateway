@@ -29,6 +29,11 @@ func (a *App) monitorItemsSnapshot() M {
 	defer a.monitorMu.RUnlock()
 	return clone(a.monitoringItems)
 }
+func (a *App) publicMonitorItems() M {
+	out := a.monitorItemsSnapshot()
+	delete(out, "_warp_probe")
+	return out
+}
 func (a *App) monitorEnabled(module, item string) bool {
 	a.monitorMu.RLock()
 	defer a.monitorMu.RUnlock()

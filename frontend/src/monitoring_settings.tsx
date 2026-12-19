@@ -330,6 +330,7 @@ export function MonitoringSettings({
               </>
             ) : (
               <>
+                {active === "warp" && <NodeDetectionSettings act={act} module={active} />}
                 <TrafficSettings act={act} module={active} />
                 <DataPolicyCard
                   module={active === "server" ? "host" : active}
@@ -337,7 +338,7 @@ export function MonitoringSettings({
                   title="活动连接"
                   act={act}
                 />
-                <NodeDetectionSettings act={act} module={active} />
+                {active !== "warp" && <NodeDetectionSettings act={act} module={active} />}
               </>
             )}
           </>

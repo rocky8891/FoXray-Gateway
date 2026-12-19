@@ -107,7 +107,7 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	} else if strings.HasPrefix(node, "wg:") {
 		module = "wireguard"
 	}
-	if !a.monitorModuleEnabled(module) {
+	if !a.monitorModuleEnabled(module) || module == "warp" && !a.monitorEnabled("warp", "latency") {
 		return nil
 	}
 	interval := a.historyInterval(module, "latency")
@@ -128,7 +128,12 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	current := !last.Valid || stamp-last.Float64 >= interval
 	if !current {
 		var exists bool
-		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM latency_stats WHERE kind=? AND node=? AND t=?)", table, node, last.Float64).Scan(&exists); err != nil {
+		query := "SELECT EXISTS(SELECT 1 FROM latency_stats WHERE kind=? AND node=? AND t=?)"
+		if !icmp {
+			// Don't merge new first visits into an older all-requests-only window.
+			query += " AND EXISTS(SELECT 1 FROM latency_phases WHERE node=?2 AND t=?3 AND phase=0)"
+		}
+		if err = tx.QueryRow(query, table, node, last.Float64).Scan(&exists); err != nil {
 			return err
 		}
 		// Preserve the old representative point when migrating mid-window.
@@ -148,7 +153,7 @@ func (a *App) storeMeasurement(node string, icmp bool, row M) error {
 	if err = storeLatencyStats(tx, table, node, last.Float64, stamp, row); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err == nil && current {
+	if err = tx.Commit(); err == nil && (current || !icmp) {
 		a.historyChanged("latency", stamp)
 	}
 	return err

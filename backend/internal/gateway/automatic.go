@@ -16,12 +16,20 @@ func (a *App) warpAutomatic() {
 	due := time.Now().Add(time.Minute)
 	var discoverAt time.Time
 	var failures int
+	previous := a.warpBackground()
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
-			if captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") {
+			background := a.warpBackground()
+			if previous != background {
+				previous = background
+				failures = 0
+				due = time.Now().Add(time.Minute)
+				a.resetWarpStreak()
+			}
+			if background == nil || captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") {
 				continue
 			}
 			policy := M{}
@@ -45,7 +53,7 @@ func (a *App) warpAutomatic() {
 			protocol := scoutProtocol(current)
 			state := a.scoutStatus()
 			rows := arr(obj(state["collections"])[protocol])
-			if !yes(a.warpMonitorPolicy()["enabled"]) {
+			if background.Err() != nil {
 				continue
 			}
 			// Existing operator settings continue to gate all automatic work.
@@ -57,6 +65,11 @@ func (a *App) warpAutomatic() {
 				defer func() { finished <- err }()
 				ctx, stop := context.WithTimeout(ctx, 8*time.Minute)
 				defer stop()
+				unregister := context.AfterFunc(background, stop)
+				defer unregister()
+				if background.Err() != nil {
+					return background.Err()
+				}
 				if runDiscovery {
 					port := scoutProtocols[protocol][0]
 					opts, _ := parseWarpDiscoveryOptions(M{"candidate_source": "builtin"}, protocol, port)
@@ -107,7 +120,11 @@ func (a *App) warpAutomatic() {
 				return
 			case err = <-finished:
 			}
-			if err != nil {
+			if background.Err() != nil {
+				failures = 0
+				due = time.Time{}
+				a.resetWarpStreak()
+			} else if err != nil {
 				failures = min(failures+1, 5)
 				due = time.Now().Add(max(interval, time.Minute*time.Duration(1<<failures)))
 				a.resetWarpStreak()
@@ -132,7 +149,7 @@ func (a *App) resetWarpStreak() {
 }
 
 func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M) error {
-	if ctx.Err() != nil || captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") || !yes(a.warpMonitorPolicy()["enabled"]) {
+	if ctx.Err() != nil || captureMaintenanceActive(a.base) || !a.moduleEnabled("warp") || !a.monitorEnabled("warp", "latency") {
 		a.resetWarpStreak()
 		return nil
 	}

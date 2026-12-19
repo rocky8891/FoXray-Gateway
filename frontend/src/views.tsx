@@ -19,7 +19,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { Search } from "lucide-react";
 import { ProductIcon } from "./product_icons";
 import { DEFAULT_DIRECT_DNS, DEFAULT_PROXY_DNS } from "./xray_observation_policy";
-import { ListFilter, ResetFilters, SortHeading } from "./list_controls";
+import { ListFilter, MonitorSearchRow, ResetFilters, SortHeading } from "./list_controls";
 import { MarkAllReadButton, ReadBadge, logReadKeys, switchReadKeys, useReadState } from "./read_state";
 import { hasChanges } from "./settings_save";
 import { ExportButton, PaginatedCards } from "./resource_controls";
@@ -109,9 +109,9 @@ import {
   type Act,
   type Filters,
 } from "./nodes";
-const recentLatencyFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+import { latencyText, latencySeries, LatencyStats, LatencyTip, phases, type Phase } from "./latency_phases";
 
-function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
+function RecentDots({ rows, kind, warp }: { rows: Dict[]; kind: string; warp: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(0);
   useLayoutEffect(() => {
@@ -140,7 +140,7 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
           key={String(r.time) + "-" + i}
           className={
             "dot " +
-            ((
+            (r.first_request && r.latency == null ? "unmeasured" : (
               kind === "https"
                 ? r.ok
                 : r.latency != null && Number(r.latency) >= 0
@@ -148,7 +148,8 @@ function RecentDots({ rows, kind }: { rows: Dict[]; kind: string }) {
               ? ""
               : "bad")
           }
-          title={timestamp(r.time) + " · " + (validMonitorLatency(r.latency) ? recentLatencyFormat.format(r.latency) + " ms" : "检测失败")}
+          title={timestamp(r.time) + " · " + (r.first_request ? "首次访问 " : warp ? "旧口径 " : "") +
+            (validMonitorLatency(r.latency) ? latencyText(r.latency) : r.first_request && r.latency == null ? "未检测" : "检测失败")}
         />
       ))}
     </div>
@@ -186,7 +187,9 @@ export function History({
     [selectedKind, setKind] = useState("https"),
     [target, setTarget] = useState("all"),
     [peerTarget, setPeerTarget] = useState("all");
-  const kind = isWireGuard ? "icmp" : selectedKind;
+  const kind = isWireGuard || !isWarp && selectedKind === "icmp" ? "icmp" : "https";
+  const dual = kind === "https" && (isWarp || selectedKind !== "compare");
+  const [hidden, setHidden] = useState<Phase[]>([]);
 
   const query =
     "/api/latency-history?module=" +
@@ -268,11 +271,18 @@ export function History({
       }).sort(compareRecentWireGuard)
     : nodes;
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
+  const {points, summary, keys} = latencySeries(!dual ? [] : isWarp ? [series.warp || []] : nodes.map(n => series[n.id] || []));
+  const enabledKeys = keys.filter(k => !hidden.includes(k));
+  const visible = enabledKeys.length ? enabledKeys : keys;
+  const toggle = (key: Phase) => {
+    const next = visible.includes(key) ? visible.filter(k => k !== key) : [...visible, key];
+    setHidden(next.length ? keys.filter(k => !next.includes(k)) : []);
+  };
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
     Number(data?.end || Date.now() / 1000),
   ];
-  const chart = nodes
+  const chart = dual ? points : nodes
     .flatMap((n) => data?.series[n.id] || [])
     .map((r) => ({ time: r.time }))
     .sort((a, b) => Number(a.time) - Number(b.time));
@@ -300,7 +310,14 @@ export function History({
             ? "排序控件调整曲线图例。最近检测按有效延迟升序排列，检测失败与待检测随后，未启用排最后。"
             : "最近检测显示最新记录，时间范围用于历史曲线。"}
         />
-        <FilterBar
+        {isWarp ? (
+          <MonitorSearchRow
+            refresh={<Button onClick={() => { void refresh(); void recent.refresh(); }}><RefreshCw size={14} /> 刷新</Button>}
+            reset={<ResetFilters active={timeRange.isChanged} summary={timeRange.label} onClick={timeRange.reset} />}
+            sort={null}
+            range={<TimeRangeControl range={timeRange} />}
+          >{null}</MonitorSearchRow>
+        ) : <FilterBar
           state={state}
           value={filters}
           onChange={setFilters}
@@ -375,19 +392,20 @@ export function History({
             </select>
           </Field>}
           {!isWireGuard && <Field label="指标">
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="https">真连接延迟</option>
-              {!isWarp && <option value="icmp">ICMP 延迟</option>}
+            <select value={selectedKind} onChange={(e) => setKind(e.target.value)}>
+              <option value="https">首访与复用</option>
+              <option value="compare">真连接 · 按节点对比</option>
+              <option value="icmp">ICMP 延迟</option>
             </select>
           </Field>}
-        </FilterBar>
+        </FilterBar>}
 
         <ErrorLine error={error || recent.error} />
       </Panel>
       <div className="monitor-view-layout" data-module={module} data-view="latency">
         <Panel className="monitor-chart-card">
           <PageHeader
-            title={kind === "https" ? "真连接延迟" : "ICMP 延迟"}
+            title={dual ? "首访与复用延迟" : kind === "https" ? "真连接延迟" : "ICMP 延迟"}
             icon={
               kind === "https" ? (
                 <TrueLatencyIcon size={20} />
@@ -396,7 +414,7 @@ export function History({
               )
             }
             tone={kind === "https" ? "blue" : "purple"}
-            titleExtra={
+            titleExtra={dual ? <LatencyStats summary={summary}/> :
               <div className="inline-metrics chart-inline-stats">
                 <span>
                   <NodeManagementIcon size={14} className="traffic-total" />
@@ -412,7 +430,9 @@ export function History({
                 </span>
               </div>
             }
-            description={kind === "https" ? "按成功请求加权。旧记录仅有当轮代表值，尝试次数未知。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+            description={dual
+              ? "每轮最多 3 次。首访取第一笔，复用只统计确认沿用连接的后续请求。按筛选范围内成功请求数加权；成功率包含重连和失败，排除未测与旧数据。旧口径为原真连接均值。点击图例切换曲线，最近检测显示每个时段最后一轮的首访。"
+              : kind === "https" ? "每轮最多请求 3 次。曲线显示时间段内成功请求的平均耗时，包含建连、握手和响应时间；复用连接时无需重新握手。旧记录仅有当轮代表值。全部失败时保留断点。" : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
           />
           <div className="host-chart">
             {chart.length ? (
@@ -437,18 +457,29 @@ export function History({
                     domain={[0, "auto"]}
                     stroke="var(--muted)"
                   />
-                  <Tooltip
+                  {dual ? <Tooltip filterNull={false} content={({active,activeIndex}) =>
+                    active ? <LatencyTip point={points[Number(activeIndex)]} visible={visible}/> : null
+                  }/> : <Tooltip
                     labelFormatter={(v) => timestamp(v)}
-                    contentStyle={{
-                      background: "var(--card)",
-                      border: "1px solid var(--line)",
-                      borderRadius: "var(--radius)",
-                    }}
-                  />
-                  <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
+                    formatter={(value) => latencyText(value)}
+                    contentStyle={{background: "var(--card)", border: "1px solid var(--line)", borderRadius: "var(--radius)"}}
+                  />}
+                  {dual ? <Legend height={24} content={() => <div className="phase-legend">
+                    {keys.map(key => <button key={key} type="button" aria-pressed={visible.includes(key)} onClick={() => toggle(key)}>
+                      <i style={{borderColor: phases[key].color, borderTopStyle: key === "legacy" ? "dashed" : "solid"}} />
+                      {phases[key].name}
+                    </button>)}
+                  </div>}/> : <Legend height={24} itemSorter={isWireGuard || usesMonitorLatencyOrder
                     ? (item) => legendOrder.get(String(item.dataKey)) ?? nodes.length
-                    : "value"} />
-                  {nodes.map((n, i) => (
+                    : "value"} />}
+                  {dual && visible.map(key => <Line key={key} name={phases[key].name} dataKey={key}
+                    stroke={phases[key].color} strokeWidth={1.8} strokeDasharray={key === "legacy" ? "5 4" : undefined}
+                    dot={({cx,cy,index}) => {
+                      const isolated = points[index-1]?.[key] == null && points[index+1]?.[key] == null;
+                      if (cx == null || cy == null || points[index]?.[key] == null || (!isolated && points.length >= 60)) return null;
+                      return <circle key={index} cx={cx} cy={cy} r={2} fill={phases[key].color}/>;
+                    }} connectNulls={false} isAnimationActive={false}/>)}
+                  {!dual && nodes.map((n, i) => (
                     <Line
                       key={n.id}
                       data={(data?.series[n.id] || []).map((r) => ({
@@ -510,7 +541,7 @@ export function History({
                   </span>
                   {isWireGuard && !rows.length
                     ? <small className="muted">{status}</small>
-                    : <RecentDots rows={rows} kind={kind} />}
+                    : <RecentDots rows={rows} kind={kind} warp={isWarp} />}
                 </div>
               );
             })}

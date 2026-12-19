@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -138,6 +140,7 @@ func latencyWithClient(ctx context.Context, client *http.Client, target string) 
 		return result
 	}
 	samples := []int{}
+	reuseMask := 0
 	minValue, success := math.MaxInt, 0
 	for i := 0; i < 3; i++ {
 		if i > 0 {
@@ -149,7 +152,17 @@ func latencyWithClient(ctx context.Context, client *http.Client, target string) 
 			}
 		}
 		started := time.Now()
-		req, _ := http.NewRequestWithContext(ctx, "GET", target, nil)
+		// A retry or redirect can use both an idle socket and a new one.
+		// Only count an observed, exclusively reused connection as warm.
+		var connections atomic.Uint32
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			if info.Reused {
+				connections.Or(1)
+			} else {
+				connections.Or(2)
+			}
+		}}
+		req, _ := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), "GET", target, nil)
 		req.Header.Set("User-Agent", "FoXrayGateway/"+Version)
 		res, e := client.Do(req)
 		result["attempts_actual"] = i + 1
@@ -166,6 +179,10 @@ func latencyWithClient(ctx context.Context, client *http.Client, target string) 
 			}
 		}
 		samples = append(samples, value)
+		if i > 0 && connections.Load() == 1 {
+			reuseMask |= 1 << i
+		}
+		result["latency_reuse_mask"] = reuseMask
 		result["latency_probe_samples"] = samples
 	}
 	result["latency_probe_samples"] = samples
@@ -321,7 +338,8 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 			eps = append(eps, e)
 		}
 	}
-	if (selected["warp"] || len(ids) == 0 && str(c["mode"]) == "ordered") && a.moduleEnabled("warp") {
+	// WARP has its own periodic scheduler. Only explicit requests join this batch.
+	if selected["warp"] && a.moduleEnabled("warp") {
 		found := false
 		for _, e := range eps {
 			found = found || str(e["id"]) == "warp"
@@ -358,6 +376,7 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 			parallel = 1
 		}
 	}
+	origin := a.warpBackground()
 	gate := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	passed := 0
@@ -423,45 +442,7 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 					}
 				}
 			}
-			a.mu.Lock()
-			old := a.results[identity]
-			if old == nil {
-				old = M{}
-			}
-			if speed {
-				old["speed_time"], old["speed_ok"], old["speed_error"] = result["time"], result["ok"], result["error"]
-				if yes(result["ok"]) {
-					old["last_speed"], old["last_speed_time"], old["last_speed_source"] = result["speed"], result["time"], result["source"]
-				}
-			} else {
-				for _, k := range []string{"last_speed", "last_speed_time", "last_speed_source", "speed", "speed_time", "speed_ok"} {
-					if old[k] != nil {
-						result[k] = old[k]
-					}
-				}
-				result["failures"], result["success_streak"] = 0, 0
-				if yes(result["ok"]) {
-					result["success_streak"] = num(old["success_streak"]) + 1
-				}
-				if !yes(result["ok"]) {
-					result["failures"] = num(old["failures"]) + 1
-				}
-				old = result
-				h := a.history[identity]
-				h = append(h, M{"time": result["time"], "ok": result["ok"], "latency": result["latency"], "probe_count": result["probe_count"], "probe_successes": result["probe_successes"]})
-				if len(h) > 120 {
-					h = h[len(h)-120:]
-				}
-				a.history[identity] = h
-			}
-			a.results[identity] = old
-			a.mu.Unlock()
-			if !speed {
-				_ = a.storeMeasurement(identity, false, result)
-				if result["packet_loss_at"] != nil {
-					_ = a.storeMeasurement(identity, true, result)
-				}
-			}
+			a.recordProbeResult(origin, identity, speed, result)
 			if yes(result["ok"]) {
 				countMu.Lock()
 				passed++
@@ -490,6 +471,56 @@ func (a *App) detect(ctx context.Context, j *Job, speed bool, ids []string) erro
 	}
 	return taskCompletionError(passed, len(eps), fmt.Sprintf("检测完成，成功%d项，失败%d项", passed, len(eps)-passed))
 }
+
+func (a *App) recordProbeResult(origin context.Context, identity string, speed bool, result M) {
+	if identity == "warp" && !speed {
+		a.monitorWriteMu.Lock()
+		defer a.monitorWriteMu.Unlock()
+		if !a.warpRecordingActive(origin) {
+			return
+		}
+	}
+	a.mu.Lock()
+	old := a.results[identity]
+	if old == nil {
+		old = M{}
+	}
+	if speed {
+		old["speed_time"], old["speed_ok"], old["speed_error"] = result["time"], result["ok"], result["error"]
+		if yes(result["ok"]) {
+			old["last_speed"], old["last_speed_time"], old["last_speed_source"] = result["speed"], result["time"], result["source"]
+		}
+	} else {
+		for _, k := range []string{"last_speed", "last_speed_time", "last_speed_source", "speed", "speed_time", "speed_ok"} {
+			if old[k] != nil {
+				result[k] = old[k]
+			}
+		}
+		result["failures"], result["success_streak"] = 0, 0
+		if yes(result["ok"]) {
+			result["success_streak"] = num(old["success_streak"]) + 1
+		}
+		if !yes(result["ok"]) {
+			result["failures"] = num(old["failures"]) + 1
+		}
+		old = result
+		h := a.history[identity]
+		h = append(h, M{"time": result["time"], "ok": result["ok"], "latency": result["latency"], "probe_count": result["probe_count"], "probe_successes": result["probe_successes"]})
+		if len(h) > 120 {
+			h = h[len(h)-120:]
+		}
+		a.history[identity] = h
+	}
+	a.results[identity] = old
+	a.mu.Unlock()
+	if !speed {
+		_ = a.storeMeasurement(identity, false, result)
+		if result["packet_loss_at"] != nil {
+			_ = a.storeMeasurement(identity, true, result)
+		}
+	}
+}
+
 func (a *App) periodic() {
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()

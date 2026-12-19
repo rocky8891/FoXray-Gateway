@@ -83,7 +83,15 @@ func (a *App) recentLatency(ctx context.Context, q url.Values) M {
 		var parts []string
 		var args []any
 		for _, node := range batch {
-			parts = append(parts, "SELECT * FROM (SELECT node,t,latency FROM "+table+" WHERE node=? ORDER BY t DESC LIMIT ?)")
+			if table == "samples" {
+				parts = append(parts, `SELECT * FROM (SELECT s.node,COALESCE(a.last,s.t) AS t,
+ CASE WHEN f.t IS NULL THEN s.latency ELSE f.latest END AS latency, f.t IS NOT NULL
+ FROM samples s LEFT JOIN latency_phases f ON f.node=s.node AND f.t=s.t AND f.phase=0
+ LEFT JOIN latency_stats a ON a.kind='samples' AND a.node=s.node AND a.t=f.t
+ WHERE s.node=? ORDER BY s.t DESC LIMIT ?)`)
+			} else {
+				parts = append(parts, "SELECT * FROM (SELECT node,t,latency,0 FROM "+table+" WHERE node=? ORDER BY t DESC LIMIT ?)")
+			}
 			args = append(args, node, limit)
 		}
 		rows, err := tx.QueryContext(ctx, strings.Join(parts, " UNION ALL ")+" ORDER BY node,t", args...)
@@ -94,11 +102,15 @@ func (a *App) recentLatency(ctx context.Context, q url.Values) M {
 			var node string
 			var stamp float64
 			var latency sql.NullFloat64
-			if err = rows.Scan(&node, &stamp, &latency); err != nil {
+			var initial bool
+			if err = rows.Scan(&node, &stamp, &latency, &initial); err != nil {
 				rows.Close()
 				return failure
 			}
 			item := M{"time": stamp, "ok": latency.Valid && latency.Float64 >= 0}
+			if initial {
+				item["first_request"] = true
+			}
 			if latency.Valid {
 				item["latency"] = latency.Float64
 			}
@@ -137,6 +149,13 @@ func (a *App) queryLatencyHistory(ctx context.Context, q url.Values, start, end 
 	series := M{}
 	points := 0
 	for _, node := range nodes {
+		var phases map[int64][2]M
+		if table == "samples" {
+			phases, err = queryLatencyPhases(ctx, tx, node, start, end, width)
+			if err != nil {
+				return failure
+			}
+		}
 		query, args, err := latencyHistorySQL(ctx, tx, table, node, start, end, width)
 		if err != nil {
 			return failure
@@ -177,6 +196,9 @@ func (a *App) queryLatencyHistory(ctx context.Context, q url.Values, start, end 
 			}
 			if attempts > 0 {
 				row["success_pct"] = 100 * float64(successes) / float64(attempts)
+			}
+			if pair, ok := phases[bucket]; ok {
+				row["first"], row["reuse"] = pair[0], pair[1]
 			}
 			items = append(items, row)
 		}

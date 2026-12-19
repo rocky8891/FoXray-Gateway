@@ -458,7 +458,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/monitoring/probe-intervals":
 		writeResponse(w, 200, a.probeIntervals(q.Get("module")))
 	case path == "/api/monitoring/items":
-		writeResponse(w, 200, a.monitorItemsSnapshot())
+		writeResponse(w, 200, a.publicMonitorItems())
 	case path == "/api/monitoring/modules":
 		writeResponse(w, 200, a.monitorModules())
 	case path == "/api/monitoring/topology":

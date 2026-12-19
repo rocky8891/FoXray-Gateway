@@ -178,6 +178,7 @@ func (a *App) commitMonitorSettings(next M, details bool) error {
 	a.configureObservationStores(next, generation)
 	a.monitorMu.Lock()
 	a.monitoringItems = next
+	a.updateWarpMonitorContextLocked()
 	a.monitorMu.Unlock()
 	if details {
 		a.detailGate.Unlock()
@@ -265,7 +266,7 @@ func (p topologyLane) ttl() time.Duration { return time.Duration(p.minutes) * ti
 // Epochs are transient, only exposed on the state stream so a paused browser
 // can discard a frozen snapshot even after a complete off/on cycle.
 func (a *App) monitorStateSnapshot() M {
-	out := a.monitorItemsSnapshot()
+	out := a.publicMonitorItems()
 	_, dns := a.dnsObservationMode()
 	p := &a.proxyObservations
 	p.mu.Lock()

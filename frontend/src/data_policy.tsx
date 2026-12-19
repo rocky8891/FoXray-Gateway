@@ -186,6 +186,7 @@ export function DataPolicyCard({
               onChange={e => setHistoryDraft(e.target.value)}
             />
           </Field>
+          {probe?.timeoutField}
           {fields}
           {(
             [
@@ -212,6 +213,7 @@ export function DataPolicyCard({
             </Field>
           ))}
         </div>
+        {probe?.targetField}
         {notice && <p className="feedback-message fair" role="status">{notice}</p>}
       </SettingsSection>
       <ErrorLine error={(showError && error) || resource.error || probe?.error} />
@@ -223,7 +225,7 @@ export function DataPolicyCard({
           if (!loaded) return;
           setShowError(false);
           extraDefaults?.();
-          probe?.apply(daily.probe);
+          probe?.apply(daily.probe, true);
           const defaultHistory = probe ? daily.latency : daily.history;
           setHistoryDraft(!globalHistory && inheritedHistory === defaultHistory ? "" : String(defaultHistory));
           const global = record(resource.data?.global);

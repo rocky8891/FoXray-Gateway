@@ -63,14 +63,14 @@ func (a *App) verifyWarpSelection(ctx context.Context, j *Job, protocol string, 
 	mode := warpMode(policy)
 	threshold := num(first(policy["improvement"], 10))
 	canSwitch := func() bool {
-		if ctx.Err() != nil || captureMaintenanceActive(a.base) || !yes(monitor["enabled"]) || !reflect.DeepEqual(monitor, a.warpMonitorPolicy()) {
+		if ctx.Err() != nil || captureMaintenanceActive(a.base) || !reflect.DeepEqual(monitor, a.warpMonitorPolicy()) {
 			return false
 		}
 		if j.Source != "automatic" {
 			return true
 		}
 		live := obj(a.scoutStatus()["policy"])
-		return yes(live["auto"]) && reflect.DeepEqual(policy, live) && a.moduleEnabled("warp")
+		return a.monitorEnabled("warp", "latency") && yes(live["auto"]) && reflect.DeepEqual(policy, live) && a.moduleEnabled("warp")
 	}
 	if !canSwitch() {
 		return errors.New("已取消自动切换")

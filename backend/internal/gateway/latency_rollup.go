@@ -15,7 +15,15 @@ func installLatencyHistory(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS latency_stats(
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS latency_phases(
+ node TEXT NOT NULL,t REAL NOT NULL,phase INTEGER NOT NULL,rounds INTEGER NOT NULL,
+ attempts INTEGER NOT NULL,successes INTEGER NOT NULL,total REAL NOT NULL,low REAL,high REAL,latest REAL,
+ PRIMARY KEY(node,t,phase)) WITHOUT ROWID;
+ CREATE TRIGGER IF NOT EXISTS latency_phases_delete AFTER DELETE ON samples
+ BEGIN DELETE FROM latency_phases WHERE node=OLD.node AND t=OLD.t; END;
+ CREATE TRIGGER IF NOT EXISTS latency_phases_update AFTER UPDATE ON samples
+ BEGIN DELETE FROM latency_phases WHERE node=OLD.node AND t=OLD.t; END;
+ CREATE TABLE IF NOT EXISTS latency_stats(
  kind TEXT,node TEXT,t REAL,last REAL,rounds INTEGER,failed INTEGER,attempts INTEGER,successes INTEGER,
  total REAL,weight INTEGER,low REAL,high REAL,unknown INTEGER,
  PRIMARY KEY(kind,node,t)) WITHOUT ROWID;
@@ -120,6 +128,11 @@ func storeLatencyStats(tx *sql.Tx, table, node string, t, stamp float64, row M) 
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		return nil
+	}
+	if table == "samples" {
+		if err := storeLatencyPhases(tx, node, t, row); err != nil {
+			return err
+		}
 	}
 	_, err = tx.Exec(`INSERT INTO latency_dirty SELECT ?,?,CAST(?/900 AS INTEGER)*900
  WHERE EXISTS (SELECT 1 FROM latency_coverage WHERE kind=? AND node=? AND since<=?)

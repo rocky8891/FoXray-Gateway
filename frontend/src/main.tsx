@@ -471,9 +471,9 @@ function App() {
         receive?.(result);
         const messages: Record<string, string> = {
           "/api/monitoring/probe-intervals":
-            "检测间隔已保存，检测开关保持原状态。",
+            "检测参数已保存，检测开关保持原状态。",
           "/api/monitoring/modules":
-            "监控总开关已保存并生效，单项设置与主动探测策略保持不变。",
+            "监控总开关已保存并生效，已保留各项设置。",
           "/api/monitoring/display": "显示设置已保存并生效。",
           "/api/monitoring/presentation": "页面时间范围与卡片布局已保存。",
           "/api/traffic/history-policy":

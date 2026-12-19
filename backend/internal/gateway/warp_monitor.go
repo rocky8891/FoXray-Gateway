@@ -7,23 +7,69 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"time"
 )
 
+// Migrate in memory only. The next monitoring save persists a single switch.
+func (a *App) initWarpMonitoring(unreadable bool) {
+	if _, migrated := a.monitoringItems["_warp_probe"]; !migrated {
+		old := clone(obj(a.settings["warp_monitor"]))
+		if unreadable || old["enabled"] == false {
+			obj(a.monitoringItems["warp"])["latency"] = false
+		}
+		delete(old, "enabled")
+		a.monitoringItems["_warp_probe"] = old
+	}
+	a.updateWarpMonitorContextLocked()
+}
+
+func (a *App) updateWarpMonitorContextLocked() {
+	on := obj(a.monitoringItems["_modules"])["warp"] != false && obj(a.monitoringItems["warp"])["latency"] != false
+	if !on && a.stopWarpMonitor != nil {
+		a.stopWarpMonitor()
+		a.warpMonitorCtx, a.stopWarpMonitor = nil, nil
+	} else if on && a.warpMonitorCtx == nil && a.ctx != nil {
+		a.warpMonitorCtx, a.stopWarpMonitor = context.WithCancel(a.ctx)
+	}
+}
+
+func (a *App) warpBackground() context.Context {
+	a.monitorMu.RLock()
+	defer a.monitorMu.RUnlock()
+	return a.warpMonitorCtx
+}
+
+// Call with monitorWriteMu held so saving the switch cannot race publication.
+func (a *App) warpRecordingActive(origin context.Context) bool {
+	return origin != nil && origin.Err() == nil && origin == a.warpBackground()
+}
+
 func (a *App) warpMonitorPolicy() M {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	p := M{"enabled": true, "speed_enabled": true, "interval": 60, "timeout": 10, "latency_url": "https://www.google.com/generate_204", "speed_url": "https://speed.cloudflare.com/__down?bytes=10000000", "speed_timeout": 15, "speed_size_mb": 50}
+	a.mu.RLock()
 	for k, v := range obj(a.settings["warp_monitor"]) {
 		p[k] = v
 	}
+	a.mu.RUnlock()
+	a.monitorMu.RLock()
+	defer a.monitorMu.RUnlock()
+	for k, v := range obj(a.monitoringItems["_warp_probe"]) {
+		p[k] = v
+	}
+	if a.monitoringItems != nil {
+		p["enabled"] = obj(a.monitoringItems["warp"])["latency"] != false
+	}
 	return p
 }
-func (a *App) saveWarpMonitor(p M) error {
-	p = clone(p)
-	if _, exists := p["speed_enabled"]; !exists {
-		p["speed_enabled"] = true
+func (a *App) saveWarpMonitor(input M) error {
+	a.monitorWriteMu.Lock()
+	defer a.monitorWriteMu.Unlock()
+	p := a.warpMonitorPolicy()
+	for k, v := range input {
+		if _, ok := p[k]; !ok {
+			return errors.New("隧道检测设置包含未知字段")
+		}
+		p[k] = v
 	}
 	if _, ok := p["speed_enabled"].(bool); !ok {
 		return errors.New("速度检测启用状态无效")
@@ -45,15 +91,11 @@ func (a *App) saveWarpMonitor(p M) error {
 			return errors.New("检测地址须为 HTTP(S)")
 		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	old := a.settings["warp_monitor"]
-	a.settings["warp_monitor"] = clone(p)
-	if e := writeJSON(filepath.Join(a.base, "manager-settings.json"), a.settings); e != nil {
-		a.settings["warp_monitor"] = old
-		return e
-	}
-	return nil
+	next := a.monitorItemsSnapshot()
+	obj(next["warp"])["latency"] = p["enabled"]
+	delete(p, "enabled")
+	next["_warp_probe"] = p
+	return a.commitMonitorSettings(next, false)
 }
 
 // RunWarpProbe is a short-lived helper executed inside the WARP network namespace.
@@ -153,7 +195,8 @@ func (a *App) warpMonitorLoop() {
 				next = time.Now().Add(time.Duration(max(1., interval)) * time.Second)
 			}
 			lastInterval = interval
-			if !a.moduleEnabled("warp") || !yes(p["enabled"]) || time.Now().Before(next) {
+			ctx := a.warpBackground()
+			if ctx == nil || !a.moduleEnabled("warp") || time.Now().Before(next) {
 				continue
 			}
 			next = nextMonitorSlot(next, time.Now(), time.Duration(num(p["interval"]))*time.Second)
@@ -165,32 +208,43 @@ func (a *App) warpMonitorLoop() {
 			}
 			r := M{"ok": false, "latency": -1, "time": now(), "error": "WARP 隧道未连接"}
 			if yes(a.warp()["connected"]) {
-				r = a.isolatedWarpProbeMode(a.ctx, "latency", false)
+				r = a.isolatedWarpProbeMode(ctx, "latency", false)
 				if yes(r["busy"]) {
 					continue
 				}
 			}
-			a.mu.Lock()
-			old := a.results["warp"]
-			if old == nil {
-				old = M{}
-			}
-			if yes(r["ok"]) {
-				old["failures"] = 0
-			} else {
-				old["failures"] = num(old["failures"]) + 1
-			}
-			for k, v := range r {
-				old[k] = v
-			}
-			a.results["warp"] = old
-			a.history["warp"] = append(a.history["warp"], clone(r))
-			if len(a.history["warp"]) > 120 {
-				a.history["warp"] = a.history["warp"][len(a.history["warp"])-120:]
-			}
-			a.mu.Unlock()
-			_ = a.storeMeasurement("warp", false, r)
-			a.saveMetrics()
+			a.recordWarpRound(ctx, r)
 		}
 	}
+}
+
+func (a *App) recordWarpRound(ctx context.Context, r M) {
+	// Serialize publication, not network I/O, with saving the switch. An old
+	// probe cannot commit after a fast off/on cycle.
+	a.monitorWriteMu.Lock()
+	defer a.monitorWriteMu.Unlock()
+	if !a.warpRecordingActive(ctx) {
+		return
+	}
+	a.mu.Lock()
+	old := a.results["warp"]
+	if old == nil {
+		old = M{}
+	}
+	if yes(r["ok"]) {
+		old["failures"] = 0
+	} else {
+		old["failures"] = num(old["failures"]) + 1
+	}
+	for k, v := range r {
+		old[k] = v
+	}
+	a.results["warp"] = old
+	a.history["warp"] = append(a.history["warp"], clone(r))
+	if len(a.history["warp"]) > 120 {
+		a.history["warp"] = a.history["warp"][len(a.history["warp"])-120:]
+	}
+	a.mu.Unlock()
+	_ = a.storeMeasurement("warp", false, r)
+	a.saveMetrics()
 }

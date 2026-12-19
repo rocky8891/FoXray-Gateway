@@ -263,7 +263,7 @@ function GlobalPresentationSettings({ act }: { act: Act }) {
     <Panel className="presentation-settings monitor-master-settings">
       <PageHeader
         title="监控总开关"
-        description="控制各模块监控的采集、保存和显示；保留单项设置与已有历史，不停用转发服务，主动探测策略保持独立。关闭实时拓扑会停止 DNS 和代理两类拓扑采集并清空内存记录。重新开启后恢复各自设置。"
+        description="控制各模块监控的采集、保存和显示，保留单项设置与已有历史。关闭 WARP 监控也暂停周期检测和自动优选，仍可手动检测。其他模块的主动探测独立控制。关闭实时拓扑会停止 DNS 和代理两类拓扑采集并清空内存记录。"
       />
       <SettingsSection>
         <div className="monitor-master-switches">

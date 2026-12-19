@@ -13,7 +13,7 @@ func (a *App) probeIntervals(module string) M {
 		return M{"interval": a.cfg["interval"], "enabled": latencyDetectionEnabled(a.cfg), "icmp_interval": a.icmp["interval"], "icmp_enabled": a.icmp["enabled"], "min": 0, "max": 3600}
 	case "warp":
 		p := a.warpMonitorPolicy()
-		return M{"interval": p["interval"], "enabled": p["enabled"], "min": 10, "max": 3600}
+		return M{"interval": p["interval"], "enabled": a.monitorEnabled("warp", "latency"), "timeout": p["timeout"], "latency_url": p["latency_url"], "min": 10, "max": 3600}
 	case "wireguard":
 		p := a.wgMonitorPolicy()
 		return M{"interval": p["interval"], "enabled": p["enabled"], "min": 10, "max": 3600}
@@ -29,7 +29,7 @@ func (a *App) saveProbeIntervals(module string, data M, uiAction ...string) erro
 		return errors.New("检测模块无效")
 	}
 	for key := range data {
-		if key != "interval" && !(module == "xray" && key == "icmp_interval") {
+		if key != "interval" && !(module == "xray" && key == "icmp_interval") && !(module == "warp" && (key == "timeout" || key == "latency_url")) {
 			return errors.New("检测间隔包含未知字段")
 		}
 	}
@@ -38,6 +38,9 @@ func (a *App) saveProbeIntervals(module string, data M, uiAction ...string) erro
 			return errors.New("检测间隔允许范围：0～3600秒，0表示暂停周期检测")
 		}
 		return errors.New("检测间隔允许范围：10～3600秒")
+	}
+	if module == "warp" {
+		return a.saveWarpMonitor(data)
 	}
 	if module == "xray" {
 		if _, err := integer(data["icmp_interval"], 0, 3600); err != nil {

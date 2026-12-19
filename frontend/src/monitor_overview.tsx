@@ -789,7 +789,8 @@ export function ServiceOverviewCards({
                   }
                   rows={serviceRows}
                   count={!paused && summary.available ? summary.count : null}
-                  latency={!paused ? node?.metrics.latency_ms : undefined}
+                  latency={!paused && (module !== "warp" || record(record(state.monitoring_items).warp).latency !== false)
+                    ? node?.metrics.latency_ms : undefined}
                   paused={paused}
                 />
               </div>
