@@ -450,3 +450,9 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - [批次](../backend/internal/gateway/probe.go)起点在并发排队前确定，[写入](../backend/internal/gateway/history_intervals.go)按固定间隔比较批次所在时段，同一事务的延迟统计和分项仍共用窗口。真实完成时间保留在 last；[查询](../backend/internal/gateway/recent_latency.go)按记录间隔整数倍归组，将末窗口完成时间作为 last_probe_at。没有新增探测、迁移或回填。历史旧窗口内部的实际每次耗时和时刻不能还原。
 - [节点图](../frontend/src/node_latency_chart.tsx)按统一时间网格在当前时段内选曲线，空位只用于定位和断线。可选 1–5 个节点；同一节点整段统计使用相同的统计函数，不跨节点合并。无复用样本不代表请求失败。长时段的 P95 仍随展示粒度变化。
 - [回归](../backend/internal/gateway/latency_alignment_test.go)：同批 1198 秒开始，1199 与 1203 秒完成，均归到 900 秒起始的窗口；相同完成记录重放不重复计数。复验和限制见[验收](VERIFICATION_v0.9.296.md)。
+
+## 2026-12-20 · v0.9.297 · 延迟图提示与 WARP 默认曲线
+
+- 原 [Xray 节点图](../frontend/src/node_latency_chart.tsx)按时间轴中点决定反向贴边，提示框到选点距离随图宽变化。改由 PointerLayer 的同一组坐标绘制时间线、高亮点、定位提示框；高度随内容变化，容器窄于 720 px 时移至图下。
+- [History](../frontend/src/views.tsx) 对 [latencySeries](../frontend/src/latency_phases.tsx) 已有的分项数据只切换可见曲线；默认与重置同时显示复用和首访，旧口径单独保留，不新增请求或记录。
+- 正式前端构建配合模拟 API 在 Chromium 复验：移动光标至左、中、右、缺测及零值，固定后改变窗口宽度，时间线与提示框横向间距约 12 px、未越界；390 px 触屏点按后在图下显示。WARP 核对新旧混合、仅新、仅旧三种数据的图例选中状态、实际曲线数量和重置。仅验证本地展示，未在生产环境复验。

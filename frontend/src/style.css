@@ -7242,13 +7242,12 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 
 .recent-node-list .dots .dot.partial {background:var(--fair, #e29b38);}
 .node-plot-hit { cursor: crosshair; touch-action: pan-y; }
-.node-readout { position: relative; height: 0; z-index: 3; pointer-events: none; }
+.node-readout { position: relative; z-index: 3; pointer-events: none; }
+.node-tip-anchor { position: absolute; width: var(--tip-width); transform: translateY(var(--tip-shift)); }
 .node-readout .node-tip {
-  position: absolute; bottom: 52px; right: 12px; width: 300px;
   font-variant-numeric: tabular-nums; line-height: 1.6; overflow-wrap: anywhere;
   box-shadow: 0 6px 20px #0002;
 }
-.node-readout.on-left .node-tip { right: auto; left: 58px; }
 .node-tip b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; }
 .node-tip small { display:block; color:var(--muted); font-size:12px; margin-bottom:4px; }
 .node-tip small:last-of-type { border-top:1px solid var(--line); padding-top:6px; margin-top:6px; }
@@ -7274,8 +7273,8 @@ dialog:modal > .task-toast .task-toast-label { white-space: normal; overflow-wra
 .node-compare label { display:flex; align-items:center; gap:6px; cursor:pointer; }
 .node-compare input[type=checkbox] { flex:none; }
 @container monitor-card (width < 720px) {
-  .node-readout { height:auto; }
-  .node-readout .node-tip { position:static; width:100%; margin:4px 0 10px; box-shadow:none; }
+  .node-tip-anchor { position:static; width:100%; transform:none; }
+  .node-readout .node-tip { margin:4px 0 10px; box-shadow:none; }
   .node-compare :is(th,td):first-child { width:32%; }
   .node-compare :is(th,td) { font-size:12px; padding:6px 2px; }
 }

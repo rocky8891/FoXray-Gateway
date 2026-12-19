@@ -198,7 +198,7 @@ export function History({
   const healthOnly = isWarp ? monitor._warp_health_only : state.config.latency_health_only;
   const byNode = !isWarp && kind === "https";
   const nodeMetric = selectedKind==="first" ? "首次访问" : selectedKind==="compare" ? "全部请求" : "连接复用";
-  const [hidden, setHidden] = useState<Phase[]>(["first","legacy"]);
+  const [selectedPhases, setSelectedPhases] = useState<Phase[] | null>(null);
 
   const query =
     "/api/latency-history?module=" +
@@ -283,11 +283,13 @@ export function History({
   const legendOrder = new Map(nodes.map((node, index) => [node.id, index]));
   const tunnel = latencySeries(isWarp ? [series.warp || []] : []);
   const {points, keys} = tunnel;
-  const enabledKeys = keys.filter(k => !hidden.includes(k));
-  const visible = enabledKeys.length ? enabledKeys : keys;
+  const defaultPhases = keys.filter(k => k !== "legacy" || keys.length === 1);
+  const enabledKeys = keys.filter(k => selectedPhases?.includes(k));
+  const visible = enabledKeys.length ? enabledKeys : defaultPhases;
+  const phasesChanged = keys.some(k => visible.includes(k) !== defaultPhases.includes(k));
   const toggle = (key: Phase) => {
     const next = visible.includes(key) ? visible.filter(k => k !== key) : [...visible, key];
-    setHidden(next.length ? keys.filter(k => !next.includes(k)) : []);
+    setSelectedPhases(next.length ? next : null);
   };
   const domain: [number, number] = [
     Number(data?.start || Date.now() / 1000 - 86400),
@@ -417,8 +419,8 @@ export function History({
             title={dual ? "延迟监控" : byNode ? nodeMetric+"延迟" : "ICMP 延迟"}
             actions={isWarp && <>
               <Button onClick={() => { void refresh(); void recent.refresh(); }}><RefreshCw size={14} /> 刷新</Button>
-              <ResetFilters active={timeRange.isChanged || hidden.join()!=="first,legacy"} summary={timeRange.label}
-                onClick={()=>{timeRange.reset();setHidden(["first","legacy"]);}} />
+              <ResetFilters active={timeRange.isChanged || phasesChanged} summary={timeRange.label}
+                onClick={()=>{timeRange.reset();setSelectedPhases(null);}} />
               <TimeRangeControl range={timeRange} />
             </>}
             icon={
@@ -445,7 +447,7 @@ export function History({
                 </span>
               </div>
             }
-            description={kind==="https" ? phaseHelp+(dual?" 点击图例查看首访和旧口径。":" 每条曲线对应一个节点。点按曲线或图例固定提示，按 Esc 关闭。在下方展开全部节点统计，最多对比 5 个节点。按批次开始时间归组，最后检测为实际完成时间。缺测不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+            description={kind==="https" ? phaseHelp+(dual?" 默认同时显示连接复用和首次访问，点击图例切换曲线或查看旧口径。":" 每条曲线对应一个节点。点按曲线或图例固定提示，按 Esc 关闭。在下方展开全部节点统计，最多对比 5 个节点。按批次开始时间归组，最后检测为实际完成时间。缺测不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
           />
           {isWarp && <ErrorLine error={error} />}
           {kind === "https" && (paused || healthOnly === true) && <small className="muted">

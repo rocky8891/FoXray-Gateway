@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis, usePlotArea, useXAxisScale, useYAxisScale } from "recharts";
+import { createPortal } from "react-dom";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, XAxis, YAxis, useChartHeight, usePlotArea, useXAxisScale, useYAxisScale } from "recharts";
 import { record, timestamp, type Dict } from "./api";
 import { AlignedAxisTick, CHART_AXIS_WIDTH, TREND_MARGIN, TimeAxisTick, formatAxisTime, timeTicks } from "./chart_layout";
 import { latencySeries, latencySummary, latencyText } from "./latency_phases";
@@ -38,15 +39,21 @@ function plotPoints(nodes: Series[], step: number, start: number, end: number): 
   }));
 }
 
-function PointerLayer({points, nodes, focus, onFocus}: {
+function PointerLayer({points, nodes, focus, onFocus, readout, children}: {
   points: Point[]; nodes: Series[]; focus: Focus | null; onFocus: (p: Focus | null) => void;
+  readout: HTMLDivElement | null; children: React.ReactNode;
 }) {
   const area = usePlotArea(), x = useXAxisScale(), y = useYAxisScale();
-  if (!area || !x || !y) return null;
+  const chartHeight = useChartHeight();
+  if (!area || !x || !y || !chartHeight) return null;
   const { x: left, y: top, width, height } = area;
   const active = nodes.findIndex(n => n.id === focus?.id);
   const value = focus && nodes[active]?.values.get(focus.time)?.value;
   const cx = focus && x(focus.time), cy = value != null ? y(value) : undefined;
+  // The HTML readout starts at the bottom of the SVG. Clamp against the plot,
+  // using the tip's own height so missing rows and wrapped text stay aligned.
+  const tipWidth = 300, gap = 12;
+  const anchorY = cy ?? top + height / 2;
   function pick(e: React.MouseEvent<SVGRectElement>, pinned: boolean) {
     if (focus?.pinned) {
       if (pinned) onFocus(null);
@@ -73,6 +80,13 @@ function PointerLayer({points, nodes, focus, onFocus}: {
     if (focus?.time !== point.time || focus.id !== id || pinned) onFocus({id,time:point.time,pinned});
   }
   return <g>
+    {readout && cx != null && createPortal(
+      <div className="node-tip-anchor" style={{
+        left: cx + gap + tipWidth <= left + width ? cx + gap : cx - gap - tipWidth,
+        top: anchorY - chartHeight,
+        "--tip-width": tipWidth+"px",
+        "--tip-shift": `clamp(${top-anchorY}px, -50%, calc(${top+height-anchorY}px - 100%))`,
+      } as React.CSSProperties}>{children}</div>, readout)}
     {cx != null && <line x1={cx} x2={cx} y1={top} y2={top+height} stroke="var(--muted)" />}
     {cx != null && cy != null && <circle cx={cx} cy={cy} r={5} stroke="var(--card)" strokeWidth={2} fill={colors[active]}/>}
     <rect {...area} className="node-plot-hit" fill="transparent"
@@ -113,6 +127,7 @@ export function NodeLatencyChart({all, metric, domain, step, label, selection, o
   selection: string[] | null; onSelect: (ids: string[]) => void;
 }) {
   const [cursor, setCursor] = useState<Focus | null>(null);
+  const [readout, setReadout] = useState<HTMLDivElement | null>(null);
   const [open,setOpen] = useState(false);
   const [query,setQuery] = useState("");
   const nodes = useMemo(() => {
@@ -127,6 +142,8 @@ export function NodeLatencyChart({all, metric, domain, step, label, selection, o
   const focus = cursor && at(cursor.id)>=0 && points.some(p=>p.time===cursor.time) ? cursor : null;
   const current = focus ? nodes[at(focus.id)] : null;
   const canPlot = nodes.some(n=>n.valid);
+  const tip = focus && current && <NodeTip node={current} color={colors[at(current.id)]}
+    focus={focus} metric={metric} label={label} step={step} end={end}/>;
   useEffect(() => {
     if (!cursor?.pinned) return;
     const dismiss = (e: KeyboardEvent) => { if(e.key === "Escape") setCursor(null); };
@@ -176,15 +193,15 @@ export function NodeLatencyChart({all, metric, domain, step, label, selection, o
                 (points.length>=60 && (points[index-1]?.values[i]!=null || points[index+1]?.values[i]!=null))) return null;
               return <circle key={index} cx={cx} cy={cy} r={2} fill={colors[i]}/>;
             }}/>)}
-          <PointerLayer points={points} nodes={nodes} focus={focus} onFocus={setCursor}/>
+          <PointerLayer points={points} nodes={nodes} focus={focus} onFocus={setCursor} readout={readout}>
+            {tip}
+          </PointerLayer>
         </LineChart>
       </ResponsiveContainer> : <Empty>{points.length && metric!=="compare"
         ? "所选节点没有有效的"+(metric==="reuse"?"连接复用":"首次访问")+"样本，可切换至「全部请求」查看旧记录。"
         : "所选时间范围暂无检测记录"}</Empty>}
     </div>
-    {focus && current && <div className={"node-readout"+(focus.time>(domain[0]+domain[1])/2?" on-left":"")} role="status">
-      <NodeTip node={current} color={colors[at(current.id)]} focus={focus} metric={metric} label={label} step={step} end={domain[1]}/>
-    </div>}
+    <div className="node-readout" ref={setReadout} role="status">{!canPlot && tip}</div>
     {!!all.length && <>
       <div className="node-legend">
         {nodes.map((node,i)=><button type="button" key={node.id} title={node.name+" · 点击固定或取消"} disabled={!points.length}
