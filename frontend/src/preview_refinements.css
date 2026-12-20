@@ -1,7 +1,7 @@
 /* Use the same title origin as service cards, including headers with controls. */
 #root .overview-page .dashboard-exit-grid > .exit-chart-section > .page-heading {
   height:auto!important; min-height:var(--home-card-heading-height)!important;
-  margin-block:0 8px; align-items:flex-start;
+  margin-block:0 var(--compact-card-gap); align-items:flex-start;
 }
 #root .overview-page .dashboard-exit-grid > .exit-chart-section > .page-heading > div:first-child {
   padding-block:0; align-self:flex-start;
@@ -133,7 +133,7 @@ html:has(main>.overview-page) .exit-chart-section>:is(.chart,.current-flow-chart
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid { display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)) !important; grid-template-rows:repeat(2,minmax(0,1fr)) !important; gap:8px; }
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid>section { grid-column:auto !important; grid-row:auto !important; }
  html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid>section:only-child { grid-column:1/-1 !important; grid-row:1/-1 !important; }
- html:has(main>.overview-page) .service-overview-heading { min-height:42px !important; height:auto !important; }
+ html:has(main>.overview-page) .service-overview-heading { min-height:var(--home-card-heading-height) !important; height:auto !important; }
  /* The identity row starts after the 28px title and needs its own 20px line. */
  html:has(main>.overview-page) .service-overview-heading:has(> .service-overview-identity-row) {
    min-height:calc(var(--home-card-heading-height) + 20px) !important;
@@ -1689,7 +1689,7 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 /* Align the title itself with its controls; metadata occupies a second row. */
 :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-line {
   display:grid; grid-template-columns:minmax(0,1fr) auto;
-  grid-template-rows:minmax(28px,auto) auto; align-items:center; gap:0 8px;
+  grid-template-rows:minmax(var(--card-title-line-height),auto) auto; align-items:center; gap:0 var(--compact-card-gap);
 }
 :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-copy { display:contents; }
 :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-copy > h3 { grid-area:1 / 1; }
@@ -1712,55 +1712,53 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 .current-exit-node-title > .exit-card-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 @container (max-width:420px) {
   :is(.overview-page, .managed-node-grid) .node-card.overview-node-card .node-title-tools > .xray-connected-time { display:none; }
+  .managed-node-grid .management-card.overview-node-card .node-metrics > .metric > strong {
+    font-size:clamp(14px,5cqi,20px)!important;
+  }
 }
 .managed-node-grid .management-card.overview-node-card {
-  --managed-node-inset:14px;
-  --managed-node-gap:8px;
   height:100%!important;
   min-height:0!important;
-  padding:var(--managed-node-inset)!important;
+  padding:var(--compact-card-inset)!important;
 }
+.managed-node-grid .management-card.overview-node-card .node-title-copy > h3 { line-height:var(--card-title-line-height); }
 .managed-node-grid .management-card.overview-node-card .node-heading {
   min-height:0;
-  margin:0 0 var(--managed-node-gap);
+  margin:0 0 var(--compact-card-gap);
 }
 .managed-node-grid .management-card.overview-node-card .node-name { margin-bottom:0; }
 .managed-node-grid .management-card.overview-node-card .node-metric-surface > .node-metrics {
   grid-template-rows:repeat(2,1fr)!important;
-  padding:var(--managed-node-inset)!important;
-  gap:var(--managed-node-gap) var(--managed-node-inset)!important;
+  padding:var(--compact-card-inset)!important;
+  gap:var(--compact-card-gap) var(--compact-card-inset)!important;
 }
 .managed-node-grid .management-card.overview-node-card .node-metrics > .metric:nth-child(n) {
   gap:4px;
 }
 
-/* The equal grid uses one frame per track and a shared inner heading height. */
-.overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid {
-  --exit-heading-height:var(--home-card-heading-height);
-  --exit-heading-gap:8px;
-}
-.overview-page .dashboard-current .dashboard-node-info:has(>.node-card) > .current-exit-heading { display:none; }
+/* All home layouts share one heading size and gap; wrapped controls can grow. */
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info > .node-card.overview-node-card {
   height:100%!important; min-height:0!important; max-height:100%; flex:1!important;
-}
-.overview-page .dashboard-current .dashboard-exit-grid.overview-layout-grid > .exit-chart-section[data-monitor] > :is(.page-heading,.chart-heading-row) {
-  box-sizing:border-box; height:var(--exit-heading-height)!important; min-height:var(--exit-heading-height)!important;
-  margin:0 0 var(--exit-heading-gap); flex:none; align-items:center; align-content:center;
 }
 .overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > :is(.service-overview-card,.exit-chart-section),
 .overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > .dashboard-node-info > .node-card.overview-node-card {
   padding:var(--home-card-inset)!important;
 }
 .overview-page .dashboard-current .dashboard-exit-grid .dashboard-node-info .node-heading {
-  display:flex; align-items:flex-start; flex:none; min-height:var(--home-card-heading-height); margin:0 0 8px;
+  display:flex; align-items:flex-start; flex:none; min-height:var(--home-card-heading-height); margin:0 0 var(--compact-card-gap);
+}
+.overview-page .dashboard-current .dashboard-node-info .node-metric-surface > .node-metrics {
+  padding-inline:var(--home-card-inset)!important;
 }
 .overview-page .dashboard-current .dashboard-exit-grid .dashboard-node-info .node-heading > .node-name { width:100%; min-width:0; margin:0; }
 .overview-page .dashboard-current .dashboard-exit-grid > .exit-chart-section[data-monitor] {
   box-sizing:border-box; margin:0;
 }
 .overview-page .dashboard-current .dashboard-exit-grid[data-card-count] > .exit-chart-section[data-monitor] > :is(.page-heading,.chart-heading-row) {
+  box-sizing:border-box; height:auto!important; min-height:var(--home-card-heading-height)!important;
+  margin:0 0 var(--compact-card-gap); flex:none;
   align-items:flex-start; align-content:flex-start; justify-content:space-between;
-  padding:0; margin-inline:0;
+  padding:0;
 }
 .overview-page .dashboard-current .overview-layout-grid > .exit-chart-section[data-monitor] > :is(.chart,.current-flow-chart) {
   width:100%; min-height:0!important; height:0!important; flex:1; margin:0; padding:10px;
@@ -1768,7 +1766,7 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 @media (max-width:599px) {
   html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] {
     grid-template-columns:minmax(0,1fr)!important; grid-template-rows:none!important;
-    grid-auto-rows:minmax(230px,1fr)!important; overflow:auto; --exit-heading-height:60px;
+    grid-auto-rows:minmax(230px,1fr)!important; overflow:auto;
   }
   html:has(main>.overview-page) .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > section {
     grid-column:auto!important; grid-row:auto!important;

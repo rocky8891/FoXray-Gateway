@@ -40,7 +40,27 @@
 #root .firewall-workspace .firewall-service-identity { align-self:flex-start; }
 #root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
 #root .firewall-workspace .firewall-detail-heading > h3 { margin-block:0; line-height:28px; min-height:var(--card-header-height); }
-/* Small metric tiles, node cards and chart plot areas retain their 14px inset. */
+/* Dense grids share one frame. Keep flag and menu on the title midline. */
+:root {
+  --compact-card-inset: 12px;
+  --compact-card-gap: 8px;
+}
+.node-title-tools > .node-card-actions,
+.subscription-card-heading > .subscription-actions {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+}
+@media (pointer: coarse) {
+  :is(.node-title-tools, .subscription-card-heading) .more-actions-trigger {
+    position: relative;
+  }
+  :is(.node-title-tools, .subscription-card-heading) .more-actions-trigger::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+}
 
 /* Action-only cards need no reserved space for a following content section. */
 #root :is(.panel.panel-action-bar, .save-all-footer) {
@@ -297,16 +317,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#root .monitor-actions .more-actions-trigger {
-  --control-height: var(--button-height-regular);
+#root :is(.monitor-actions, .node-title-tools, .subscription-card-heading) .more-actions-trigger {
   color: var(--muted);
   border: none;
   background: transparent;
   box-shadow: none;
   transition: color .15s;
 }
-#root .monitor-actions .more-actions-trigger:hover { color: var(--text); }
-#root .monitor-actions .more-actions-trigger:is(:focus-visible, [aria-expanded="true"]) {
+#root :is(.monitor-actions, .node-title-tools, .subscription-card-heading) .more-actions-trigger:hover { color: var(--text); }
+#root :is(.monitor-actions, .node-title-tools, .subscription-card-heading) .more-actions-trigger:is(:focus-visible, [aria-expanded="true"]) {
   color: var(--accent);
 }
 .action-menu-popup.drill-down-menu {

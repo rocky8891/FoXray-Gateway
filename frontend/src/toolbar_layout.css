@@ -86,19 +86,8 @@
 /* Card flags and their adjacent menu share a compact, horizontal silhouette. */
 .node-card .node-title-tools .node-title-meta .fi {
   width: 24px !important;
-  height: 18px !important;
+  height: var(--card-meta-height) !important;
   flex-basis: 24px !important;
-}
-.node-card .node-title-tools .row-action-menu > .button {
-  --control-height: 18px;
-  width: 32px !important;
-  min-width: 32px !important;
-  max-width: 32px !important;
-  padding: 0 !important;
-}
-.node-card .node-title-tools .row-action-menu > .button > svg {
-  height: 14px !important;
-  width: 18px !important;
 }
 .management-toolbar > .resource-export {
   margin-left: auto;

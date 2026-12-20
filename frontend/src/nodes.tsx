@@ -963,7 +963,7 @@ function ExitUptime({ since }: { since?: number }) {
     const timer = setInterval(() => setClock(Date.now() / 1000), 1000);
     return () => clearInterval(timer);
   }, []);
-  if (!since) return <span className="small muted">运行时间未记录</span>;
+  if (!since) return <span className="small muted exit-uptime">运行时间未记录</span>;
   const seconds = Math.max(0, Math.floor(clock - since));
   return (
     <span
@@ -1247,36 +1247,31 @@ export function Home({
             )}
             {shown.includes("info") && (
               <section className="dashboard-node-info" data-monitor="info">
-                <h3 className="metric-heading current-exit-heading">
-                  <GatewayIcon size={18} />
-                  <span className="exit-card-title-text">当前出口</span>
-                  <ExitUptime since={state.state.active_since} />
-                  <ExitStatusDot
-                    node={current}
-                    fault={!!state.state.recovery_issue}
-                  />
-                </h3>
                 {current ? (
-                  <>
-                    <NodeCard
-                      node={currentCard!}
-                      connectedSince={state.state.active_since}
-                      monitors={monitors}
-                      overview
-                      management
-                      showDetails
-                      currentExitIcon
-                      actions={
-                        act ? (
-                          <OverviewActions state={state} act={act} />
-                        ) : undefined
-                      }
-                    />
-                  </>
+                  <NodeCard
+                    node={currentCard!}
+                    connectedSince={state.state.active_since}
+                    monitors={monitors}
+                    overview
+                    management
+                    showDetails
+                    currentExitIcon
+                    actions={act && <OverviewActions state={state} act={act} />}
+                  />
                 ) : (
                   <>
+                    <div className="current-exit-heading">
+                      <h3 className="metric-heading">
+                        <GatewayIcon size={20} />
+                        <span className="exit-card-title-text">当前出口</span>
+                      </h3>
+                      <ExitUptime since={state.state.active_since} />
+                      <div className="node-title-tools">
+                        <ExitStatusDot fault={!!state.state.recovery_issue} />
+                        {act && <OverviewActions state={state} act={act} />}
+                      </div>
+                    </div>
                     <Empty>代理已断开，请选择节点恢复连接</Empty>
-                    {act && <OverviewActions state={state} act={act} />}
                   </>
                 )}
               </section>

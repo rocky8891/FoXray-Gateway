@@ -5,6 +5,7 @@
 :root {
   --button-height-regular: 42px;
   --button-height-compact: 32px;
+  --card-meta-height: 18px;
   --button-text-size: 13px;
   --button-text-weight: 650;
   --button-line-height: 20px;
@@ -193,6 +194,9 @@ header .header-tools .task-center-trigger {
   .button.column-filter-trigger,
   .column-filter .list-tool-button {
     --control-height: var(--button-height-regular) !important;
+  }
+  :is(.node-title-tools, .subscription-card-heading) .row-action-menu > .more-actions-trigger {
+    --control-height: var(--card-meta-height) !important;
   }
 }
 
