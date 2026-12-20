@@ -100,6 +100,72 @@ func TestTrueProbeModesAndPartialWrites(t *testing.T) {
 	}
 }
 
+func TestTrueProbeSwitchPreservesPreference(t *testing.T) {
+	for _, m := range []string{"xray", "warp"} {
+		t.Run(m, func(t *testing.T) {
+			a, _ := fixture(t)
+			save := func(changes, expected M) error {
+				return a.saveProbeIntervals(m, M{"changes": changes, "expected": expected})
+			}
+			for _, bad := range []M{
+				{"probe_enabled": "false"}, {"preferred_mode": "off"},
+				{"mode": "health", "probe_enabled": false},
+			} {
+				base := M{}
+				for k := range bad {
+					base[k] = a.probeIntervals(m)[k]
+				}
+				if save(bad, base) == nil {
+					t.Fatal("accepted invalid switch", bad)
+				}
+			}
+			if err := save(M{"preferred_mode": "health", "timeout": 13}, M{"preferred_mode": "full", "timeout": 10}); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(M{"probe_enabled": false}, M{"probe_enabled": true}); err != nil {
+				t.Fatal(err)
+			}
+			p := a.probeIntervals(m)
+			if p["mode"] != "off" || p["preferred_mode"] != "health" || yes(p["enabled"]) || a.recordHTTPHistory(m) {
+				t.Fatal("lost preference or kept recording", p)
+			}
+			var persisted M
+			path, key := "config.json", "latency_health_only"
+			if m == "warp" {
+				path, key = "monitoring-items.json", "health_only"
+			}
+			if err := readJSON(filepath.Join(a.base, path), &persisted); err != nil {
+				t.Fatal(err)
+			}
+			if m == "warp" {
+				persisted = obj(persisted["_warp_probe"])
+			}
+			if !yes(persisted[key]) {
+				t.Fatal("lost health preference on disk")
+			}
+			modules := a.monitorModules()
+			modules[m] = false
+			if err := a.saveMonitorModules(modules); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(M{"probe_enabled": true}, M{"probe_enabled": false}); err != nil {
+				t.Fatal(err)
+			}
+			p = a.probeIntervals(m)
+			if p["mode"] != "health" || !yes(p["probe_enabled"]) || yes(p["enabled"]) || num(p["timeout"]) != 13 {
+				t.Fatal("module master must mask the stored switch", p)
+			}
+			modules[m] = true
+			if err := a.saveMonitorModules(modules); err != nil || !yes(a.probeIntervals(m)["enabled"]) || a.recordHTTPHistory(m) {
+				t.Fatal("expected health-only after resume", err)
+			}
+			if err := save(M{"mode": "off"}, M{"mode": "health"}); err != nil || a.probeIntervals(m)["preferred_mode"] != "health" {
+				t.Fatal("legacy off reset mode", err)
+			}
+		})
+	}
+}
+
 func TestXrayZeroIntervalStaysPaused(t *testing.T) {
 	a, _ := fixture(t)
 	a.cfg["interval"] = 0
@@ -108,6 +174,10 @@ func TestXrayZeroIntervalStaysPaused(t *testing.T) {
 	}
 	if err := a.saveProbeIntervals("xray", M{"changes": M{"interval": 60}, "expected": M{"interval": 0}}); err != nil || a.xrayBackground() != nil {
 		t.Fatal("resumed by parameter edit", err)
+	}
+	a.cfg["interval"] = 0
+	if err := a.saveProbeIntervals("xray", M{"changes": M{"probe_enabled": true}, "expected": M{"probe_enabled": false}}); err != nil || a.xrayBackground() == nil || num(a.probeIntervals("xray")["interval"]) != 60 {
+		t.Fatal("explicit resume from legacy zero", err)
 	}
 }
 

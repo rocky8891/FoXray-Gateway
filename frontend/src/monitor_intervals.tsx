@@ -14,11 +14,12 @@ const presets = [
   { name: "长期趋势分析", sample: 60, history: 600, window: 600, probe: 600, latency: 3600, status: 30, live: 60, chart: 300 },
 ];
 
-export function IntervalPreset({ matches, onSelect, info, disabled, inherited }: {
+export function IntervalPreset({ matches, onSelect, info, disabled, loading = disabled, inherited }: {
   matches: (preset: MonitorPreset) => boolean;
   onSelect: (preset: MonitorPreset) => void;
   info: string;
   disabled?: boolean;
+  loading?: boolean;
   inherited?: boolean;
 }) {
   const current = presets.find(matches);
@@ -34,7 +35,7 @@ export function IntervalPreset({ matches, onSelect, info, disabled, inherited }:
           if (preset) onSelect(preset);
         }}
       >
-        <option hidden value="">{disabled ? "正在读取…" : current ? current.name + "（沿用）" : "自定义"}</option>
+        <option hidden value="">{loading ? "正在读取…" : current ? current.name + "（沿用）" : "自定义"}</option>
         {presets.map(p => <option value={p.name} key={p.name}>{p.name}{p === daily ? "（推荐）" : ""}</option>)}
       </select>
     </Field>

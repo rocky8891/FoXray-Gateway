@@ -5613,6 +5613,7 @@ main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline
 .settings-section .settings-section,.settings-section :is(.form-grid,.data-policy-fields,.host-defaults-row){border:0;box-shadow:none;background:none;padding:0;border-radius:0;margin:0}
 .settings-section .settings-section{margin-top:12px}
 .settings-section>.monitor-items-options{margin:0;padding:0;border:0;background:none}
+.true-probe-card input:is([type="number"],[type="url"]):disabled{color:var(--muted);cursor:not-allowed}
 .settings-section>.monitor-items-options+.field{margin:12px 0 0}
 .settings-section .field{min-width:0}.settings-section .field:last-child{margin-bottom:0}
 .settings-section>.policy-inheritance{margin:0 0 12px!important;padding:0!important;border:0!important;background:none!important}

@@ -8,7 +8,7 @@ import {
 import { HostRuntimePreview } from "./host_runtime_preview";
 import { TrafficSourceSetting } from "./traffic_source_setting";
 import { LayoutEditor, layoutEditorHelp } from "./layout_editor";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { record, type Dict, type State } from "./api";
 import {
   Panel,
@@ -21,6 +21,14 @@ import {
 import { SaveCard } from "./settings_save";
 import { labelIcon } from "./ui_icons";
 import type { Act } from "./nodes";
+import type { useProbeIntervals } from "./probe_interval_settings";
+
+const serviceItems = [
+  ["traffic", "流量"],
+  ["latency", "延迟"],
+  ["connections", "活动连接"],
+  ["connection_details", "历史连接明细"],
+];
 
 export const MONITOR_ITEMS: Record<string, string[][]> = {
   host: [
@@ -32,24 +40,9 @@ export const MONITOR_ITEMS: Record<string, string[][]> = {
     ["connections", "网络连接"],
     ["root", "磁盘使用率"],
   ],
-  xray: [
-    ["traffic", "流量监控"],
-    ["latency", "延迟监控"],
-    ["connections", "活动连接"],
-    ["connection_details", "历史连接明细"],
-  ],
-  warp: [
-    ["traffic", "流量监控"],
-    ["latency", "延迟监控"],
-    ["connections", "活动连接"],
-    ["connection_details", "历史连接明细"],
-  ],
-  wireguard: [
-    ["traffic", "流量监控"],
-    ["latency", "延迟监控"],
-    ["connections", "活动连接"],
-    ["connection_details", "历史连接明细"],
-  ],
+  xray: serviceItems,
+  warp: serviceItems,
+  wireguard: serviceItems,
 };
 export function monitorEnabled(state: State, module: string, key: string) {
   return (
@@ -63,6 +56,7 @@ export function monitorEnabled(state: State, module: string, key: string) {
 export function MonitorItemsSettings({
   module,
   act,
+  latencySwitch,
   layoutEditor = false,
   chartPreviews = {},
   children,
@@ -71,6 +65,7 @@ export function MonitorItemsSettings({
 }: {
   module: string;
   act: Act;
+  latencySwitch?: ReturnType<typeof useProbeIntervals>["latencySwitch"];
   layoutEditor?: boolean;
   chartPreviews?: Record<string, MonitorPreviewSpec>;
   children?: ReactNode;
@@ -80,7 +75,7 @@ export function MonitorItemsSettings({
   const resource = useResource<Dict>("/api/monitoring/items", 15000);
   const [draft, setDraft] = useState<Dict | null>(null);
   const shared = module === "xray" || module === "warp";
-  const options = (MONITOR_ITEMS[module] || []).filter(([key])=>!shared||key!=="latency");
+  const options = MONITOR_ITEMS[module] || [];
   const defaults: Dict = {
     ...Object.fromEntries(options.map(([key]) => [key, key !== "connection_details"])),
     ...(module === "host" && layoutEditor
@@ -91,7 +86,14 @@ export function MonitorItemsSettings({
         }
       : {}),
   };
-  const values = { ...defaults, ...record(resource.data?.[module]), ...draft };
+  const saved = {...defaults, ...record(resource.data?.[module])};
+  // Only probe-intervals owns shared latency. Never replay a stale items snapshot.
+  if (shared) {
+    delete defaults.latency;
+    delete saved.latency;
+  }
+  const values = { ...saved, ...draft };
+  const itemsDirty = hasChanges(draft, saved);
   if (module === "host") delete values.partition;
   const order = (
     (Array.isArray(values.order)
@@ -106,7 +108,7 @@ export function MonitorItemsSettings({
           description={
             <>
               {(shared
-                ? "真连接检测模式在下方卡片设置。关闭活动连接后停止该模块的连接采集。"
+                ? "「延迟」控制真连接检测，模式在下方卡片设置。关闭活动连接后停止该模块的连接采集。"
                 : "关闭后隐藏对应卡片并将监控菜单置灰，保留已有历史，不修改代理、自动选路、探测策略或网络连接。关闭活动连接后停止该模块的连接采集。") +
                 (module === "host"
                   ? "各指标开关控制卡片显示，隐藏卡片不会关闭服务器指标采集；下方“采集服务器指标”决定是否采集，默认指标决定首次显示内容。采集频率、保留和历史写入间隔在监控数据卡片中管理。磁盘使用率仅在服务器运行状态和服务总览显示，不生成历史图，也不参与历史卡片排序。"
@@ -124,7 +126,9 @@ export function MonitorItemsSettings({
         />
         <SettingsSection className="monitor-choice-group">
           <div className="monitor-items-options">
-            {options.map(([key, label]) => (
+            {options.map(([key, label]) => shared && key === "latency" ? (
+              <Fragment key={key}>{latencySwitch?.control}</Fragment>
+            ) : (
               <div className="monitor-item-option" key={key}>
                 <label className="check">
                   <input
@@ -244,16 +248,17 @@ export function MonitorItemsSettings({
         {children}
         <SaveCard
           showActions={!grouped}
- dirty={hasChanges(draft, {...defaults,...record(resource.data?.[module])})}
+          dirty={itemsDirty || latencySwitch?.dirty}
+          disabled={!resource.data || (shared && !latencySwitch?.ready)}
           title="监控项开关"
-          defaults={() => setDraft(defaults)}
-          discard={() => setDraft(null)}
+          defaults={() => { setDraft(defaults); latencySwitch?.discard(); }}
+          discard={() => { setDraft(null); latencySwitch?.discard(); }}
           save={async () => {
-            const payload = {...values};
-            if (shared) delete payload.latency;
+            if (latencySwitch?.dirty && !(await latencySwitch.save())) return false;
+            if (!itemsDirty) return true;
             const ok = await act(
               "/api/monitoring/items?module=" + module,
-              payload,
+              values,
             );
             if (ok) {
               await resource.refresh();

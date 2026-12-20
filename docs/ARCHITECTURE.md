@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.297。[部署与回退](DEPLOYMENT_v0.9.297.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.297_README.md)。
+适用版本 v0.9.298。[部署与回退](DEPLOYMENT_v0.9.298.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.298_README.md)。
 
 ## 进程与数据路径
 
@@ -102,7 +102,8 @@ flowchart LR
 - **v0.9.284 监控参数组合。** [组合表](../frontend/src/monitor_intervals.tsx)只在前端使用，[监控设置](../frontend/src/monitoring_settings.tsx)根据当前草稿和继承值识别组合。[数据卡片](../frontend/src/data_policy.tsx)先保存采集、保留、历史写入到 `/api/monitoring/data-policy`，再按变化调用 `/api/monitoring/display` 保存服务汇总窗口，或调用 `/api/monitoring/probe-intervals` 保存主动探测间隔。沿用分步提交，后一项失败时前一项已生效，未保存的间隔留在草稿中。刷新组合只修改页面读取频率。存储中没有组合名，重启沿用已保存值。
 - 日常运行的新装默认值为 10 秒采集、60 秒历史和流量汇总、60 秒主动探测、300 秒延迟历史，页面状态、实时指标和历史图分别每 5、5、15 秒刷新。[历史间隔](../backend/internal/gateway/history_intervals.go)优先采用显式项。服务器指标和连接无独立值时使用全局写入间隔，服务器指标下限为 10 秒。三服务流量与连接缺省 60 秒，延迟缺省 300 秒。延迟按节点和探测类型在达到间隔后的下一次结果建点。曲线查询可能因时间跨度或点数预算进一步合并。
 - **Xray 与 WARP 真连接检测（v0.9.293）。** [探测程序](../backend/internal/gateway/probe.go)通过 Xray 节点本地 HTTP 代理入口，或通过 WARP 隔离命名空间和[专用拨号器](../backend/internal/gateway/resolver_linux.go)访问目标。每轮新建客户端，最多 3 次 GET，相隔 100 ms，轮内可复用连接。2xx 成功，实时代表值取成功最小值。[历史写入](../backend/internal/gateway/history_intervals.go)保存建点轮代表值和[累计统计](../backend/internal/gateway/latency_rollup.go)，[趋势](../backend/internal/gateway/recent_latency.go)按成功请求数加权。仅有代表值的旧记录无法还原每次耗时。Xray 的 ICMP 是另一路探测。
-- **真连接策略（v0.9.295）。** 服务及监控设置使用同一 [检测卡](../frontend/src/monitoring_settings.tsx)，GET/POST /api/monitoring/probe-intervals?module=xray 或 warp。新界面以 changes、expected 只提交变动字段，[保存](../backend/internal/gateway/true_probe.go)在写锁下检查冲突。Xray 使用 config.json 的 latency_enabled、latency_health_only 及间隔，旧零秒保持暂停；WARP 使用 monitoring-items.json 的 warp.latency 和 _warp_probe.health_only，沿用原迁移逻辑。状态快照只公开 WARP 健康模式布尔值，不携带私有探测参数。历史间隔通过 data-policy 独立保存，用 expected_storage_interval 校验旧值；两次提交不是跨文件事务。
+- **真连接策略（v0.9.298）。** [监控项开关](../frontend/src/monitor_items.tsx)和[检测卡](../frontend/src/monitoring_settings.tsx)共享[检测配置](../frontend/src/probe_interval_settings.tsx)，服务设置复用同一接口 GET/POST /api/monitoring/probe-intervals?module=xray 或 warp。probe_enabled 是本项启停偏好，preferred_mode 为 full 或 health；旧 mode 兼容 off、full、health。enabled 还要求 module_enabled。监控入口分别保存开关和参数，服务入口一起保存；Xray/WARP 普通 items 写入不再携带 latency。changes、expected 仅提交变动字段，[保存](../backend/internal/gateway/true_probe.go)在写锁下检查冲突。历史间隔通过 data-policy 独立保存，用 expected_storage_interval 校验旧值；分步提交不是跨文件事务。
+- Xray 使用 config.json 的 latency_enabled、latency_health_only 和 interval，旧零秒视为暂停，明确开启且未另设间隔时恢复 60 秒。WARP 使用 monitoring-items.json 的 warp.latency 和 _warp_probe.health_only，沿用原迁移逻辑。状态快照不携带私有探测参数。WireGuard 的 latency 仍为显示项，ICMP 策略独立。
 - **Xray 与 WARP 首访和连接复用（v0.9.294）。** [探测](../backend/internal/gateway/probe.go)使用原有每轮最多 3 次 GET。第一笔即首访，后续每个请求在 httptrace.GotConn 均确认复用时才计为复用；重试、重定向混入新连接或无证据时不计入复用。位掩码随 WARP 子进程结果传回。这里观察的是检测客户端到目标的 HTTP 连接，不代表上游隧道重新握手或浏览器整页加载。
 - [分项聚合](../backend/internal/gateway/latency_phases.go)按节点、建点时间、类型保存计数、总耗时、最小、最大及末值；每个 HTTP 窗口两行，同事务更新，随原样本删除或替换失效。旧窗口无分项则另起点；历史 API 在同一快照和粒度附加 first/reuse，兼容原有 latency。旧记录不能还原分项，混合桶仅对有分项记录的部分计算两类耗时。最近记录使用各窗口最新一轮首访，旧点沿用建点代表值。原健康判断、优选与评分不变。
 - **Xray HTTP 时间轴（v0.9.296）**：[detectBatch](../backend/internal/gateway/probe.go) 在并发队列前取批次起点 → [storeMeasurementAt](../backend/internal/gateway/history_intervals.go) 按起点除以历史间隔向下取整判定窗口，samples.t 保留该窗口首次批次的真实起点，latency_stats.last 保存末轮完成时间。旧窗口继续按原 t 读取，不改表、不回填。WARP 和 ICMP 沿用原记录策略。
@@ -112,13 +113,13 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Gate[各模块总开关及检测模式] -->|完整或仅健康| W[Xray 或 WARP 周期检测]
+    Gate[模块总开关与延迟开关] -->|均开启| W[Xray 或 WARP 周期检测]
     W --> Auto[按已有策略自动选路或优选]
     Manual[手动检测] --> Task[任务与端点记录]
     Manual --> Check{监控代次有效}
     W --> Check
     Check -->|是| Health[更新健康缓存]
-    Health -->|仅完整监控| Raw[原始窗口和累计统计]
+    Health -->|偏好为完整监控| Raw[原始窗口和累计统计]
     Raw --> Phases[同一事务写入 latency_phases]
     Phases --> Chart[分节点复用趋势与稳定性统计]
 ```

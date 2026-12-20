@@ -135,6 +135,7 @@ export function DataPolicyCard({
         ) : undefined}
       />
       <SettingsSection>
+        {serviceView && probe?.latencySwitch && <div className="monitor-items-options">{probe.latencySwitch.control}</div>}
         {!serviceView && module !== "all" && (
           <label className="check policy-inheritance">
             <input
@@ -155,7 +156,8 @@ export function DataPolicyCard({
           {probe?.modeField}
           <IntervalPreset
             info={presetInfo}
-            disabled={!loaded}
+            disabled={!loaded || probe?.paused}
+            loading={!loaded}
             inherited={usingFallback}
             matches={preset => probe
               ? probe.matches(preset.probe) && effectiveHistory === preset.latency
@@ -190,6 +192,7 @@ export function DataPolicyCard({
           >
             <NumberInput
               aria-label={globalHistory ? "默认历史写入间隔（秒）" : "历史写入间隔（秒）"}
+              disabled={probe?.paused}
               min={historyMin}
               max={3600}
               value={history}

@@ -11,16 +11,21 @@ import (
 // overwriting it. Existing deployments without health_only keep recording.
 func (a *App) trueProbeView(module string) M {
 	var p M
+	var on, health bool
 	if module == "warp" {
 		w := a.warpMonitorPolicy()
-		p = M{"interval": w["interval"], "timeout": w["timeout"], "latency_url": w["latency_url"], "min": 10, "max": 3600, "mode": probeMode(w["enabled"] != false, yes(w["health_only"]))}
+		on, health = w["enabled"] != false, yes(w["health_only"])
+		p = M{"interval": w["interval"], "timeout": w["timeout"], "latency_url": w["latency_url"], "min": 10, "max": 3600}
 	} else {
 		a.mu.RLock()
+		on, health = latencyDetectionEnabled(a.cfg) && num(a.cfg["interval"]) > 0, yes(a.cfg["latency_health_only"])
 		p = M{"interval": a.cfg["interval"], "timeout": a.cfg["timeout"], "latency_url": a.cfg["latency_url"], "latency_concurrency": a.cfg["latency_concurrency"], "min": 0, "max": 3600,
-			"mode":          probeMode(latencyDetectionEnabled(a.cfg) && num(a.cfg["interval"]) > 0, yes(a.cfg["latency_health_only"])),
 			"icmp_interval": a.icmp["interval"], "icmp_enabled": a.icmp["enabled"]}
 		a.mu.RUnlock()
 	}
+	p["probe_enabled"] = on
+	p["preferred_mode"] = probeMode(true, health)
+	p["mode"] = probeMode(on, health) // Older clients use a single three-state field.
 	p["module_enabled"] = a.monitorModuleEnabled(module)
 	p["enabled"] = yes(p["module_enabled"]) && p["mode"] != "off"
 	return p
@@ -88,18 +93,29 @@ func (a *App) saveTrueProbe(module string, data M, uiAction ...string) error {
 	defer a.monitorWriteMu.Unlock()
 	current := a.trueProbeView(module)
 	patch := M{}
+	switchKey, healthKey := "latency_enabled", "latency_health_only"
+	if module == "warp" {
+		switchKey, healthKey = "enabled", "health_only"
+	}
 	for k, v := range changes {
 		switch k {
-		case "mode":
-			if v != "off" && v != "full" && v != "health" {
+		case "probe_enabled":
+			if _, ok := v.(bool); !ok {
+				return errors.New("延迟检测开关无效")
+			}
+			patch[switchKey] = v
+		case "preferred_mode":
+			if v != "full" && v != "health" {
 				return errors.New("检测模式无效")
 			}
-			if module == "warp" {
-				patch["enabled"] = v != "off"
-				patch["health_only"] = v == "health"
-			} else {
-				patch["latency_enabled"] = v != "off"
-				patch["latency_health_only"] = v == "health"
+			patch[healthKey] = v == "health"
+		case "mode":
+			if changes["probe_enabled"] != nil || changes["preferred_mode"] != nil || (v != "off" && v != "full" && v != "health") {
+				return errors.New("检测模式无效")
+			}
+			patch[switchKey] = v != "off"
+			if v != "off" {
+				patch[healthKey] = v == "health"
 			}
 		case "interval", "timeout", "latency_concurrency":
 			lo, hi := 1, 3600
@@ -138,7 +154,10 @@ func (a *App) saveTrueProbe(module string, data M, uiAction ...string) error {
 	}
 	// A legacy zero interval is paused. Editing parameters must not resume it.
 	if num(current["interval"]) == 0 {
-		if _, explicit := changes["mode"]; !explicit {
+		if changes["probe_enabled"] == true && patch["interval"] == nil {
+			patch["interval"] = 60
+		}
+		if _, explicit := patch["latency_enabled"]; !explicit {
 			patch["latency_enabled"] = false
 		}
 		if patch["latency_enabled"] == true && patch["interval"] == nil {

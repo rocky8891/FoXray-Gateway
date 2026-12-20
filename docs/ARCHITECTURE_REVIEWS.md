@@ -458,3 +458,9 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 正式前端构建配合模拟 API 在 Chromium 复验：移动光标至左、中、右、缺测及零值，固定后改变窗口宽度，时间线与提示框横向间距约 12 px、未越界；390 px 触屏点按后在图下显示。WARP 核对新旧混合、仅新、仅旧三种数据的图例选中状态、实际曲线数量和重置。仅验证本地展示，未在生产环境复验。
 
 - 部署后补验：两套管理入口实际返回的脚本、样式均与正式构建匹配，首访及复用历史继续更新；交互检查使用同一构建和模拟数据。见[验收记录](VERIFICATION_v0.9.297.md)。
+
+## 2026-12-20 · v0.9.298 监控项与检测偏好
+
+- 路径：monitoring_settings.tsx → useProbeIntervals → MonitorItemsSettings / DataPolicyCard → /api/monitoring/probe-intervals → trueProbeView / saveTrueProbe。Xray 和 WARP 将启停、模式偏好、模块状态分开，旧客户端 mode=off 只暂停。WireGuard 保留 items 显示与主动 ICMP 两套语义。
+- 证据：true_probe_test.go 核验两种模式、关闭和旧零秒恢复。浏览器拦截请求验证 Xray/WARP 修改流量时不发送 latency；重新启用旧零秒并全部保存间隔时，第二卡按自身刚恢复的 60 秒校验，保留用户新值。
+- 复验：运行网关测试、前端构建和配置同步检查。分别从服务与监控设置保存、刷新，核对模式和开关，模块总开关关闭后检查实际 enabled。浏览器使用模拟接口，未在线强制切换检测；历史间隔与监控项仍是分步写入，不能推断为跨文件原子操作。

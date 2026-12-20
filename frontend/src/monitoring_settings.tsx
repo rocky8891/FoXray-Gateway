@@ -100,21 +100,26 @@ export function NodeDetectionSettings({
   module?: string;
   serviceView?: boolean;
 }) {
-  const probe = useProbeIntervals(module, act);
+  const probe = useProbeIntervals(module, act, serviceView);
   return (
-    <DataPolicyCard
-      module={module}
-      kind="latency"
-      probe={probe}
-      ready={probe.ready}
-      extraDirty={probe.dirty}
-      extraDiscard={probe.discard}
-      extraSave={probe.save}
-      validate={probe.validate}
-      serviceView={serviceView}
-      title={module === "wireguard" ? "延迟" : "真连接延迟检测"}
-      act={act}
-    />
+    <>
+      {!serviceView && probe.latencySwitch && (
+        <MonitorItemsSettings module={module} act={act} latencySwitch={probe.latencySwitch} />
+      )}
+      <DataPolicyCard
+        module={module}
+        kind="latency"
+        probe={probe}
+        ready={probe.ready}
+        extraDirty={probe.dirty}
+        extraDiscard={probe.discard}
+        extraSave={probe.save}
+        validate={probe.validate}
+        serviceView={serviceView}
+        title={module === "wireguard" ? "延迟" : "真连接延迟检测"}
+        act={act}
+      />
+    </>
   );
 }
 
@@ -319,7 +324,8 @@ export function MonitoringSettings({
                   </MonitorItemsSettings>
                 )}
               </SettingsSaveProvider>
-            ) : <MonitorItemsSettings module={active} act={act} />}
+            ) : active === "wireguard" ? <MonitorItemsSettings module={active} act={act} />
+              : <NodeDetectionSettings act={act} module={active} />}
             {active === "server" ? (
               <>
                 <TrafficSettings module="host" act={act} />
@@ -332,7 +338,6 @@ export function MonitoringSettings({
               </>
             ) : (
               <>
-                {active !== "wireguard" && <NodeDetectionSettings act={act} module={active} />}
                 <TrafficSettings act={act} module={active} />
                 <DataPolicyCard
                   module={active === "server" ? "host" : active}
