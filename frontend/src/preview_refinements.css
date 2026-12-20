@@ -1699,7 +1699,6 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 }
 .dashboard-node-info .node-card.overview-node-card .node-title-line { grid-template-rows:minmax(var(--home-card-heading-height), auto); align-content:start; }
 .overview-page .dashboard-node-info .node-card.overview-node-card .node-title-copy > h3 { align-self:center; }
-.overview-page .dashboard-current .dashboard-exit-grid > .dashboard-node-info:not(:has(>.node-card)) { padding:var(--home-card-inset)!important; }
 .overview-page .dashboard-exit-grid :is(.service-overview-title-row > h2, .current-exit-node-title, h3.metric-heading:has(>.exit-card-title-text)) {
   display:flex; align-items:center; gap:var(--home-card-title-gap);
   margin:0; padding:0; height:auto; min-height:var(--home-card-heading-height);
@@ -1719,7 +1718,7 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 .managed-node-grid .management-card.overview-node-card {
   height:100%!important;
   min-height:0!important;
-  padding:var(--compact-card-inset)!important;
+  padding:var(--compact-card-padding)!important;
 }
 .managed-node-grid .management-card.overview-node-card .node-title-copy > h3 { line-height:var(--card-title-line-height); }
 .managed-node-grid .management-card.overview-node-card .node-heading {
@@ -1740,9 +1739,10 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
 .overview-page .dashboard-current .overview-layout-grid .dashboard-node-info > .node-card.overview-node-card {
   height:100%!important; min-height:0!important; max-height:100%; flex:1!important;
 }
+.overview-page .dashboard-current .dashboard-exit-grid > .dashboard-node-info:not(:has(>.node-card)),
 .overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > :is(.service-overview-card,.exit-chart-section),
 .overview-page .dashboard-current .dashboard-exit-grid[data-card-count][data-overview-anchor] > .dashboard-node-info > .node-card.overview-node-card {
-  padding:var(--home-card-inset)!important;
+  padding:var(--compact-card-padding)!important;
 }
 .overview-page .dashboard-current .dashboard-exit-grid .dashboard-node-info .node-heading {
   display:flex; align-items:flex-start; flex:none; min-height:var(--home-card-heading-height); margin:0 0 var(--compact-card-gap);

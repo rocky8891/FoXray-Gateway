@@ -1,7 +1,12 @@
 /* A 42px header centers a 28px title at a fixed 16px inset. */
-:root { --card-title-top:var(--panel-padding); --card-header-height:42px; }
+:root {
+  --card-title-top: var(--panel-padding);
+  --card-header-height: 42px;
+  --card-header-offset: calc((var(--card-header-height) - var(--card-title-line-height)) / 2);
+  --card-header-inset: calc(var(--card-title-top) - var(--card-header-offset));
+}
 #root .panel:has(> .page-heading,> .log-detail-heading,> .host-status > .page-heading) {
-  padding-block-start:calc(var(--card-title-top) - 7px) !important;
+  padding-block-start:var(--card-header-inset) !important;
 }
 #root .panel > .page-heading,
 #root .panel > .log-detail-heading > .page-heading,
@@ -22,7 +27,7 @@
 #root .panel > .page-heading > div:first-child,
 #root .panel > :is(.log-detail-heading,.host-status) > .page-heading > div:first-child {
   align-self: center;
-  padding-block: 7px;
+  padding-block: var(--card-header-offset);
 }
 #root .page-heading :is(.page-title-row, .page-title-control, h2),
 #root .page-heading > .actions,
@@ -35,14 +40,15 @@
 }
 #root .panel > .log-detail-heading > .page-heading h2 > svg { width:20px; height:20px; }
 #root .firewall-workspace :is(.firewall-service-bar,.firewall-layout-section,.firewall-scope-bar) { padding:var(--panel-padding); }
-#root .firewall-workspace .firewall-service-bar { padding-block-start:calc(var(--card-title-top) - 7px); }
-#root .firewall-workspace .firewall-layout-section { padding-block-start:calc(var(--card-title-top) - 7px); }
+#root .firewall-workspace :is(.firewall-service-bar,.firewall-layout-section) { padding-block-start:var(--card-header-inset); }
 #root .firewall-workspace .firewall-service-identity { align-self:flex-start; }
 #root .firewall-workspace .firewall-detail-heading { min-height:42px; align-items:center; }
 #root .firewall-workspace .firewall-detail-heading > h3 { margin-block:0; line-height:28px; min-height:var(--card-header-height); }
-/* Dense grids share one frame. Keep flag and menu on the title midline. */
+/* Align the compact title icon with the side inset. Untitled surfaces keep the full inset. */
 :root {
   --compact-card-inset: 12px;
+  --compact-card-top: calc(var(--compact-card-inset) - (var(--card-title-line-height) - var(--card-title-icon-size)) / 2);
+  --compact-card-padding: var(--compact-card-top) var(--compact-card-inset) var(--compact-card-inset);
   --compact-card-gap: 8px;
 }
 .node-title-tools > .node-card-actions,
