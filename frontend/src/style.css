@@ -5152,12 +5152,11 @@ html[data-theme="light"] {
 .rule-target-link,.rule-set-name {display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit;}
 .rule-target-editor {width:100%;font-family:monospace;line-height:1.65;text-align:left;}
 .connections-page {display:block;}.connections-page>.panel {margin-bottom:24px;}.connections-controls {min-height:0;}
-.connections-controls>.page-heading {margin-bottom:24px;}.connections-controls .monitor-search-row{margin:0 0 18px;}
+.connections-controls .monitor-search-row{margin:0 0 18px;}
 .server-connections-panel>.page-heading .field {margin:0;}.server-connections-panel .host-chart {height:360px;min-height:360px;}
 .server-connections-panel>.page-heading {align-items:center;margin-bottom:16px;}
 @media(max-width:760px){.data-policy-fields{grid-template-columns:1fr;gap:14px;}.server-connections-panel .host-chart{height:300px;min-height:300px;}}
 
-.traffic-filters>.page-heading,.connections-controls>.page-heading {margin-bottom:24px;}
 .traffic-filters>.page-heading p,.connections-controls>.page-heading p {min-height:24px;line-height:24px;}
 .traffic-filters .monitor-search-row,.connections-controls .monitor-search-row {margin:0 0 18px;}
 .traffic-filters>p.small,.connections-controls>p.small {margin:8px 0 0;line-height:20px;}
@@ -5258,7 +5257,6 @@ main{width:100%;max-width:1920px;margin-left:auto;margin-right:auto;padding-inli
 @media(min-width:1000px){.dashboard-current .overview-layout-top[data-overview-anchor="icmp"]>[data-monitor="icmp"]{grid-column:1/-1;grid-row:1;order:-1}.dashboard-current .overview-layout-sidebar[data-overview-anchor="icmp"]>[data-monitor="icmp"]{grid-column:1;grid-row:1/-1;order:-1}}
 @media(min-width:1000px){
  :is(.traffic-filters,.latency-controls,.connections-controls){min-height:0;padding:24px}
- :is(.traffic-filters,.latency-controls,.connections-controls)>.page-heading{height:88px;min-height:88px;margin-bottom:18px;align-items:flex-start}
  :is(.traffic-filters,.latency-controls,.connections-controls)>.page-heading p{line-height:24px;margin-top:8px;min-height:24px}
  :is(.traffic-filters,.latency-controls,.connections-controls) .monitor-search-row{margin:0 0 18px;height:42px}
  :is(.traffic-filters,.latency-controls,.connections-controls) :is(.monitor-filter-controls,.connections-filters){margin:0;gap:12px}
@@ -5622,7 +5620,6 @@ main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline
 .service-values{margin:12px 0;gap:12px}.service-actions{margin:12px 0}
 .version-panel{padding:12px;margin-top:12px}.version-facts{margin:12px 0}
 .service-values dd.accent,.service-values dd .accent{color:var(--accent)}.service-values dd.metric-orange{color:var(--metric-orange)}.service-values dd .poor{color:#ff6c85}
-:is(.traffic-filters,.latency-controls,.connections-controls)>.page-heading{height:42px;min-height:42px;margin:0 0 12px;align-items:center}
 :is(.traffic-filters,.latency-controls,.connections-controls) .monitor-search-row{margin-bottom:12px}
 .interface-filter-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,220px);gap:12px;align-items:center}.interface-filter-row .search{width:100%;min-width:0;margin:0}.interface-filter-row>select{width:100%;margin:0}
 .performance-overview .gauge-grid{gap:12px;padding:4px 0;margin:0}.performance-overview .gauge{padding:6px;min-height:0}.performance-overview .gauge-ring{width:clamp(88px,7vw,128px);height:clamp(88px,7vw,128px)}
@@ -7122,7 +7119,7 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 }
 
 .settings-foxray-logo { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.settings-foxray-logo > svg { width: 27px !important; height: 29px !important; flex: none; overflow: visible; }
+.settings-foxray-logo > svg { width: var(--card-title-icon-size) !important; height: var(--card-title-icon-size) !important; flex: none; overflow: visible; }
 
 .disclosure-stack > summary { line-height: 1.5; cursor: pointer; }
 .disclosure-stack[open] > summary { margin-block-end: 8px; }
