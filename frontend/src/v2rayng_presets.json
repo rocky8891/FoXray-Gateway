@@ -1,41 +1,6 @@
 {
   "gfwlist": [
     {
-      "name": "绕过bittorrent",
-      "action": "direct",
-      "port": "",
-      "network": "tcp,udp",
-      "protocol": "bittorrent",
-      "type": "any",
-      "targets": [],
-      "enabled": true,
-      "layer": "builtin"
-    },
-    {
-      "name": "阻断udp443",
-      "action": "block",
-      "port": "443",
-      "network": "udp",
-      "protocol": "",
-      "type": "any",
-      "targets": [],
-      "enabled": true,
-      "layer": "builtin"
-    },
-    {
-      "name": "代理Google",
-      "action": "proxy",
-      "port": "",
-      "network": "tcp,udp",
-      "protocol": "",
-      "type": "geosite",
-      "targets": [
-        "google"
-      ],
-      "enabled": true,
-      "layer": "builtin"
-    },
-    {
       "name": "绕过局域网IP",
       "action": "direct",
       "port": "",
@@ -62,9 +27,56 @@
       "layer": "builtin"
     },
     {
-      "name": "代理海外公共DNSIP",
+      "layer": "direct_exception"
+    },
+    {
+      "name": "Apple 中国区直连",
+      "action": "direct",
+      "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "geosite",
+      "targets": [
+        "apple-cn"
+      ],
+      "enabled": true,
+      "layer": "builtin"
+    },
+    {
+      "name": "海外公共 DNS 域名",
       "action": "proxy",
       "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "domain",
+      "targets": [
+        "full:cloudflare-dns.com",
+        "full:one.one.one.one",
+        "full:security.cloudflare-dns.com",
+        "full:family.cloudflare-dns.com",
+        "full:dns.google",
+        "full:dns.adguard-dns.com",
+        "full:family.adguard-dns.com",
+        "full:unfiltered.adguard-dns.com",
+        "full:doh.opendns.com",
+        "full:doh.umbrella.com",
+        "full:dns.quad9.net",
+        "full:dns10.quad9.net",
+        "full:dns11.quad9.net",
+        "full:common.dot.dns.yandex.net",
+        "full:safe.dot.dns.yandex.net",
+        "full:family.dot.dns.yandex.net",
+        "full:common.doh.dns.yandex.net",
+        "full:safe.doh.dns.yandex.net",
+        "full:family.doh.dns.yandex.net"
+      ],
+      "enabled": true,
+      "layer": "builtin"
+    },
+    {
+      "name": "海外公共 DNS IP",
+      "action": "proxy",
+      "port": "443,853",
       "network": "tcp,udp",
       "protocol": "",
       "type": "ip",
@@ -134,45 +146,23 @@
       "layer": "builtin"
     },
     {
-      "name": "代理海外公共DNS域名",
+      "name": "代理Google",
       "action": "proxy",
       "port": "",
       "network": "tcp,udp",
       "protocol": "",
-      "type": "domain",
+      "type": "geosite",
       "targets": [
-        "domain:cloudflare-dns.com",
-        "domain:one.one.one.one",
-        "domain:dns.google",
-        "domain:adguard-dns.com",
-        "domain:opendns.com",
-        "domain:umbrella.com",
-        "domain:quad9.net",
-        "domain:yandex.net"
+        "google"
       ],
       "enabled": true,
       "layer": "builtin"
     },
     {
-      "name": "代理IP",
-      "action": "proxy",
-      "port": "",
-      "network": "tcp,udp",
-      "protocol": "",
-      "type": "geoip",
-      "targets": [
-        "facebook",
-        "fastly",
-        "google",
-        "netflix",
-        "telegram",
-        "twitter"
-      ],
-      "enabled": true,
-      "layer": "builtin"
+      "layer": "public_list"
     },
     {
-      "name": "代理GFW",
+      "name": "GFW / GreatFire 补充",
       "action": "proxy",
       "port": "",
       "network": "tcp,udp",
@@ -182,7 +172,37 @@
         "gfw",
         "greatfire"
       ],
+      "enabled": false,
+      "layer": "builtin"
+    },
+    {
+      "name": "海外服务 IP",
+      "action": "proxy",
+      "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "geoip",
+      "targets": [
+        "facebook",
+        "google",
+        "netflix",
+        "telegram",
+        "twitter"
+      ],
       "enabled": true,
+      "layer": "builtin"
+    },
+    {
+      "name": "共享 CDN IP",
+      "action": "proxy",
+      "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "geoip",
+      "targets": [
+        "fastly"
+      ],
+      "enabled": false,
       "layer": "builtin"
     }
   ],

@@ -199,7 +199,8 @@ func TestExplicitRoutingUsesVisibleOrderAndSurvivesPublicUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := []string{"out-direct", "out-warp", "out-direct", "out-n1", "out-n1"}
+	// The default QUIC guards must precede the WARP and proxy decisions only.
+	expected := []string{"out-direct", "out-block", "out-warp", "out-direct", "out-block", "out-n1", "out-block", "out-n1"}
 	var tags []string
 	for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
 		row := obj(item)
@@ -238,14 +239,26 @@ func TestExplicitRoutingDefaultAction(t *testing.T) {
 			want = "out-n1"
 		}
 		gotTag := ""
+		guarded := false
 		for _, item := range arr(obj(clone(engine)["routing"])["rules"]) {
 			row := obj(item)
 			tags := arr(row["inboundTag"])
 			if len(tags) == 1 && tags[0] == "tun" && row["domain"] == nil && row["ip"] == nil && row["port"] == nil {
+				if row["ruleTag"] == "default.quic" {
+					protocol := arr(row["protocol"])
+					if gotTag != "" || row["network"] != "udp" || row["outboundTag"] != "out-block" || len(protocol) != 1 || protocol[0] != "quic" {
+						t.Fatal("invalid QUIC guard")
+					}
+					guarded = true
+					continue
+				}
 				if gotTag == "" {
 					gotTag = str(row["outboundTag"])
 				}
 			}
+		}
+		if guarded != (action == "proxy") {
+			t.Fatalf("unexpected QUIC guard for default %s", action)
 		}
 		if gotTag != want {
 			t.Fatalf("TUN fallback = %q, want %q", gotTag, want)

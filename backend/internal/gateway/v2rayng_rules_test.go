@@ -16,8 +16,28 @@ func TestV2rayNGPresetRulesValidate(t *testing.T) {
 	if err = json.Unmarshal(raw, &presets); err != nil {
 		t.Fatal(err)
 	}
-	for profile, n := range map[string]int{"global": 3, "gfwlist": 9, "bypass_cn": 8} {
+	for profile, n := range map[string]int{"global": 3, "gfwlist": 11, "bypass_cn": 8} {
 		rows := presets[profile]
+		if profile == "gfwlist" && len(rows) == n {
+			// Supply example subscription results for the two template slots.
+			for i, layer := range map[int]string{2: "direct_exception", 7: "public_list"} {
+				r := obj(rows[i])
+				if r["layer"] != layer {
+					t.Fatalf("missing %s slot before broader rules", layer)
+				}
+				r["type"], r["network"], r["enabled"] = "domain", "tcp,udp", true
+				r["action"], r["targets"] = "direct", []any{"safe.example.org"}
+				if layer == "public_list" {
+					r["action"], r["targets"] = "proxy", []any{"example.org"}
+				}
+			}
+			for _, v := range rows {
+				r := obj(v)
+				if r["type"] == "any" && r["action"] == "block" {
+					t.Fatal("GFW should not block all UDP 443 traffic")
+				}
+			}
+		}
 		if len(rows) != n {
 			t.Fatalf("%s: got %d rules", profile, len(rows))
 		}

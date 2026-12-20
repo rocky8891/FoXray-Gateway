@@ -1,5 +1,5 @@
 /* A 42px header centers a 28px title at a fixed 16px inset. */
-:root { --card-title-top:16px; --card-header-height:42px; }
+:root { --card-title-top:var(--panel-padding); --card-header-height:42px; }
 #root .panel:has(> .page-heading,> .log-detail-heading,> .host-status > .page-heading) {
   padding-block-start:calc(var(--card-title-top) - 7px) !important;
 }
@@ -34,6 +34,7 @@
   align-self: center;
 }
 #root .panel > .log-detail-heading > .page-heading h2 > svg { width:20px; height:20px; }
+#root .firewall-workspace :is(.firewall-service-bar,.firewall-layout-section,.firewall-scope-bar) { padding:var(--panel-padding); }
 #root .firewall-workspace .firewall-service-bar { padding-block-start:calc(var(--card-title-top) - 7px); }
 #root .firewall-workspace .firewall-layout-section { padding-block-start:calc(var(--card-title-top) - 7px); }
 #root .firewall-workspace .firewall-service-identity { align-self:flex-start; }
@@ -178,7 +179,7 @@
   gap: var(--group-gap);
   min-height: 60px;
   margin-block: var(--group-gap) 0 !important;
-  padding: 8px var(--panel-padding, 26px) !important;
+  padding: 8px var(--panel-padding) !important;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);

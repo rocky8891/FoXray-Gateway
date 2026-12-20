@@ -108,8 +108,39 @@ function newSetID() {
   );
 }
 const emptyRules: Dict[] = [];
-function upstreamRules(profile: unknown): Dict[] {
-  return (ngPresets[String(profile) as keyof typeof ngPresets] || []).map(rule => ({ ...rule, targets: [...rule.targets] }));
+// Expand both feeds in place. Layer sorting is for legacy sets only.
+function templateRules(profile: unknown, exceptions: Dict[], main: Dict[], warpOnly = false): Dict[] {
+  const rows: Dict[] = ngPresets[String(profile) as keyof typeof ngPresets] || [];
+  if (profile !== "gfwlist") {
+    return orderRoutingRules([...rows.map(row => warpOnly && row.protocol
+      ? { ...structuredClone(row), enabled: false } : structuredClone(row)), ...main]);
+  }
+  return rows.flatMap(row => row.layer === "direct_exception" ? exceptions :
+    row.layer === "public_list" ? main : [structuredClone(row)]);
+}
+const extraTemplates: Dict[] = [
+  { name: "BitTorrent 直连", type: "any", protocol: "bittorrent" },
+  { name: "IP 查询与测速网站代理", action: "proxy", targets: ["ipinfo.io", "speedtest.net"] },
+  { name: "Apple 全球直连", type: "geosite", targets: ["apple"] },
+];
+
+// Only coalesce adjacent fragments with identical policy. Keep the source
+// objects and P numbers for selection, export, saved payloads and diagnostics.
+function publicGroups(rows: Dict[]) {
+  const groups = new Map<Dict, Dict[]>();
+  let last = "";
+  let group: Dict[] = [];
+  for (const row of rows) {
+    if (row.layer !== "public_list" || row.type !== "domain") { last = ""; continue; }
+    const key = JSON.stringify([row.name, row.action, row.node_id || "", row.enabled, row.network,
+      row.protocol || "", row.port || "", row.source, row.source_kind, row.feed_id]);
+    if (key !== last) group = [];
+    group.push(row);
+    if (group.length === 2) groups.set(group[0], group);
+    if (group.length >= 2) groups.set(row, group);
+    last = key;
+  }
+  return groups;
 }
 const freshRule = (): Dict => ({
   name: "",
@@ -149,7 +180,7 @@ export function CustomRulesEditor({
   const priorities = new Map(displayRows.map((row, index) => [row, index + 1]));
   const editableIndexes = new Map(value.map((row, index) => [row, index]));
   const priorityOf = (row: Dict) => priorities.get(row) ?? 0;
-  const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number } | null>(
+  const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number; template?: string } | null>(
       null,
     ),
     [deleting, setDeleting] = useState<number | null>(null),
@@ -269,18 +300,23 @@ export function CustomRulesEditor({
   };
   const matchesTarget = (row: Dict, term: string) =>
     !term || Boolean(findTarget(row, term)) || String(viewValue(row, "targets")).toLowerCase().includes(term);
-  const filteredRows = displayRows.map(row => ({ row, index: editableIndexes.get(row) ?? -1 })).filter(({ row }) =>
+  const groups = useMemo(() => publicGroups(value), [value]);
+  const [expanded, setExpanded] = useState(false);
+  const canCollapse = !sort && !normalizedQuery && !Object.values(columnFilters).some(Boolean);
+  const groupFor = (row: Dict) => canCollapse && !expanded ? groups.get(row) : undefined;
+  const matches = displayRows.map(row => ({ row, index: editableIndexes.get(row) ?? -1 })).filter(({ row }) =>
     (matchesTarget(row, normalizedQuery) || (ruleDisplayName(row).toLowerCase().includes(normalizedQuery) || String(row.name || "").toLowerCase().includes(normalizedQuery)))
     && matchesTarget(row, normalizedTarget)
     && Object.entries(columnFilters).every(([key, filter]) =>
       key === "targets" || !filter || String(viewValue(row,key)).toLowerCase().includes(filter.trim().toLowerCase())));
+  const filteredRows = matches.filter(({row}) => !groupFor(row) || groupFor(row)?.[0] === row);
   if (sort) filteredRows.sort((a,b) => {
     const left = viewValue(a.row, sort.key), right = viewValue(b.row, sort.key);
     const compared = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right), "zh-CN", { numeric: true });
     return compared * sort.direction || priorityOf(a.row) - priorityOf(b.row);
   });
-  const visibleSelection = filteredRows.filter(({ row }) => selectedRows.has(selectionKey(row))).map(({ row }) => row);
-  const selectable = filteredRows.map(({ row }) => row);
+  const selectable = matches.map(({ row }) => row);
+  const visibleSelection = selectable.filter(row => selectedRows.has(selectionKey(row)));
   const allSelected = selectable.length > 0 && visibleSelection.length === selectable.length;
   const selectRows = (rows: Dict[], checked: boolean) => {
     setSelectedRows(previous => {
@@ -303,14 +339,16 @@ export function CustomRulesEditor({
     editing.priority > offset && editing.priority <= maxPriority;
   const move = (i: number, step: number) => {
     const rows = [...value];
-    [rows[i], rows[i + step]] = [rows[i + step], rows[i]];
+    const distance = groupFor(rows[i + step])?.length ?? 1;
+    const [row] = rows.splice(i, 1);
+    rows.splice(i + step * distance, 0, row);
     onChange(rows);
   };
   const exportRules = async () => {
     setExporting(true);
     setTargetError("");
     try {
-      const rows = visibleSelection.length ? visibleSelection : filteredRows.map(({row}) => row);
+      const rows = visibleSelection.length ? visibleSelection : sort ? filteredRows.map(({row}) => row) : selectable;
       const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "协议", "端口", "应用"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
@@ -330,6 +368,7 @@ export function CustomRulesEditor({
           新增规则
         </Button>
         {onImport && <Button disabled={readOnly} onClick={onImport}>导入规则</Button>}
+        {expanded && canCollapse && groups.size > 0 && <Button onClick={() => setExpanded(false)}>折叠分片</Button>}
         <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip" || row.system === "domain")} onClick={() => applyBulkEnabled(true)}>启用</Button>
         <Button disabled={readOnly || !visibleSelection.some(row => !row.system || row.system === "ip" || row.system === "domain")} onClick={() => applyBulkEnabled(false)}>停用</Button>
         <ActionMenu
@@ -366,7 +405,7 @@ export function CustomRulesEditor({
         toolbar={toolbar}
         rows={filteredRows.map(({row}) => row)}
         rowKey={(row) => String(row.system ?? editableIndexes.get(row))}
-        paginationResetKey={JSON.stringify([search.query, columnFilters, sort])}
+        paginationResetKey={JSON.stringify([search.query, columnFilters, sort, expanded])}
         keepHeaders
         selectedCount={visibleSelection.length}
         columns={([
@@ -378,9 +417,12 @@ export function CustomRulesEditor({
               ref={input => { if (input) input.indeterminate = !allSelected && visibleSelection.length > 0; }}
               onChange={event => selectRows(selectable, event.target.checked)} />,
             render: row => <input type="checkbox" aria-label={`选择优先级 ${priorityOf(row)} 的规则`}
-              checked={selectedRows.has(selectionKey(row))} onChange={event => selectRows([row], event.target.checked)} />,
+              checked={(groupFor(row) ?? [row]).every(r => selectedRows.has(selectionKey(r)))}
+              ref={el => {if (el) el.indeterminate = !el.checked && !!groupFor(row)?.some(r => selectedRows.has(r));}}
+              onChange={event => selectRows(groupFor(row) ?? [row], event.target.checked)} />,
           },
-          { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell", render: priorityOf },
+          { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell",
+            render: row => groupFor(row) ? `${priorityOf(row)}–${priorityOf(groupFor(row)!.at(-1)!)}` : priorityOf(row) },
           { key: "layer", label: "分组", render: row => viewValue(row, "layer") },
           {
             key: "enabled",
@@ -394,7 +436,7 @@ export function CustomRulesEditor({
                 onChange={(e) =>
                   r.system ? toggleSystemRow?.(r, e.target.checked) : onChange(
                     value.map((v, n) =>
-                      n === filteredRows[i].index
+                      (n === filteredRows[i].index || groupFor(r)?.includes(v))
                         ? { ...v, enabled: e.target.checked }
                         : v,
                     ),
@@ -421,7 +463,11 @@ export function CustomRulesEditor({
           {
             key: "targets",
             label: "目标",
-            render: (r, i) => r.system === "default" || r.type === "any" ? String(listText(r.targets) || "any") : (
+            render: (r, i) => groupFor(r) ? (
+              <button type="button" className="rule-target-link" onClick={() => setExpanded(true)}>
+                <Globe size={14}/>{groupFor(r)!.reduce((n, row) => n + Number(row.targets_count ?? (row.targets as string[])?.length ?? 0), 0).toLocaleString()} 项
+              </button>
+            ) : r.system === "default" || r.type === "any" ? String(listText(r.targets) || "any") : (
               <button
                 className="rule-target-link"
                 type="button"
@@ -474,7 +520,8 @@ export function CustomRulesEditor({
           {
             key: "actions",
             label: "操作",
-            render: (r, i) => r.system ? <Button disabled={readOnly} onClick={() => editSystemRow?.(r)}>编辑</Button> : (
+            render: (r, i) => groupFor(r) ? <Button onClick={() => setExpanded(true)}>展开 {groupFor(r)!.length} 个分片</Button>
+              : r.system ? <Button disabled={readOnly} onClick={() => editSystemRow?.(r)}>编辑</Button> : (
               <div className="actions">
                 <Button disabled={readOnly} onClick={() => void editRule(filteredRows[i].index, r)}>
                   编辑
@@ -669,6 +716,17 @@ export function CustomRulesEditor({
           wide
         >
           <div className="form-grid">
+            {editing.index < 0 && profile === "gfwlist" && <Field label="可选模板" info="选择后可继续编辑，切换模板会替换当前输入。">
+              <select aria-label="可选模板" value={editing.template ?? ""} onChange={e => {
+                const template = e.target.value;
+                const option = extraTemplates.find(r => r.name === template);
+                setEditing({ ...editing, template, row: { ...freshRule(), ...option } });
+              }}>
+                <option value="">空白规则</option>
+                {extraTemplates.filter(r => !warpOnly || !r.protocol).map(r =>
+                  <option key={String(r.name)} value={String(r.name)}>{String(r.name)}</option>)}
+              </select>
+            </Field>}
             <Field label="名称">
               <input value={String(editing.row.name || "")}
                 onChange={event => setEditing({ ...editing, row: { ...editing.row, name: event.target.value } })} />
@@ -801,7 +859,8 @@ export function ruleSetPresets(): Dict[] {
     explicit_rules: true,
     default_action: id === "gfwlist" ? "direct" : "proxy",
     private_domain_bypass: false,
-    rules: orderRoutingRules([...(id === "gfwlist" ? [{ ...freshRule(), name: directExceptionName, layer: "direct_exception", source: directExceptionSource, targets: directExceptions }] : []), ...upstreamRules(id)]),
+    ...(id === "gfwlist" ? { manual_order: true } : {}),
+    rules: templateRules(id, [{ ...freshRule(), name: directExceptionName, layer: "direct_exception", source: directExceptionSource, targets: directExceptions }], []),
   }));
 }
 export function RuleSetsEditor({
@@ -899,7 +958,7 @@ export function RuleSetsEditor({
       setUpdateMessage(String(set.name)+(rollback?" 已回退到上一版数据，自动更新已关闭":" 的匹配数据已更新")+"，请保存分流配置后生效。");
     }catch(e){setUpdateError(errorMessage(e));}finally{setUpdatePending(false);}
   };
-  const restoreRules = async (set: Dict) => {
+  const restoreRules = async (set: Dict, adding = false) => {
     if (readOnly || updatePending) return;
     setRestoreOpen(false);
     setUpdatePending(true);
@@ -917,19 +976,31 @@ export function RuleSetsEditor({
         set.profile === "gfwlist" ? request({ layer: "direct_exception", source: exceptionSource(set) }) : undefined,
       ]);
       const latest = latestRules.current;
-      const current = latest.sets.find(row => row.id === set.id);
+      const existing = latest.sets.find(row => row.id === set.id);
+      if (adding && existing) throw new Error("规则集已添加，请刷新后查看。");
+      const current = adding ? set : existing;
       if (!current || stableJSON(current) !== stableJSON(set)) throw new Error("更新期间规则集已修改，请重新恢复默认。");
       const rules = list(current.rules).filter(row => !ruleLayer(row));
-      const publicRules = list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
+      const gfw = set.profile === "gfwlist";
+      const publicRules = !source && gfw ? list(current.rules).filter(r => r.layer === "public_list")
+        : list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
+      if (gfw && !publicRules.length) throw new Error("请先配置代理规则源，或保留现有代理域名列表。");
       const next = withDefaultAction({ ...current, private_domain_bypass: false, private_domain_targets: undefined, private_ip_bypass: { mode: "default" },
-        rules: orderRoutingRules([...rules, ...upstreamRules(set.profile).map(row=>warpOnly&&row.protocol?{...row,enabled:false}:row), ...list(exceptions?.rules), ...publicRules]),
+        ...(gfw ? {manual_order:true} : {}),
+        rules: [...rules, ...templateRules(set.profile, list(exceptions?.rules), publicRules, warpOnly)],
         ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
         ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
       }, set.profile === "gfwlist" ? "direct" : "proxy");
+      if (adding) {
+        latest.onChange(explicitRoutingSets([...latest.sets, next], latest.activeID, profile, legacy), latest.activeID);
+        setPresets(false);
+        openDetails(String(next.id));
+        return;
+      }
       latest.onChange(latest.sets.map(row => row.id === set.id ? next : row), latest.activeID);
       setUpdateMessage("已恢复默认规则并更新配置的规则源，自定义规则保留。请保存并应用。");
     } catch (error) {
-      setUpdateError(`未恢复默认：${errorMessage(error)}`);
+      setUpdateError(`${adding ? "未添加模板" : "未恢复默认"}：${errorMessage(error)}`);
     } finally {
       setUpdatePending(false);
     }
@@ -1152,7 +1223,9 @@ export function RuleSetsEditor({
           } catch (e) {setImportError(errorMessage(e));}
         }}>导入到草稿</Button></div>
       </Modal>}
-      {chosen && restoreOpen && <Confirm title="恢复默认规则" message="将恢复内置规则（含默认规则），并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"
+      {chosen && restoreOpen && <Confirm title="恢复默认规则" message={chosen.profile === "gfwlist"
+        ? "将按 GFW 模板重建预置规则和订阅，保留自定义规则及规则源设置。默认直连，需安装共享规则库。模板不阻断全部 UDP 443，沿用当前代理 QUIC 开关。保存并应用后生效。"
+        : "将恢复内置规则（含默认规则），并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"}
         onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
       {chosen && systemEdit === "ip" && <PrivateIPBypassEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={policy => { change(chosen.id, "private_ip_bypass", policy); setSystemEdit(undefined); }} />}
       {chosen && systemEdit === "domain" && <PrivateDomainEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={targets => {
@@ -1189,8 +1262,10 @@ export function RuleSetsEditor({
           title="从内置模板添加"
           className="rule-template-dialog"
           wide
-          onClose={() => setPresets(false)}
+          onClose={() => { if (!updatePending) setPresets(false); }}
         >
+          <ErrorLine error={updateError} />
+          {updatePending && <p role="status">正在读取代理域名列表和直连例外…</p>}
           <Table
             rows={missingTemplates}
             paginate={false}
@@ -1213,7 +1288,8 @@ export function RuleSetsEditor({
                 width: "110px",
                 inlineAction: true,
                 render: (r) => (
-                  <Button onClick={() => {
+                  <Button disabled={updatePending} onClick={() => {
+                    if (r.profile === "gfwlist") { void restoreRules(r, true); return; }
                     onChange(explicitRoutingSets([...sets, r], activeID, profile, legacy), activeID);
                     openDetails(String(r.id));
                     setPresets(false);

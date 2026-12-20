@@ -1282,7 +1282,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     domain_identification: false,
     dns_force_proxy: false,
     dns_direct_fallback: true,
-    block_proxy_quic: false,
+    block_proxy_quic: true,
     lan_dns_intercept: true,
     dns_proxy_servers: DEFAULT_PROXY_DNS,
   };

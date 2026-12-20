@@ -115,7 +115,7 @@ html:has(main>.overview-page) main>.overview-page>.overview-home {
   flex:1 !important; height:0 !important; min-height:0 !important; display:flex !important; flex-direction:column;
 }
 html:has(main>.overview-page) main>.overview-page .dashboard-current {
-  flex:1; height:100% !important; min-height:0 !important; margin:0 !important; padding:12px !important;
+  flex:1; height:100% !important; min-height:0 !important; margin:0 !important; padding:var(--panel-padding) !important;
   display:flex; flex-direction:column; overflow:hidden;
 }
 html:has(main>.overview-page) main>footer { display:none; }

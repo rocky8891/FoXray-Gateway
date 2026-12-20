@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.299。[部署与回退](DEPLOYMENT_v0.9.299.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.299_README.md)。
+适用版本 v0.9.300。[部署与回退](DEPLOYMENT_v0.9.300.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.300_README.md)。
 
 ## 进程与数据路径
 
@@ -80,6 +80,10 @@ flowchart LR
 [任务](../backend/internal/gateway/rule_subscription_jobs.go)每分钟选最早到期的一项。下载后、写入前检查当前版本与计划；Geo 更新单独生成候选并校验标签。成功或失败均按尝试时间计算下个周期。private/rule-feed-status.json 最多 512 条任务状态；private/rule-data/ 按源哈希交替写入两槽，仅保存标识、名称、类型和目标，配置中的 feed_previous 指针与摘要随提交生效。Geo 复用独立内容库及上一版。订阅元数据不参与路由变更比较。
 
 ## 保存分流策略
+
+v0.9.300 的 GFW [模板](../frontend/src/v2rayng_presets.json)显式指定两个订阅位置。[规则编辑器](../frontend/src/custom_rules.tsx)新增 GFW 或恢复默认时用 update-preview 展开直连例外和主列表，在前面保留自定义行，设置 manual_order。下载或校验失败不替换草稿。原有规则集仍按已保存的手工顺序或旧版分层方式处理。[订阅更新](../backend/internal/gateway/rule_subscriptions.go)在原分片位置替换目标。连续且策略相同的公共域名分片仅在界面折叠，搜索、排序和导出使用真实行，优先级显示原范围。P 编号随位置改变。
+
+[管理端](../backend/internal/gateway/app.go)和[前端默认设置](../frontend/src/views.tsx)均默认开启屏蔽代理 QUIC，显式关闭值仍有效。GFW 新模板不再含通用 UDP 443 阻断，恢复模板不切换该开关。海外 DNS 域名用 full: 精确匹配，端点 IP 限 443、853 端口，避免替代智能 DNS 对 53 端口的查询决策。
 
 1. [管理端](../backend/internal/gateway/xray_settings.go)串行处理变更，合并已有配置，检查节点、规则集和 Geo 标签。[规则集](../backend/internal/gateway/rule_sets.go)确定启用顺序、显示优先级和默认动作。[分流编译器](../backend/internal/gateway/routing_plan.go)统一规则顺序、排除、优先级与默认动作。DNS、Xray 与仅 WARP 模式按各自能力投影。
 2. [核心生成器](../backend/internal/gateway/proxy.go)插入探测及智能 DNS 入口，解析规则出口，在对应代理规则前插入更窄的 QUIC 阻断条件。主体使用 P 编号，派生标识加 `.quic`。旧版 IPv4 兜底用 `legacy.default.<序号>` 保留原范围。最终默认动作由生成器决定。IPIfNonMatch 要保留解析后二次匹配，解析失败时首出站与默认动作一致。

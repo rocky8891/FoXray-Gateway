@@ -6,6 +6,8 @@ func TestCustomWARPRulesUseDedicatedOutbound(t *testing.T) {
 	a, _ := fixture(t)
 	cfg := clone(a.cfg)
 	cfg["route_profile"] = "global"
+	// A saved opt-out must still produce the original, unguarded route.
+	cfg["block_proxy_quic"] = false
 	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
 	rule := M{"enabled": true, "type": "domain", "network": "tcp,udp", "targets": []any{"youtube.com", "googlevideo.com"}, "action": "warp"}
 	cfg["custom_rules"] = []any{rule}

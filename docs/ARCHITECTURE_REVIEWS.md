@@ -469,3 +469,16 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - 路径：monitor_labels.ts → monitor_items.tsx / hubs.tsx / monitoring_settings.tsx → views.tsx、traffic.tsx、connections.tsx。名称和默认顺序在前端定义，沿用原视图键、延迟接口和保存路径。WireGuard 的检测设置卡片移至流量前，历史连接明细只作为开关。
 - 证据与复验：正式构建通过 Chromium 模拟接口检查四项开关、视图切换、两种保存入口。分别测量 .section-shortcuts 和 .lane-actions 的首个按钮与下方标题图标的位置；滚动 .page-scroll[data-scroll-page] 确认 is-stuck。结果见本版验收记录。未在现场改写监控偏好。
+
+## 2026-12-20 · v0.9.299 环境 1 GFW 手工顺序与全站卡片间距评估
+
+- 路径：[规则编辑器](../frontend/src/custom_rules.tsx) → [setRules](../backend/internal/gateway/rule_subscriptions.go) → [compileRoutingPlan](../backend/internal/gateway/routing_plan.go) → [Xray 与代理 QUIC](../backend/internal/gateway/proxy.go) / [智能 DNS](../backend/internal/gateway/lan_dns.go)。手工排序后编号会变，跟踪规则用来源、条件和动作；恢复默认从预设和订阅重建草稿，不等于重读现场顺序。当前预设含 UDP 443 阻断，管理端与新建界面默认不开启代理 QUIC 屏蔽。
+- 北京时间 09:40:36 保存的活动规则集：私网排除在接管前，核心基础标签按 P2 至 P68 排列，最后 default 直连。62 条 .quic 均在相应父规则前，未见全局 UDP 443 阻断。公共代理列表的 55 个分片归一化后与核心一致，含 26,527 个后缀、772 个精确域名、151 个正则。31 个直连例外均会匹配代理列表后缀，25 个也会匹配 Google 后缀；GFW / GreatFire 去重后的 4,471 个后缀本次均被公共列表覆盖。数据源更新后需重算。智能 DNS 不用通用 GeoIP 或未限端口的 IP 规则决定查询域名的上游。
+- 复验：只读比对活动规则及生成文件的顺序、标签、选择器和末条动作，核对服务启动参数。按域名逐级比较父域后缀，精确和正则另计。上述为静态覆盖关系，未发业务请求，未验证每个客户端的嗅探或出口。
+- 版式：[card_spacing.css](../frontend/src/card_spacing.css) 的 42 px 标题栏居中放置 28 px 行，已有 7 px 上部留白。正式构建、模拟接口、Chromium 在 1920 / 1440 / 390 px 测 30 个页面状态，共 432 个卡片及工具栏实例。统一四边 padding 16 px 时，273 个可测标题上距 23 px；保留补偿时为 16 px，桌面工具栏 60 px。两种样式均无新增横向溢出。复验用标题边界减卡片内框顶边并对比吸顶栏首按钮与标题的横坐标。临时试样位于 output/playwright/strict16.cjs、strict16.json。非全量数据或所有交互状态测试，未变更设计标准、应用和部署。
+
+## 2026-12-20 · v0.9.300 GFW 预设与全站间距
+
+- 新增与恢复 GFW 复用 restoreRules → update-preview → templateRules；在前端预设的两个订阅位置展开直连例外和公共列表，手工顺序由 setRules 读取。publicGroups 只折叠连续同策略行。查看、搜索、选中、导出不改变后端规则结构。管理端配置初值和恢复设置均打开 block_proxy_quic，读取已有布尔值优先。原有的非 GFW 预设不变。
+- 复验：前端正式构建模拟一次例外源失败，随后成功添加 55 个分片，整组停用、搜索并启用末片、折叠为不同策略组、插入可选自定义规则再恢复。Go 核验模板、QUIC 阻断、直连例外和默认动作。真实环境用升级前后策略和核心路由摘要比对，不触发恢复或下载新规则。订阅变化和真实域名可识别性仍取决于运行环境。
+- 主卡片和吸顶栏共享 16 px 变量，标题采用行高补偿。按 1920、1440、390 px 检查卡片及工具栏。总览预览在改变视口后需等容器重新布局再测。
