@@ -1,3 +1,4 @@
+import { wireGuardNode } from "./wireguard_latency";
 import { hasChanges } from "./settings_save";
 import { NumberInput } from "./ui";
 import { WireGuardServicePanel } from "./version_panel";
@@ -23,7 +24,7 @@ import {
   type Column,
   useResource,
 } from "./ui";
-import { list, record, type Dict, type State, type Node } from "./api";
+import { list, record, type Dict, type State } from "./api";
 import type { Act } from "./nodes";
 const defaults = {
   enabled: false,
@@ -271,31 +272,7 @@ export function WireGuardMonitor({
 }) {
   const wg = useResource<Dict>("/api/network/wireguard", 10000);
   const policy = useResource<Dict>("/api/wireguard/monitor-policy", 10000);
-  const nodes: Node[] = list(wg.data?.items).map((r) => ({
-    id: "wg:" + r.name,
-    name: String(r.name),
-    protocol: "wireguard",
-    source: "WireGuard",
-    native: false,
-    enabled: r.active === true,
-    priority: 0,
-    active: false,
-    status: r.active ? "运行中" : "已停止",
-    metrics: {},
-    score: {
-      id: "wg:" + r.name,
-      score: null,
-      eligible: false,
-      complete: false,
-      basis: [],
-      selected: [],
-      caps: {},
-      missing: [],
-      reason: "",
-      latency_average_ms: 0,
-      latency_average_samples: 0,
-    },
-  }));
+  const nodes = list(wg.data?.items).map(r => wireGuardNode(String(r.name), r.active === true));
   const scoped = { ...state, nodes };
   return (
     <>

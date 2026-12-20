@@ -10,7 +10,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.303.py")
+spec = importlib.util.spec_from_file_location("upgrade_current", Path(__file__).parents[1] / "upgrade_v0.9.304.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
@@ -210,7 +210,7 @@ class ProcessMemoryTests(unittest.TestCase):
                 self.assertFalse(target.exists())
 
     def test_warp_only_same_persistent_sockets(self):
-        spec=importlib.util.spec_from_file_location("warp_mem",Path(__file__).parents[1]/"warp_memory_v0.9.303.py")
+        spec=importlib.util.spec_from_file_location("warp_mem",Path(__file__).parents[1]/"warp_memory_v0.9.304.py")
         warp=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(warp)
         self.assertFalse(warp.retained([(300,set(range(i,i+300))) for i in (0,100,200)]))

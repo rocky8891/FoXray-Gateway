@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.303。[部署与回退](DEPLOYMENT_v0.9.303.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.303_README.md)。
+适用版本 v0.9.304。[部署与回退](DEPLOYMENT_v0.9.304.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.304_README.md)。
 
 ## 进程与数据路径
 
@@ -114,6 +114,8 @@ v0.9.300 的 GFW [模板](../frontend/src/v2rayng_presets.json)显式指定两�
 - [历史接口](../backend/internal/gateway/recent_latency.go) 在 module=xray 的 HTTP 查询中将展示桶宽向上取整为历史间隔的倍数，整 900 秒倍数可使用预聚合，其他粒度按原始窗口读取；first/reuse 与总量共用边界，last_probe_at 来自末窗口的 last。[节点图](../frontend/src/node_latency_chart.tsx) 最多绘制五条，空位仅用于断线和悬浮定位，统计只使用返回的实际记录。
 - [曲线与标题](../frontend/src/latency_phases.tsx)以复用为主，Xray 分节点统计，WARP 合并操作栏和隧道趋势。复用均值按成功次数加权，复用 P95 为至少 5 个有效展示桶均值按升序第 ceil(0.95×桶数) 个，不是单请求分位数。成功率分母为含分项的桶内已计数的实际请求，包含重连。[最近检测](../backend/internal/gateway/recent_latency.go)在同一查询取复用均值和窗口内成功及尝试数，区分部分失败、全部失败和未测。
 - **延迟图展示（v0.9.297）**：[节点图](../frontend/src/node_latency_chart.tsx)用同一坐标轴定位高亮点与提示框，缺测时只按时间线定位。[WARP 趋势](../frontend/src/views.tsx)默认从同一份历史响应绘制复用和首访两条线，只有旧记录时显示旧口径。曲线切换不改变探测、写入、查询粒度或统计口径。
+- **WireGuard ICMP（v0.9.304）**：[调度](../backend/internal/gateway/wgmonitor.go) → 运行接口清单 → 按接口读取 Peer 配置与目标归属 → 校验实时路径并探测 → icmp_samples / latency_stats。停用目标和不在清单的接口不采集；失败后复核接口仍在，落库前复核策略。无握手不是过滤条件。独立 Peer 状态探测与路由控制不使用此开关。
+- [监控目标](../frontend/src/wireguard_latency.ts)用接口、Peer 和目标地址匹配当前策略；[History](../frontend/src/views.tsx)将所选时段内有记录的非当前目标作为历史目标，最近检测只读取当前目标对应的最新记录，纯历史视图停止 recent=1 轮询。数据库格式与保留规则不变。
 - **服务监控导航（v0.9.299）**：[视图定义](../frontend/src/monitor_labels.ts)按 latency、traffic、connections 排列，供监控开关和 [MonitoringHub](../frontend/src/hubs.tsx) 共用。Xray/WARP 标为真连接延迟，WireGuard 标为 ICMP延迟。首次访问及原视图不可用时按上述顺序打开第一项可用视图；已有可用的 foxray.monitor.view 偏好继续生效。connection_details 仅用于明细开关。
 
 ```mermaid

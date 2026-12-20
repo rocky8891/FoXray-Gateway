@@ -6,9 +6,9 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
-
 	"time"
 )
 
@@ -113,7 +113,7 @@ func (a *App) wgMonitorLoop() {
 			}
 			next = nextMonitorSlot(next, time.Now(), time.Duration(num(p["interval"]))*time.Second)
 			if a.monitorModuleEnabled("wireguard") {
-				a.collectWGPeerICMP(p)
+				a.collectWGPeerICMP(p, readWG)
 			}
 		}
 	}
@@ -124,6 +124,10 @@ func wgICMPTarget(name, publicKey string, cfg M) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, errors.New("无法读取 WireGuard 接口配置")
 	}
+	return wgProfileICMPTarget(profile, publicKey, cfg)
+}
+
+func wgProfileICMPTarget(profile *WGProfile, publicKey string, cfg M) (netip.Addr, error) {
 	for _, peer := range profile.Peers {
 		if peer.PublicKey != publicKey {
 			continue
@@ -152,15 +156,41 @@ func wgICMPTarget(name, publicKey string, cfg M) (netip.Addr, error) {
 	return netip.Addr{}, errors.New("未找到此 Peer")
 }
 
-func (a *App) collectWGPeerICMP(policy M) {
+func (a *App) collectWGPeerICMP(policy M, readProfile func(string) (*WGProfile, error)) {
+	// Match the interface page's runtime inventory. A missing interface or a
+	// failed inventory read is not an ICMP timeout. Never gate on handshake age.
+	var running []string
+	profiles := make(map[string]*WGProfile)
 	for key, value := range obj(policy["peer_targets"]) {
 		cfg := obj(value)
-		if !yes(cfg["enabled"]) || str(cfg["target"]) == "" {
+		if !yes(policy["enabled"]) || !yes(cfg["enabled"]) || str(cfg["target"]) == "" {
 			continue
 		}
 		name, publicKey, _ := strings.Cut(key, "|")
+		if running == nil {
+			raw, err := a.command(5, "", "wg", "show", "interfaces")
+			running = strings.Fields(raw)
+			if err != nil || len(running) == 0 {
+				return
+			}
+		}
+		if !slices.Contains(running, name) {
+			continue
+		}
+		profile, loaded := profiles[name]
+		if !loaded {
+			var err error
+			profile, err = readProfile(name)
+			if err != nil {
+				profile = nil
+			}
+			profiles[name] = profile
+		}
+		if profile == nil {
+			continue
+		}
 		// Keep the saved address stable until the user reapplies the ICMP policy.
-		target, err := wgICMPTarget(name, publicKey, M{"mode": "manual", "target": cfg["target"]})
+		target, err := wgProfileICMPTarget(profile, publicKey, M{"mode": "manual", "target": cfg["target"]})
 		if err != nil {
 			continue
 		}
@@ -183,6 +213,18 @@ func (a *App) collectWGPeerICMP(policy M) {
 			}
 		}
 		cancel()
+		// A stop or a policy change can race a slow ping.
+		if num(sample["icmp_average_ms"]) < 0 {
+			raw, err := a.command(5, "", "wg", "show", "interfaces")
+			if err != nil || !slices.Contains(strings.Fields(raw), name) {
+				continue
+			}
+		}
+		latest := a.wgMonitorPolicy()
+		current := obj(obj(latest["peer_targets"])[key])
+		if !yes(latest["enabled"]) || !yes(current["enabled"]) || str(current["target"]) != str(cfg["target"]) {
+			continue
+		}
 		sample["packet_loss_at"] = now()
 		_ = a.storeMeasurement("wg:"+key+"|"+target.String()+"|icmp", true, sample)
 	}

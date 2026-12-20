@@ -1,3 +1,4 @@
+import { wireGuardTargets } from "./wireguard_latency";
 import { GLOBAL_SETTINGS_ANCHORS, remember } from "./navigation";
 import { PageBackgroundIcon } from "./page_background";
 import { HomeClockIcon, PageDisplayRangeIcon } from "./requirement_icons";
@@ -67,6 +68,7 @@ import {
   Timer,
   Radio,
   CircleCheck,
+  CircleX,
   CircleMinus,
   Users,
   Globe,
@@ -81,7 +83,6 @@ import {
   timestamp,
   type Config,
   type Dict,
-  type Node,
   type Operation,
   type Plan,
   type State,
@@ -185,7 +186,7 @@ export function History({
     ...filterDefaults,
     sort: module !== "xray" ? "latency" : filterDefaults.sort,
     direction: isWireGuard ? 1 : filterDefaults.direction,
-    status: module !== "xray" ? "all" : "enabled",
+    status: isWarp ? "all" : "enabled",
   };
   const [filters, setFilters] = useState<Filters>(defaults),
     [selectedKind, setKind] = useState("reuse"),
@@ -207,75 +208,40 @@ export function History({
     "&kind=" +
     (kind === "https" ? "https" : "icmp") +
     (!isWireGuard && target !== "all" ? "&node=" + encodeURIComponent(target) : "");
-  const { data, error, refresh } = useResource<{
+  const { data, error, refresh, loading } = useResource<{
+    error?: string;
     series: Record<string, Dict[]>;
     bucket_seconds?: number;
     start: number;
     end: number;
   }>(query + "&" + timeRange.query, 10000);
-  const recent = useResource<{ series: Record<string, Dict[]> }>(query + "&recent=1", 10000);
+  const historyOnly = isWireGuard && filters.status === "disabled";
+  const recent = useResource<{ series: Record<string, Dict[]>; error?: string }>(query + "&recent=1", 10000, !historyOnly);
   const series = data?.series || {};
   const recentSeries = recent.data?.series || {};
-  const peerGroups = new Map<string, string>();
-  const peerLabels = new Map<string, string>();
-  const wireGuardSeries: Node[] = [];
-  if (isWireGuard) {
-    for (const iface of state.nodes) {
-      const peers = wireGuardPeers?.[iface.id] || [];
-      const ids = new Set([...Object.keys(series), ...Object.keys(recentSeries)].filter(id => id.startsWith(iface.id + "|") && id.endsWith("|icmp")));
-      for (const peer of peers) {
-        const key = String(peer.public_key || "");
-        if (!key) continue;
-        const probe = record(record(wireGuardICMP?.peer_targets)[`${iface.id.slice(3)}|${key}`]);
-        const address = String(probe.target || "");
-        ids.add(`${iface.id}|${key}|${address}|icmp`);
-      }
-      for (const id of ids) {
-        const [, key, address] = id.split("|");
-        if (!key) continue;
-        const index = peers.findIndex(peer => peer.public_key === key);
-        const peer = peers[index];
-        const probe = record(record(wireGuardICMP?.peer_targets)[`${iface.id.slice(3)}|${key}`]);
-        const current = String(probe.target || "");
-        const group = `${iface.id}|${key}`;
-        const label = index >= 0 ? `Peer ${index + 1}` : `历史 Peer ${key.slice(0, 8)}`;
-        peerGroups.set(id, group);
-        peerLabels.set(group, `${iface.name} · ${label}`);
-        wireGuardSeries.push({
-          ...iface, id,
-          name: `${iface.name} · ${label}${address ? ` · ${address}` : ""}`,
-          enabled: wireGuardICMP?.enabled === true && iface.enabled && !!peer && peer.disabled !== true && probe.enabled === true && address === current,
-        });
-      }
-    }
-  }
-  const filterState =
-    isWireGuard
-      ? {
-          ...state,
-          nodes: wireGuardSeries.map((n) => {
-            const latency = series[n.id]?.at(-1)?.latency;
-            return {
-              ...n,
-              metrics: {
-                ...n.metrics,
-                latency_ms:
-                  typeof latency === "number" && Number.isFinite(latency) ? latency : null,
-              },
-            };
-          }),
-        }
-      : state;
-  const nodes = filterNodes(filterState, filters).filter(
-    (n) => (target === "all" || n.id === target || (isWireGuard && n.id.startsWith(target + "|"))) &&
-      (peerTarget === "all" || peerGroups.get(n.id) === peerTarget),
+  const wg = isWireGuard
+    ? wireGuardTargets(state.nodes, wireGuardPeers || {}, wireGuardICMP || {}, series, filters.status)
+    : null;
+  const scopeTarget = wg && !wg.available.has(target) ? "all" : target;
+  const scopePeer = wg && !wg.labels.has(peerTarget) ? "all" : peerTarget;
+  const nodes = filterNodes(wg ? { ...state, nodes: wg.nodes } : state, filters).filter(
+    (n) => (scopeTarget === "all" || n.id === scopeTarget || (isWireGuard && n.id.startsWith(scopeTarget + "|"))) &&
+      (scopePeer === "all" || wg?.groups.get(n.id) === scopePeer),
   );
+  const recentError = historyOnly ? "" : recent.error || recent.data?.error || "";
+  const historyError = error || data?.error || "";
+  const wgEmpty = historyOnly ? "所选时间范围暂无历史目标"
+    : wireGuardICMP?.enabled === false ? "WireGuard ICMP 探测已关闭"
+    : "没有符合条件的检测目标";
+  const wgCurves = new Set(isWireGuard
+    ? nodes.filter(n => series[n.id]?.some(r => validMonitorLatency(r.latency))).map(n => n.id)
+    : []);
   const usesMonitorLatencyOrder = filters.sort === "latency" && (isWireGuard || kind === "https");
   if (usesMonitorLatencyOrder) {
     nodes.sort((a, b) => compareMonitorLatency(a, b, filters.direction));
   }
   const recentNodes = isWireGuard
-    ? nodes.map((node) => {
+    ? nodes.filter(n => n.enabled).map((node) => {
         const sample = recentSeries[node.id]?.at(-1);
         const latency = sample ? (validMonitorLatency(sample.latency) ? sample.latency : -1) : null;
         return { ...node, metrics: { ...node.metrics, latency_ms: latency } };
@@ -323,13 +289,20 @@ export function History({
           icon={<Activity size={20} />}
           tone="blue"
           description={isWireGuard
-            ? "排序控件调整曲线图例。最近检测按有效延迟升序排列，检测失败与待检测随后，未启用排最后。"
+            ? "默认只看运行中且开启 ICMP 检测的 Peer。历史目标仅展示所选时段的旧曲线。最近检测按有效延迟升序排列，失败与待检测排在后面。"
             : "最近检测显示最新记录，时间范围用于历史曲线。"}
         />
         <FilterBar
           state={state}
           value={filters}
-          onChange={setFilters}
+          onChange={next => {
+            if (isWireGuard && next.status !== filters.status) {
+              setTarget("all");
+              setPeerTarget("all");
+            }
+            setFilters(next);
+          }}
+          statusOptions={isWireGuard ? [["enabled", "检测中"], ["all", "全部"], ["disabled", "历史目标"]] : undefined}
           sortOptions={
             module !== "xray"
               ? [
@@ -384,21 +357,21 @@ export function History({
           }
         >
           <Field label={isWireGuard ? "接口" : "节点"}>
-            <select value={target} onChange={(e) => { setTarget(e.target.value); setPeerTarget("all"); }}>
+            <select value={scopeTarget} onChange={(e) => { setTarget(e.target.value); setPeerTarget("all"); }}>
               <option value="all">
                 {isWireGuard ? "全部接口" : "全部节点"}
               </option>
-              {(isWireGuard ? state.nodes : filterNodes(filterState, filters)).map((n) => (
+              {(wg ? [...wg.available.values()] : filterNodes(state, filters)).map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.name}
                 </option>
               ))}
             </select>
           </Field>
-          {isWireGuard && <Field label="Peer">
-            <select value={peerTarget} onChange={e => setPeerTarget(e.target.value)}>
+          {wg && <Field label="Peer">
+            <select value={scopePeer} onChange={e => setPeerTarget(e.target.value)}>
               <option value="all">全部 Peer</option>
-              {[...peerLabels].filter(([id]) => target === "all" || id.startsWith(target + "|")).map(([id, name]) => (
+              {[...wg.labels].filter(([id]) => scopeTarget === "all" || id.startsWith(scopeTarget + "|")).map(([id, name]) => (
                 <option key={id} value={id}>{name}</option>
               ))}
             </select>
@@ -412,7 +385,7 @@ export function History({
             </select>
           </Field>}
         </FilterBar>
-        <ErrorLine error={error || recent.error} />
+        <ErrorLine error={historyError} />
       </Panel>}
       <div className="monitor-view-layout" data-module={module} data-view="latency">
         <Panel className={"monitor-chart-card"+(isWarp?" warp-latency-card":"")}>
@@ -437,7 +410,7 @@ export function History({
                 {byNode && <span>{nodeMetric}</span>}
                 <span>
                   <NodeManagementIcon size={14} className="traffic-total" />
-                  {isWireGuard ? "有记录的曲线" : "有数据的节点"}{" "}
+                  {isWireGuard ? "有记录的目标" : "有数据的节点"}{" "}
                   <strong>
                     {
                       byNode ? perNode.filter(n=>n.valid).length : nodes.filter(
@@ -449,7 +422,7 @@ export function History({
                 </span>
               </div>
             }
-            description={kind==="https" ? phaseHelp+(dual?" 默认同时显示连接复用和首次访问，点击图例切换曲线或查看旧口径。":" 每条曲线对应一个节点。点按曲线或图例固定提示，按 Esc 关闭。在下方展开全部节点统计，最多对比 5 个节点。按批次开始时间归组，最后检测为实际完成时间。缺测不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
+            description={isWireGuard ? "分子是所选时段有记录的目标数，包含检测失败；分母是筛选后的目标数。延迟按收到的包数加权，失败不补零，只有有效延迟显示图例。" : kind==="https" ? phaseHelp+(dual?" 默认同时显示连接复用和首次访问，点击图例切换曲线或查看旧口径。":" 每条曲线对应一个节点。点按曲线或图例固定提示，按 Esc 关闭。在下方展开全部节点统计，最多对比 5 个节点。按批次开始时间归组，最后检测为实际完成时间。缺测不补零。") : "按收到的包数加权，旧记录缺少收包数时沿用当轮代表值。全部失败时保留断点。"}
           />
           {isWarp && <ErrorLine error={error} />}
           {kind === "https" && (paused || healthOnly === true) && <small className="muted">
@@ -462,7 +435,13 @@ export function History({
           {byNode ? <NodeLatencyChart key={timeRange.query+"|"+target+"|"+selectedKind}
             all={perNode} metric={selectedKind} domain={domain} label={timeRange.active} step={Number(data?.bucket_seconds || 0)}
             selection={selection} onSelect={setSelection}/> : <div className="host-chart">
-            {chart.length ? (
+            {isWireGuard && (loading || historyError || !wgCurves.size) ? (
+              <Empty>{historyError ? "延迟记录读取失败" : loading ? "正在读取延迟记录…"
+                : !nodes.length ? wgEmpty
+                : !chart.length ? "所选时间范围暂无检测记录"
+                : nodes.some(n => series[n.id]?.some(r => Number(r.unknown_rounds) > 0))
+                  ? "当前时段未取得有效延迟" : "当前时段检测均失败"}</Empty>
+            ) : chart.length ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chart} margin={TREND_MARGIN}>
                   <CartesianGrid stroke="var(--line)" vertical={false} />
@@ -506,7 +485,7 @@ export function History({
                       if (cx == null || cy == null || points[index]?.[key] == null || (!isolated && points.length >= 60)) return null;
                       return <circle key={index} cx={cx} cy={cy} r={2} fill={phases[key].color}/>;
                     }} connectNulls={false} isAnimationActive={false}/>)}
-                  {!dual && nodes.map((n, i) => (
+                  {!dual && nodes.map((n, i) => (!isWireGuard || wgCurves.has(n.id)) && (
                     <Line
                       key={n.id}
                       data={(data?.series[n.id] || []).map((r) => ({
@@ -520,7 +499,12 @@ export function History({
                       dataKey={n.id}
                       stroke={colors[i % colors.length]}
                       strokeWidth={1.6}
-                      dot={false}
+                      dot={isWireGuard ? ({ cx, cy, index }) => {
+                        const rows = series[n.id];
+                        if (cx == null || cy == null || !validMonitorLatency(rows[index]?.latency) ||
+                          validMonitorLatency(rows[index-1]?.latency) || validMonitorLatency(rows[index+1]?.latency)) return null;
+                        return <circle key={index} cx={cx} cy={cy} r={2.5} fill={colors[i % colors.length]} />;
+                      } : false}
                       connectNulls={false}
                       isAnimationActive={false}
                     />
@@ -532,23 +516,23 @@ export function History({
             )}
           </div>}
         </Panel>
-        <Panel className="monitor-chart-card">
+        {!historyOnly && <Panel className="monitor-chart-card">
           <h3 className="metric-heading tone-blue">
             <Timer size={20} />
             最近检测
             {kind==="https" && <SettingInfo label="最近检测" text="每个点对应一个历史窗口。绿色为全部请求成功，橙色为部分失败，红色为全部失败，灰色为未检测。悬浮查看复用均值、请求成功数与末轮首访。旧点仅有代表值。"/>}
           </h3>
-          <ErrorLine error={recent.error} />
+          <ErrorLine error={recentError} />
           <PaginatedCards
             className="recent-node-list"
-            resetKey={(isWireGuard ? nodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
+            resetKey={(isWireGuard ? recentNodes.map((n) => n.id).sort() : nodes.map((n) => n.id)).join(",")}
           >
             {recentNodes.map((n) => {
               const rows = recentSeries[n.id] || [];
+              const waiting = isWireGuard && (!rows.length || !!recentError);
+              const failed = isWireGuard && !waiting && !validMonitorLatency(n.metrics.latency_ms);
               const status = isWireGuard
-                ? !n.enabled ? (rows.length ? "历史目标" : "未启用")
-                  : !rows.length ? "待检测"
-                    : validMonitorLatency(n.metrics.latency_ms) ? "可达" : "未取得有效延迟"
+                ? recentError ? "检测状态未知" : waiting ? "待检测" : failed ? "检测失败" : "可达"
                 : n.enabled ? "已启用" : "已停用";
               return (
                 <div className="recent-row" key={n.id}>
@@ -557,11 +541,11 @@ export function History({
                   </span>
                   <span
                     className={
-                      "state-label " + (n.enabled ? "accent" : "muted")
+                      "state-label " + (failed ? "poor" : waiting || !n.enabled ? "muted" : "accent")
                     }
                     title={status}
                   >
-                    {n.enabled ? (
+                    {failed ? <CircleX size={16} aria-label={status} /> : n.enabled && !waiting ? (
                       <CircleCheck size={16} aria-label={status} />
                     ) : (
                       <CircleMinus size={16} aria-label={status} />
@@ -574,8 +558,8 @@ export function History({
               );
             })}
           </PaginatedCards>
-          {!nodes.length && <Empty />}
-        </Panel>
+          {!recentNodes.length && !recentError && <Empty>{isWireGuard ? wgEmpty : undefined}</Empty>}
+        </Panel>}
       </div>
     </>
   );

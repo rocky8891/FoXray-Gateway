@@ -174,6 +174,7 @@ export function FilterBar({
   toolbar,
   children,
   sortOptions,
+  statusOptions,
   interfaceMode = false,
   rangeControl,
   refreshControl,
@@ -189,6 +190,7 @@ export function FilterBar({
   toolbar?: React.ReactNode;
   children?: React.ReactNode;
   sortOptions?: string[][];
+  statusOptions?: string[][];
   interfaceMode?: boolean;
   rangeControl?: React.ReactNode;
   refreshControl?: React.ReactNode;
@@ -276,13 +278,11 @@ export function FilterBar({
             value={value.status}
             onChange={(e) => set("status", e.target.value)}
           >
-            <option value="all">全部状态</option>
-            <option value="enabled">
-              {interfaceMode ? "运行中" : "已启用"}
-            </option>
-            <option value="disabled">
-              {interfaceMode ? "已停止" : "已停用"}
-            </option>
+            {(statusOptions ?? [
+              ["all", "全部状态"],
+              ["enabled", interfaceMode ? "运行中" : "已启用"],
+              ["disabled", interfaceMode ? "已停止" : "已停用"],
+            ]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </Field>
         {!compact && sortControl}

@@ -5,8 +5,59 @@ import (
 	"errors"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 )
+
+func TestWGMonitorOnlyRecordsLiveTargetsAndResumes(t *testing.T) {
+	a, runner := fixture(t)
+	policy := a.wgMonitorPolicy()
+	policy["enabled"] = true
+	policy["peer_targets"] = M{
+		"wg-a|live":     M{"enabled": true, "target": "192.0.2.2"},
+		"wg-a|paused":   M{"enabled": false, "target": "192.0.2.3"},
+		"wg-a|disabled": M{"enabled": true, "target": "192.0.2.4"},
+	}
+	a.settings["wireguard_monitor"] = policy
+	read := func(name string) (*WGProfile, error) {
+		return &WGProfile{Name: name, Peers: []WGPeer{
+			{PublicKey: "live", AllowedIPs: []string{"192.0.2.2/32"}},
+			{PublicKey: "paused", AllowedIPs: []string{"192.0.2.3/32"}},
+			{PublicKey: "disabled", AllowedIPs: []string{"192.0.2.4/32"}, Disabled: true},
+		}}, nil
+	}
+	runner.responses = map[string]string{
+		"wg show interfaces":           "wg-ab",
+		"wg show wg-a allowed-ips":     "live 192.0.2.2/32",
+		"ip -j -4 route get 192.0.2.2": `[{"dev":"wg-a"}]`,
+	}
+	check := func(want int) {
+		t.Helper()
+		var n int
+		if err := a.histdb.QueryRow("SELECT count(*) FROM icmp_samples").Scan(&n); err != nil || n != want {
+			t.Fatalf("expected %d ICMP samples, got %d: %v", want, n, err)
+		}
+	}
+	a.collectWGPeerICMP(policy, read)
+	check(0)
+	if len(runner.calls) != 1 {
+		t.Fatal("stopped interface probed")
+	}
+	runner.responses["wg show interfaces"] = "wg-ab wg-a"
+	a.collectWGPeerICMP(policy, read)
+	check(1)
+	var id string
+	var ms float64
+	if err := a.histdb.QueryRow("SELECT node,latency FROM icmp_samples").Scan(&id, &ms); err != nil || id != "wg:wg-a|live|192.0.2.2|icmp" || ms >= 0 {
+		t.Fatalf("unreachable peer lost: %s, %v, %v", id, ms, err)
+	}
+	for _, call := range runner.calls {
+		if call[0] == "ping" && strings.HasSuffix(strings.Join(call, " "), " 192.0.2.2") {
+			return
+		}
+	}
+	t.Fatal("probe did not resume without a handshake")
+}
 
 func TestWGMonitorAutoTargetsSavePartialResults(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
