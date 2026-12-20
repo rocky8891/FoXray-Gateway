@@ -12,6 +12,7 @@ import { allowLeave } from "./drafts";
 import { ToolbarDrafts } from "./toolbar_drafts";
 import { labelIcon } from "./ui_icons";
 import { NumberInput, useStickyState } from "./ui";
+import { latencyLabel } from "./monitor_labels";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
 import { useEffect, useRef, useState } from "react";
 import { record, type Dict, type State } from "./api";
@@ -116,7 +117,7 @@ export function NodeDetectionSettings({
         extraSave={probe.save}
         validate={probe.validate}
         serviceView={serviceView}
-        title={module === "wireguard" ? "延迟" : "真连接延迟检测"}
+        title={latencyLabel(module)}
         act={act}
       />
     </>
@@ -324,30 +325,19 @@ export function MonitoringSettings({
                   </MonitorItemsSettings>
                 )}
               </SettingsSaveProvider>
-            ) : active === "wireguard" ? <MonitorItemsSettings module={active} act={act} />
-              : <NodeDetectionSettings act={act} module={active} />}
-            {active === "server" ? (
-              <>
-                <TrafficSettings module="host" act={act} />
-                <DataPolicyCard
-                  module={active === "server" ? "host" : active}
-                  kind="connections"
-                  title="活动连接"
-                  act={act}
-                />
-              </>
             ) : (
               <>
-                <TrafficSettings act={act} module={active} />
-                <DataPolicyCard
-                  module={active === "server" ? "host" : active}
-                  kind="connections"
-                  title="活动连接"
-                  act={act}
-                />
-                {active === "wireguard" && <NodeDetectionSettings act={act} module={active} />}
+                {active === "wireguard" && <MonitorItemsSettings module={active} act={act} />}
+                <NodeDetectionSettings act={act} module={active} />
               </>
             )}
+            <TrafficSettings module={active === "server" ? "host" : active} act={act} />
+            <DataPolicyCard
+              module={active === "server" ? "host" : active}
+              kind="connections"
+              title="活动连接"
+              act={act}
+            />
           </>
         )}
       </SettingsSaveProvider>

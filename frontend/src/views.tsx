@@ -25,6 +25,7 @@ import { hasChanges } from "./settings_save";
 import { ExportButton, PaginatedCards } from "./resource_controls";
 import { NodeManagementIcon } from "./requirement_icons";
 import { TrueLatencyIcon } from "./requirement_icons";
+import { icmpLatencyLabel, latencyLabel } from "./monitor_labels";
 import { CaptureExclusionsEditor, VPNExclusionsEditor } from "./vpn_exclusions";
 import {
   useDiagnosticRunner,
@@ -317,7 +318,7 @@ export function History({
     <>
       {!isWarp && <Panel className="latency-controls">
         <PageHeader
-          title="延迟监控"
+          title={latencyLabel(module)}
           titleControl={viewControl}
           icon={<Activity size={20} />}
           tone="blue"
@@ -332,7 +333,7 @@ export function History({
           sortOptions={
             module !== "xray"
               ? [
-                  ["latency", isWireGuard ? "ICMP 延迟" : "真连接延迟"],
+                  ["latency", latencyLabel(module)],
                   ["name", "名称"],
                 ]
               : undefined
@@ -416,7 +417,7 @@ export function History({
       <div className="monitor-view-layout" data-module={module} data-view="latency">
         <Panel className={"monitor-chart-card"+(isWarp?" warp-latency-card":"")}>
           <PageHeader
-            title={dual ? "延迟监控" : byNode ? nodeMetric+"延迟" : "ICMP 延迟"}
+            title={kind === "icmp" ? icmpLatencyLabel : latencyLabel(module)}
             actions={isWarp && <>
               <Button onClick={() => { void refresh(); void recent.refresh(); }}><RefreshCw size={14} /> 刷新</Button>
               <ResetFilters active={timeRange.isChanged || phasesChanged} summary={timeRange.label}
@@ -433,6 +434,7 @@ export function History({
             tone={kind === "https" ? "blue" : "purple"}
             titleExtra={dual ? <LatencyStats data={tunnel}/> :
               <div className="inline-metrics chart-inline-stats">
+                {byNode && <span>{nodeMetric}</span>}
                 <span>
                   <NodeManagementIcon size={14} className="traffic-total" />
                   {isWireGuard ? "有记录的曲线" : "有数据的节点"}{" "}

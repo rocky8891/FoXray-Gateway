@@ -3,9 +3,8 @@ import { allowLeave } from "./drafts";
 import { ToolbarDrafts } from "./toolbar_drafts";
 import { SettingsIcon } from "./requirement_icons";
 import type { OverviewView } from "./overview_policy";
-import { ConnectionIcon } from "./monitor_icons";
 import { monitorEnabled } from "./monitor_items";
-import { Activity, ChartNoAxesCombined } from "lucide-react";
+import { serviceMonitorViews } from "./monitor_labels";
 import { ConnectionsPage } from "./connections";
 import { UpdateBadge } from "./version_panel";
 import { labelIcon } from "./ui_icons";
@@ -99,7 +98,7 @@ export function MonitoringHub({
       "host",
       initialOverviewView ? "settings" : undefined,
     ),
-    [requestedView, setView] = useTab("foxray.monitor.view", "traffic");
+    [requestedView, setView] = useTab("foxray.monitor.view", "latency");
   const [settingsModule, setSettingsModule] = useTab(
     "foxray.monitor.settings.module", "overview", initialOverviewView ? "overview" : undefined,
   );
@@ -117,35 +116,15 @@ export function MonitoringHub({
   ];
   const active = tabs.some(([id]) => id === tab) ? tab : "host";
   const range = active === "wireguard" ? wireGuardRange : active === "warp" ? warpRange : xrayRange;
-  const view = monitorEnabled(state, active, requestedView)
-    ? requestedView
-    : ["traffic", "latency", "connections"].find((key) =>
-        monitorEnabled(state, active, key),
-      ) || "";
-  const viewTabs = [
-    {
-      value: "traffic",
-      label: "流量监控",
-      icon: <ChartNoAxesCombined size={18} />,
-      enabled: monitorEnabled(state, active, "traffic"),
-    },
-    {
-      value: "latency",
-      label: "延迟监控",
-      icon: <Activity size={18} />,
-      enabled: monitorEnabled(state, active, "latency"),
-    },
-    {
-      value: "connections",
-      label: "活动连接",
-      icon: <ConnectionIcon size={18} />,
-      enabled: monitorEnabled(state, active, "connections"),
-    },
-  ];
+  const viewTabs = serviceMonitorViews(active).map(([value, label]) => ({
+    value, label, enabled: monitorEnabled(state, active, value),
+  }));
+  const view = viewTabs.find(item => item.enabled && item.value === requestedView)?.value
+    ?? viewTabs.find(item => item.enabled)?.value ?? "";
   const viewNavRef = useRef<HTMLElement | null>(null);
   const viewNavStuck = useStickyState(viewNavRef, `${active}:${view}`);
   const viewNav = (
-    <nav ref={viewNavRef} className={"section-shortcuts" + (viewNavStuck ? " is-stuck" : "")} aria-label="监控视图目录">
+    <nav ref={viewNavRef} className={"section-shortcuts" + (view ? " monitor-view-shortcuts" : "") + (viewNavStuck ? " is-stuck" : "")} aria-label="监控视图目录">
       <div className="section-shortcuts-list" role="tablist" aria-label="监控视图">
         {viewTabs.map((item) => {
           const isActive = view === item.value;
@@ -160,7 +139,7 @@ export function MonitoringHub({
               className={"section-shortcut-pill" + (isActive ? " is-active" : "")}
               onClick={() => setView(item.value)}
             >
-              {item.icon}
+              {labelIcon(item.label, 18)}
               <span>{item.label}</span>
             </button>
           );

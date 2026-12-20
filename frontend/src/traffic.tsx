@@ -369,7 +369,7 @@ export function TrafficPage({
     <div className="traffic-page">
       <Panel className="traffic-filters">
         <PageHeader
-          title="流量监控"
+          title="流量"
           titleControl={viewControl}
           icon={<SlidersHorizontal size={20} />}
           description="下方实时流量与统计表共用查询、筛选、时间范围和指标"
@@ -470,7 +470,7 @@ export function TrafficPage({
       <div className="monitor-view-layout" data-module={module} data-view="traffic">
         <Panel className="traffic-history monitor-chart-card">
           <PageHeader
-            title="流量趋势"
+            title="流量"
             titleExtra={
               <div className="chart-title-stats">
                 <div className="inline-metrics traffic-overview traffic-inline-metrics">

@@ -188,7 +188,7 @@ export function ConnectionsPage({
     <div className="connections-page">
       <Panel className="connections-controls">
         <PageHeader
-          title="活动连接监控"
+          title="活动连接"
           titleControl={viewControl}
           icon={<ConnectionIcon size={20} />}
           description={

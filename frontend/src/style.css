@@ -5603,7 +5603,7 @@ header{padding-inline:clamp(16px,1.5vw,32px)}
 :root{--panel-padding:clamp(14px,1.2vw,22px);--group-gap:12px}
 main{width:80%!important;max-width:none!important;padding-inline:0;margin-inline:auto}
 .panel:not(.dashboard-current):not(.overview-summary-card){padding:var(--panel-padding)!important}
-:is(.host-history-charts, .monitor-chart-card, .host-runtime-panel, .traffic-filters, .latency-controls, .connections-controls, .connections-table-panel, .traffic-statistics) {
+:is(.monitor-view-shortcuts, .host-history-charts, .monitor-chart-card, .host-runtime-panel, .traffic-filters, .latency-controls, .connections-controls, .connections-table-panel, .traffic-statistics) {
   --panel-padding: 14px;
 }
 .panel>.page-heading{height:auto;min-height:32px;margin:0 0 var(--group-gap);align-items:center}

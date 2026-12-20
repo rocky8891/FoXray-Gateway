@@ -20,13 +20,12 @@ import {
 } from "./ui";
 import { SaveCard } from "./settings_save";
 import { labelIcon } from "./ui_icons";
+import { serviceMonitorViews } from "./monitor_labels";
 import type { Act } from "./nodes";
 import type { useProbeIntervals } from "./probe_interval_settings";
 
-const serviceItems = [
-  ["traffic", "流量"],
-  ["latency", "延迟"],
-  ["connections", "活动连接"],
+const serviceItems = (module: string) => [
+  ...serviceMonitorViews(module),
   ["connection_details", "历史连接明细"],
 ];
 
@@ -40,9 +39,9 @@ export const MONITOR_ITEMS: Record<string, string[][]> = {
     ["connections", "网络连接"],
     ["root", "磁盘使用率"],
   ],
-  xray: serviceItems,
-  warp: serviceItems,
-  wireguard: serviceItems,
+  xray: serviceItems("xray"),
+  warp: serviceItems("warp"),
+  wireguard: serviceItems("wireguard"),
 };
 export function monitorEnabled(state: State, module: string, key: string) {
   return (
@@ -108,7 +107,7 @@ export function MonitorItemsSettings({
           description={
             <>
               {(shared
-                ? "「延迟」控制真连接检测，模式在下方卡片设置。关闭活动连接后停止该模块的连接采集。"
+                ? "「真连接延迟」控制周期检测，模式在下方同名卡片设置。关闭活动连接后停止该模块的连接采集。"
                 : "关闭后隐藏对应卡片并将监控菜单置灰，保留已有历史，不修改代理、自动选路、探测策略或网络连接。关闭活动连接后停止该模块的连接采集。") +
                 (module === "host"
                   ? "各指标开关控制卡片显示，隐藏卡片不会关闭服务器指标采集；下方“采集服务器指标”决定是否采集，默认指标决定首次显示内容。采集频率、保留和历史写入间隔在监控数据卡片中管理。磁盘使用率仅在服务器运行状态和服务总览显示，不生成历史图，也不参与历史卡片排序。"

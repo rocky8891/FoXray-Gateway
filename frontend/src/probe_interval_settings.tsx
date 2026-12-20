@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { type Dict } from "./api";
 import { AddressInput, Field, NumberInput, SettingInfo, useResource } from "./ui";
 import { labelIcon } from "./ui_icons";
+import { trueLatencyLabel } from "./monitor_labels";
 import type { Act } from "./nodes";
 
 type Edit = { value: string; original: unknown };
@@ -85,15 +86,15 @@ export function useProbeIntervals(module: string, act: Act, serviceView = false)
         <label className="check">
           <input type="checkbox" checked={on} disabled={!ready}
             onChange={e => setSwitchDraft(e.target.checked === savedOn ? undefined : e.target.checked)}/>
-          {labelIcon("延迟",16)}延迟
+          {labelIcon(trueLatencyLabel,16)}{trueLatencyLabel}
         </label>
-        <SettingInfo label="延迟" text={"关闭后暂停周期检测、真连接历史记录和"+action+"，仍可手动检测和查看已有历史。重新开启沿用上次模式。模块监控总开关关闭时不运行。" + (xray ? "ICMP 检测独立设置。" : "")}/>
+        <SettingInfo label={trueLatencyLabel} text={"关闭后暂停周期检测、真连接历史记录和"+action+"，仍可手动检测和查看已有历史。重新开启沿用上次模式。模块监控总开关关闭时不运行。" + (xray ? "ICMP 检测独立设置。" : "")}/>
       </div>,
     } : undefined,
     modeField: http && <Field label="检测模式" info={<ul>
       <li>完整监控：更新健康状态并记录真连接历史。</li>
       <li>仅健康检测：继续检测及{action}，不新增真连接历史。</li>
-      <li>使用{serviceView?"本卡片":"上方监控项开关"}中的「延迟」启停检测，关闭保留模式与参数。</li>
+      <li>使用{serviceView?"本卡片":"上方监控项开关"}中的「真连接延迟」启停检测，关闭保留模式与参数。</li>
       <li>{action}仍需满足对应策略。{xray && "ICMP 检测独立设置。"}</li>
     </ul>} titleExtra={ready && (paused || switchDirty) && <span className="probe-interval-state">{
       r.data?.module_enabled === false ? "总开关已关闭" : switchDirty ? on ? "保存后恢复" : "保存后暂停" : "已关闭"
