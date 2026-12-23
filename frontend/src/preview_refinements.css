@@ -292,17 +292,6 @@ header .header-tools .task-count {
 .service-control-frame > .service-actions {
   margin: 0;
 }
-.service-control-frame .service-values > div {
-  background: var(--status-card-bg);
-  border: 1px solid transparent;
-  box-shadow: none;
-  border-radius: var(--radius);
-  padding: 14px;
-}
-.service-control-frame .service-values > div:hover {
-  background: var(--status-card-bg);
-  border-color: var(--line);
-}
 .service-control-frame .warp-tunnel-actions {
   margin: 0;
 }
@@ -1132,18 +1121,6 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
   border-radius: var(--radius-xs) 0 0 var(--radius-xs);
   background: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
-.version-facts > span {
-  padding: 14px;
-  background: var(--status-card-bg);
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  box-shadow: none;
-  min-width: 0;
-}
-.version-facts > span:hover {
-  background: var(--status-card-bg);
-  border-color: var(--line);
-}
 .custom-routing > summary > .setting-info {
   margin-left: 8px;
 }
@@ -1256,35 +1233,6 @@ main:has(> .overview-page) {
 .version-check-control > .setting-info {
   align-self: flex-start;
   margin-top: 4px;
-}
-.service-control-frame .service-values > div,
-.version-facts > span {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 12px;
-  min-height: 86px;
-  padding: 14px;
-}
-.service-control-frame .service-values dt,
-.service-control-frame .warp-metric-time,
-.version-facts .version-fact-label {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 18px;
-  color: var(--muted);
-}
-.service-control-frame .warp-metric-time {
-  display: block;
-  margin-top: 4px;
-}
-.service-control-frame .service-values dd,
-.version-facts b {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 22px;
 }
 .version-facts b.good {
   color: var(--accent);

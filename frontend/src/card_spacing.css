@@ -174,20 +174,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--group-gap);
 }
-.live-topology-status-card {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  min-width: 0;
-  min-height: 86px;
-  padding: 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: var(--status-card-bg);
-}
-.live-topology-status-card:hover { border-color: var(--line); }
-.live-topology-status-card > .muted:first-child { font-size: 12px; line-height: 18px; }
-.live-topology-status-card > strong { font-size: 15px; line-height: 22px; }
 @media (max-width: 599px) {
   .live-topology-status-grid { grid-template-columns: minmax(0, 1fr); }
 }

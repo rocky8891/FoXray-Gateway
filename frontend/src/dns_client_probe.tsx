@@ -2,9 +2,9 @@ import { useState } from "react";
 import { record, timestamp } from "./api";
 import { Button, Field } from "./ui";
 import { CopyButton } from "./resource_controls";
-import probe from "./dns_probe_v0.9.308.py?raw";
+import probe from "./dns_probe_v0.9.309.py?raw";
 
-const filename = "dns_probe_v0.9.308.py";
+const filename = "dns_probe_v0.9.309.py";
 const messages: Record<string,string> = {
   ok:"解析成功", closed:"连接提前关闭", refused:"拒绝连接", reset:"连接重置",
   timeout:"超时", truncated:"应答截断", invalid:"无效应答", no_a:"无 A 记录",

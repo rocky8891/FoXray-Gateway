@@ -71,6 +71,7 @@ import "./select_menus.css";
 import "./release_098.css";
 import "./feedback.css";
 import "./card_spacing.css";
+import "./status_cards.css";
 import "./interaction.css";
 import "./modal.css";
 const navigation: [Page, string][] = [

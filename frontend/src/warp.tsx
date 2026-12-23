@@ -792,52 +792,54 @@ export function WarpPage({ act }: { act: Act }) {
                   {busy && runningOperation === "verify-best" ? "验证中…" : "应用推荐"}
                 </Button>
               </span>
-              <ActionMenu label="候选端点" triggerLabel="更多" items={[
-                {
-                  label: "自定义优选", icon: <RefreshCw size={15} />, disabled: busy || !!roundId,
-                  onClick: () => {
-                    setDiscoveryProtocol(effectiveProtocol);
-                    setDiscoveryPort(defaultPortForSource(candidateSource, effectiveProtocol));
-                    setCandidateRanges(null);
-                    setDiscoveryOpen(true);
+              <div className="actions">
+                <DetectionControl
+                  label="候选端点"
+                  metrics={metrics}
+                  onChange={setMetrics}
+                  disabled={
+                    busy || !visibleSelected.length || visibleSelected.length > 10
+                  }
+                  locked={busy}
+                  running={busy && runningScope === "candidate"}
+                  progress={warpTaskProgress(pendingTaskData, runningMetrics)}
+                  onCancel={
+                    pendingTask ? () => void cancelDetection() : undefined
+                  }
+                  cancelling={cancelling}
+                  disabledReason={
+                    !visibleSelected.length
+                      ? "请先选择候选端点"
+                      : visibleSelected.length > 10
+                        ? "每批最多选择 10 个端点"
+                        : undefined
+                  }
+                  onRun={() =>
+                    void action("scan", {
+                      protocol: visibleSelectedItems[0]?.protocol || effectiveProtocol,
+                      items: visibleSelectedItems,
+                      endpoints: visibleSelected,
+                      metrics: metrics,
+                    })
+                  }
+                />
+                <ActionMenu label="候选端点" triggerLabel="更多" items={[
+                  {
+                    label: "自定义优选", icon: <RefreshCw size={15} />, disabled: busy || !!roundId,
+                    onClick: () => {
+                      setDiscoveryProtocol(effectiveProtocol);
+                      setDiscoveryPort(defaultPortForSource(candidateSource, effectiveProtocol));
+                      setCandidateRanges(null);
+                      setDiscoveryOpen(true);
+                    },
                   },
-                },
-                {
-                  label: "恢复上次候选列表", icon: <RotateCcw size={15} />,
-                  disabled: busy || !!roundId || !list(record(scout.data?.previous)[effectiveProtocol]).length,
-                  onClick: () => void action("restore", { protocol: effectiveProtocol }),
-                },
-              ]} />
-              <DetectionControl
-                label="候选端点"
-                metrics={metrics}
-                onChange={setMetrics}
-                disabled={
-                  busy || !visibleSelected.length || visibleSelected.length > 10
-                }
-                locked={busy}
-                running={busy && runningScope === "candidate"}
-                progress={warpTaskProgress(pendingTaskData, runningMetrics)}
-                onCancel={
-                  pendingTask ? () => void cancelDetection() : undefined
-                }
-                cancelling={cancelling}
-                disabledReason={
-                  !visibleSelected.length
-                    ? "请先选择候选端点"
-                    : visibleSelected.length > 10
-                      ? "每批最多选择 10 个端点"
-                      : undefined
-                }
-                onRun={() =>
-                  void action("scan", {
-                    protocol: visibleSelectedItems[0]?.protocol || effectiveProtocol,
-                    items: visibleSelectedItems,
-                    endpoints: visibleSelected,
-                    metrics: metrics,
-                  })
-                }
-              />
+                  {
+                    label: "恢复上次候选列表", icon: <RotateCcw size={15} />,
+                    disabled: busy || !!roundId || !list(record(scout.data?.previous)[effectiveProtocol]).length,
+                    onClick: () => void action("restore", { protocol: effectiveProtocol }),
+                  },
+                ]} />
+              </div>
               <div className="management-query-tools">
                 <AdaptiveSearch tableWidthKey="warp-endpoints">
                   <Search size={16} />
