@@ -1,4 +1,5 @@
 import { hostMetrics } from "./host_metrics";
+import { warpEndpoint } from "./warp_endpoint";
 import { metricValueReserve } from "./metric_text_reserve";
 import "./interface_refinements.css";
 import { ConnectedTime } from "./connected_time";
@@ -618,6 +619,7 @@ export function ServiceOverviewCards({
     hostSummary = hostMetrics(system.data || {});
   const hostItems = record(record(state.monitoring_items).host);
   const connections = record(state.connection_monitor),
+    warpPeer = warpEndpoint(warp.data),
     rows = list(traffic.data?.items),
     xrayNode = state.nodes.find((n) => n.active),
     warpNode = state.nodes.find((n) => n.id === "warp");
@@ -731,12 +733,7 @@ export function ServiceOverviewCards({
             name =
               module === "xray"
                 ? node?.name || "系统直连"
-                : String(
-                    warp.data?.endpoint ||
-                      warp.data?.endpoint_address ||
-                      warp.data?.override ||
-                      "",
-                  );
+                : warpPeer.configured || !warpPeer.value ? "端点待确认" : warpPeer.value;
             if (name) suffix = module === "xray" ? "当前出口" : "当前端点";
           }
           const paused = !suffix;
@@ -766,9 +763,9 @@ export function ServiceOverviewCards({
                   <div className="service-connection-identity">
                     {suffix && (
                       <>
-                        <span>{suffix}</span>
+                        <span className={module === "warp" ? "warp-peer-label" : undefined}>{suffix}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="service-connection-endpoint" title={name}>{name}</span>
+                        <span className="service-connection-endpoint" title={module === "warp" && warpPeer.hint ? name + " · " + warpPeer.hint : name}>{name}</span>
                         <span aria-hidden="true">·</span>
                       </>
                     )}
@@ -776,6 +773,7 @@ export function ServiceOverviewCards({
                       since={module === "xray" ? state.state.active_since : Number(warp.data?.connected_since || 0)}
                       connected={module === "xray" ? !!suffix : !!warp.data?.connected}
                       observed={module === "warp" && warp.data?.connection_time_source === "observed"}
+                      allowCompact={module === "warp"}
                     />
                   </div>
                 }

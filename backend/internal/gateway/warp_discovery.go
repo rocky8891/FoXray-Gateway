@@ -106,15 +106,24 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		if source == "online" || source == "bestcf" {
 			var lists []string
+			var lastFailure error
 			for _, feed := range a.readWarpFeeds(source).Feeds {
 				content := feed.Content
 				if source == "bestcf" && content == "" {
-					content, err = downloadWarpFeed(ctx, feed.URL)
-					if err != nil {
-						return fmt.Errorf("BestCF：%w", err)
+					var e error
+					content, e = downloadWarpFeed(ctx, feed.URL)
+					if e != nil {
+						lastFailure = e
+						continue
 					}
 				}
 				lists = append(lists, content)
+			}
+			if lastFailure != nil {
+				if len(lists) == 0 {
+					return fmt.Errorf("BestCF：%w", lastFailure)
+				}
+				a.jobDetail(j, "部分 BestCF 清单未能下载，继续使用其余清单")
 			}
 			targets = options.listTargets(strings.Join(lists, "\n"), port)
 		} else {
@@ -122,10 +131,6 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		if err != nil {
 			return err
-		}
-		if smart && protocol == "masque" {
-			targets = smartUDP(pinned)
-			limitChecks = len(targets)
 		}
 		if len(targets) == 0 {
 			if port == 0 {
@@ -137,7 +142,32 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			pinned = ""
 		}
 	}
-	a.jobDetail(j, fmt.Sprintf("扩大采样 %d 个端点；使用官方同域名口径，原隧道保持连接", len(targets)))
+	var preferred []string
+	var sources map[string]string
+	if source == "builtin" {
+		at := time.Now().Unix()
+		pool, readErr := a.warpRechecks(ctx, protocol, at)
+		if readErr != nil {
+			a.jobDetail(j, "质量历史暂不可用，沿用本轮候选与官方冷却记录")
+		}
+		var skipped int
+		if smart && protocol == "masque" {
+			plan := a.planSmartUDP(pool, current, official, pinned, at, int(seed.Int64()))
+			targets, sources, limitChecks = plan.targets, plan.sources, warpSmartLimit
+			a.jobDetail(j, fmt.Sprintf("历史 %d，官方与内置 %d，订阅 %d，扩展端口 %d，冷却跳过 %d", countSources(sources, "history"), countSources(sources, "current", "official", "builtin"), countSources(sources, "feed"), countSources(sources, "explore"), plan.skipped))
+		} else {
+			preferred, targets, skipped = pool.plan(selected[0], protocol, port, targets, pinned, previous, official, at)
+			a.jobDetail(j, fmt.Sprintf("历史优先复测 %d 个，冷却跳过 %d 个", len(preferred), skipped))
+		}
+		if len(targets)+len(preferred) == 0 && pinned == "" {
+			return errors.New("候选均在冷却期，保留原列表和原隧道")
+		}
+	}
+	sampled := len(targets) + len(preferred)
+	if pinned != "" && !slices.Contains(targets, pinned) {
+		sampled++
+	}
+	a.jobDetail(j, fmt.Sprintf("采样 %d 个端点；使用官方同域名口径，原隧道保持连接", sampled))
 	type reachable struct {
 		target string
 		ms     float64
@@ -187,19 +217,8 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	if endpointValid(pinned) {
 		short = append(short, reachable{pinned, 0})
 	}
-	// Recheck recently verified endpoints in the selected built-in scope before sampling new ones.
-	if source == "builtin" && !(smart && protocol == "masque") {
-		for _, value := range previous {
-			row := obj(value)
-			target := str(row["endpoint"])
-			_, candidatePort, _ := net.SplitHostPort(target)
-			if len(short) >= 3 {
-				break
-			}
-			if target != pinned && yes(row["durable"]) && endpointValid(target) && candidatePort == strconv.Itoa(port) && (len(selected) == 0 || selected[0] == nil || selected[0].matches(target, port)) && !slices.ContainsFunc(short, func(r reachable) bool { return r.target == target }) {
-				short = append(short, reachable{target: target})
-			}
-		}
+	for _, target := range preferred {
+		short = append(short, reachable{target: target})
 	}
 	for _, r := range ready {
 		if len(short) < limitChecks && !slices.ContainsFunc(short, func(existing reachable) bool { return existing.target == r.target }) {
@@ -209,8 +228,18 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	rows := []any{}
 	var history []M
 	passed, timedOut, tested := 0, 0, 0
+	reached := make(map[string]bool)
+	if protocol == "masque-h2" {
+		for _, r := range ready {
+			reached[r.target] = true
+		}
+	}
 	failedPreviouslyVerified := map[string]bool{}
 	portLabel := strconv.Itoa(port)
+	if sources != nil {
+		portLabel = "多端口"
+		source = "smart"
+	}
 	if port == 0 {
 		portLabel = "清单端口"
 	}
@@ -230,7 +259,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		wasVerified := slices.ContainsFunc(previous, func(value any) bool {
 			old := obj(value)
-			return old["endpoint"] == candidate.target && yes(old["durable"])
+			return old["endpoint"] == candidate.target && old["probe_profile"] == scoutProbeProfile && yes(old["durable"])
 		})
 		if wasVerified && !yes(r["durable"]) && ctx.Err() == nil {
 			a.stage(j, "补测上次通过的端点 · "+candidate.target)
@@ -243,10 +272,12 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			}
 			failedPreviouslyVerified[candidate.target] = !yes(r["durable"])
 		}
+		r["candidate_origin"] = firstNonempty(sources[candidate.target], source)
 		history = append(history, r)
 		r["tcp_connect_ms"] = candidate.ms
 		applyWarpOfficial(r, obj(official[protocol+":"+candidate.target]), guard, now())
 		if yes(r["durable"]) {
+			reached[candidate.target] = true
 			r["rtt_at"], r["loss_at"] = r["tested_at"], r["tested_at"]
 			passed++
 			child, cancel = context.WithTimeout(ctx, 24*time.Second)
@@ -311,7 +342,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	backup[protocol] = clone(previous)
 	collections[protocol] = rows
 	state["collections"], state["previous"] = collections, backup
-	state["discovery"] = M{"sampled": len(targets), "reachable": len(ready), "verified": passed, "attempts": tested, "timeouts": timedOut, "protocol": protocol, "port": port, "finished": now(), "profile": scoutProbeProfile, "source": source}
+	state["discovery"] = M{"sampled": sampled, "reachable": len(reached), "verified": passed, "attempts": tested, "timeouts": timedOut, "protocol": protocol, "port": port, "finished": now(), "profile": scoutProbeProfile, "source": source}
 	if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 		return err
 	}

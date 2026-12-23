@@ -78,6 +78,11 @@ func (a *App) warpAutomatic() {
 						return err
 					}
 				} else {
+					at := time.Now().Unix()
+					pool, readErr := a.warpRechecks(ctx, protocol, at)
+					if readErr != nil {
+						a.jobDetail(j, "质量历史暂不可用，沿用现有候选与官方冷却记录")
+					}
 					targets := []string{}
 					for _, v := range rows {
 						row := obj(v)
@@ -90,7 +95,7 @@ func (a *App) warpAutomatic() {
 					for _, v := range rows {
 						row := obj(v)
 						target := str(row["endpoint"])
-						if endpointValid(target) && !yes(row["current"]) && !officialWarpCoolingDown(row) {
+						if endpointValid(target) && !yes(row["current"]) && !officialWarpCoolingDown(row) && !pool[target].cooling(at) {
 							targets = append(targets, target)
 						}
 						if len(targets) >= 5 {

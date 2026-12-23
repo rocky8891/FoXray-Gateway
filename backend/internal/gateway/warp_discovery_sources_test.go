@@ -88,7 +88,7 @@ func TestWarpFeedQueryAndPerEntryPorts(t *testing.T) {
 func TestWarpFeedBestCFSettingsAreIndependent(t *testing.T) {
 	a, _ := fixture(t)
 	settings := a.warpFeedView("bestcf")
-	if len(settings.Feeds) != 1 || settings.Feeds[0].URL != bestCFWarpList || settings.Interval != 0 {
+	if len(settings.Feeds) != 2 || settings.Feeds[0].URL != bestCFWarpList || settings.Feeds[1].URL != bestCFWarpAlt || settings.Interval != 0 {
 		t.Fatalf("unexpected BestCF defaults: %+v", settings)
 	}
 	if err := a.saveWarpFeeds("online", M{"urls": "https://example.com/online.txt", "interval_hours": 3}); err != nil {

@@ -185,6 +185,50 @@ func TestKernelNftCaptureLoadsInIsolatedNamespace(t *testing.T) {
 	}
 }
 
+func TestKernelScoutBypassesCaptureForDedicatedUIDOnly(t *testing.T) {
+	a, runner := kernelFixture(t)
+	for _, args := range [][]string{
+		{"ip", "link", "add", "vpm-tun", "type", "dummy"},
+		{"ip", "link", "set", "vpm-tun", "up"},
+		{"ip", "route", "add", "default", "dev", "vpm-tun", "table", "16080"},
+		{"ip", "rule", "add", "pref", "16080", "fwmark", "0x100cf", "tos", "0x4", "lookup", "16080"},
+	} {
+		if _, err := a.command(5, "", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two unmarked sockets encounter the same capture rule. Check the actual
+	// output device after rerouting, with only dummy interfaces in this namespace.
+	rules := `table inet capture {
+ counter direct {}
+ counter captured {}
+ chain output {
+  type route hook output priority -130; policy accept;
+  udp dport 500 ip dscp set 1 meta mark set 0x100cf
+ }
+ chain post {
+  type filter hook postrouting priority 0; policy accept;
+  udp dport 500 oifname "test0" ip dscp 0 meta mark 0x100cf ct mark 0x100cf counter name direct
+  udp dport 500 oifname "vpm-tun" ip dscp 1 counter name captured
+ }
+}
+` + scoutRouteRules("foxray_scout_probe", "988")
+	if _, err := a.command(5, rules, "nft", "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
+	for i, uid := range []string{"988", "989"} {
+		if _, err := a.command(5, "", "nsenter", "--net=/run/netns/"+runner.name, "setpriv", "--reuid", uid, "--regid", uid, "--clear-groups", "bash", "-c", "echo test >/dev/udp/192.0.2.2/500"); err != nil {
+			t.Fatal(err)
+		}
+		for counter, want := range map[string]int{"direct": 1, "captured": i} {
+			raw, err := a.command(5, "", "nft", "list", "counter", "inet", "capture", counter)
+			if err != nil || !strings.Contains(raw, fmt.Sprintf("packets %d ", want)) {
+				t.Fatal("unexpected scout or control route", raw, err)
+			}
+		}
+	}
+}
+
 func TestKernelNativeFirewallRulesAreScopedAndReversible(t *testing.T) {
 	a, r := kernelFixture(t)
 	for _, kind := range []string{"port", "ip", "forward"} {

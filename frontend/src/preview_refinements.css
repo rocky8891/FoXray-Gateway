@@ -1806,6 +1806,28 @@ main[data-module-page] > :is(.module-page, .module-service-settings) > .panel:nt
   text-overflow: ellipsis;
 }
 .service-connection-identity > :not(.service-connection-endpoint) { flex: none; }
+.service-warp .service-overview-heading { container: warp-heading / inline-size; }
+.service-warp .service-overview-title-row > h2 { flex: none; }
+.service-warp .duration-compact { display: none; }
+@container warp-heading (max-width: 460px) {
+  .warp-peer-label, .warp-peer-label + span { display: none; }
+}
+@container warp-heading (max-width: 405px) {
+  .service-warp .duration-full { display: none; }
+  .service-warp .duration-compact { display: inline; }
+  .service-warp .service-connection-identity { padding-inline-start: 0; margin-inline-end: 0; }
+}
+@container warp-heading (max-width: 340px) {
+  .service-warp .service-connection-identity {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 10px;
+    line-height: 14px;
+  }
+  .service-warp .service-connection-endpoint { flex: none; }
+  .service-warp .service-connection-endpoint + span { display: none; }
+  .overview-page .summary-v417.service-warp .xray-connected-time { line-height: 14px !important; }
+}
 table :is(th, td):is([data-column="selected"], [data-column="select"], :has(> input[type="checkbox"]:only-child)) {
   padding-inline: 10px !important;
   text-align: center !important;

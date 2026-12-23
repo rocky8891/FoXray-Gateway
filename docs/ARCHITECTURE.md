@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.304。[部署与回退](DEPLOYMENT_v0.9.304.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.304_README.md)。
+适用版本 v0.9.305。[部署与回退](DEPLOYMENT_v0.9.305.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.305_README.md)。
 
 ## 进程与数据路径
 
@@ -231,11 +231,18 @@ flowchart LR
   U[一键或自定义发现] --> P[按协议候选池]
   T[自动计划] --> P
   T --> R[复测]
-  P --> S[独立 WarpScout]
-  R --> S
+  Y[本机成功入口与订阅缓存] --> U1[智能 UDP 限额去重与端口探索]
+  L --> U1
+  U1 --> D
+  P --> D[专用账号 IPv4 直连]
+  R --> D
+  D --> S[独立 WarpScout]
   S --> H[HTTPS 成功率、中位数、P95、抖动及限额测速]
   H --> Q[(warp_quality)]
-  Q --> V[历史与候选排名]
+  Q --> L[历史成功端点与失败退避]
+  L -->|内置范围内优先重测| P
+  L -->|自动复测避开冷却| R
+  Q -->|仅当前探测口径计分| V[历史与候选排名]
   F[(本机官方验证记录)] --> V
   V --> C[同协议比较与确认]
   C --> G{端点和协议冷却检查}
@@ -243,12 +250,32 @@ flowchart LR
   G -->|通过| O[官方客户端切换、确认或回退]
   G -->|暂停| B[保留原隧道]
   O --> F
-  N[当前隧道检测] --> K{实测端口}
+  N[当前隧道检测] --> K{客户端报告端口}
   K -->|已知| A[端点指标]
   K -->|未知| I[按协议和 IP 保存，不参与排名]
+  K -->|仅 IPv4| E[官方进程套接字与双向连接匹配]
+  E -->|唯一远端端口| U[隧道管理与首页显示 IP 和端口]
+  K -->|已报告| U
 ~~~
 
 [发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。3 次 HTTPS 成功值取中位数，P95 是小样本尾延迟，非长期分位数。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。自动计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### 2026-12-23 · WARP 独立直连与历史复测（v0.9.305，含上图反馈路径）
+
+- [探测准备](../backend/internal/gateway/warp_candidate_probe.go)在独立任务开始时原子创建临时 nft 表，结束时删除。仅对 foxray-scout 的 IPv4 流量，在 [Xray 主机接管](../backend/internal/gateway/proxy.go)（优先级 −130）和仅 WARP 接管（−125）后以 route/output −120 重设报文与连接标记 0x100cf、清除 DSCP，避免命中同时要求标记和 TOS 0x04 的 16080 路由。普通账号、官方客户端和已有隧道不经该专用规则。端口仍以客户端明确返回的信息为准，不从多个套接字猜测。
+- [历史复测池](../backend/internal/gateway/warp_rechecks.go)从近 30 天 warp_quality 按协议、端点汇总，读取限时 1 秒。内置发现保留已知当前端点作为对照，优先复测最多 3 个最近一轮 HTTPS 3/3 成功、已知丢包率不超过 20% 的候选。复测占用原预算，不改变所选网段或端口；智能 UDP 另走下述混合计划。外部清单按当次内容检测，不补入历史地址。数据库不可用时沿用现有列表与官方保护。
+- 智能发现和[自动复测](../backend/internal/gateway/automatic.go)跳过非当前端点的冷却期。独立 HTTPS 未达 3/3，从 30 分钟起按连续失败次数翻倍，最长 24 小时，完整成功重置；整轮无一完整成功不写历史。自定义发现与手动复测不受独立退避限制。独立结果不解除官方冷却，也不替代切换前的质量确认。
+- [历史存储](../backend/internal/gateway/warp_quality.go)保持原表结构和清理上限，新增记录的 protocol 键使用 `协议@official-sni-direct-v2`，旧二进制回退仍可写原键。原键的成功数据只作低优先级复测线索，旧失败不触发退避，历史评分只读新键。GET /api/warp/scout 返回 probe_profile；[候选页面](../frontend/src/warp.tsx)按返回值判断检测是否过期。跨口径的部分复测不得继承原质量指标。GET /api/warp/quality 按小时和口径分行，legacy 标识旧记录。
+
+### v0.9.305 · MASQUE UDP 候选来源
+
+- [延迟监控](../backend/internal/gateway/warp_monitor.go)复用已有成功检测；前后状态的当前远端和连接起点一致时写入 warp-udp-seeds.json，权限 0600。按地址最多一天更新一次，最多 64 项，30 天过期。关闭监控不新增周期任务；自然重连只有在监控观察到时才纳入。观测线索与正式客户端切换结果分开。
+- [混合计划](../backend/internal/gateway/warp_smart_pool.go)仅用于未限定范围的 MASQUE UDP 智能发现。最多 24 个唯一候选，当前对照和客户端/内置共享 7，近 30 天新口径成功历史 10（成功率优先，再按成功样本延迟），订阅 5，端口探索 2。去重、过滤冷却并补足空位；已知入口为 162.159.198.1、162.159.198.2 和 162.159.199.1，七端口逐个独立验证。订阅来自 BestCF 与自定义在线清单近 7 天缓存，仅用 162.159.197–199 三个 /24 中明确指定支持端口的 IPv4。手动指定清单和范围不混入其他来源。清单默认更新间隔 0，既有设置优先。候选结果带 candidate_origin，发现与正式切换仍分离。
+
+### 2026-12-23 · WARP 当前端口展示（v0.9.305）
+
+- [warp 状态缓存](../backend/internal/gateway/services.go)优先使用官方客户端的 `endpoint_address`。只报告公网 IPv4 时，[端口观测](../backend/internal/gateway/warp_endpoint_observation.go)复用 warp-svc 的 MainPID，在 foxray-warp 内按目标 IP 查询 ss 和 conntrack。协议、源地址及端口、目的地址及端口必须一致。UDP 要求 ASSURED，TCP 要求 ESTABLISHED，排除未回复记录。仅当所有匹配行对应唯一远端端口时返回 `observed_endpoint_address`。无匹配、冲突或读取失败均保留 IP，不沿用上次端口。两次查询共用 750 ms 限时，沿用 15 秒状态缓存，不发包，不开启内核计数。MASQUE 未报告传输协议且允许回退时，原 TCP 判断也限定在同一网络空间和进程。
+- GET /api/warp 和 GET /api/warp/scout 的 current 对象供[首页和隧道管理共用](../frontend/src/warp_endpoint.ts)。仅有配置值时，隧道管理标为“配置端点”，首页不将其当作当前端点。观测端口只用于显示、检测任务说明和生成待独立验证的候选线索，不改连接起点、候选身份、切换回退或指标键。客户端只报 IP 时仍按 `tunnel:协议:IP` 保存。连接跟踪可能在断流后短暂保留，观测不等于客户端确认。
 
 ### v0.9.292 正式验证与当前隧道测量
 

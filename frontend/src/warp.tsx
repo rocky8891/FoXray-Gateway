@@ -1,4 +1,5 @@
 import { NodeDetectionSettings } from "./monitoring_settings";
+import { warpEndpoint } from "./warp_endpoint";
 import { rememberTab } from "./navigation";
 import { allowLeave } from "./drafts";
 import { hasChanges } from "./settings_save";
@@ -48,6 +49,10 @@ import { openProxyRouting } from "./proxy_navigation";
 import type { Act } from "./nodes";
 
 const warpProtocolOrder = ["masque-h2", "masque", "wg"] as const;
+const candidateOrigins: Record<string, string> = {
+  current: "当前对照", official: "客户端记录", history: "历史优选", builtin: "内置",
+  feed: "订阅", explore: "端口探索", manual: "手动导入", bestcf: "BestCF", online: "在线清单",
+};
 const warpProtocolLabels: Record<string, string> = {
   "masque-h2": "MASQUE TCP",
   masque: "MASQUE UDP",
@@ -92,6 +97,7 @@ export function WarpPage({ act }: { act: Act }) {
       : "tunnel";
   });
   const current = record(scout.data?.current);
+  const peer = warpEndpoint(current);
   const activeProtocol = String(current.protocol || "").startsWith("WireGuard") || String(current.transport || "").startsWith("WireGuard") ? "wg"
     : current.transport === "MASQUE TCP" || current.masque_options === "h2-only" ? "masque-h2"
     : String(current.protocol || "").startsWith("MASQUE") || String(current.transport || "").startsWith("MASQUE") ? "masque" : "masque-h2";
@@ -134,7 +140,7 @@ export function WarpPage({ act }: { act: Act }) {
   const feedDirty = feedURLs.trim() !== savedURLs || feedInterval !== savedInterval;
   const defaultDiscoveryRanges = discoveryProtocol === "wg"
     ? "162.159.192.0/24"
-    : discoveryProtocol === "masque" ? "162.159.198.1/32, 162.159.198.2/32"
+    : discoveryProtocol === "masque" ? "162.159.198.1/32, 162.159.198.2/32, 162.159.199.1/32"
     : "162.159.198.0/24, 162.159.199.0/24";
   const candidateRanges = candidateRangesDraft ?? (candidateSource === "builtin" ? defaultDiscoveryRanges : "");
   const [submitting, setSubmitting] = useState(false),
@@ -219,6 +225,8 @@ export function WarpPage({ act }: { act: Act }) {
   const effectiveProtocol = candidateProtocol !== "all" ? candidateProtocol : protocol;
   const orderedProtocols = [activeProtocol, ...warpProtocolOrder.filter((p) => p !== activeProtocol)];
   const collections = record(scout.data?.collections);
+  const probeProfile = scout.data?.probe_profile || "official-sni-v1";
+  const passedProbe = (r: Dict) => r.durable === true && r.probe_profile === probeProfile;
   const sourceRows = orderedProtocols
       .flatMap((proto) =>
         list(collections[proto]).map((r) => {
@@ -270,8 +278,8 @@ export function WarpPage({ act }: { act: Act }) {
           (candidateStatus === "current"
             ? !!r.current
             : candidateStatus === "passed"
-              ? !!r.durable
-              : !r.durable)),
+              ? passedProbe(r)
+              : !passedProbe(r))),
     )
     .sort((a: Dict, b: Dict) => {
       const value = (r: Dict): string | number | null =>
@@ -282,7 +290,7 @@ export function WarpPage({ act }: { act: Act }) {
             : sort.key === "state"
               ? r.current
                 ? 3
-                : r.durable
+                : passedProbe(r)
                   ? 2
                   : r.handshake
                     ? 1
@@ -409,7 +417,7 @@ export function WarpPage({ act }: { act: Act }) {
     if (source !== "builtin") return "";
     const allowed = Array.isArray(protocols[tunnel]) ? (protocols[tunnel] as number[]) : [];
     const verified = list(record(scout.data?.collections)[tunnel]).find(row =>
-      row.durable === true && allowed.includes(Number(String(row.endpoint).split(":").at(-1))));
+      passedProbe(row) && allowed.includes(Number(String(row.endpoint).split(":").at(-1))));
     return verified ? String(verified.endpoint).split(":").at(-1)! : tunnel === "wg" ? "2408" : "443";
   };
   const protocolFields = (
@@ -470,7 +478,7 @@ export function WarpPage({ act }: { act: Act }) {
         <Panel className="warp-tunnel-panel">
           <PageHeader
             title="WARP 隧道管理"
-            description={<ul><li><strong>连接管理：</strong>连接或断开当前官方 WARP 隧道。</li><li><strong>检测项目：</strong>RTT 和丢包经隧道探测 1.1.1.1。真延迟使用设置中的 HTTP(S) 目标，速度使用下载地址。</li><li><strong>操作方式：</strong>左侧按钮执行检测，右侧调整项目。首次全选，之后记住上次选择，运行时可取消。</li></ul>}
+            description={<ul><li><strong>连接管理：</strong>连接或断开当前官方 WARP 隧道。</li><li><strong>当前端点：</strong>优先显示客户端报告的地址和端口。仅报告 IP 时，从 WARP 双向连接中识别端口，无法唯一确认时只显示 IP。</li><li><strong>检测项目：</strong>RTT 和丢包经隧道探测 1.1.1.1。真延迟使用设置中的 HTTP(S) 目标，速度使用下载地址。</li><li><strong>操作方式：</strong>左侧按钮执行检测，右侧调整项目。首次全选，之后记住上次选择，运行时可取消。</li></ul>}
           />
           <div className="service-control-frame">
             <div className="warp-status tunnel-state-tiles">
@@ -481,9 +489,9 @@ export function WarpPage({ act }: { act: Act }) {
                 </strong>
               </div>
               <div>
-                <span className="small muted">{scout.data?.tunnel_only ? "当前隧道 IP（端口未知）" : "实际端点／配置端点"}</span>
-                <strong className={current.connected && (current.endpoint_address || current.endpoint || current.override) ? "accent" : "muted"}>
-                  {text(current.endpoint_address || current.endpoint || current.override)}
+                <span className="small muted">{peer.label}</span>
+                <strong className={current.connected && peer.value && !peer.configured ? "accent" : "muted"} title={peer.hint}>
+                  {peer.value || "—"}
                 </strong>
               </div>
               <div>
@@ -638,16 +646,15 @@ export function WarpPage({ act }: { act: Act }) {
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
               {usesFeed && <SettingsSection className="warp-candidate-feed-settings">
-                <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "填写一个公开 HTTPS 清单地址。默认清单面向 MASQUE 443。" : "每行一个公开 HTTPS 地址，最多 4 个，可带查询参数。支持 TXT 或以地址为首列的 CSV。"}>
-                  {isBestCF ? <input type="url" value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
-                    : <textarea rows={4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />}
+                <Field label={isBestCF ? "BestCF 清单 URL" : "在线清单 URL"} hint={isBestCF ? "每行一个公开 HTTPS 地址，最多 4 个。恢复默认可载入 443 和 8443 两份清单，端口以条目为准。" : "每行一个公开 HTTPS 地址，最多 4 个，可带查询参数。支持 TXT 或以地址为首列的 CSV。"}>
+                  <textarea rows={isBestCF ? 3 : 4} value={feedURLs} onChange={(e) => setFeedURLsDraft(e.target.value)} />
                 </Field>
                 <Field label="自动更新间隔（小时）" hint="设为 0 时只手动更新。">
                   <NumberInput min={0} max={168} step={1} value={feedInterval} onChange={(e) => setFeedIntervalDraft(Number(e.target.value))} />
                 </Field>
                 <div className="actions">
                   {isBestCF && <Button disabled={feedSaving || busy} onClick={() => {
-                    setFeedURLsDraft("https://bestcf.pages.dev/WARP/WARP-MINI-443.txt");
+                    setFeedURLsDraft("https://bestcf.pages.dev/WARP/WARP-MINI-443.txt\nhttps://bestcf.pages.dev/WARP/WARP-MINI-8443.txt");
                     setFeedIntervalDraft(0);
                     setFeedResult(null);
                   }}>恢复默认</Button>}
@@ -698,7 +705,8 @@ export function WarpPage({ act }: { act: Act }) {
               )}
               description={
                 <>
-                  {"独立预选使用独立账号，不能保证官方客户端连通。实际端口未知时，当前隧道仍可检测，结果不计入候选。"}
+                  {"独立预选使用独立账号，不能保证官方客户端连通。客户端仅报告 IP 时，观测到的端口仅供查看，当前隧道的检测结果不计入候选。"}
+                  <p>MASQUE UDP 智能优选每轮最多验证 24 个端点，合并近 30 天通过检测的端点、客户端记录、内置地址及近 7 天更新的 WARP 清单，并尝试其他端口。自定义发现只使用所选来源。</p>
                   <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
@@ -847,6 +855,7 @@ export function WarpPage({ act }: { act: Act }) {
                     <>
                       <strong>{text(r.endpoint)}</strong>
                       {r.current && <small className="accent">当前隧道</small>}
+                      {!r.current && candidateOrigins[String(r.candidate_origin)] && <small className="muted">{candidateOrigins[String(r.candidate_origin)]}</small>}
                     </>
                   ),
                 },
@@ -898,7 +907,7 @@ export function WarpPage({ act }: { act: Act }) {
                         ? "官方连接已验证"
                       : r.discovery_unconfirmed
                         ? "上次通过，本次未确认"
-                      : r.tested && r.probe_profile !== "official-sni-v1"
+                      : r.tested && r.probe_profile !== probeProfile
                         ? "旧检测结果，请重测"
                       : r.durable
                         ? "独立探测通过"
@@ -1024,7 +1033,7 @@ export function WarpPage({ act }: { act: Act }) {
                         },
                         {
                           label: r.current ? "当前隧道" : r.official_blocked ? "暂停切换" : "切换",
-                          disabled: busy || !!r.current || !!r.official_blocked || !r.durable,
+                          disabled: busy || !!r.current || !!r.official_blocked || !passedProbe(r),
                           onClick: () =>
                             setConfirm({
                               operation: "activate",
@@ -1383,11 +1392,11 @@ function WarpQualityHistory({row,onClose}:{row:Dict;onClose:()=>void}) {
       <select aria-label="历史时间范围" value={days} onChange={e=>setDays(Number(e.target.value))}>
         <option value={1}>近 24 小时</option><option value={7}>近 7 天</option><option value={30}>近 30 天</option>
       </select>
-      <SettingInfo label="端点质量统计" text="按小时显示。成功率按三次 HTTPS 均成功的轮次计算；延迟为轮次中位数的均值，P95 为轮次 P95 最大值。整轮全部失败不计入历史。"/>
+      <SettingInfo label="端点质量统计" text="按小时显示。旧记录可能经过代理，单独展示，不参与评分。成功率按三次 HTTPS 均成功的轮次计算；延迟为轮次中位数的均值，P95 为轮次 P95 最大值。整轮全部失败不计入历史。"/>
     </div>
     <ErrorLine error={history.error}/>
-    {hours.length>0 ? <Table rows={hours} rowKey={r=>String(r.time)} columns={[
-      {key:"time",label:"小时",render:r=>timestamp(r.time)},
+    {hours.length>0 ? <Table rows={hours} rowKey={r=>String(r.time)+":"+Boolean(r.legacy)} columns={[
+      {key:"time",label:"小时",render:r=>timestamp(r.time)+(r.legacy ? "（旧记录）" : "")},
       {key:"count",label:"轮次",render:r=>text(r.count)},
       {key:"success",label:"成功率",render:r=>text(r.success)+"%"},
       {key:"latency",label:"延迟",render:r=>ms(r.latency)},

@@ -105,7 +105,8 @@ func (a *App) warp() M {
 		a.noteWarpConnection(m)
 		return m
 	}
-	if str(a.service("warp-svc")["state"]) != "active" {
+	service := a.service("warp-svc")
+	if str(service["state"]) != "active" {
 		a.noteWarpConnection(m)
 		a.warpCache = m
 		a.warpAt = time.Now()
@@ -139,7 +140,10 @@ func (a *App) warp() M {
 		}
 	}
 	if yes(m["connected"]) {
-		stats, _ := a.command(4, "", "warp-cli", "--accept-tos", "tunnel", "stats")
+		stats, statsErr := a.command(4, "", "warp-cli", "--accept-tos", "tunnel", "stats")
+		if statsErr != nil {
+			stats = ""
+		}
 		for _, line := range textLines(stats) {
 			if strings.Contains(line, "Endpoints:") {
 				address := endpointPattern.FindString(line)
@@ -152,24 +156,8 @@ func (a *App) warp() M {
 				}
 			}
 		}
-		transport := warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), stats)
-		if transport == "MASQUE UDP" && !strings.Contains(stats, "HTTPS via UDP") && str(m["masque_options"]) == "h3-with-h2-fallback" && str(m["endpoint"]) != "" {
-			if socks, err := a.command(2, "", "ss", "-H", "-tun", "dst", str(m["endpoint"])); err == nil {
-				hasUDP, hasTCP := false, false
-				for _, line := range textLines(socks) {
-					fields := strings.Fields(line)
-					if len(fields) > 0 && strings.HasPrefix(fields[0], "udp") {
-						hasUDP = true
-					} else if len(fields) > 0 && strings.HasPrefix(fields[0], "tcp") {
-						hasTCP = true
-					}
-				}
-				if hasTCP && !hasUDP {
-					transport = "MASQUE TCP"
-				}
-			}
-		}
-		m["transport"] = transport
+		m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), stats)
+		a.observeWarpEndpoint(m, str(service["pid"]), stats)
 	} else if str(m["protocol"]) != "" {
 		m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), "")
 	}

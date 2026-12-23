@@ -37,7 +37,7 @@ func (a *App) warpFeedPath(source string) string {
 func (a *App) readWarpFeeds(source string) warpFeedSettings {
 	settings := warpFeedSettings{Feeds: []warpFeed{}}
 	if source == "bestcf" {
-		settings.Feeds = []warpFeed{{URL: bestCFWarpList}}
+		settings.Feeds = []warpFeed{{URL: bestCFWarpList}, {URL: bestCFWarpAlt}}
 	}
 	var stored warpFeedSettings
 	if readJSON(a.warpFeedPath(source), &stored) == nil {
@@ -171,6 +171,9 @@ func readPublicFeed(ctx context.Context, address string, limitKiB int64, client 
 	if err != nil {
 		return "", err
 	}
+	if req.URL.Hostname() == "bestcf.pages.dev" {
+		req.Header.Set("User-Agent", "FoXray-Gateway/"+Version)
+	}
 	response, err := client.Do(req)
 	if err != nil {
 		var stage warpFeedDownloadError
@@ -206,8 +209,8 @@ func (a *App) saveWarpFeeds(source string, d M) error {
 		return errors.New("更新间隔须为 0～168 小时")
 	}
 	raw := strings.Fields(str(d["urls"]))
-	if source == "bestcf" && len(raw) != 1 {
-		return errors.New("BestCF 须填写一个清单 URL")
+	if source == "bestcf" && len(raw) == 0 {
+		return errors.New("BestCF 至少填写一个清单 URL")
 	}
 	if len(raw) > 4 {
 		return errors.New("最多支持 4 个在线清单")

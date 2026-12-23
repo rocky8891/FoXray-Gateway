@@ -213,10 +213,16 @@ func (a *App) warpMonitorLoop() {
 				continue
 			}
 			r := M{"ok": false, "latency": -1, "time": now(), "error": "WARP 隧道未连接"}
-			if yes(a.warp()["connected"]) {
+			current := a.warp()
+			if yes(current["connected"]) {
 				r = a.isolatedWarpProbeMode(ctx, "latency", false)
 				if yes(r["busy"]) {
 					continue
+				}
+				if yes(r["ok"]) && ctx.Err() == nil && warpUDPSeed(current) != "" {
+					if after := a.warp(); warpUDPSeed(after) == warpUDPSeed(current) && after["connected_since"] == current["connected_since"] {
+						a.rememberWarpUDP(warpUDPSeed(current), time.Now().Unix())
+					}
 				}
 			}
 			a.recordWarpRound(ctx, r)

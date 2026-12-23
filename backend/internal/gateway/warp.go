@@ -107,6 +107,7 @@ func (a *App) scoutStatus() M {
 	m["current"] = current
 	m["installed"] = regular(filepath.Join(a.base, "probe-tools", "warpscout"))
 	m["protocols"] = scoutProtocols
+	m["probe_profile"] = scoutProbeProfile
 	official, err := a.warpOfficialRecords()
 	guards := M{}
 	t := now()
@@ -201,7 +202,7 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		}
 		if options != nil {
 			options.deep = yes(d["deep"])
-			options.smart = yes(d["smart"]) && options.source == "builtin"
+			options.smart = yes(d["smart"]) && options.source == "builtin" && strings.TrimSpace(str(d["candidate_ranges"])) == "" && d["port"] == nil
 		}
 		job, err := a.submitUI(uiActionID(uiAction...), "WARP 优选端点发现", "warp.discover", func(ctx context.Context, j *Job) error {
 			return a.discoverWarp(ctx, j, protocol, p, options)

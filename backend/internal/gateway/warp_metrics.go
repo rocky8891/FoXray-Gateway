@@ -104,7 +104,11 @@ func warpMetricKey(current M) (string, string) {
 	if ip == nil || ip.IsUnspecified() {
 		return "", ""
 	}
-	return "tunnel:" + scoutProtocol(current) + ":" + ip.String(), ip.String() + "（当前隧道，端口未知）"
+	label := ip.String() + "（当前隧道，端口未知）"
+	if peer := str(current["observed_endpoint_address"]); peer != "" {
+		label = peer + "（当前隧道，观测端口）"
+	}
+	return "tunnel:" + scoutProtocol(current) + ":" + ip.String(), label
 }
 
 func (a *App) testCurrentWarp(ctx context.Context, job *Job, metrics []string) error {

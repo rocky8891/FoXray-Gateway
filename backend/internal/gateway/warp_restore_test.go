@@ -21,6 +21,14 @@ func TestWarpRestoreVerifiesConnectionAndSettings(t *testing.T) {
 	}
 	for _, call := range f.calls {
 		joined := strings.Join(call, " ")
+		// The namespace name contains "xray". Allow only the two read-only
+		// endpoint queries there, and still inspect the actual command.
+		if strings.HasPrefix(joined, "ip netns exec foxray-warp ") {
+			if call[4] != "ss" && call[4] != "conntrack" {
+				t.Fatal("unexpected command during restore", joined)
+			}
+			joined = strings.Join(call[4:], " ")
+		}
 		if strings.Contains(joined, "systemctl restart") || strings.Contains(joined, "xray") {
 			t.Fatal("restore touched another service", joined)
 		}

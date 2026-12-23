@@ -488,3 +488,44 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - v0.9.303 的 History 将配置、最近记录和时段记录合并，默认选择全部，导致未启用 Peer 占用图例，启用图标与失败记录冲突。采集端接口消失时，路径验证无法通过仍可能产生不可用记录。
 - wgMonitorLoop → collectWGPeerICMP 先按 wg show interfaces 精确匹配，按轮次缓存接口配置；保留运行中目标的真实失败。wireGuardTargets → History 将当前目标与时段内有数据的历史目标分开。/api/latency-history 的 recent=1 不跟随图表时间范围。监控展示开关和独立 ICMP 探测策略语义未合并。
 - 复验：TestWGMonitorOnlyRecordsLiveTargetsAndResumes 模拟接口停止和恢复，检查 ping 与 SQLite；正式构建在 1440、390 px 使用模拟接口检查 5 个 Peer、筛选、历史地址、空态及实测零值。生产不启停隧道，不据 ICMP 失败判断业务中断。
+
+## 2026-12-23 · v0.9.304 Cloudflare 入口与 Xray 节点统计
+
+- 静态核对 4f97b4f。[节点编辑](../frontend/src/nodes.tsx) → [buildEngine → resolveEntry → canonicalOutbound](../backend/internal/gateway/proxy.go)：原生节点的 server 为域名时，生成配置时取直连解析的首个 IPv4，失败时尝试已有缓存。运行配置写入 IP，外部 DNS 轮换本身不更新该配置。WS + TLS 可显式保留原 tls.server_name、transport.headers.Host 与路径；缺省值可能随 server 改变。此结论不直接套用到 gRPC authority。
+- [FindPing](https://www.findping.com/ip-data/cloudflare-ips) 提供按运营商筛选的边缘地址、动态域名和 CSV。与 [WARP 候选来源](../backend/internal/gateway/warp_discovery_sources.go) 分开看：清单能解析不代表支持所选隧道协议，需验证实际握手和隧道内请求。参见 [Cloudflare 客户端入口](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/deployment/firewall/)。
+- [traffic.go](../backend/internal/gateway/traffic.go) 从核心 outbound 计数按 out- 前缀匹配节点，计算字节差与速率。[活动连接](../backend/internal/gateway/connections.go) 另走业务接口计量 → bindRoutes → filterXrayBusiness，核心回调或完整元组日志可确认出站标签，但未映射为业务 node_id；汇总将 Xray 节点标为不可用。[连接筛选](../frontend/src/connections.tsx) 禁用业务节点选择，隧道传输诊断仅对入口可唯一匹配的套接字归属节点。
+- 复验方法：用隔离的 WS + TLS 样例比较生成地址、证书名称和 Host，再对照同一流的 outbound_tag、node_id 和节点筛选状态，含共用入口、冲突与未确认事件。此次仅核对源码与公开资料，未测线上节点兼容性、实际收益或可归属比例。
+
+### 同日补核：FindPing 用于 WARP 候选端点
+
+- [自定义发现](../frontend/src/warp.tsx) → [listTargets](../backend/internal/gateway/warp_discovery_sources.go) → [discoverWarp](../backend/internal/gateway/warp_discovery.go)。非内置来源切换后默认使用清单端口，裸 IPv4 此时会跳过；明确指定端口后接受首列公网 IPv4，网段留空可接受内置范围外的公网地址，按地址与端口去重。网页或动态域名本身不是清单。一键智能优选固定走内置来源。
+- 独立隧道通过后另测隧道内 HTTPS。成功发现会备份并替换同协议候选列表，不直接切换官方客户端；当前端点可作为对照，不能把整轮成功当作外部来源通过。官方验证另走 [verify-best](../backend/internal/gateway/warp_verify_best.go)。
+- 离线运行 gateway 包的 TestWarpDiscoverySourceFilters、TestWarpDiscoveryListAcceptsPublicAddressesOutsideBuiltInRanges、TestWarpFeedQueryAndPerEntryPorts、TestScoutPreflightFailureDoesNotTouchOfficialTunnel、TestScoutReportRejectsMissingAndTornTunnel，5 项通过。未对候选 IP 发起网络测试，未验证现场握手、性能和官方切换。
+
+### 2026-12-23 · 环境 1 独立隧道实测（v0.9.304 工作副本）
+
+- 北京时间 10:02:55–10:05:24。取 FindPing 09:38:50 快照，9 个不同公网 IPv4。按 warp_candidate_probe.go 的独立用户、临时路由标记和官方 SNI，以 WarpScout 0.19.0 串行指定单个端点，MASQUE TCP 和 UDP 均测 443，隧道内请求 10 次 ping，读取 JSON working 结果。未调用会更新候选列表的 discoverWarp。逐项结果在本地 output/warp-findping-20261223-1002.csv。
+- FindPing 两组均为 0/9，无可用隧道；未对失败样本计算 RTT、丢包或 HTTPS 延迟。对照为官方当前 IP 162.159.198.2 固定测 443，不能据此认定官方正在使用该端口。TCP 对照隧道 RTT 137.216 ms、丢包 0%；重新建立独立 SOCKS 隧道核对 Cloudflare trace 为 warp=on、LAX，Google 204 三次成功，首次 599.05 ms、复用 144.62 和 150.20 ms。UDP 对照同 IP 两次及 162.159.198.1 一次均无可用隧道，无法区分候选不支持和独立 UDP 新建链路问题。
+- 10:02:20、10:05:39 两次核验：官方 MASQUE UDP 已连接，同一入口，握手计时连续；管理服务、Xray 和 warp-svc PID 及候选与官方结果文件摘要未变。最终无独立探测进程或临时标记表残留。复验需同一入口同一协议对照，并记录清单快照与网络状态；本次未验证官方切换或其他端口。
+
+### 2026-12-23 · 环境 1 WARP P0/P1 复核（运行 v0.9.304；修复为本地候选）
+
+- 北京时间 10:12:47–10:27:35。官方客户端在独立网络空间内保持 MASQUE UDP，6 个套接字关联多个端口。10:13:27–30 在 fw-uplink 按外层元组观测两次 trace（均 warp=on、LAX），活动期 44 出、47 入均为 162.159.198.2:500/UDP。此结论限于观测窗口，不修改未知端口的推断逻辑。
+- **更正上一轮 TCP 对照的含义**：[原独立探测](../backend/internal/gateway/warp_candidate_probe.go)在 −170 写报文及连接标记，但 [vpm output](../backend/internal/gateway/proxy.go) 在 −130 检查 socket mark，仍写入 DSCP 1。环境 1 用 mark 0x100cf、TOS 0x04 查路由命中表 16080/vpm-tun，清 TOS 后走 ens16。旧 TCP 成功不证明直连可用。10:22:41 起同地址 A/B，旧规则 UDP 500 失败，TCP 443 成功且 vpm-tun 63 出 62 入；改为 −120 仅对独立账号 IPv4 恢复标记并清 DSCP 后，UDP 500 通过（ens16 63 出 68 入），TCP 443 失败（ens16 11 出 12 入，另有 vpm-tun 1 出）。不能推断其他流量绝不经过代理。
+- 10:15:34–10:27:32，WarpScout 0.19.0、官方 SNI、单目标串行、每次 10 次隧道 ping。建隧通过后重建独立 SOCKS，核对 trace 和 3 次 Google 204（超时 6 秒）。本地 output/warp-p0-p1-20261223.csv 保存 51 条独立组合，重合来源共用测试结果。内置 UDP 两地址七端口 14/14 建隧、13/14 三次均成功；162.159.198.1:4443 首次超时。BestCF 默认 WARP-MINI-443 清单 SHA256 690c244d7bc440aef3372d589fe7ca6822e3280542b521168e2e2aa191ce33d0，10 个 IPv4 端点，另有域名不参与。UDP 3/10 三次均成功，其中 2 个与内置重合，新增 162.159.199.1:443 复用 296.02、295.98 ms，当前地址独立复测 359.75、358.29 ms；TCP 0/10。内置 TCP 只对照两个 443，均失败。原 FindPing 九地址的 UDP 和 TCP 443 复测均 0/9。单轮结果不能证明持续性、其他端口或正式客户端切换成功。
+- [复测池](../backend/internal/gateway/warp_rechecks.go) → [发现](../backend/internal/gateway/warp_discovery.go)及[自动复测](../backend/internal/gateway/automatic.go) → [独立探测与评分](../backend/internal/gateway/warp_quality.go)。复验以同目标不同账号的隔离内核路由、历史列表替换、失败冷却、整轮全失败、同小时新旧口径及局部指标复测为准；官方切换另行验证。结束时官方连接和入口未变，握手计时 107642 → 108530 秒，管理、Xray、warp-svc PID 及候选与官方记录文件摘要未变。无测试进程、临时表残留；未写入现场质量库、切换端点或部署。
+
+### 2026-12-23 · FindPing 失败分层复核（环境 1 v0.9.304）
+
+- [FindPing](https://www.findping.com/ip-data/cloudflare-ips)发布 Cloudflare Anycast 低延迟地址，不提供 WARP 建隧证明。[Cloudflare One 公布的 MASQUE 入站范围](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/deployment/firewall/)为 162.159.197.0/24，不能将它当作消费端的允许清单。核对 [探测实现](../backend/internal/gateway/warp_candidate_probe.go) 与前述 CSV：同一 UDP 443、同一官方 SNI，09:38:50 快照九地址 0/9，环境 1 实测 162.159.198.1、162.159.198.2 和 162.159.199.1 均成功。缺少 UDP 逐层错误，不能区分服务未提供、路径限制和认证失败。
+- 北京时间 10:47:13–20 在环境 1 以独立 SO_MARK 0x100cf 套接字逐地址测试 TCP 443：常规 www.cloudflare.com HTTPS trace 9/9 返回 200；消费端 MASQUE 域名、ALPN h2 的 TLS 握手 9/9 收到连接重置，三个 UDP 成功的对照地址同样重置。10:47:45–10:48:09 固定两组 ALPN 均为 h2 复核，九地址中四个普通域名成功协商 h2、WARP 域名重置，另五个两个域名都在 TCP 建连时超时；对照组一个同样差异、两个同样超时。该对照未使用客户端认证，不能替代完整 WARP 隧道或定位重置来源。正式隧道未切换。复验应保留同端口、同协议对照和各阶段错误，不以普通 HTTPS 探活判定 WARP 可用。
+
+### 2026-12-23 · WARP 当前远端端口（环境 1 v0.9.304 只读核验，本地候选未部署）
+
+- 北京时间 10:50:27、10:52:58，warp-cli 2026.8.2115.0 显示 MASQUE UDP，Endpoints 只含 IPv4 和未指定的 IPv6。foxray-warp 中同进程有 6 个已连接 UDP 套接字，目标端口 443、500、1701、4500。唯一 ASSURED 流由本地临时端口 46559 对应远端 162.159.198.2:500，与 10:13:27–30 的独立外层观测相符。跟踪计数关闭，不能用字节增量判断。
+- 复验：[warp](../backend/internal/gateway/services.go) → [observeWarpEndpoint](../backend/internal/gateway/warp_endpoint_observation.go) → [前端显示](../frontend/src/warp_endpoint.ts)。比对同一时刻的客户端状态、网络空间内按目标筛选的 ss 与 conntrack，核对 PID 和双向流的原始五元组。[测试](../backend/internal/gateway/warp_endpoint_observation_test.go)回放六套接字、同端口多流、冲突、单向、断线、协议及进程不匹配，核对缓存、计时和候选隔离。Linux 隔离网关全量回归、go vet、前端构建通过；合成数据浏览器核对 1440/390 px 两处显示，首页另核对 320–1920 px 共 9 种宽度。TCP、WireGuard 仅合成回归；未实切官方隧道。仅适用于 IPv4，不能保证空闲或切换期始终有唯一匹配。
+
+### 2026-12-23 · WARP 混合候选来源（v0.9.305）
+
+- [现有延迟采集](../backend/internal/gateway/warp_monitor.go)在同一连接前后得到相同入口且检测成功时记录 UDP 线索，按地址每日最多一次。近 30 天最多取 64 个。[候选计划](../backend/internal/gateway/warp_smart_pool.go)读取新口径成功历史、客户端记录、内置、近期订阅缓存和其他端口，按 10/7/5/2 预留、冷却去重并补位。[发现](../backend/internal/gateway/warp_discovery.go)仍逐个建隧；自定义范围不参与混合。独立探测、官方切换、现网连接观测是三份不同的证据。
+- 复核 BestCF 两个默认清单时使用 FoXray-Gateway/0.9.305 请求均返回 200，各 10 条 IPv4，不能假定清单内端口与文件名一致。环境 1 旧配置 BestCF 和在线各 1 条，间隔为 0；不改写。现网无 IPv6 默认路由，未扩展 IPv6。已通过[专项回归](../backend/internal/gateway/warp_smart_pool_test.go)和桌面、手机浏览器验证。新端口能否持续建隧及官方客户端是否能切换仍以实测为准。

@@ -14,7 +14,16 @@ import (
 )
 
 const scoutMASQUESNI = "consumer-masque.cloudflareclient.com"
-const scoutProbeProfile = "official-sni-v1"
+const scoutProbeProfile = "official-sni-direct-v2"
+
+// The host capture chain runs at -130 and sets both mark and DSCP for
+// table 16080. A packet mark alone is not a socket mark and cannot bypass
+// that chain. Reroute only the dedicated scout's IPv4 traffic after capture.
+func scoutRouteRules(table, uid string) string {
+	return "create table inet " + table + "\n" +
+		"add chain inet " + table + " output { type route hook output priority -120; policy accept; }\n" +
+		"add rule inet " + table + " output meta nfproto ipv4 meta skuid " + uid + " meta mark set 0x100cf ct mark set 0x100cf ip dscp set 0\n"
+}
 
 type scoutProbeEnvironment struct {
 	binary, account, uid, gid string
@@ -55,7 +64,7 @@ func (a *App) prepareScoutProbe() (scoutProbeEnvironment, func(), error) {
 	if _, err = a.command(3, "", "nft", "list", "table", "inet", table); err == nil {
 		return env, nil, errors.New("已有独立候选检测，请等待完成")
 	}
-	rules := "table inet " + table + " { chain output { type route hook output priority -170; policy accept; meta skuid " + u.Uid + " meta mark set 0x100cf ct mark set 0x100cf; }\n}\n"
+	rules := scoutRouteRules(table, u.Uid)
 	if _, err = a.command(5, rules, "nft", "-f", "-"); err != nil {
 		return env, nil, errors.New("无法准备独立候选检测规则")
 	}
@@ -158,6 +167,10 @@ func (a *App) preflightWarpCandidate(ctx context.Context, endpoint string) error
 	return nil
 }
 func mergeScoutMetrics(old, measured M, metrics []string) M {
+	// A partial retest must not promote the old, possibly proxied measurements.
+	if str(measured["probe_profile"]) == scoutProbeProfile && str(old["probe_profile"]) != scoutProbeProfile {
+		old = M{"current": old["current"], "pinned": old["pinned"]}
+	}
 	result := clone(old)
 	if result == nil {
 		result = M{}

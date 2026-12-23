@@ -14,11 +14,12 @@ import (
 // Built-in discovery samples known WARP ingress networks.
 var warpDiscoveryNetworks = map[string][]string{
 	"wg":        {"162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"},
-	"masque":    {"162.159.198.1/32", "162.159.198.2/32"},
+	"masque":    {"162.159.198.1/32", "162.159.198.2/32", "162.159.199.1/32"},
 	"masque-h2": {"162.159.198.0/24", "162.159.199.0/24"},
 }
 
 const bestCFWarpList = "https://bestcf.pages.dev/WARP/WARP-MINI-443.txt"
+const bestCFWarpAlt = "https://bestcf.pages.dev/WARP/WARP-MINI-8443.txt"
 
 func smartUDP(pinned string) []string {
 	// Use the actual consumer ingress as a control, then cover every supported

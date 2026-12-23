@@ -17,6 +17,10 @@ const qualitySchema = `CREATE TABLE IF NOT EXISTS warp_quality (
  PRIMARY KEY(protocol,endpoint,t)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS warp_quality_time ON warp_quality(t)`
 
+// Keep the nine-column schema writable by older binaries on rollback. Bare
+// protocol keys belong to the old path and must never score a direct probe.
+func warpQualityKey(proto string) string { return proto + "@" + scoutProbeProfile }
+
 func warpLatencyStats(r M, measured M) {
 	times := []float64{}
 	var last, jitter float64
@@ -160,7 +164,7 @@ func (a *App) saveWarpQuality(proto string, rows []M) error {
 		if warpFreshSpeed(r) && num(r["speed_at"]) >= num(r["tested_at"])-1 {
 			speed = r["speed_kib_s"]
 		}
-		if _, e = tx.ExecContext(ctx, `INSERT OR REPLACE INTO warp_quality VALUES (?,?,?,?,?,?,?,?,?)`, proto, str(r["endpoint"]), stamp, fullWarpHTTPS(r), r["median_ms"], r["p95_ms"], r["jitter_ms"], r["loss_pct"], speed); e != nil {
+		if _, e = tx.ExecContext(ctx, `INSERT OR REPLACE INTO warp_quality VALUES (?,?,?,?,?,?,?,?,?)`, warpQualityKey(proto), str(r["endpoint"]), stamp, fullWarpHTTPS(r), r["median_ms"], r["p95_ms"], r["jitter_ms"], r["loss_pct"], speed); e != nil {
 			return e
 		}
 	}
@@ -183,6 +187,7 @@ func (a *App) rankWarp(proto string, rows []any, policy M) {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 1200*time.Millisecond)
 	defer cancel()
+	at := time.Now().Unix()
 	for _, item := range rows {
 		r := obj(item)
 		delete(r, "history_count")
@@ -190,7 +195,7 @@ func (a *App) rankWarp(proto string, rows []any, policy M) {
 		if a.histdb != nil {
 			var count int
 			var pct float64
-			if err := a.historyReader().QueryRowContext(ctx, "SELECT count(*),coalesce(round(avg(ok)*100,1),0) FROM warp_quality WHERE protocol=? AND endpoint=? AND t>=?", proto, str(r["endpoint"]), time.Now().Unix()-30*86400).Scan(&count, &pct); err == nil && count > 0 {
+			if err := a.historyReader().QueryRowContext(ctx, "SELECT count(*),coalesce(round(avg(ok)*100,1),0) FROM warp_quality WHERE protocol=? AND endpoint=? AND t BETWEEN ? AND ?", warpQualityKey(proto), str(r["endpoint"]), at-30*86400, at).Scan(&count, &pct); err == nil && count > 0 {
 				r["history_count"] = count
 				r["history_success"] = pct
 			}
@@ -217,7 +222,10 @@ func (a *App) warpHistory(proto, target string) (M, error) {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Second)
 	defer cancel()
-	rows, err := a.historyReader().QueryContext(ctx, `SELECT (t/3600)*3600 h,count(*),round(100*avg(ok),1),round(avg(latency),1),round(max(tail),1),round(avg(jitter),1),round(avg(speed),1) FROM warp_quality WHERE protocol=? AND endpoint=? AND t>=? GROUP BY h ORDER BY h`, proto, target, time.Now().Unix()-30*86400)
+	at := time.Now().Unix()
+	rows, err := a.historyReader().QueryContext(ctx, `SELECT (t/3600)*3600 h,protocol,count(*),round(100*avg(ok),1),round(avg(latency),1),round(max(tail),1),round(avg(jitter),1),round(avg(speed),1)
+ FROM warp_quality WHERE protocol IN (?,?) AND endpoint=? AND t BETWEEN ? AND ?
+ GROUP BY h,protocol ORDER BY h,protocol`, proto, warpQualityKey(proto), target, at-30*86400, at)
 	if err != nil {
 		return nil, err
 	}
@@ -225,12 +233,13 @@ func (a *App) warpHistory(proto, target string) (M, error) {
 	out := []any{}
 	for rows.Next() {
 		var t, n int64
+		var key string
 		var pct float64
 		var latency, tail, jitter, speed sql.NullFloat64
-		if err = rows.Scan(&t, &n, &pct, &latency, &tail, &jitter, &speed); err != nil {
+		if err = rows.Scan(&t, &key, &n, &pct, &latency, &tail, &jitter, &speed); err != nil {
 			return nil, err
 		}
-		r := M{"time": t, "count": n, "success": pct}
+		r := M{"time": t, "count": n, "success": pct, "legacy": key == proto}
 		for k, v := range map[string]sql.NullFloat64{"latency": latency, "tail": tail, "jitter": jitter, "speed": speed} {
 			if v.Valid {
 				r[k] = v.Float64
