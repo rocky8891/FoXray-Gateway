@@ -552,3 +552,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - v0.9.306 的手动发现只执行首轮；[周期评估](../backend/internal/gateway/automatic.go)要求启用自动策略，后续可能调用 chooseWarp 并验证切换。新的一次性任务从 [WarpPage](../frontend/src/warp.tsx) 经 warpAction → [submitWarpRounds](../backend/internal/gateway/warp_rounds.go) → discoverWarp（仅智能发现）→ completeWarpRounds → scanWarpTargetsLocked → saveWarpQuality → rankWarp，到更新推荐为止。最多跟进 3 个候选、每个最多补 2 轮。等待时释放独立探测锁，保留一个后台任务和评估互斥锁；不额外启动服务，不新增持久化表。
 - [模拟时钟回归](../backend/internal/gateway/warp_rounds_test.go)：从一轮开始跨两次 300 秒间隔，第二轮丢包 50% 的候选不再补测；指定已有两轮的候选只探测一次。重复任务、取消、监控关闭和探测锁释放验证通过。Linux 隔离网络 WARP、Scout、官方验证与内核路由专项、Go vet、正式前端构建通过。Chromium 合成 API 在 1440/390 px 验证启动、重新载入、取消、单个指定以及关闭监控后仅测一次，未向正式切换接口提交。未部署，未实测公网三轮或改变正式隧道。
+
+### 2026-12-23 · v0.9.307 环境 1 部署与复核
+
+- 北京时间 13:50:52 环境 1 从 v0.9.306 升级至 v0.9.307（bd86cf3）。本次自动补测使用现有管理进程和质量历史，无新增常驻服务。真连接延迟已开启、手动模式保持，正式隧道仍为 162.159.198.2:443/UDP，握手延续。13:52:12 查监控库：WARP 新窗口两轮 6/6，Xray 三个节点和 WireGuard 的旧窗口继续更新 latency_stats.last。
+- [部署与回退](DEPLOYMENT_v0.9.307.md) · [生产验收](VERIFICATION_v0.9.307.md)。线上未启动整轮优选或切换隧道；分时间隔及任务交互在隔离环境验证。
