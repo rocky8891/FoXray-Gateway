@@ -529,3 +529,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - [现有延迟采集](../backend/internal/gateway/warp_monitor.go)在同一连接前后得到相同入口且检测成功时记录 UDP 线索，按地址每日最多一次。近 30 天最多取 64 个。[候选计划](../backend/internal/gateway/warp_smart_pool.go)读取新口径成功历史、客户端记录、内置、近期订阅缓存和其他端口，按 10/7/5/2 预留、冷却去重并补位。[发现](../backend/internal/gateway/warp_discovery.go)仍逐个建隧；自定义范围不参与混合。独立探测、官方切换、现网连接观测是三份不同的证据。
 - 复核 BestCF 两个默认清单时使用 FoXray-Gateway/0.9.305 请求均返回 200，各 10 条 IPv4，不能假定清单内端口与文件名一致。环境 1 旧配置 BestCF 和在线各 1 条，间隔为 0；不改写。现网无 IPv6 默认路由，未扩展 IPv6。已通过[专项回归](../backend/internal/gateway/warp_smart_pool_test.go)和桌面、手机浏览器验证。新端口能否持续建隧及官方客户端是否能切换仍以实测为准。
+
+### 2026-12-23 · 环境 1 v0.9.305 升级复验
+
+- [状态采集](../backend/internal/gateway/services.go) → [端口匹配](../backend/internal/gateway/warp_endpoint_observation.go) → [成功轮次](../backend/internal/gateway/warp_monitor.go) → [线索文件](../backend/internal/gateway/warp_smart_pool.go)。11:30:46 复核 6 个套接字、唯一双向流和新增的 0600 缓存，三者对应当前远端 162.159.198.2:500/UDP；客户端统计仍仅报 IP。既有端点配置、候选结果、正式验证记录和订阅摘要不变。
+- 复验方法和限制见[本版验收](VERIFICATION_v0.9.305.md)。后续在获授权的优选任务中核对来源分布及逐端点真实建隧结果，持续可用性和正式切换结果不能从本次学习推断。
