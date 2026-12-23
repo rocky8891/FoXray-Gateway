@@ -545,3 +545,5 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - [延迟与质量](../backend/internal/gateway/warp_quality.go) → [排名](../backend/internal/gateway/warp.go) → [切换前独立预检](../backend/internal/gateway/warp_candidate_probe.go) → [验证和恢复](../backend/internal/gateway/warp_verify_best.go)。回放首访 2141、复用 284/286 ms，复用中位数 285 ms、抖动 2 ms；不把没有连接复用证据的重连混入。历史间隔 300 秒，失败打断，短时间连点不累计。分时条件和正式历史边界见[测试](../backend/internal/gateway/warp_stability_test.go)。
 - 只读复核环境 1 11:43:54–11:44:40 的 warp-svc 日志：journalctl --grep 与 -n 160 组合按逆序返回，改用 -n +160 核对正序，25 条命中记录。按目标确认后识别隧道连通性失败与中断，不把后来的握手超时当作唯一原因。日志受限、版本差异或端点证据冲突时使用原错误。未在生产重放断开动作。
+
+- 环境 1 于北京时间 13:25:22 从 v0.9.305 升至 v0.9.306，保留原正式隧道和手动模式。[延迟写入](../backend/internal/gateway/history_intervals.go)以目标为单位决定是否沿用原窗口，[统计写入](../backend/internal/gateway/latency_rollup.go)更新 latency_stats.last。13:27:02 复核，WARP、WireGuard 的旧窗口已有升级后成功样本；仅按窗口起始时间计新增行会误判停采。见[生产验收](VERIFICATION_v0.9.306.md)。
