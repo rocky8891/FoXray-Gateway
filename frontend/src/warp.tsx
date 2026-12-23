@@ -148,6 +148,22 @@ export function WarpPage({ act }: { act: Act }) {
   const [runningOperation, setRunningOperation] = useState("");
   const busy = submitting || pendingTask !== null;
   const feedUpdating = busy && runningOperation === "refresh-feeds";
+  const roundTask = record(scout.data?.round_task);
+  const roundId = String(roundTask.id || "");
+  const [stoppingRounds, setStoppingRounds] = useState(false);
+  const cancelRounds = async () => {
+    if (!roundId || stoppingRounds) return;
+    setStoppingRounds(true);
+    setFailure("");
+    try {
+      await api("/api/tasks/cancel", { id: roundId });
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setStoppingRounds(false);
+      await scout.refreshLatest();
+    }
+  };
   const [runningScope, setRunningScope] = useState<
       "current" | "candidate" | null
     >(null),
@@ -250,7 +266,11 @@ export function WarpPage({ act }: { act: Act }) {
   const candidateError = failure || scout.error;
   const guard = record(record(scout.data?.official_guards)[effectiveProtocol]);
   const missingBaseline = scout.data?.can_compare_current === false;
-  let candidateStatusText = progress>0 && progress<3 ? `分时验证 ${progress}/3 · 请间隔至少 5 分钟复测` : "暂无符合条件的近期结果，请运行智能优选";
+  const canComplete = candidates.some(r => r.can_complete_rounds);
+  let candidateStatusText = scout.data?.latency_enabled === false
+    ? "延迟监控已关闭，仅执行单次检测"
+    : canComplete ? "可在行菜单选择「自动补齐验证」"
+    : progress>0 && progress<3 ? `分时验证 ${progress}/3 · 请重新检测符合条件的候选` : "暂无符合条件的近期结果，请运行智能优选";
   if (recommendation?.current) {
     candidateStatusText = "当前端点排名第一";
   } else if (recommendation) {
@@ -261,6 +281,9 @@ export function WarpPage({ act }: { act: Act }) {
   if (guard.unavailable) candidateStatusText = "无法读取官方连接记录，已暂停切换";
   else if (guard.until) candidateStatusText = `${guard.failed_endpoints} 个端点官方连接失败，暂停切换至 ${timestamp(guard.until)}，仍可独立检测`;
   candidateStatusText = `${warpProtocolLabel(effectiveProtocol)} · ${candidateStatusText}`;
+  if (roundId && !guard.unavailable && !guard.until) {
+    candidateStatusText = String(roundTask.message || roundTask.title || "自动复测准备中");
+  }
   if (busy && runningOperation === "activate") {
     candidateStatusText = "正在验证并切换端点，请等待客户端确认。";
   } else if (busy && runningOperation === "verify-best") {
@@ -379,15 +402,16 @@ export function WarpPage({ act }: { act: Act }) {
     setPendingTaskData(null);
     setCancelling(false);
     try {
-      let taskId = "";
+      let taskId = "", backgroundRounds = false;
       const ok = await act(path, data, (result) => {
         taskId = String(result.id || "");
+        backgroundRounds = result.round_task === true;
       });
       if (ok) {
-        if (taskId) setPendingTask(taskId);
+        if (taskId && !backgroundRounds) setPendingTask(taskId);
         else if (!refreshingFeeds) await scout.refreshLatest();
       }
-      if (!ok || !taskId) {
+      if (!ok || !taskId || backgroundRounds) {
         setRunningScope(null);
         if (refreshingFeeds) setFeedResult({ message: "未能启动清单更新，请重试", failed: true });
       }
@@ -714,15 +738,21 @@ export function WarpPage({ act }: { act: Act }) {
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
                     100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；手动检测每批最多 10 个候选。
                   </p>
-                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。可在行菜单选择「只复测此端点」。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
+                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「一键智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「只复测此端点」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
               }
             />
             <div className="management-toolbar">
-              <Button variant="primary" disabled={busy || !scout.data?.installed} onClick={() => void action("discover",{protocol:effectiveProtocol,port:undefined,candidate_source:"builtin",smart:true,deep:true})}>
-                {busy && runningOperation==="discover" ? "优选中…" : "一键智能优选"}
-              </Button>
+              {roundId ? (
+                <Button disabled={stoppingRounds} onClick={() => void cancelRounds()}>
+                  {stoppingRounds ? "取消中…" : "取消自动复测"}
+                </Button>
+              ) : (
+                <Button variant="primary" disabled={busy || !scout.data?.installed} onClick={() => void action("discover",{protocol:effectiveProtocol,port:undefined,candidate_source:"builtin",smart:true,deep:true,complete_rounds:scout.data?.latency_enabled === true})}>
+                  {busy && runningOperation==="discover" ? "优选中…" : "一键智能优选"}
+                </Button>
+              )}
               <Button
                 disabled={busy}
                 onClick={() => {
@@ -1024,6 +1054,13 @@ export function WarpPage({ act }: { act: Act }) {
                         {
                           label: "质量历史", onClick:()=>setHistoryTarget(r),
                         },
+                        ...(r.can_complete_rounds ? [{
+                          label: "自动补齐验证",
+                          disabled: busy || !!roundId,
+                          onClick: () => void action("complete-rounds", {
+                            protocol: String(r.protocol), port: undefined, endpoint: r.endpoint,
+                          }),
+                        }] : []),
                         {
                           label: "只复测此端点",
                           disabled: busy,

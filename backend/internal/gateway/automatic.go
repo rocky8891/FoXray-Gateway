@@ -56,13 +56,16 @@ func (a *App) warpAutomatic() {
 			if background.Err() != nil {
 				continue
 			}
+			if !a.warpEvaluation.TryLock() {
+				continue
+			}
 			// Existing operator settings continue to gate all automatic work.
 			interval := time.Duration(math.Max(60, num(policy["interval"]))) * time.Second
 			due = time.Now().Add(interval)
 			runDiscovery := !time.Now().Before(discoverAt)
 			finished := make(chan error, 1)
 			_, err := a.submitAutomatic("WARP 自动端点评估", "warp.auto", func(ctx context.Context, j *Job) (err error) {
-				defer func() { finished <- err }()
+				defer func() { a.warpEvaluation.Unlock(); finished <- err }()
 				ctx, stop := context.WithTimeout(ctx, 8*time.Minute)
 				defer stop()
 				unregister := context.AfterFunc(background, stop)
@@ -118,6 +121,7 @@ func (a *App) warpAutomatic() {
 				return a.chooseWarp(ctx, j, protocol, policy)
 			})
 			if err != nil {
+				a.warpEvaluation.Unlock()
 				continue
 			}
 			select {

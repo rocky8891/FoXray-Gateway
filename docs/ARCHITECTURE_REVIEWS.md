@@ -547,3 +547,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 只读复核环境 1 11:43:54–11:44:40 的 warp-svc 日志：journalctl --grep 与 -n 160 组合按逆序返回，改用 -n +160 核对正序，25 条命中记录。按目标确认后识别隧道连通性失败与中断，不把后来的握手超时当作唯一原因。日志受限、版本差异或端点证据冲突时使用原错误。未在生产重放断开动作。
 
 - 环境 1 于北京时间 13:25:22 从 v0.9.305 升至 v0.9.306，保留原正式隧道和手动模式。[延迟写入](../backend/internal/gateway/history_intervals.go)以目标为单位决定是否沿用原窗口，[统计写入](../backend/internal/gateway/latency_rollup.go)更新 latency_stats.last。13:27:02 复核，WARP、WireGuard 的旧窗口已有升级后成功样本；仅按窗口起始时间计新增行会误判停采。见[生产验收](VERIFICATION_v0.9.306.md)。
+
+### 2026-12-23 · v0.9.307 开发中：WARP 自动补齐分时验证
+
+- v0.9.306 的手动发现只执行首轮；[周期评估](../backend/internal/gateway/automatic.go)要求启用自动策略，后续可能调用 chooseWarp 并验证切换。新的一次性任务从 [WarpPage](../frontend/src/warp.tsx) 经 warpAction → [submitWarpRounds](../backend/internal/gateway/warp_rounds.go) → discoverWarp（仅智能发现）→ completeWarpRounds → scanWarpTargetsLocked → saveWarpQuality → rankWarp，到更新推荐为止。最多跟进 3 个候选、每个最多补 2 轮。等待时释放独立探测锁，保留一个后台任务和评估互斥锁；不额外启动服务，不新增持久化表。
+- [模拟时钟回归](../backend/internal/gateway/warp_rounds_test.go)：从一轮开始跨两次 300 秒间隔，第二轮丢包 50% 的候选不再补测；指定已有两轮的候选只探测一次。重复任务、取消、监控关闭和探测锁释放验证通过。Linux 隔离网络 WARP、Scout、官方验证与内核路由专项、Go vet、正式前端构建通过。Chromium 合成 API 在 1440/390 px 验证启动、重新载入、取消、单个指定以及关闭监控后仅测一次，未向正式切换接口提交。未部署，未实测公网三轮或改变正式隧道。

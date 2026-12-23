@@ -88,6 +88,7 @@ type App struct {
 	warpPolicyMu                            sync.Mutex
 	warpOperate                             sync.Mutex
 	scoutOperate                            sync.Mutex
+	warpEvaluation                          sync.Mutex // serializes automatic selection and one-shot follow-ups
 	warpFeedMu                              sync.Mutex
 	warpCache                               M
 	warpAt                                  time.Time

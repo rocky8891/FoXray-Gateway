@@ -204,10 +204,20 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 			options.deep = yes(d["deep"])
 			options.smart = yes(d["smart"]) && options.source == "builtin" && strings.TrimSpace(str(d["candidate_ranges"])) == "" && d["port"] == nil
 		}
+		if options != nil && options.smart && yes(d["complete_rounds"]) && a.warpBackground() != nil {
+			return a.submitWarpRounds(uiActionID(uiAction...), protocol, "", p, options)
+		}
 		job, err := a.submitUI(uiActionID(uiAction...), "WARP 优选端点发现", "warp.discover", func(ctx context.Context, j *Job) error {
 			return a.discoverWarp(ctx, j, protocol, p, options)
 		})
 		return M{"ok": err == nil, "id": job}, err
+	}
+	if op == "complete-rounds" {
+		target := str(d["endpoint"])
+		if !endpointValid(target) {
+			return nil, errors.New("候选端点无效")
+		}
+		return a.submitWarpRounds(uiActionID(uiAction...), protocol, target, p, nil)
 	}
 	if op == "verify-best" {
 		if !yes(d["confirmed"]) {
@@ -472,6 +482,13 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 		return errors.New("已有独立端点检测进行中")
 	}
 	defer a.scoutOperate.Unlock()
+	return a.scanWarpTargetsLocked(ctx, j, targets, metrics)
+}
+
+func (a *App) scanWarpTargetsLocked(ctx context.Context, j *Job, targets []warpScanTarget, metrics []string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	env, cleanup, err := a.prepareScoutProbe()
 	if err != nil {
 		return err
@@ -534,6 +551,9 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 			snapshot := clone(r)
 			snapshot["loss_pct"] = freshLoss
 			history[protocol] = append(history[protocol], snapshot)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		for _, metric := range metrics {
 			if yes(r[metric+"_attempt_ok"]) {

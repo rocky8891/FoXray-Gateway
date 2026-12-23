@@ -344,7 +344,7 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResponse(w, 200, data)
 	case path == "/api/warp/scout":
-		writeResponse(w, 200, a.scoutStatus())
+		writeResponse(w, 200, a.warpScoutView())
 	case path == "/api/config-backup":
 		writeResponse(w, 200, M{"ready": !a.readonly && localBackupRequest(r)})
 	case path == "/api/backups":

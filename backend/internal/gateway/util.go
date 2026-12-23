@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const Version = "0.9.306"
+const Version = "0.9.307"
 
 type M = map[string]any
 
