@@ -22,38 +22,42 @@ const qualitySchema = `CREATE TABLE IF NOT EXISTS warp_quality (
 func warpQualityKey(proto string) string { return proto + "@" + scoutProbeProfile }
 
 func warpLatencyStats(r M, measured M) {
-	times := []float64{}
-	var last, jitter float64
+	for _, k := range []string{"first_ms", "reuse_samples", "median_ms", "p95_ms", "jitter_ms", "true_latency_success_pct"} {
+		delete(r, k)
+	}
 	samples := arr(measured["latency_probe_samples"])
 	if local, ok := measured["latency_probe_samples"].([]int); ok {
-		for _, v := range local {
-			samples = append(samples, v)
+		samples = make([]any, len(local))
+		for i, v := range local {
+			samples[i] = v
 		}
 	}
-	for _, v := range samples {
+	// Only a reused socket seen by httptrace qualifies as a warm request.
+	mask := int(num(measured["latency_reuse_mask"]))
+	times := []float64{}
+	successes := 0
+	for i, v := range samples {
 		n := num(v)
 		if n <= 0 {
 			continue
 		}
-		if last > 0 {
-			jitter += math.Abs(last - n)
+		successes++
+		if i == 0 {
+			r["first_ms"] = n
+		} else if mask&(1<<i) != 0 {
+			times = append(times, n)
 		}
-		last = n
-		times = append(times, n)
 	}
-	r["https_samples"] = len(times)
-	for _, k := range []string{"median_ms", "p95_ms", "jitter_ms", "true_latency_success_pct"} {
-		delete(r, k)
-	}
+	r["https_samples"], r["reuse_samples"] = successes, len(times)
 	if len(times) == 0 {
 		return
+	}
+	if len(times) == 2 {
+		r["jitter_ms"] = math.Abs(times[1] - times[0])
 	}
 	sort.Float64s(times)
 	r["median_ms"] = (times[len(times)/2] + times[(len(times)-1)/2]) / 2
 	r["p95_ms"] = times[int(math.Ceil(float64(len(times))*.95))-1]
-	if len(times) > 1 {
-		r["jitter_ms"] = jitter / float64(len(times)-1)
-	}
 }
 
 func warpScore(r M, mode string, speed bool) float64 {
@@ -63,18 +67,22 @@ func warpScore(r M, mode string, speed bool) float64 {
 	if !yes(r["durable"]) || str(r["probe_profile"]) != scoutProbeProfile || r["rtt_ms"] == nil || r["loss_pct"] == nil || yes(r["discovery_unconfirmed"]) {
 		return -1
 	}
-	weights := [7]float64{25, 20, 15, 10, 10, 10, 10}
+	// Request success, throughput, reuse latency, tail, jitter, loss, independent and official history.
+	weights := [8]float64{22, 3, 18, 10, 10, 10, 12, 15}
 	switch mode {
 	case "stable":
-		weights = [7]float64{30, 5, 10, 15, 15, 10, 15}
+		weights = [8]float64{22, 0, 12, 12, 12, 10, 14, 18}
 	case "speed":
-		weights = [7]float64{20, 40, 10, 5, 5, 10, 10}
+		weights = [8]float64{20, 12, 15, 8, 8, 10, 12, 15}
 	}
 	sum, total := 0., 0.
 	add := func(i int, v float64) { sum += weights[i] * math.Max(0, math.Min(1, v)); total += weights[i] }
 	latency := num(r["rtt_ms"])
 	if yes(r["true_latency_attempt_ok"]) {
-		latency = num(first(r["median_ms"], first(r["true_latency_ms"], latency)))
+		latency = num(r["median_ms"])
+		if latency <= 0 {
+			latency = math.Inf(1)
+		}
 		add(0, num(r["true_latency_success_pct"])/100)
 		if r["p95_ms"] != nil {
 			add(3, 180/(180+num(r["p95_ms"])))
@@ -96,8 +104,10 @@ func warpScore(r M, mode string, speed bool) float64 {
 	}
 	add(2, 100/(100+latency))
 	add(5, 1-num(r["loss_pct"])/100)
-	if num(r["history_count"]) >= 3 {
-		add(6, num(r["history_success"])/100)
+	// Two neutral prior observations prevent one success from implying certainty.
+	for i, k := range []string{"history", "official"} {
+		n := num(r[k+"_count"])
+		add(6+i, (1+n*num(r[k+"_success"])/100)/(n+2))
 	}
 	score := sum / total * 100
 	// Failed official connections remain below equivalent independent candidates
@@ -127,7 +137,7 @@ func warpEligible(r M) bool {
 			return false
 		}
 	}
-	return scoutQuality(r) >= 0 && fullWarpHTTPS(r) && num(r["loss_pct"]) <= 20 && r["latency_attempt_ok"] != false && r["loss_attempt_ok"] != false
+	return scoutQuality(r) >= 0 && fullWarpHTTPS(r) && num(r["reuse_samples"]) == 2 && num(r["loss_pct"]) <= 20 && r["latency_attempt_ok"] != false && r["loss_attempt_ok"] != false
 }
 func warpImprovement(base, candidate, threshold float64) bool {
 	return base > 0 && candidate > base && (candidate-base)*100 >= threshold*base
@@ -164,7 +174,11 @@ func (a *App) saveWarpQuality(proto string, rows []M) error {
 		if warpFreshSpeed(r) && num(r["speed_at"]) >= num(r["tested_at"])-1 {
 			speed = r["speed_kib_s"]
 		}
-		if _, e = tx.ExecContext(ctx, `INSERT OR REPLACE INTO warp_quality VALUES (?,?,?,?,?,?,?,?,?)`, warpQualityKey(proto), str(r["endpoint"]), stamp, fullWarpHTTPS(r), r["median_ms"], r["p95_ms"], r["jitter_ms"], r["loss_pct"], speed); e != nil {
+		sample := int64(num(r["true_latency_attempt_at"]))
+		if sample <= 0 || sample > stamp {
+			sample = stamp
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT OR REPLACE INTO warp_quality VALUES (?,?,?,?,?,?,?,?,?)`, warpQualityKey(proto), str(r["endpoint"]), sample, fullWarpHTTPS(r), r["median_ms"], r["p95_ms"], r["jitter_ms"], r["loss_pct"], speed); e != nil {
 			return e
 		}
 	}
@@ -173,35 +187,75 @@ func (a *App) saveWarpQuality(proto string, rows []M) error {
 	}
 	return tx.Commit()
 }
+
+const warpRequiredRounds = 3
+const warpRoundGap = 300
+
+// Newest first: the most recent pass must participate. Ignore quick repeats,
+// but never step over a failed or incomplete observation to reach an older pass.
+func (a *App) warpRoundEvidence(ctx context.Context, proto string, r M, at int64) {
+	for _, k := range []string{"history_count", "history_success", "verified_rounds", "next_round_at", "history_error", "rounds_stale"} {
+		delete(r, k)
+	}
+	if a.histdb == nil {
+		r["history_error"] = true
+		return
+	}
+	// Return one row per candidate even with a full 30-day history. Find the
+	// latest failure and use indexed seeks for the two preceding spaced passes.
+	var total, rounds int
+	var pct float64
+	var newest int64
+	err := a.historyReader().QueryRowContext(ctx, `
+	WITH summary AS (
+	 SELECT count(*) n,coalesce(round(100*avg(ok),1),0) pct,coalesce(max(t),0) latest,
+	 coalesce(max(CASE WHEN ok<>1 OR loss IS NULL OR loss NOT BETWEEN 0 AND 20
+	     OR latency IS NULL OR jitter IS NULL THEN t END),?3-1) failed
+	 FROM warp_quality WHERE protocol=?1 AND endpoint=?2 AND t BETWEEN ?3 AND ?4
+	), previous AS (
+	 SELECT *, (SELECT max(t) FROM warp_quality WHERE protocol=?1 AND endpoint=?2
+	      AND t>failed AND t<=latest-?5) prior FROM summary
+	)
+	SELECT n,pct,latest, CASE WHEN latest<=failed THEN 0 WHEN prior IS NULL THEN 1
+	  WHEN EXISTS(SELECT 1 FROM warp_quality WHERE protocol=?1 AND endpoint=?2
+	      AND t>failed AND t<=prior-?5) THEN 3 ELSE 2 END FROM previous`,
+		warpQualityKey(proto), str(r["endpoint"]), at-officialWindow, at, warpRoundGap).Scan(&total, &pct, &newest, &rounds)
+	if err != nil {
+		r["history_error"] = true
+		return
+	}
+	if total > 0 {
+		r["history_count"], r["history_success"] = total, pct
+	} else {
+		rounds = 0
+	}
+	r["verified_rounds"] = rounds
+	if rounds > 0 && rounds < warpRequiredRounds {
+		r["next_round_at"] = newest + warpRoundGap
+	}
+	if rounds == warpRequiredRounds && at-newest >= 1800 {
+		r["rounds_stale"] = true
+	}
+}
+
 func (a *App) rankWarp(proto string, rows []any, policy M) {
 	if len(rows) == 0 {
 		return
 	}
 	mode := warpMode(policy)
-	useSpeed := false
-	for _, item := range rows {
-		if r := obj(item); warpFreshSpeed(r) && warpEligible(r) {
-			useSpeed = true
-			break
-		}
-	}
 	ctx, cancel := context.WithTimeout(a.ctx, 1200*time.Millisecond)
 	defer cancel()
 	at := time.Now().Unix()
+	useSpeed := false
 	for _, item := range rows {
 		r := obj(item)
-		delete(r, "history_count")
-		delete(r, "history_success")
-		if a.histdb != nil {
-			var count int
-			var pct float64
-			if err := a.historyReader().QueryRowContext(ctx, "SELECT count(*),coalesce(round(avg(ok)*100,1),0) FROM warp_quality WHERE protocol=? AND endpoint=? AND t BETWEEN ? AND ?", warpQualityKey(proto), str(r["endpoint"]), at-30*86400, at).Scan(&count, &pct); err == nil && count > 0 {
-				r["history_count"] = count
-				r["history_success"] = pct
-			}
-		}
+		a.warpRoundEvidence(ctx, proto, r, at)
+		r["eligible"] = warpEligible(r) && !yes(r["rounds_stale"]) && num(r["verified_rounds"]) >= warpRequiredRounds && (mode != "speed" || warpFreshSpeed(r))
+		useSpeed = useSpeed || yes(r["eligible"]) && warpFreshSpeed(r)
+	}
+	for _, item := range rows {
+		r := obj(item)
 		r["quality_score"] = warpScore(r, mode, useSpeed)
-		r["eligible"] = warpEligible(r) && (mode != "speed" || warpFreshSpeed(r))
 		r["recommended"] = false
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -224,8 +278,8 @@ func (a *App) warpHistory(proto, target string) (M, error) {
 	defer cancel()
 	at := time.Now().Unix()
 	rows, err := a.historyReader().QueryContext(ctx, `SELECT (t/3600)*3600 h,protocol,count(*),round(100*avg(ok),1),round(avg(latency),1),round(max(tail),1),round(avg(jitter),1),round(avg(speed),1)
- FROM warp_quality WHERE protocol IN (?,?) AND endpoint=? AND t BETWEEN ? AND ?
- GROUP BY h,protocol ORDER BY h,protocol`, proto, warpQualityKey(proto), target, at-30*86400, at)
+ FROM warp_quality WHERE protocol IN (?,?,?) AND endpoint=? AND t BETWEEN ? AND ?
+ GROUP BY h,protocol ORDER BY h,protocol`, proto, proto+"@official-sni-direct-v2", warpQualityKey(proto), target, at-30*86400, at)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +293,7 @@ func (a *App) warpHistory(proto, target string) (M, error) {
 		if err = rows.Scan(&t, &key, &n, &pct, &latency, &tail, &jitter, &speed); err != nil {
 			return nil, err
 		}
-		r := M{"time": t, "count": n, "success": pct, "legacy": key == proto}
+		r := M{"time": t, "count": n, "success": pct, "legacy": key != warpQualityKey(proto), "profile": key}
 		for k, v := range map[string]sql.NullFloat64{"latency": latency, "tail": tail, "jitter": jitter, "speed": speed} {
 			if v.Valid {
 				r[k] = v.Float64

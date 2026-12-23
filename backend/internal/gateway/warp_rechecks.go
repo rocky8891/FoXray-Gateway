@@ -31,16 +31,16 @@ func (a *App) warpRechecks(ctx context.Context, protocol string, at int64) (warp
  WITH recent AS (
    SELECT protocol,endpoint,max(t) AS last_test,max(CASE WHEN ok=1 THEN t END) AS last_ok,
           avg(ok) AS success,coalesce(avg(CASE WHEN ok=1 AND latency>0 THEN latency END),1e9) AS latency
-   FROM warp_quality WHERE protocol IN (?1,?2) AND t BETWEEN ?3 AND ?4
+   FROM warp_quality WHERE protocol IN (?1,?2,?5) AND t BETWEEN ?3 AND ?4
    GROUP BY protocol,endpoint
  )
- SELECT r.endpoint,r.last_test,r.protocol=?1,coalesce(q.ok=1 AND q.loss BETWEEN 0 AND 20,0),
-   CASE WHEN r.protocol=?1 OR q.ok=1 THEN 0 ELSE (
+ SELECT r.endpoint,r.last_test,r.protocol<>?2,coalesce(q.ok=1 AND q.loss BETWEEN 0 AND 20,0),
+   CASE WHEN r.protocol<>?2 OR q.ok=1 THEN 0 ELSE (
      SELECT count(*) FROM warp_quality f WHERE f.protocol=r.protocol AND f.endpoint=r.endpoint
        AND f.t>coalesce(r.last_ok,?3-1) AND f.t<=r.last_test
    ) END, r.success, r.latency
  FROM recent r JOIN warp_quality q ON q.protocol=r.protocol AND q.endpoint=r.endpoint AND q.t=r.last_test`,
-		protocol, warpQualityKey(protocol), at-30*86400, at)
+		protocol, warpQualityKey(protocol), at-30*86400, at, protocol+"@official-sni-direct-v2")
 	if err != nil {
 		return nil, err
 	}

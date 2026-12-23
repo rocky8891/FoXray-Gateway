@@ -59,7 +59,7 @@ func TestScoutScanUsesPinnedMASQUEConfiguration(t *testing.T) {
 }
 func TestScoutPreflightFailureDoesNotTouchOfficialTunnel(t *testing.T) {
 	a, f := fixture(t)
-	if err := a.preflightWarpCandidate(context.Background(), "162.159.198.87:443"); err == nil {
+	if err := a.preflightWarpCandidate(context.Background(), "masque-h2", "162.159.198.87:443"); err == nil {
 		t.Fatal("missing tool accepted")
 	}
 	if len(f.calls) != 0 {
@@ -106,7 +106,7 @@ func TestLiveScoutCandidate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	a := &App{base: base, ctx: ctx, runner: SystemRunner{}, settings: M{"warp_monitor": M{"speed_timeout": 15, "speed_size_mb": 1, "speed_url": "https://speed.cloudflare.com/__down?bytes=1048576"}}}
-	if err = a.preflightWarpCandidate(ctx, "162.159.198.87:443"); err != nil {
+	if err = a.preflightWarpCandidate(ctx, "masque-h2", "162.159.198.87:443"); err != nil {
 		t.Fatal(err)
 	}
 	env, cleanup, err := a.prepareScoutProbe()

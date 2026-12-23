@@ -311,9 +311,9 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 func (a *App) activateWarp(ctx context.Context, j *Job, protocol, endpoint string) error {
 	a.warpOperate.Lock()
 	defer a.warpOperate.Unlock()
-	return a.activateWarpLocked(ctx, j, protocol, endpoint)
+	return a.activateWarpLocked(ctx, j, protocol, endpoint, nil)
 }
-func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint string) error {
+func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint string, beforeChange func(M) bool) error {
 	if err := a.warpSwitchGuard(protocol, endpoint); err != nil {
 		return err
 	}
@@ -321,15 +321,22 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 		return e
 	}
 	a.jobDetail(j, fmt.Sprintf("目标端点：%s；隧道类型：%s", endpoint, protocol))
-	if protocol == "masque-h2" && endpoint != "" {
+	if endpoint != "" {
 		a.stage(j, "通过独立认证隧道预检候选端点，原隧道保持连接")
-		if err := a.preflightWarpCandidate(ctx, endpoint); err != nil {
+		if err := a.preflightWarpCandidate(ctx, protocol, endpoint); err != nil {
 			return err
 		}
 		a.jobDetail(j, "独立候选预检通过；官方客户端连接仍需单独确认")
 	}
 	a.invalidateWarp()
 	old := a.warp()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if captureMaintenanceActive(a.base) || (beforeChange != nil && !beforeChange(old)) {
+		return errors.New("预检期间隧道、任务或策略发生变化，未执行切换")
+	}
+	started := time.Now()
 	set := func(proto, option, target string) error {
 		_, _ = a.warpCommand(ctx, "disconnect")
 		if _, e := a.warpCommand(ctx, "tunnel", "protocol", "set", proto); e != nil {
@@ -363,6 +370,7 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 	if e == nil {
 		e = a.waitWarp(ctx, j, 45)
 		if e != nil && ctx.Err() == nil {
+			e = a.warpFailureReason(ctx, started, endpoint, e)
 			a.recordWarpOfficial(j, protocol, endpoint, false)
 		}
 	}
@@ -372,7 +380,11 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 			e = ctx.Err()
 		} else if endpoint != "" && (warpCandidateAddress(actual) != endpoint || scoutProtocol(actual) != protocol) {
 			a.recordWarpOfficial(j, protocol, endpoint, false)
-			e = errors.New("客户端未确认目标端点")
+			if !yes(actual["connected"]) {
+				e = errors.New("WARP 官方隧道连接中断，无法确认目标端点")
+			} else {
+				e = errors.New("客户端未确认目标端点")
+			}
 		}
 	}
 	if e != nil {
@@ -484,7 +496,7 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 		touched[protocol] = true
 		rows := arr(collections[protocol])
 		a.stage(j, fmt.Sprintf("检测端点 %d / %d · %s · %s", index+1, len(targets), warpProtocolTransport(protocol), target))
-		r := a.probeScoutCandidate(ctx, env, protocol, target, latency)
+		r := a.probeScoutCandidate(ctx, env, protocol, target, latency || trueLatency)
 		r["protocol"] = protocol
 		r["transport"] = warpProtocolTransport(protocol)
 		var old M
@@ -496,6 +508,7 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 		if yes(r["durable"]) {
 			passed++
 		}
+		freshLoss := r["loss_pct"]
 		r = mergeScoutMetrics(old, r, metrics)
 		r["protocol"] = protocol
 		r["transport"] = warpProtocolTransport(protocol)
@@ -505,7 +518,6 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 				measured = a.scoutTrueLatency(ctx, protocol, target, env)
 			}
 			applyScoutTrueLatency(r, measured)
-			history[protocol] = append(history[protocol], r)
 		}
 		if speed {
 			bandwidth := M{"ok": false, "error": "候选隧道未通过，未执行下载"}
@@ -517,6 +529,11 @@ func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTar
 			if !yes(bandwidth["ok"]) {
 				speedFailed++
 			}
+		}
+		if trueLatency {
+			snapshot := clone(r)
+			snapshot["loss_pct"] = freshLoss
+			history[protocol] = append(history[protocol], snapshot)
 		}
 		for _, metric := range metrics {
 			if yes(r[metric+"_attempt_ok"]) {

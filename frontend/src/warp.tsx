@@ -244,11 +244,13 @@ export function WarpPage({ act }: { act: Act }) {
     discoveryPorts = Array.isArray(protocols[discoveryProtocol])
       ? (protocols[discoveryProtocol] as number[])
       : [discoveryProtocol === "wg" ? 2408 : 443];
-  const recommendation = list(collections[effectiveProtocol]).find(r=>r.recommended);
+  const candidates = list(collections[effectiveProtocol]);
+  const recommendation = candidates.find(r=>r.recommended);
+  const progress = Math.max(0,...candidates.filter(r=>!r.official_blocked && r.probe_profile===probeProfile).map(r=>Number(r.verified_rounds || 0)));
   const candidateError = failure || scout.error;
   const guard = record(record(scout.data?.official_guards)[effectiveProtocol]);
   const missingBaseline = scout.data?.can_compare_current === false;
-  let candidateStatusText = "暂无符合条件的近期结果，请运行智能优选";
+  let candidateStatusText = progress>0 && progress<3 ? `分时验证 ${progress}/3 · 请间隔至少 5 分钟复测` : "暂无符合条件的近期结果，请运行智能优选";
   if (recommendation?.current) {
     candidateStatusText = "当前端点排名第一";
   } else if (recommendation) {
@@ -260,7 +262,7 @@ export function WarpPage({ act }: { act: Act }) {
   else if (guard.until) candidateStatusText = `${guard.failed_endpoints} 个端点官方连接失败，暂停切换至 ${timestamp(guard.until)}，仍可独立检测`;
   candidateStatusText = `${warpProtocolLabel(effectiveProtocol)} · ${candidateStatusText}`;
   if (busy && runningOperation === "activate") {
-    candidateStatusText = "正在切换端点，等待官方客户端确认。";
+    candidateStatusText = "正在验证并切换端点，请等待客户端确认。";
   } else if (busy && runningOperation === "verify-best") {
     candidateStatusText = "正在验证推荐端点，完成后自动更新列表。";
   } else if (busy && runningScope === "candidate") {
@@ -710,7 +712,9 @@ export function WarpPage({ act }: { act: Act }) {
                   <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
-                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；评分参考 30 天历史，推荐需要近 30 分钟的完整检测；手动检测每批最多10个候选。
+                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；手动检测每批最多 10 个候选。
+                  </p>
+                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。可在行菜单选择「只复测此端点」。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
               }
@@ -917,6 +921,7 @@ export function WarpPage({ act }: { act: Act }) {
                             ? "未建连"
                             : "未检测"}</span>
                     {!!r.official_at && <small>{"官方验证：" + timestamp(r.official_at)}</small>}
+                    {!!r.official_count && <small>官方成功率 {Number(Number(r.official_success).toFixed(1))}% · {text(r.official_count)} 次</small>}
                     {!!(r.cooldown_until || r.protocol_until) && <small className="fair">暂停切换至 {timestamp(Math.max(Number(r.cooldown_until || 0), Number(r.protocol_until || 0)))}</small>}
                   </>,
                 },
@@ -926,7 +931,8 @@ export function WarpPage({ act }: { act: Act }) {
                   heading: heading("quality_score","综合评分"),
                   render: r => <>
                     <strong>{Number(r.quality_score)>=0 ? text(r.quality_score) : "—"}</strong>
-                    <small className={r.recommended?"accent":undefined}>{r.official_blocked ? "暂停切换" : r.recommended ? (r.current || r.official_ok ? "推荐" : "独立预选") : r.eligible ? "备用" : "待验证"}</small>
+                    <small className={r.recommended?"accent":undefined}>{r.official_blocked ? "暂停切换" : r.recommended ? (r.current || r.official_ok ? "推荐" : "独立预选") : r.eligible ? "备用" : r.history_error ? "历史不可用" : r.official_ok===false ? "需手动复验" : r.probe_profile!==probeProfile ? "待复测" : Number(r.verified_rounds||0)<3 ? `分时验证 ${Number(r.verified_rounds||0)}/3` : "待复测"}</small>
+                    {!r.official_blocked && !!r.next_round_at && Number(r.next_round_at)>Date.now()/1000 && <small>下次 {timestamp(r.next_round_at)}</small>}
                   </>,
                 },
                 {
@@ -986,15 +992,13 @@ export function WarpPage({ act }: { act: Act }) {
                 },
                 {
                   key: "true_latency",
-                  label: "真延迟",
-                  heading: heading("true_latency_ms", "真延迟"),
+                  label: "复用延迟",
+                  heading: heading("median_ms", "复用延迟"),
                   render: (r) => (
                     <>
-                      {r.true_latency_ms == null
-                        ? r.true_latency_attempt_ok === false
-                          ? "检测失败"
-                          : "未测"
-                        : text(r.true_latency_ms) + " ms"}
+                      {r.probe_profile!==probeProfile ? "—" : r.median_ms!=null ? text(r.median_ms)+" ms"
+                        : r.true_latency_attempt_ok === false ? "检测失败" : r.first_ms!=null ? "未确认复用" : "未测"}
+                      {r.probe_profile===probeProfile && r.first_ms!=null && <small>首访 {text(r.first_ms)} ms</small>}
                       {r.true_latency_at != null && (
                         <small>{timestamp(r.true_latency_at)}</small>
                       )}
@@ -1081,6 +1085,7 @@ export function WarpPage({ act }: { act: Act }) {
               {(confirm.operation === "activate" || confirm.operation === "verify-best") && confirm.official_ok !== true && (
                 <p className="fair">{confirm.official_ok === false ? "上次官方验证失败。" : "目前仅通过独立探测。"}正式客户端可能无法连接，切换会暂时中断 WARP 流量。</p>
               )}
+              {!!(confirm.endpoint || confirm.candidate) && <p>先在独立隧道复测建连、丢包和 3 次 HTTPS 请求。预检未通过时，当前连接保持不变。</p>}
               <p>切换只影响隔离 WARP；失败恢复原设置，Xray 与 VPN 路由不回退。</p>
             </>
           }
@@ -1155,7 +1160,7 @@ function WarpPolicy({
         titleExtra={draft.auto && data?.latency_enabled === false ? <small className="muted">真连接检测已关闭，自动优选已暂停</small> : undefined}
       />
       <div className="form-grid">
-        <Field label="优选策略" hint="速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
+        <Field label="优选策略" hint="带宽权重：均衡 3%，稳定 0%，速度 12%。速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
           <select value={String(draft.quality_mode || "balanced")} onChange={e=>setPolicy({...draft,quality_mode:e.target.value})}>
             <option value="balanced">均衡优选</option><option value="stable">稳定优先</option><option value="speed">速度优先</option>
           </select>
@@ -1392,11 +1397,11 @@ function WarpQualityHistory({row,onClose}:{row:Dict;onClose:()=>void}) {
       <select aria-label="历史时间范围" value={days} onChange={e=>setDays(Number(e.target.value))}>
         <option value={1}>近 24 小时</option><option value={7}>近 7 天</option><option value={30}>近 30 天</option>
       </select>
-      <SettingInfo label="端点质量统计" text="按小时显示。旧记录可能经过代理，单独展示，不参与评分。成功率按三次 HTTPS 均成功的轮次计算；延迟为轮次中位数的均值，P95 为轮次 P95 最大值。整轮全部失败不计入历史。"/>
+      <SettingInfo label="端点质量统计" text="按小时显示。旧记录单独展示，不参与评分。成功率按三次 HTTPS 均成功的轮次计算；新记录的延迟、P95 和抖动只统计确认复用的请求。整轮全部失败不计入历史。"/>
     </div>
     <ErrorLine error={history.error}/>
-    {hours.length>0 ? <Table rows={hours} rowKey={r=>String(r.time)+":"+Boolean(r.legacy)} columns={[
-      {key:"time",label:"小时",render:r=>timestamp(r.time)+(r.legacy ? "（旧记录）" : "")},
+    {hours.length>0 ? <Table rows={hours} rowKey={r=>String(r.time)+":"+String(r.profile ?? r.legacy)} columns={[
+      {key:"time",label:"小时",render:r=>timestamp(r.time)+(r.legacy ? (String(r.profile).endsWith("direct-v2") ? "（旧混合）" : "（旧记录）") : "")},
       {key:"count",label:"轮次",render:r=>text(r.count)},
       {key:"success",label:"成功率",render:r=>text(r.success)+"%"},
       {key:"latency",label:"延迟",render:r=>ms(r.latency)},

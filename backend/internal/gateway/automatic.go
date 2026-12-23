@@ -170,8 +170,12 @@ func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M)
 	}
 	endpoint := warpCandidateAddress(current)
 	var active, best M
+	collecting := false
 	for _, v := range arr(obj(fresh["collections"])[protocol]) {
 		r := obj(v)
+		if num(r["tested_at"]) >= j.Started-1 && warpEligible(r) && num(r["verified_rounds"]) < warpRequiredRounds && !yes(r["history_error"]) {
+			collecting = true
+		}
 		if !yes(r["eligible"]) || num(r["tested_at"]) < j.Started-1 {
 			continue
 		}
@@ -183,6 +187,10 @@ func (a *App) chooseWarp(ctx context.Context, j *Job, protocol string, policy M)
 	}
 	if active == nil || best == nil {
 		a.resetWarpStreak()
+		if collecting {
+			a.jobDetail(j, "正在积累分时段检测，至少三轮通过后才推荐，当前隧道保持")
+			return nil
+		}
 		if active == nil && best == nil {
 			return errors.New("本轮无可比较的完整采样，保留原端点并退避")
 		}

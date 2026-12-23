@@ -14,7 +14,7 @@ import (
 )
 
 const scoutMASQUESNI = "consumer-masque.cloudflareclient.com"
-const scoutProbeProfile = "official-sni-direct-v2"
+const scoutProbeProfile = "official-sni-reuse-v3"
 
 // The host capture chain runs at -130 and sets both mark and DSCP for
 // table 16080. A packet mark alone is not a socket mark and cannot bypass
@@ -150,7 +150,7 @@ func parseScoutJSON(raw, protocol, target string) M {
 	return r
 }
 
-func (a *App) preflightWarpCandidate(ctx context.Context, endpoint string) error {
+func (a *App) preflightWarpCandidate(ctx context.Context, protocol, endpoint string) error {
 	if !a.scoutOperate.TryLock() {
 		return errors.New("已有候选检测进行中，原隧道未更改")
 	}
@@ -160,9 +160,30 @@ func (a *App) preflightWarpCandidate(ctx context.Context, endpoint string) error
 		return err
 	}
 	defer cleanup()
-	r := a.probeScoutCandidate(ctx, env, "masque-h2", endpoint, true)
+	child, stop := context.WithTimeout(ctx, 20*time.Second)
+	r := a.probeScoutCandidate(child, env, protocol, endpoint, true)
+	stop()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if !yes(r["durable"]) {
-		return errors.New("候选认证隧道预检未通过，原隧道未更改")
+		return errors.New("切换前独立建隧或隧道探测失败，原隧道未更改")
+	}
+	if r["loss_pct"] == nil || num(r["loss_pct"]) > 20 {
+		return errors.New("切换前独立隧道丢包检查未通过，原隧道未更改")
+	}
+	// Recreate the independent tunnel for actual requests, not just ping.
+	child, stop = context.WithTimeout(ctx, 24*time.Second)
+	defer stop()
+	applyScoutTrueLatency(r, a.scoutTrueLatency(child, protocol, endpoint, env))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return verifyWarpPreflightHTTPS(r, child.Err())
+}
+func verifyWarpPreflightHTTPS(r M, probeErr error) error {
+	if !fullWarpHTTPS(r) || probeErr != nil {
+		return fmt.Errorf("切换前独立隧道连通性检查未通过（HTTPS 成功 %d/3），原隧道未更改", int(num(r["https_samples"])))
 	}
 	return nil
 }

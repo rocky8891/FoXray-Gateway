@@ -534,3 +534,14 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - [状态采集](../backend/internal/gateway/services.go) → [端口匹配](../backend/internal/gateway/warp_endpoint_observation.go) → [成功轮次](../backend/internal/gateway/warp_monitor.go) → [线索文件](../backend/internal/gateway/warp_smart_pool.go)。11:30:46 复核 6 个套接字、唯一双向流和新增的 0600 缓存，三者对应当前远端 162.159.198.2:500/UDP；客户端统计仍仅报 IP。既有端点配置、候选结果、正式验证记录和订阅摘要不变。
 - 复验方法和限制见[本版验收](VERIFICATION_v0.9.305.md)。后续在获授权的优选任务中核对来源分布及逐端点真实建隧结果，持续可用性和正式切换结果不能从本次学习推断。
+
+### 2026-12-23 · 环境 1 v0.9.305 手动指定 MASQUE UDP 端点超时
+
+- [延迟预选](../backend/internal/gateway/warp_metrics.go)通过独立 SOCKS 调用[三次请求](../backend/internal/gateway/probe.go)，首访与复用合计。[评分](../backend/internal/gateway/warp_quality.go)中三次成功且其他条件满足即可参选，历史少于三条不加权。11:41:27（北京时间）内置候选 162.159.198.1:4443 三次均成功，中位 286 ms、最慢 2141 ms，历史 1 条；11:42:53 测速 1611 KiB/s。按均衡权重重算，前三名原分 54.2、53.5、52.7；去除测速项仅作对照，分别为 57.11、57.27、57.33。单轮排名不证明正式隧道可用。
+- [手动激活](../backend/internal/gateway/warp.go)仅 masque-h2 切换前再独立预检，masque 直接设置 H3Only 和指定地址，[等待](../backend/internal/gateway/services.go)最长约 45 秒，两次连续轮询特定 Unable 文案才提早终止。warp-svc 于 11:43:54.213 接受指定端点，首轮握手超时后改用非 PQ 进入建连，11:44:00.564 开始隧道连通性检查。11:44:08.564 和 16.916 Tunnel trace 超时；11:44:10.235 QUIC 空闲超时、连接关闭，16.916 报 BrokenPipe，后续握手多次 AllChecksTimedOut，目标从未 Connected。11:44:40.468 [正式失败](../backend/internal/gateway/warp_official_results.go)写入 1 次，首次冷却 1 小时。40.557 清除指定端点，恢复原自动选择，42.781 Connected/NetworkHealthy，实际为 162.159.198.2:443/UDP，不保证与切换前端口相同。
+- 只读复验：journalctl -u warp-svc --since "2026-12-23 03:43:50 UTC" --until "2026-12-23 03:44:55 UTC" 按状态、建连、trace 与 QUIC 错误筛选，核对 warp-scout-results.json 与 warp-official-results.json 对应项。11:48:19 warp-cli tunnel stats 与 foxray-warp 内 ss、conntrack 的唯一 ASSURED 流一致。无当时的外层双向抓包，不能判定具体丢包位置、端口被封或对端服务故障。未重试切换或改现场配置。
+
+### 2026-12-23 · v0.9.306 WARP 切换保护回归
+
+- [延迟与质量](../backend/internal/gateway/warp_quality.go) → [排名](../backend/internal/gateway/warp.go) → [切换前独立预检](../backend/internal/gateway/warp_candidate_probe.go) → [验证和恢复](../backend/internal/gateway/warp_verify_best.go)。回放首访 2141、复用 284/286 ms，复用中位数 285 ms、抖动 2 ms；不把没有连接复用证据的重连混入。历史间隔 300 秒，失败打断，短时间连点不累计。分时条件和正式历史边界见[测试](../backend/internal/gateway/warp_stability_test.go)。
+- 只读复核环境 1 11:43:54–11:44:40 的 warp-svc 日志：journalctl --grep 与 -n 160 组合按逆序返回，改用 -n +160 核对正序，25 条命中记录。按目标确认后识别隧道连通性失败与中断，不把后来的握手超时当作唯一原因。日志受限、版本差异或端点证据冲突时使用原错误。未在生产重放断开动作。

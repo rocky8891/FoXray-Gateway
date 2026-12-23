@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.305。[部署与回退](DEPLOYMENT_v0.9.305.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.305_README.md)。
+适用版本 v0.9.306。[部署与回退](DEPLOYMENT_v0.9.306.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.306_README.md)。
 
 ## 进程与数据路径
 
@@ -237,17 +237,19 @@ flowchart LR
   P --> D[专用账号 IPv4 直连]
   R --> D
   D --> S[独立 WarpScout]
-  S --> H[HTTPS 成功率、中位数、P95、抖动及限额测速]
+  S --> H[首访、复用延迟与抖动、HTTPS 成功率及限额测速]
   H --> Q[(warp_quality)]
   Q --> L[历史成功端点与失败退避]
   L -->|内置范围内优先重测| P
   L -->|自动复测避开冷却| R
   Q -->|仅当前探测口径计分| V[历史与候选排名]
   F[(本机官方验证记录)] --> V
-  V --> C[同协议比较与确认]
+  V -->|连续三轮通过且间隔至少五分钟| C[同协议比较与确认]
   C --> G{端点和协议冷却检查}
   M[手动指定目标] --> G
-  G -->|通过| O[官方客户端切换、确认或回退]
+  G -->|通过| Z1{独立建隧、丢包及三次请求复检}
+  Z1 -->|通过| O[官方客户端切换、确认或回退]
+  Z1 -->|失败| B
   G -->|暂停| B[保留原隧道]
   O --> F
   N[当前隧道检测] --> K{客户端报告端口}
@@ -258,14 +260,20 @@ flowchart LR
   K -->|已报告| U
 ~~~
 
-[发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。3 次 HTTPS 成功值取中位数，P95 是小样本尾延迟，非长期分位数。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。自动计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+[发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。首访单列，复用请求取中位数；P95 是复用请求的小样本尾延迟。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。自动计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，均衡和速度模式下基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### 2026-12-23 · v0.9.306 分时推荐和切换保护
+
+- [评分](../backend/internal/gateway/warp_quality.go)用 `协议@official-sni-reuse-v3` 单独写入复用延迟和抖动。首访仅在近期结果单列。按新口径近 30 天历史汇总，每个端点取最近一次失败或缺少复用/丢包证据之后的成功记录，从最新通过记录向前选间隔至少 300 秒的三次，最近一次小于 1800 秒。无历史、读取失败、缺少实际复用或数据过期时不推荐。连续三轮是推荐条件，不代替自动确认次数。手动模式不增加周期任务。
+- 三次 HTTPS 全部成功计入独立成功率。推荐还要求后两次均由 httptrace 证实复用，且丢包 ≤20%。[本机官方记录](../backend/internal/gateway/warp_official_results.go)按协议和端点保留 30 天最多 128 个结果，旧记录只导入最后一次。两种成功率分别加一成功和一失败作为评分先验，界面仍显示真实样本。均衡/稳定/速度策略中，官方权重 15/18/15，下载权重 3/0/12。正式质量比较仍以当次同口径测量核验改善。
+- [手动和验证切换](../backend/internal/gateway/warp.go)仅指定目标时运行[独立预检](../backend/internal/gateway/warp_candidate_probe.go)：先建隧与丢包检测，再独立 SOCKS 发三次请求，超时分别为 20/24 秒。预检失败或取消不触发断开、恢复或官方失败记录。正式等待未通过时[故障归类](../backend/internal/gateway/warp_failure.go)在 1.2 秒内只读本次 warp-svc 日志，按目标和阶段归因，证据不足保留原错误，不将原始日志写入任务。自动端点重置与回退不依赖候选预检。
 
 ### 2026-12-23 · WARP 独立直连与历史复测（v0.9.305，含上图反馈路径）
 
 - [探测准备](../backend/internal/gateway/warp_candidate_probe.go)在独立任务开始时原子创建临时 nft 表，结束时删除。仅对 foxray-scout 的 IPv4 流量，在 [Xray 主机接管](../backend/internal/gateway/proxy.go)（优先级 −130）和仅 WARP 接管（−125）后以 route/output −120 重设报文与连接标记 0x100cf、清除 DSCP，避免命中同时要求标记和 TOS 0x04 的 16080 路由。普通账号、官方客户端和已有隧道不经该专用规则。端口仍以客户端明确返回的信息为准，不从多个套接字猜测。
 - [历史复测池](../backend/internal/gateway/warp_rechecks.go)从近 30 天 warp_quality 按协议、端点汇总，读取限时 1 秒。内置发现保留已知当前端点作为对照，优先复测最多 3 个最近一轮 HTTPS 3/3 成功、已知丢包率不超过 20% 的候选。复测占用原预算，不改变所选网段或端口；智能 UDP 另走下述混合计划。外部清单按当次内容检测，不补入历史地址。数据库不可用时沿用现有列表与官方保护。
 - 智能发现和[自动复测](../backend/internal/gateway/automatic.go)跳过非当前端点的冷却期。独立 HTTPS 未达 3/3，从 30 分钟起按连续失败次数翻倍，最长 24 小时，完整成功重置；整轮无一完整成功不写历史。自定义发现与手动复测不受独立退避限制。独立结果不解除官方冷却，也不替代切换前的质量确认。
-- [历史存储](../backend/internal/gateway/warp_quality.go)保持原表结构和清理上限，新增记录的 protocol 键使用 `协议@official-sni-direct-v2`，旧二进制回退仍可写原键。原键的成功数据只作低优先级复测线索，旧失败不触发退避，历史评分只读新键。GET /api/warp/scout 返回 probe_profile；[候选页面](../frontend/src/warp.tsx)按返回值判断检测是否过期。跨口径的部分复测不得继承原质量指标。GET /api/warp/quality 按小时和口径分行，legacy 标识旧记录。
+- [历史存储](../backend/internal/gateway/warp_quality.go)保持原表结构和清理上限，v0.9.305 的 protocol 键使用 `协议@official-sni-direct-v2`，旧二进制回退仍可写原键。原键的成功数据只作低优先级复测线索，旧失败不触发退避，历史评分只读新键。GET /api/warp/scout 返回 probe_profile；[候选页面](../frontend/src/warp.tsx)按返回值判断检测是否过期。跨口径的部分复测不得继承原质量指标。GET /api/warp/quality 按小时和口径分行，legacy 标识旧记录。
 
 ### v0.9.305 · MASQUE UDP 候选来源
 

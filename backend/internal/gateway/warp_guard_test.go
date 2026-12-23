@@ -83,7 +83,9 @@ func TestWarpColdCandidateAndGuardReset(t *testing.T) {
 	a, _ := fixture(t)
 	ts := now()
 	r := M{"endpoint": "162.159.198.2:443", "durable": true, "probe_profile": scoutProbeProfile, "tested_at": ts, "rtt_ms": 12., "loss_pct": 0.}
-	applyScoutTrueLatency(r, M{"ok": true, "probe_count": 3, "probe_successes": 3, "latency_probe_samples": []int{15, 15, 15}})
+	applyScoutTrueLatency(r, M{"ok": true, "probe_count": 3, "probe_successes": 3, "latency_reuse_mask": 6, "latency_probe_samples": []int{15, 15, 15}})
+	seedWarpRounds(t, a, r, []int{610, 305, 0})
+	a.rankWarp("masque", []any{r}, M{})
 	original := warpScore(r, "balanced", false)
 	applyWarpOfficial(r, nextWarpOfficial(nil, false, ts-4000), nil, ts)
 	a.rankWarp("masque", []any{r}, M{})
@@ -92,7 +94,7 @@ func TestWarpColdCandidateAndGuardReset(t *testing.T) {
 	}
 	applyWarpOfficial(r, nextWarpOfficial(nil, true, ts), nil, ts)
 	a.rankWarp("masque", []any{r}, M{})
-	if !yes(r["recommended"]) || num(r["quality_score"]) != original {
+	if !yes(r["recommended"]) || num(r["quality_score"]) <= original {
 		t.Fatal("official recovery did not restore ranking", r)
 	}
 	records := M{"masque:a": nextWarpOfficial(nil, false, ts-70), "masque:b": nextWarpOfficial(nil, false, ts-60),

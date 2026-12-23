@@ -38,8 +38,26 @@ func (a *App) recordWarpOfficial(j *Job, protocol, endpoint string, connected bo
 	}
 }
 
+// Only real official attempts go here. Import one explicit legacy result,
+// never infer retries from failure counters or from independent probes.
+func recentOfficialAttempts(record M, t float64) []any {
+	events := arr(record["attempts"])
+	if _, ok := record["connected"].(bool); ok && len(events) == 0 {
+		events = []any{M{"at": record["checked_at"], "ok": record["connected"]}}
+	}
+	out := make([]any, 0, min(len(events), 128))
+	for _, event := range events {
+		row := obj(event)
+		at := num(row["at"])
+		if _, ok := row["ok"].(bool); ok && at > t-officialWindow && at <= t {
+			out = append(out, row)
+		}
+	}
+	return out[max(0, len(out)-128):]
+}
 func nextWarpOfficial(prev M, connected bool, t float64) M {
-	result := M{"connected": connected, "checked_at": t}
+	events := append(recentOfficialAttempts(prev, t), M{"at": t, "ok": connected})
+	result := M{"connected": connected, "checked_at": t, "attempts": events[max(0, len(events)-128):]}
 	if !connected {
 		count := 1
 		if prev["connected"] == false && t-num(prev["checked_at"]) < officialWindow {
@@ -94,8 +112,19 @@ func warpProtocolGuard(records M, protocol string, t float64) M {
 }
 
 func applyWarpOfficial(r, result, guard M, t float64) {
-	for _, k := range []string{"official_ok", "official_at", "official_failures", "cooldown_until", "protocol_until", "official_blocked"} {
+	for _, k := range []string{"official_ok", "official_at", "official_count", "official_success", "official_failures", "cooldown_until", "protocol_until", "official_blocked"} {
 		delete(r, k)
+	}
+	events := recentOfficialAttempts(result, t)
+	if len(events) > 0 {
+		wins := 0
+		for _, v := range events {
+			if yes(obj(v)["ok"]) {
+				wins++
+			}
+		}
+		r["official_count"] = len(events)
+		r["official_success"] = float64(wins) * 100 / float64(len(events))
 	}
 	if yes(r["current"]) {
 		return
