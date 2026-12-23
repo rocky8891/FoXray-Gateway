@@ -171,8 +171,13 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
  <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label={name+"记录搜索"} aria-describedby={kind+"-record-count"} placeholder={isDNS?"搜索客户端、域名或应答 IP":"搜索客户端、域名或目标 IP"} value={search} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing){setSettled(search);change()}}} onChange={e=>{setSearch(e.target.value);setSelectedId(null)}}/><span id={kind+"-record-count"} className="proxy-search-count" title={filter?"已筛选路径":"当前搜索与筛选结果"}>{current.error?"查询失败":!data?"查询中…":total+" 条符合条件"}{filter?" · 路径":""}</span></AdaptiveSearch>
  <ResetFilters active={activeFilters} summary="搜索、排序、列筛选和路径选择" onClick={reset}/></div>
  </div>
- {current.error?null:!data?<p className="muted proxy-empty" role="status">查询中…</p>:<>
- <div className="proxy-records-table" data-paused={paused}><Table rows={data.items} keepHeaders paginate={false} rowKey={r=>r.id} columnSizingKey={widthKey} columns={paused?controlled.map(col=>({...col,heading:undefined})):controlled}/></div>
+ {current.error?null:!data&&<p className="muted proxy-empty" role="status">查询中…</p>}
+ <div className="proxy-records-table" data-paused={paused} hidden={!data}>
+   <Table rows={data?.items ?? []} keepHeaders paginate={false} rowKey={r=>r.id} columnSizingKey={widthKey}
+     paginationResetKey={observationQuery(settled,filter,1,size,filters,sort).toString()}
+     columns={paused?controlled.map(col=>({...col,heading:undefined})):controlled}/>
+ </div>
+ {data&&<>
  {!total&&<p className="muted proxy-empty" role="status">{emptyText}</p>}
  <div className="proxy-records-pagination" inert={paused}><Pagination value={{automatic:false,autoPageSize:undefined,items:data?.items||[],page:currentPage,pageSize:size,pageCount:Math.max(1,Math.ceil(total/size)),start:total?(currentPage-1)*size:0,end:Math.min(currentPage*size,total),count:total,setPage:p=>{setPage(p);setSelectedId(null)},setPageSize:v=>{setSize(v||20);change()}}}/></div>
  </>}

@@ -1067,10 +1067,6 @@ export function WarpPage({ act }: { act: Act }) {
                     <>
                       {r.probe_profile!==probeProfile ? "—" : r.median_ms!=null ? text(r.median_ms)+" ms"
                         : r.true_latency_attempt_ok === false ? "检测失败" : r.first_ms!=null ? "未确认复用" : "未测"}
-                      {r.probe_profile===probeProfile && r.first_ms!=null && <small>首访 {text(r.first_ms)} ms</small>}
-                      {r.true_latency_at != null && (
-                        <small>{timestamp(r.true_latency_at)}</small>
-                      )}
                       {r.true_latency_attempt_ok === false && (
                         <SettingInfo
                           label="真延迟检测失败"
@@ -1079,6 +1075,10 @@ export function WarpPage({ act }: { act: Act }) {
                               "本次未获得有效延迟；保留上次成功记录。",
                           )}
                         />
+                      )}
+                      {r.probe_profile===probeProfile && r.first_ms!=null && <small>首访 {text(r.first_ms)} ms</small>}
+                      {r.true_latency_at != null && (
+                        <small>{timestamp(r.true_latency_at)}</small>
                       )}
                     </>
                   ),

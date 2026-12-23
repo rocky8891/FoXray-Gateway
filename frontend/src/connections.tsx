@@ -461,7 +461,7 @@ export function ConnectionsPage({
             rows={detailsTable.rows}
             keepHeaders
             paginate={!historyMode}
-            paginationResetKey={detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
+            paginationResetKey={historyMode ? historyPageSize + ":" + queryKey : detailsTable.paginationKey + "|" + [query,protocol,iface,node,status].join("|")}
             total={list(pageData?.items).length}
             rowKey={(v) => `${v.id}:${v.first_seen ?? ""}`}
             columns={detailsTable.columns([

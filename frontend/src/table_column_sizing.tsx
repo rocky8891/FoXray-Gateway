@@ -23,7 +23,7 @@ function measurementClone(element: HTMLElement) {
   return clone;
 }
 
-export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null>, columns: Column<T>[], storageKey?: string, adjustable = true) {
+export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null>, columns: Column<T>[], storageKey?: string, adjustable = true, pageScope?: string) {
   const enabled = !!storageKey, key = "foxray.column-widths.v1." + storageKey;
   const [saved, setSaved] = useState(() => ({ key, widths: adjustable ? load(key) : {} }));
   const [sizes, setSizes] = useState<Record<string, Size>>({});
@@ -40,7 +40,7 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
       else localStorage.removeItem(key);
     } catch { /* Resizing still works when browser storage is unavailable. */ }
   }, [saved, key, enabled, adjustable]);
-  const measured = useRef<{ table: HTMLTableElement; signature: string } | null>(null);
+  const measured = useRef<{ table: HTMLTableElement; signature: string; scope?: string; layout: string } | null>(null);
   const [fontRevision, setFontRevision] = useState(0);
 
   useLayoutEffect(() => {
@@ -69,6 +69,16 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
       return;
     }
     const frame = requestAnimationFrame(() => {
+      if (!current.offsetWidth) return;
+      const style = getComputedStyle(current);
+      const layout = JSON.stringify([key, adjustable, fontRevision, style.font, style.letterSpacing,
+        columns.map(c => [c.key, c.label, fixedWidth(c), c.maxWidth, c.fitContent, !!c.heading])]);
+      // Keep one set of intrinsic widths per result set. Page changes and empty
+      // loading frames must not measure different rows or resize the same columns.
+      // fitColumnWidths still redistributes spare space when the container resizes.
+      const last = measured.current;
+      if (pageScope !== undefined && last?.table === current && last.scope === pageScope && last.layout === layout) return;
+      const scope = current.querySelector("tbody td[data-column]") ? pageScope : undefined;
       const bodyRows = [...current.querySelectorAll<HTMLTableRowElement>("tbody tr")];
       const groups = [...current.querySelectorAll<HTMLElement>("thead th[data-column]")].flatMap((th, index) => {
         const column = columns[index];
@@ -81,12 +91,9 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
         });
         return [{ column, heading, bodies }];
       });
-      const style = getComputedStyle(current);
-      const signature = JSON.stringify([key, fontRevision, available, style.font, style.letterSpacing,
-        groups.map(({ column, heading, bodies }) => [column.key, fixedWidth(column), column.maxWidth, column.fitContent,
-          heading.innerHTML, bodies.map(body => [body.parentElement?.className, body.innerHTML])]),
-      ]);
-      if (measured.current?.table === current && measured.current.signature === signature) return;
+      const signature = scope === undefined ? JSON.stringify([available, groups.map(({ heading, bodies }) =>
+        [heading.innerHTML, bodies.map(body => [body.parentElement?.className, body.innerHTML])])]) : "";
+      if (last?.table === current && last.layout === layout && last.scope === scope && last.signature === signature) return;
 
       const next: Record<string, Size> = {};
       const padding = (cell: HTMLElement) => {
@@ -124,7 +131,7 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
       } finally {
         for (const { items } of samples) for (const item of items) item.clone.remove();
       }
-      measured.current = { table: current, signature };
+      measured.current = { table: current, signature, scope, layout };
       setSizes(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
     });
     return () => cancelAnimationFrame(frame);
@@ -176,5 +183,9 @@ export function useTableColumnSizing<T>(table: RefObject<HTMLTableElement | null
   // Keep the final fixed column against the right edge without stretching a
   // manually narrowed data column. Extra room is explicit, noninteractive space.
   const gap = columns.length > 1 ? Math.max(0, available - total) : 0;
-  return { enabled, width, fixed: fixedEdge, handle, reset: () => setSaved({ key, widths: {} }), manual: Object.keys(manual).some(k => columns.some(c => c.key === k && !fixedEdge(c))), gap, total: total + gap };
+  const reset = () => {
+    measured.current = null;
+    setSaved({ key, widths: {} });
+  };
+  return { enabled, width, fixed: fixedEdge, handle, reset, manual: Object.keys(manual).some(k => columns.some(c => c.key === k && !fixedEdge(c))), gap, total: total + gap };
 }

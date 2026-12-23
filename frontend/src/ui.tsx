@@ -726,7 +726,10 @@ export function SettingInfo({
         if(end>start){const range=document.createRange();range.setStart(previous,start);range.setEnd(previous,end);const rects=Array.from(range.getClientRects());bounds=rects[rects.length-1];}
       }else if(previous instanceof Element)bounds=previous.getBoundingClientRect();
       const rect=element.getBoundingClientRect(),scale=element.offsetWidth?rect.width/element.offsetWidth:1;
-      const sameLine=bounds&&rect.top<bounds.bottom+2&&rect.bottom>bounds.top-2;
+      // A block above the icon can touch its line while spanning the full cell.
+      // Only compensate for a real horizontal gap, never a preceding line.
+      const sameLine=bounds && rect.left >= bounds.right - 1 &&
+        rect.top < bounds.bottom && rect.bottom > bounds.top;
       const existing=sameLine?(rect.left-bounds!.right)/Math.max(scale,.01):0;
       element.style.setProperty("--info-leading-gap",(sameLine?8-existing:8)+"px");
       if(sameLine)element.style.setProperty("--info-top-offset",(bounds!.top-rect.top)/Math.max(scale,.01)+"px");
@@ -1177,7 +1180,11 @@ export function Table<T>({
     fullPage?.scope === pageScope && fullPage.size === pagination.pageSize ? fullPage.height : undefined;
   const widthKey = columnSizingKey ?? columns.map(column => column.key + "=" + column.label).join("|");
   const modalTable = useContext(ModalTableContext);
-  const sizing = useTableColumnSizing(tableRef, columns, widthKey, !modalTable || resizeInModal);
+  // External pagers provide a query key without the page number.
+  const widthScope = paginate
+    ? pagination.pageCount > 1 ? pagination.pageSize + ":" + pageScope : undefined
+    : paginationResetKey;
+  const sizing = useTableColumnSizing(tableRef, columns, widthKey, !modalTable || resizeInModal, widthScope);
   const [widthSlot, setWidthSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const scope = tableRef.current?.closest("dialog, main");
