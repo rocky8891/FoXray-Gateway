@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const Version = "0.9.307"
+const Version = "0.9.308"
 
 type M = map[string]any
 
@@ -286,17 +286,18 @@ func limitedRead(r io.Reader, limit int64) ([]byte, error) {
 }
 
 type Job struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Group    string   `json:"group"`
-	Source   string   `json:"source"`
-	UIAction string   `json:"ui_action,omitempty"`
-	Status   string   `json:"status"`
-	Message  string   `json:"message"`
-	Started  float64  `json:"started"`
-	Finished float64  `json:"finished"`
-	Details  []string `json:"details"`
-	cancel   context.CancelFunc
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Group        string   `json:"group"`
+	Source       string   `json:"source"`
+	UIAction     string   `json:"ui_action,omitempty"`
+	Status       string   `json:"status"`
+	Message      string   `json:"message"`
+	Started      float64  `json:"started"`
+	Finished     float64  `json:"finished"`
+	Details      []string `json:"details"`
+	cancel       context.CancelFunc
+	warpSchedule *warpRoundSchedule
 }
 type jobSet struct {
 	mu    sync.RWMutex

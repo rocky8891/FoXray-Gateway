@@ -76,7 +76,11 @@ func warpSettingsRestored(actual, old M) bool {
 	}
 	if yes(old["connected"]) {
 		target := firstNonempty(str(old["endpoint_address"]), str(old["override"]))
-		return target != "" && warpEndpointConfirmed(actual, target)
+		if target != "" {
+			return warpEndpointConfirmed(actual, target)
+		}
+		// Returning to automatic mode can legitimately choose a different peer.
+		return warpComparisonAddress(old) != ""
 	}
 	return true
 }
@@ -87,6 +91,9 @@ func warpEndpointConfirmed(actual M, target string) bool {
 	}
 	if address := str(actual["endpoint_address"]); address != "" {
 		return address == target
+	}
+	if addr := str(actual["observed_endpoint_address"]); addr != "" && addr != target {
+		return false
 	}
 	host, _, err := net.SplitHostPort(target)
 	return err == nil && str(actual["endpoint"]) == host

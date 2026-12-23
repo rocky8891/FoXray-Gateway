@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.307。[部署与回退](DEPLOYMENT_v0.9.307.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.307_README.md)。
+适用版本 v0.9.308。[部署与回退](DEPLOYMENT_v0.9.308.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.308_README.md)。
 
 ## 进程与数据路径
 
@@ -228,7 +228,7 @@ flowchart LR
 
 ~~~mermaid
 flowchart LR
-  U[一键或自定义发现] --> P[按协议候选池]
+  U0[智能或自定义优选] --> P[按协议候选池]
   T[自动计划] --> P
   T --> R[复测]
   Y[本机成功入口与订阅缓存] --> U1[智能 UDP 限额去重与端口探索]
@@ -244,7 +244,7 @@ flowchart LR
   L -->|自动复测避开冷却| R
   Q -->|仅当前探测口径计分| V[历史与候选排名]
   F[(本机官方验证记录)] --> V
-  V -->|一键优选前 3 个合格候选或指定 1 个| W1[一次性分时复测]
+  V -->|智能优选前 3 个合格候选或指定 1 个| W1[一次性分时复测]
   W1 -->|至少隔 300 秒，最多补 2 轮，不下载测速| R
   W1 -->|完成或取消| W2[结束任务，不切换]
   V -->|连续三轮通过且间隔至少五分钟| C[同协议比较与确认]
@@ -261,9 +261,17 @@ flowchart LR
   K -->|仅 IPv4| E[官方进程套接字与双向连接匹配]
   E -->|唯一远端端口| U[隧道管理与首页显示 IP 和端口]
   K -->|已报告| U
+  E -->|唯一端口且设置可恢复| B1[手动确认的对比基线]
+  B1 -->|测量后及切换前复核| C
 ~~~
 
 [发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。首访单列，复用请求取中位数；P95 是复用请求的小样本尾延迟。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。周期自动切换计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，均衡和速度模式下基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### 2026-12-23 · v0.9.308 手动比较和补测排期
+
+- [请求入口](../backend/internal/gateway/warp.go)以智能发现参数及当前监控上下文判断是否提交一次性任务，不依赖页面传 complete_rounds。关闭监控或自定义优选仍只检测一轮。GET 的 scheduled_round_at 只在等待期按协议、地址及两项采样时间匹配，返回本批实际排期；next_round_at 只表示最早可复测时间。排期在任务锁内读写，不写数据库，重启后不追补。
+- [手动比较](../backend/internal/gateway/warp_metrics.go)优先用客户端可确认的端点。无固定端点且客户端仅报告 IP 时，已连接、协议与恢复设置明确、进程套接字及双向连接仅匹配一个端口，才允许手动将观测值作为基线。标出候选池中已有的当前行并排除补测，不创建候选；维持按协议和 IP 记账。周期自动切换仍要求原有基线。
+- [正式验证](../backend/internal/gateway/warp_verify_best.go)需用户确认。测量后、切换前及轮次间恢复后复核设置、协议和端点，基线变化或缺失即停止比较。[恢复](../backend/internal/gateway/warp_restore.go)保留自动选择，确认配置和连接，不把观测值写成固定端点；观测端口冲突时拒绝只按 IP 确认目标。
 
 ### 2026-12-23 · v0.9.307 一次性自动补测
 
@@ -291,7 +299,7 @@ flowchart LR
 ### 2026-12-23 · WARP 当前端口展示（v0.9.305）
 
 - [warp 状态缓存](../backend/internal/gateway/services.go)优先使用官方客户端的 `endpoint_address`。只报告公网 IPv4 时，[端口观测](../backend/internal/gateway/warp_endpoint_observation.go)复用 warp-svc 的 MainPID，在 foxray-warp 内按目标 IP 查询 ss 和 conntrack。协议、源地址及端口、目的地址及端口必须一致。UDP 要求 ASSURED，TCP 要求 ESTABLISHED，排除未回复记录。仅当所有匹配行对应唯一远端端口时返回 `observed_endpoint_address`。无匹配、冲突或读取失败均保留 IP，不沿用上次端口。两次查询共用 750 ms 限时，沿用 15 秒状态缓存，不发包，不开启内核计数。MASQUE 未报告传输协议且允许回退时，原 TCP 判断也限定在同一网络空间和进程。
-- GET /api/warp 和 GET /api/warp/scout 的 current 对象供[首页和隧道管理共用](../frontend/src/warp_endpoint.ts)。仅有配置值时，隧道管理标为“配置端点”，首页不将其当作当前端点。观测端口只用于显示、检测任务说明和生成待独立验证的候选线索，不改连接起点、候选身份、切换回退或指标键。客户端只报 IP 时仍按 `tunnel:协议:IP` 保存。连接跟踪可能在断流后短暂保留，观测不等于客户端确认。
+- GET /api/warp 和 GET /api/warp/scout 的 current 对象供[首页和隧道管理共用](../frontend/src/warp_endpoint.ts)。仅有配置值时，隧道管理标为“配置端点”，首页不将其当作当前端点。v0.9.305 时观测端口只用于显示、检测任务说明和生成待独立验证的候选线索，不改连接起点、候选身份、切换回退或指标键。v0.9.308 新增手动基线例外，见上文。客户端只报 IP 时仍按 `tunnel:协议:IP` 保存。连接跟踪可能在断流后短暂保留，观测不等于客户端确认。
 
 ### v0.9.292 正式验证与当前隧道测量
 

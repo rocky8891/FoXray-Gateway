@@ -119,20 +119,25 @@ func (a *App) warp() M {
 	} else if strings.Contains(strings.ToLower(status), "connecting") {
 		m["state"] = "connecting"
 	}
-	settings, _ := a.command(4, "", "warp-cli", "--accept-tos", "settings")
+	settings, settingsErr := a.command(4, "", "warp-cli", "--accept-tos", "settings")
+	if settingsErr != nil {
+		settings = ""
+	}
 	for _, line := range textLines(settings) {
 		if strings.Contains(line, "Override WARP endpoint") {
 			m["override"] = endpointPattern.FindString(line)
 		}
 		if strings.Contains(line, "WARP tunnel protocol") {
-			m["protocol"] = "MASQUE"
 			if strings.Contains(strings.ToLower(line), "wireguard") {
 				m["protocol"] = "WireGuard"
+			} else if strings.Contains(strings.ToUpper(line), "MASQUE") {
+				m["protocol"] = "MASQUE"
 			}
 		}
 		if strings.Contains(line, "HTTP Version:") {
-			m["masque_options"] = "h3-with-h2-fallback"
-			if strings.Contains(line, "HTTP/2") && !strings.Contains(strings.ToLower(line), "fallback") {
+			if strings.Contains(line, "HTTP/3") && strings.Contains(line, "HTTP/2") && strings.Contains(strings.ToLower(line), "fallback") {
+				m["masque_options"] = "h3-with-h2-fallback"
+			} else if strings.Contains(line, "HTTP/2") && !strings.Contains(strings.ToLower(line), "fallback") {
 				m["masque_options"] = "h2-only"
 			} else if strings.Contains(line, "HTTP/3") && !strings.Contains(strings.ToLower(line), "fallback") {
 				m["masque_options"] = "h3-only"

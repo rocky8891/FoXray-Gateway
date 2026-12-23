@@ -24,21 +24,33 @@
 .batch-chevron {
   transform: rotate(90deg);
 }
+.warp-apply-action {
+  display: inline-flex;
+}
+.warp-apply-action button:disabled {
+  pointer-events: none;
+}
+.warp-tunnel-panel .service-control-frame {
+  container: warp-tunnel / inline-size;
+}
 .tunnel-state-tiles {
-  border: 0;
-  padding: 0;
-  gap: 12px;
-  background: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .tunnel-state-tiles > div {
-  border: 0;
-  background: var(--button);
-  padding: 14px 16px;
-  border-radius: var(--radius);
+  margin: 0;
   min-width: 0;
 }
-.tunnel-state-tiles strong {
-  overflow-wrap: anywhere;
+/* Allow 216px per endpoint or timestamp, plus 12px between cards. */
+@container warp-tunnel (width < 900px) {
+  .tunnel-state-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container warp-tunnel (width < 444px) {
+  .tunnel-state-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .custom-routing > .management-toolbar {
   justify-content: flex-start;
@@ -188,9 +200,6 @@
   .management-toolbar .button {
     padding-inline: 8px !important;
   }
-  .tunnel-state-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 @media (max-width: 420px) {
   .management-toolbar {
@@ -201,9 +210,6 @@
   }
   .management-toolbar .button {
     padding-inline: 6px !important;
-  }
-  .tunnel-state-tiles {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

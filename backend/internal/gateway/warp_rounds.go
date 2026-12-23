@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+type warpRoundSchedule struct {
+	protocol string
+	plan     []warpRoundCandidate
+	at       float64
+}
+
 // A finite manual job, not another automatic switching policy. Only small
 // snapshots of the task are exposed via GET, never persisted with scout results.
 func (a *App) warpScoutView() M {
@@ -24,6 +30,16 @@ func (a *App) warpScoutView() M {
 	for _, j := range a.jobs.items {
 		if j.Group == "warp.rounds" && j.Status == "running" {
 			state["round_task"] = M{"id": j.ID, "message": j.Message, "title": j.Title}
+			if s := j.warpSchedule; s != nil {
+				for _, v := range arr(obj(state["collections"])[s.protocol]) {
+					r := obj(v)
+					for _, c := range s.plan {
+						if c.addr == r["endpoint"] && c.sample == num(r["true_latency_attempt_at"]) && c.tested == num(r["tested_at"]) {
+							r["scheduled_round_at"] = s.at
+						}
+					}
+				}
+			}
 			break
 		}
 	}
@@ -135,7 +151,15 @@ func (a *App) waitWarpRound(ctx context.Context, j *Job, protocol string, plan [
 		label = plan[0].addr
 	}
 	msg := fmt.Sprintf("%s · 分时验证 %d/%d · %s · %s 自动复测（北京时间）", warpProtocolTransport(protocol), round, warpRequiredRounds, label, at.In(time.FixedZone("CST", 8*3600)).Format("15:04:05"))
-	a.stage(j, msg)
+	a.jobs.mu.Lock()
+	j.Message = msg
+	j.warpSchedule = &warpRoundSchedule{protocol: protocol, plan: plan, at: due}
+	a.jobs.mu.Unlock()
+	defer func() {
+		a.jobs.mu.Lock()
+		j.warpSchedule = nil
+		a.jobs.mu.Unlock()
+	}()
 	a.jobDetail(j, msg)
 	timer := time.NewTimer(time.Until(at))
 	defer timer.Stop()

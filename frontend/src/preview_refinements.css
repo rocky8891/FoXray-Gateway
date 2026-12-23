@@ -292,20 +292,16 @@ header .header-tools .task-count {
 .service-control-frame > .service-actions {
   margin: 0;
 }
-.service-control-frame :is(.service-values > div, .tunnel-state-tiles > div) {
+.service-control-frame .service-values > div {
   background: var(--status-card-bg);
   border: 1px solid transparent;
   box-shadow: none;
   border-radius: var(--radius);
   padding: 14px;
 }
-.service-control-frame
-  :is(.service-values > div, .tunnel-state-tiles > div):hover {
+.service-control-frame .service-values > div:hover {
   background: var(--status-card-bg);
   border-color: var(--line);
-}
-.service-control-frame .tunnel-state-tiles {
-  margin: 0 0 12px;
 }
 .service-control-frame .warp-tunnel-actions {
   margin: 0;
@@ -1271,12 +1267,17 @@ main:has(> .overview-page) {
   padding: 14px;
 }
 .service-control-frame .service-values dt,
+.service-control-frame .warp-metric-time,
 .version-facts .version-fact-label {
   margin: 0;
   font-size: 12px;
   font-weight: 400;
   line-height: 18px;
   color: var(--muted);
+}
+.service-control-frame .warp-metric-time {
+  display: block;
+  margin-top: 4px;
 }
 .service-control-frame .service-values dd,
 .version-facts b {

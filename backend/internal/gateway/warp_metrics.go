@@ -93,6 +93,40 @@ func warpCandidateAddress(current M) string {
 	return ""
 }
 
+// A unique live peer is a baseline for a confirmed comparison, never an
+// override, a target confirmation or a key for persisted measurements.
+func warpComparisonAddress(current M) string {
+	if target := warpCandidateAddress(current); target != "" {
+		return target
+	}
+	if !yes(current["connected"]) || str(current["override"]) != "" || str(current["endpoint_address"]) != "" {
+		return ""
+	}
+	// We must also know how to restore the original automatic settings.
+	switch str(current["protocol"]) {
+	case "MASQUE":
+		switch str(current["masque_options"]) {
+		case "h3-only":
+			if str(current["transport"]) != "MASQUE UDP" {
+				return ""
+			}
+		case "h2-only", "h3-with-h2-fallback":
+		default:
+			return ""
+		}
+	case "WireGuard":
+	default:
+		return ""
+	}
+	peer := str(current["observed_endpoint_address"])
+	host, _, err := net.SplitHostPort(peer)
+	if err != nil || host != str(current["endpoint"]) || !endpointValid(peer) ||
+		str(current["transport"]) != warpProtocolTransport(scoutProtocol(current)) {
+		return ""
+	}
+	return peer
+}
+
 func warpMetricKey(current M) (string, string) {
 	if !yes(current["connected"]) {
 		return "", ""

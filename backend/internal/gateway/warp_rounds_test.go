@@ -40,6 +40,27 @@ func TestWarpRoundChoiceAndBudget(t *testing.T) {
 	})
 }
 
+func TestWarpSmartDiscoveryUsesServerMonitorSwitch(t *testing.T) {
+	for _, tc := range []struct{ smart, enabled, rounds bool }{
+		{true, true, true}, {true, false, false}, {false, true, false},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			a := roundFixture(t, "162.159.198.1:443")
+			a.monitorMu.Lock()
+			obj(a.monitoringItems["warp"])["latency"] = tc.enabled
+			a.updateWarpMonitorContextLocked()
+			a.monitorMu.Unlock()
+			// Same request as a page opened before server-side scheduling.
+			req := M{"operation": "discover", "protocol": "masque", "smart": tc.smart, "deep": true, "candidate_source": "builtin"}
+			result, err := a.warpAction("/api/warp/scout", req)
+			if err != nil || yes(result["round_task"]) != tc.rounds {
+				t.Fatal(tc, result, err)
+			}
+			synctest.Wait()
+		})
+	}
+}
+
 func TestWarpRoundCancelAndMonitorOff(t *testing.T) {
 	for _, off := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
@@ -53,6 +74,10 @@ func TestWarpRoundCancelAndMonitorOff(t *testing.T) {
 			synctest.Wait()
 			view := a.warpScoutView()
 			status := obj(view["round_task"])
+			row := obj(arr(obj(view["collections"])["masque"])[0])
+			if num(row["scheduled_round_at"]) != now()+warpRoundGap {
+				t.Fatal("missing planned time", row)
+			}
 			if status["id"] != job["id"] || !strings.Contains(str(status["message"]), "1/3") {
 				t.Fatal(status)
 			}
@@ -74,7 +99,9 @@ func TestWarpRoundCancelAndMonitorOff(t *testing.T) {
 				a.jobs.mu.Unlock()
 			}
 			synctest.Wait()
-			if a.warpScoutView()["round_task"] != nil || len(a.jobs.gate) != 0 || !a.warpEvaluation.TryLock() {
+			view = a.warpScoutView()
+			if obj(arr(obj(view["collections"])["masque"])[0])["scheduled_round_at"] != nil ||
+				view["round_task"] != nil || len(a.jobs.gate) != 0 || !a.warpEvaluation.TryLock() {
 				t.Fatal("task not released")
 			}
 			a.warpEvaluation.Unlock()

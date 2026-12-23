@@ -46,7 +46,7 @@ func (a *App) observeWarpEndpoint(m M, pid, stats string) {
 		return
 	}
 	if peer := uniqueWarpPeer(sockets[proto], proto, tracks); peer != "" {
-		// Display only: do not promote an observation to a switch or metric key.
+		// A comparison can recheck this evidence; never persist it as an override.
 		m["observed_endpoint_address"] = peer
 	}
 }

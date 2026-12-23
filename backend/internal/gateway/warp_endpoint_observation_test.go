@@ -63,6 +63,39 @@ udp ESTAB 0 0 10.254.253.2:38479 162.159.198.2:1701 users:(("warp-svc",pid=42,fd
 	if str(a.warp()["observed_endpoint_address"]) != ip+":500" || len(f.calls) != calls {
 		t.Fatal("cache missed")
 	}
+	// A comparison needs enough information to restore automatic mode.
+	f.responses["warp-cli --accept-tos settings"] = "WARP tunnel protocol: MASQUE\nHTTP Version: HTTP/3 with HTTP/2 fallback"
+	a.invalidateWarp()
+	view := a.scoutStatus()
+	base := obj(view["current"])
+	if !yes(view["can_compare_current"]) || warpComparisonAddress(base) != ip+":500" ||
+		warpCandidateAddress(base) != "" || !yes(view["tunnel_only"]) || len(arr(obj(view["collections"])["masque"])) != 0 {
+		t.Fatal("expected a comparison only, without an invented candidate", view)
+	}
+	if !sameWarpBaseline(base, clone(base)) {
+		t.Fatal("unchanged baseline rejected")
+	}
+	for field, value := range (M{"connected": false, "endpoint": "162.159.198.1", "override": ip + ":443", "observed_endpoint_address": ip + ":443", "masque_options": "h3-only", "transport": "MASQUE TCP"}) {
+		changed := clone(base)
+		changed[field] = value
+		if sameWarpBaseline(base, changed) {
+			t.Fatal("comparison accepted changed evidence", field)
+		}
+	}
+	changed := clone(base)
+	changed["observed_endpoint_address"] = ip + ":443"
+	if !warpSettingsRestored(changed, base) || warpEndpointConfirmed(changed, ip+":500") {
+		t.Fatal("automatic mode must be restored without confirming the wrong port")
+	}
+	delete(changed, "observed_endpoint_address")
+	if !warpSettingsRestored(changed, base) || sameWarpBaseline(base, changed) {
+		t.Fatal("restored automatic settings do not imply a confirmed port")
+	}
+	changed = clone(base)
+	changed["masque_options"] = "unknown"
+	if warpComparisonAddress(changed) != "" {
+		t.Fatal("unknown MASQUE mode is not restorable")
+	}
 	other := strings.NewReplacer("46559", "53371", "500", "443").Replace(flow)
 	for _, tc := range []struct{ name, sockets, tracks, want string }{
 		{"same port", sockets, flow + "\n" + strings.ReplaceAll(flow, "46559", "48292"), ip + ":500"},
@@ -80,6 +113,9 @@ udp ESTAB 0 0 10.254.253.2:38479 162.159.198.2:1701 users:(("warp-svc",pid=42,fd
 			f.responses[ss], f.responses[ct] = tc.sockets, tc.tracks
 			a.invalidateWarp()
 			got := a.warp()
+			if warpComparisonAddress(got) != tc.want {
+				t.Fatal("unsafe comparison baseline", got)
+			}
 			if str(got["observed_endpoint_address"]) != tc.want || got["connected_since"] != current["connected_since"] || !yes(got["connected"]) {
 				t.Fatal(got)
 			}

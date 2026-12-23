@@ -61,12 +61,8 @@ func (a *App) scoutStatus() M {
 	current := a.warp()
 	protocol := scoutProtocol(current)
 	endpoint := warpCandidateAddress(current)
+	baseline := warpComparisonAddress(current)
 	collection := obj(m["collections"])
-	for _, values := range collection {
-		for _, v := range arr(values) {
-			obj(v)["current"] = false
-		}
-	}
 	records := M{}
 	_ = readJSON(filepath.Join(a.base, "warp-endpoint-results.json"), &records)
 	if p := str(obj(records[endpoint])["measured_protocol"]); p != "" && p != protocol {
@@ -78,7 +74,6 @@ func (a *App) scoutStatus() M {
 		for _, v := range rows {
 			r := obj(v)
 			if str(r["endpoint"]) == endpoint {
-				r["current"] = yes(current["connected"])
 				found = true
 				if speed := obj(records[endpoint]); speed["speed_at"] != nil && num(speed["speed_at"]) > num(r["speed_at"]) {
 					r["speed_kib_s"], r["speed_at"], r["speed_origin"] = speed["speed_kib_s"], speed["speed_at"], "official"
@@ -103,7 +98,7 @@ func (a *App) scoutStatus() M {
 	}
 	m["current_metrics"] = metrics
 	m["tunnel_only"] = key != "" && key != endpoint
-	m["can_compare_current"] = endpoint != ""
+	m["can_compare_current"] = baseline != ""
 	m["current"] = current
 	m["installed"] = regular(filepath.Join(a.base, "probe-tools", "warpscout"))
 	m["protocols"] = scoutProtocols
@@ -120,6 +115,7 @@ func (a *App) scoutStatus() M {
 		for _, value := range arr(collection[kind]) {
 			row := obj(value)
 			row["protocol"], row["transport"] = kind, warpProtocolTransport(kind)
+			row["current"] = kind == protocol && baseline != "" && row["endpoint"] == baseline
 			applyWarpOfficial(row, obj(official[kind+":"+str(row["endpoint"])]), guard, t)
 		}
 	}
@@ -204,7 +200,7 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 			options.deep = yes(d["deep"])
 			options.smart = yes(d["smart"]) && options.source == "builtin" && strings.TrimSpace(str(d["candidate_ranges"])) == "" && d["port"] == nil
 		}
-		if options != nil && options.smart && yes(d["complete_rounds"]) && a.warpBackground() != nil {
+		if options != nil && options.smart && a.warpBackground() != nil {
 			return a.submitWarpRounds(uiActionID(uiAction...), protocol, "", p, options)
 		}
 		job, err := a.submitUI(uiActionID(uiAction...), "WARP 优选端点发现", "warp.discover", func(ctx context.Context, j *Job) error {

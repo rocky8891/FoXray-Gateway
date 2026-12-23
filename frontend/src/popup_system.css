@@ -122,14 +122,6 @@
   margin: 0;
   justify-content: flex-start;
 }
-.warp-metric-time {
-  display: block;
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 400;
-  color: var(--muted);
-  margin-top: 4px;
-}
 .firewall-driver-picker {
   display: flex;
   align-items: flex-end;

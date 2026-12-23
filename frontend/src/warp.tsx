@@ -62,6 +62,16 @@ function warpProtocolLabel(value: unknown) {
   const key = String(value || "");
   return warpProtocolLabels[key] || key || "—";
 }
+function candidateProgress(r: Dict, profile: string) {
+  if (r.official_blocked) return "暂停切换";
+  if (r.history_error) return "历史不可用";
+  if (r.official_ok === false) return "需手动复验";
+  if (r.probe_profile !== profile) return "待复测";
+  const rounds = Number(r.verified_rounds || 0);
+  const label = r.recommended ? (r.current || r.official_ok ? "推荐" : "独立预选")
+    : r.eligible ? "备用" : rounds >= 3 || r.rounds_stale ? "待复测" : "分时验证";
+  return label + " " + rounds + "/3";
+}
 function formatWarpTransport(current: Dict) {
   const tr = String(current.transport || "");
   if (tr === "MASQUE TCP" || tr === "MASQUE UDP" || tr === "WireGuard UDP") return tr;
@@ -151,6 +161,7 @@ export function WarpPage({ act }: { act: Act }) {
   const roundTask = record(scout.data?.round_task);
   const roundId = String(roundTask.id || "");
   const [stoppingRounds, setStoppingRounds] = useState(false);
+  const [showApplyReason, setShowApplyReason] = useState(false);
   const cancelRounds = async () => {
     if (!roundId || stoppingRounds) return;
     setStoppingRounds(true);
@@ -241,7 +252,7 @@ export function WarpPage({ act }: { act: Act }) {
   const effectiveProtocol = candidateProtocol !== "all" ? candidateProtocol : protocol;
   const orderedProtocols = [activeProtocol, ...warpProtocolOrder.filter((p) => p !== activeProtocol)];
   const collections = record(scout.data?.collections);
-  const probeProfile = scout.data?.probe_profile || "official-sni-v1";
+  const probeProfile = String(scout.data?.probe_profile || "official-sni-v1");
   const passedProbe = (r: Dict) => r.durable === true && r.probe_profile === probeProfile;
   const sourceRows = orderedProtocols
       .flatMap((proto) =>
@@ -262,15 +273,28 @@ export function WarpPage({ act }: { act: Act }) {
       : [discoveryProtocol === "wg" ? 2408 : 443];
   const candidates = list(collections[effectiveProtocol]);
   const recommendation = candidates.find(r=>r.recommended);
-  const progress = Math.max(0,...candidates.filter(r=>!r.official_blocked && r.probe_profile===probeProfile).map(r=>Number(r.verified_rounds || 0)));
+  const progress = Math.max(0, ...candidates.filter(r => r.can_complete_rounds).map(r => Number(r.verified_rounds || 0)));
   const candidateError = failure || scout.error;
   const guard = record(record(scout.data?.official_guards)[effectiveProtocol]);
   const missingBaseline = scout.data?.can_compare_current === false;
   const canComplete = candidates.some(r => r.can_complete_rounds);
+  const applyReason = busy ? "请等待当前操作完成"
+    : scout.error ? "候选状态读取失败，请刷新重试"
+    : !scout.data ? "正在读取候选状态"
+    : !current.connected ? "请先连接 WARP 隧道"
+    : effectiveProtocol !== activeProtocol ? "请切回当前隧道协议 " + warpProtocolLabel(activeProtocol)
+    : guard.unavailable ? "无法读取官方连接记录，已暂停切换"
+    : guard.until ? "协议保护中，暂停切换至 " + timestamp(guard.until)
+    : missingBaseline ? "无法确认当前端点或回退设置，暂不能安全对比"
+    : roundId ? "正在自动复测，请等待本轮任务完成"
+    : recommendation?.current ? "当前端点排名第一，无需切换"
+    : !recommendation ? canComplete ? "分时验证 " + progress + "/3，可在行菜单选择「自动补齐验证」"
+      : "没有近期连续三轮达标的候选，请运行智能优选"
+    : "";
   let candidateStatusText = scout.data?.latency_enabled === false
     ? "延迟监控已关闭，仅执行单次检测"
-    : canComplete ? "可在行菜单选择「自动补齐验证」"
-    : progress>0 && progress<3 ? `分时验证 ${progress}/3 · 请重新检测符合条件的候选` : "暂无符合条件的近期结果，请运行智能优选";
+    : canComplete ? `分时验证 ${progress}/3 · 可在行菜单选择「自动补齐验证」`
+    : "暂无符合条件的近期结果，请运行智能优选";
   if (recommendation?.current) {
     candidateStatusText = "当前端点排名第一";
   } else if (recommendation) {
@@ -507,29 +531,29 @@ export function WarpPage({ act }: { act: Act }) {
             description={<ul><li><strong>连接管理：</strong>连接或断开当前官方 WARP 隧道。</li><li><strong>当前端点：</strong>优先显示客户端报告的地址和端口。仅报告 IP 时，从 WARP 双向连接中识别端口，无法唯一确认时只显示 IP。</li><li><strong>检测项目：</strong>RTT 和丢包经隧道探测 1.1.1.1。真延迟使用设置中的 HTTP(S) 目标，速度使用下载地址。</li><li><strong>操作方式：</strong>左侧按钮执行检测，右侧调整项目。首次全选，之后记住上次选择，运行时可取消。</li></ul>}
           />
           <div className="service-control-frame">
-            <div className="warp-status tunnel-state-tiles">
+            <dl className="service-values tunnel-state-tiles">
               <div>
-                <span className="small muted">当前状态</span>
-                <strong className={current.connected ? "accent" : "fair"}>
+                <dt>当前状态</dt>
+                <dd className={current.connected ? "accent" : "fair"}>
                   {current.connected ? "已连接" : text(current.state)}
-                </strong>
+                </dd>
               </div>
               <div>
-                <span className="small muted">{peer.label}</span>
-                <strong className={current.connected && peer.value && !peer.configured ? "accent" : "muted"} title={peer.hint}>
+                <dt>{peer.label}</dt>
+                <dd className={current.connected && peer.value && !peer.configured ? "accent" : "muted"} title={peer.hint}>
                   {peer.value || "—"}
-                </strong>
+                </dd>
               </div>
               <div>
-                <span className="small muted">隧道类型</span>
-                <strong className={current.connected && formatWarpTransport(current) !== "—" ? "accent" : "muted"}>{formatWarpTransport(current)}</strong>
+                <dt>隧道类型</dt>
+                <dd className={current.connected && formatWarpTransport(current) !== "—" ? "accent" : "muted"}>{formatWarpTransport(current)}</dd>
               </div>
               <div>
-                <span className="small muted">最近确认</span>
-                <strong className={current.connected && current.checked_at ? "accent" : "muted"}>{timestamp(current.checked_at)}</strong>
+                <dt>最近确认</dt>
+                <dd className={current.connected && current.checked_at ? "accent" : "muted"}>{timestamp(current.checked_at)}</dd>
               </div>
-            </div>
-            <div className="warp-status current-warp-metrics tunnel-state-tiles">
+            </dl>
+            <dl className="service-values current-warp-metrics tunnel-state-tiles">
               {[
                 ["rtt_ms", "RTT", " ms", "rtt_at"],
                 ["loss_pct", "丢包", "%", "loss_at"],
@@ -553,37 +577,37 @@ export function WarpPage({ act }: { act: Act }) {
                     ? (Number(val) === 0 ? "accent" : Number(val) >= 20 ? "poor" : "fair")
                     : "accent";
                 return (
-                <div key={key}>
-                  <span className="small muted">{label}</span>
-                  <strong className={tone}>
-                    {val == null
-                      ? "未测"
-                      : key === "speed_kib_s"
-                        ? bandwidth(val)
-                        : text(val) + unit}
-                  </strong>
-                  <small className="warp-metric-time">
-                    检测时间：
-                    {timestamp(metricsData[timeKey])}
-                  </small>
-                  {attemptFailed && (
-                    <SettingInfo
-                      label={label + "本次检测未通过"}
-                      text={String(
-                        metricsData[
-                          (
-                            {
-                              true_latency_ms: "true_latency_error",
-                              speed_kib_s: "speed_error",
-                            } as Record<string, string>
-                          )[key]
-                        ] || "本次未获得有效结果；有数值时为上次成功记录。",
+                  <div key={key}>
+                    <dt>{label}</dt>
+                    <dd className={tone}>
+                      {val == null
+                        ? "未测"
+                        : key === "speed_kib_s"
+                          ? bandwidth(val)
+                          : text(val) + unit}
+                      {attemptFailed && (
+                        <SettingInfo
+                          label={label + "本次检测未通过"}
+                          text={String(
+                            metricsData[
+                              (
+                                {
+                                  true_latency_ms: "true_latency_error",
+                                  speed_kib_s: "speed_error",
+                                } as Record<string, string>
+                              )[key]
+                            ] || "本次未获得有效结果；有数值时为上次成功记录。",
+                          )}
+                        />
                       )}
-                    />
-                  )}
-                </div>
-              );})}
-            </div>
+                      <small className="warp-metric-time">
+                        检测时间：{timestamp(metricsData[timeKey])}
+                      </small>
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
             <div className="toolbar warp-tunnel-actions">
               <Button
                 disabled={busy || !!current.connected}
@@ -727,18 +751,18 @@ export function WarpPage({ act }: { act: Act }) {
               titleExtra={candidateError ? (
                 <ErrorLine error={candidateError} />
               ) : (
-                <span role="status">{candidateStatusText}</span>
+                <span role="status">{showApplyReason && applyReason ? applyReason : candidateStatusText}</span>
               )}
               description={
                 <>
-                  {"独立预选使用独立账号，不能保证官方客户端连通。客户端仅报告 IP 时，观测到的端口仅供查看，当前隧道的检测结果不计入候选。"}
-                  <p>MASQUE UDP 智能优选每轮最多验证 24 个端点，合并近 30 天通过检测的端点、客户端记录、内置地址及近 7 天更新的 WARP 清单，并尝试其他端口。自定义发现只使用所选来源。</p>
+                  {"独立预选不能保证官方客户端连通。客户端只报告 IP 时，手动应用推荐可使用经进程套接字与双向连接交叉确认的端口对比。切换前会再次核对。原来使用自动端点时，回退恢复自动选择，地址或端口可能变化。"}
+                  <p>MASQUE UDP 智能优选每轮最多验证 24 个端点，合并近 30 天通过检测的端点、客户端记录、内置地址及近 7 天更新的 WARP 清单，并尝试其他端口。更多菜单中的「自定义优选」只使用所选来源，「恢复上次候选列表」只交换列表，不切换隧道。</p>
                   <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
                     100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；手动检测每批最多 10 个候选。
                   </p>
-                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「一键智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「只复测此端点」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
+                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「只复测此端点」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
               }
@@ -749,29 +773,41 @@ export function WarpPage({ act }: { act: Act }) {
                   {stoppingRounds ? "取消中…" : "取消自动复测"}
                 </Button>
               ) : (
-                <Button variant="primary" disabled={busy || !scout.data?.installed} onClick={() => void action("discover",{protocol:effectiveProtocol,port:undefined,candidate_source:"builtin",smart:true,deep:true,complete_rounds:scout.data?.latency_enabled === true})}>
-                  {busy && runningOperation==="discover" ? "优选中…" : "一键智能优选"}
+                <Button variant="primary" disabled={busy || !scout.data?.installed} onClick={() => void action("discover",{protocol:effectiveProtocol,port:undefined,candidate_source:"builtin",smart:true,deep:true})}>
+                  {busy && runningOperation==="discover" ? "优选中…" : "智能优选"}
                 </Button>
               )}
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  setDiscoveryProtocol(effectiveProtocol);
-                  setDiscoveryPort(defaultPortForSource(candidateSource, effectiveProtocol));
-                  setCandidateRanges(null);
-                  setDiscoveryOpen(true);
-                }}
+              <span
+                className="warp-apply-action"
+                tabIndex={applyReason ? 0 : undefined}
+                role={applyReason ? "group" : undefined}
+                aria-label={applyReason ? "应用推荐：" + applyReason : undefined}
+                title={applyReason || undefined}
+                onMouseEnter={() => setShowApplyReason(true)}
+                onMouseLeave={() => setShowApplyReason(false)}
+                onFocus={() => setShowApplyReason(true)}
+                onBlur={() => setShowApplyReason(false)}
               >
-                <RefreshCw size={15} />
-                自定义发现
-              </Button>
-              <Button disabled={busy} onClick={() => void action("restore", { protocol: effectiveProtocol })}>
-                <RotateCcw size={15} />
-                恢复候选
-              </Button>
-              <Button disabled={busy || !current.connected || missingBaseline || !!guard.until || !!guard.unavailable || !recommendation || !!recommendation.current || effectiveProtocol!==activeProtocol} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,candidate:recommendation?.endpoint,confirmed:true,official_ok:recommendation?.official_ok})}>
-                {busy && runningOperation === "verify-best" ? "验证中…" : "验证并应用推荐"}
-              </Button>
+                <Button disabled={!!applyReason} title={applyReason || "验证并应用推荐端点"} onClick={() => setConfirm({operation:"verify-best",protocol:effectiveProtocol,candidate:recommendation?.endpoint,confirmed:true,official_ok:recommendation?.official_ok})}>
+                  {busy && runningOperation === "verify-best" ? "验证中…" : "应用推荐"}
+                </Button>
+              </span>
+              <ActionMenu label="候选端点" triggerLabel="更多" items={[
+                {
+                  label: "自定义优选", icon: <RefreshCw size={15} />, disabled: busy || !!roundId,
+                  onClick: () => {
+                    setDiscoveryProtocol(effectiveProtocol);
+                    setDiscoveryPort(defaultPortForSource(candidateSource, effectiveProtocol));
+                    setCandidateRanges(null);
+                    setDiscoveryOpen(true);
+                  },
+                },
+                {
+                  label: "恢复上次候选列表", icon: <RotateCcw size={15} />,
+                  disabled: busy || !!roundId || !list(record(scout.data?.previous)[effectiveProtocol]).length,
+                  onClick: () => void action("restore", { protocol: effectiveProtocol }),
+                },
+              ]} />
               <DetectionControl
                 label="候选端点"
                 metrics={metrics}
@@ -961,8 +997,9 @@ export function WarpPage({ act }: { act: Act }) {
                   heading: heading("quality_score","综合评分"),
                   render: r => <>
                     <strong>{Number(r.quality_score)>=0 ? text(r.quality_score) : "—"}</strong>
-                    <small className={r.recommended?"accent":undefined}>{r.official_blocked ? "暂停切换" : r.recommended ? (r.current || r.official_ok ? "推荐" : "独立预选") : r.eligible ? "备用" : r.history_error ? "历史不可用" : r.official_ok===false ? "需手动复验" : r.probe_profile!==probeProfile ? "待复测" : Number(r.verified_rounds||0)<3 ? `分时验证 ${Number(r.verified_rounds||0)}/3` : "待复测"}</small>
-                    {!r.official_blocked && !!r.next_round_at && Number(r.next_round_at)>Date.now()/1000 && <small>下次 {timestamp(r.next_round_at)}</small>}
+                    <small className={r.recommended ? "accent" : undefined}>{candidateProgress(r, probeProfile)}</small>
+                    {r.scheduled_round_at ? <small className="accent">自动复测 {timestamp(r.scheduled_round_at)}</small>
+                      : r.can_complete_rounds && !roundId ? <small>{Number(r.next_round_at) > Date.now()/1000 ? "最早可复测 " + timestamp(r.next_round_at) : "可自动补齐"}</small> : null}
                   </>,
                 },
                 {
@@ -1123,6 +1160,7 @@ export function WarpPage({ act }: { act: Act }) {
                 <p className="fair">{confirm.official_ok === false ? "上次官方验证失败。" : "目前仅通过独立探测。"}正式客户端可能无法连接，切换会暂时中断 WARP 流量。</p>
               )}
               {!!(confirm.endpoint || confirm.candidate) && <p>先在独立隧道复测建连、丢包和 3 次 HTTPS 请求。预检未通过时，当前连接保持不变。</p>}
+              {confirm.operation === "verify-best" && !current.override && <p>回退时恢复自动选点，实际地址或端口可能变化。若对比基线改变，将停止后续切换。</p>}
               <p>切换只影响隔离 WARP；失败恢复原设置，Xray 与 VPN 路由不回退。</p>
             </>
           }
