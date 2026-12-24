@@ -143,6 +143,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 	}
 	screened := 0
+	path := warpPathGuard{direct: warpDirectAlive, report: func(line string) { a.jobDetail(j, line) }}
 	var preferred []string
 	var sources map[string]string
 	if source == "builtin" {
@@ -155,7 +156,13 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		if smart && protocol == "masque" {
 			plan := a.planSmartUDP(pool, current, official, pinned, at, int(seed.Int64()))
 			sources, limitChecks = plan.sources, warpSmartLimit
-			targets, screened, err = a.screenSmartUDP(ctx, j, env, plan, pool, official, pinned, at, int(seed.Int64()))
+			if env.jsonReport {
+				path.recheck = func(target string) bool {
+					a.stage(j, "直连检查未通过 · 复核本轮已响应端点")
+					return a.warpHandshake(ctx, env, target, true)
+				}
+			}
+			targets, screened, err = a.screenSmartUDP(ctx, j, env, plan, pool, official, pinned, at, int(seed.Int64()), &path)
 			if err != nil {
 				return err
 			}
@@ -312,6 +319,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		applyWarpOfficial(r, obj(official[protocol+":"+candidate.target]), guard, now())
 		if yes(r["durable"]) {
 			reached[candidate.target] = true
+			path.control = candidate.target
 			failures = 0
 			if num(r["loss_pct"]) > 20 {
 				highLoss++
@@ -335,8 +343,10 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		if !yes(r["durable"]) {
 			failures++
-			if failures%3 == 0 && warpLikelyOffline(ctx, warpDirectAlive) {
-				return errors.New(warpOfflineMessage)
+			if failures%3 == 0 {
+				if err := path.check(ctx, "独立隧道连续 3 个验证失败"); err != nil {
+					return err
+				}
 			}
 		}
 		a.jobDetail(j, scoutResultSummary(candidate.target, mergeScoutMetrics(nil, r, []string{"latency", "loss"}), []string{"latency", "loss"}))

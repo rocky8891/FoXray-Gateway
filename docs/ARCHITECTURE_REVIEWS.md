@@ -635,3 +635,10 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - [验收方法及边界](VERIFICATION_v0.9.314.md)：环境 1 上联没有 IPv6 默认路由，不能据此确认双栈网络下的实际端点质量。独立探测、实际切换耗时和新端点命中率需要在相同线路、多轮任务下比较。
 
 - 环境 1 已应用 6514f4f，独立 DNS 及管理程序均为 0.9.314，业务、接管与监控续写验证通过。候选快照和独立服务进程未变。现场记录见[部署与回退](DEPLOYMENT_v0.9.314.md)。
+
+### 2026-12-24 · v0.9.314 环境 1 智能优选误判与任务详情（工作区，未部署）
+
+- 北京时间 13:23:18–13:23:47，手动 warp.rounds 记录 32 个候选，快速握手 13/19，慢测未执行，没有入围和完整隧道验证记录。[screenSmartUDP](../backend/internal/gateway/warp_screen.go) 的初筛触发阈值为连续 4 次失败，与 [discoverWarp](../backend/internal/gateway/warp_discovery.go) 的连续 3 个完整验证失败共用错误文案。当天该分钟未写入 warp_quality，原 UDP 19、TCP 2 个候选仍在。
+- 13:23:58 结束的 WARP 分钟桶收发均非零。13:27 复核官方客户端 Connected / healthy；按 directDialer 同一出口、SO_MARK 65743、1.6 秒超时和 350 毫秒间隔，1.1.1.1 与 8.8.8.8 的 TCP 443 两轮均超时，223.5.5.5 的 TCP 443 两轮均约 6 ms。对照地址只用于现场诊断。不能据此认定任务时段完全断网，也无法还原各次握手未响应的网络原因。
+- 工作区：支持分段的智能 MASQUE UDP 使用当次已成功端点再次独立握手，避免把固定 TCP 目标不可达等同于 WARP 不可用。旧错误保留。Linux 隔离环境 go test ./internal/gateway -run 'TestWarp|TestScout|TestDiscover' 通过（回退计划文件要求 UID 0，使用 unshare -Ur）。模拟 13/19 复核通过后完成 32 个，验证真实失败、无对照、恢复与取消。
+- [任务详情](../frontend/src/task_center.tsx) → /api/operations/{id}：日志按需展开，同正文去重，不同正文保留。正式构建 + Chromium 模拟 API 验证 1440、390、320 px，覆盖键盘展开、复制反馈（模拟剪贴板）、跨日、长日志、收起和返回。线上未重跑优选或切换，实际端点复核效果待验。

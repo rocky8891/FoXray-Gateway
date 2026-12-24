@@ -1,5 +1,5 @@
 import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Download } from "lucide-react";
 
 export function SortIcon({ size = 16 }: { size?: number }) {
   return (
@@ -281,9 +281,11 @@ export function ExportButton<T>({
 export function CopyButton({
   text,
   label = "复制详情",
+  iconOnly = false,
 }: {
   text: string;
   label?: string;
+  iconOnly?: boolean;
 }) {
   const [status, setStatus] = useState("");
   useEffect(() => {
@@ -319,13 +321,18 @@ export function CopyButton({
   return (
     <button
       type="button"
-      className="button secondary copy-details"
+      className={`button ${iconOnly ? "ghost" : "secondary"} copy-details`}
+      title={iconOnly ? status || label : undefined}
+      data-control-icon={iconOnly || undefined}
+      data-control-size={iconOnly ? "compact" : undefined}
       aria-label={status || label}
       disabled={!text}
       onClick={() => void copy()}
     >
-      <Copy size={14} />
-      <span role="status">{status || label}</span>
+      {iconOnly && status ? (
+        status === "已复制" ? <Check className="accent" /> : <CircleAlert className="poor" />
+      ) : <Copy size={14} />}
+      <span role="status" className={iconOnly ? "copy-feedback-hidden" : undefined}>{status || label}</span>
     </button>
   );
 }

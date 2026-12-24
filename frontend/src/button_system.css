@@ -188,6 +188,7 @@ header .header-tools .task-center-trigger {
   }
   :is(tbody td, .resource-pagination, .service-overview-pagination) :is(.button, button.page-number):not(.firewall-stat-button),
   .task-center-footer .button[data-control-size="compact"],
+  .task-detail-heading .button[data-control-size="compact"],
   .modal > .modal-heading > .button:not(.firewall-stat-button) {
     --control-height: var(--button-height-compact) !important;
   }
@@ -198,6 +199,14 @@ header .header-tools .task-center-trigger {
   :is(.node-title-tools, .subscription-card-heading) .row-action-menu > .more-actions-trigger {
     --control-height: var(--card-meta-height) !important;
   }
+}
+
+.copy-feedback-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Shared inline text-action link button used across tables, notices, modals and diagnostics. */

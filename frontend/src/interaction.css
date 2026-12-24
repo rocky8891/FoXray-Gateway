@@ -192,7 +192,50 @@
 .dns-live-node:is(:focus,:focus-visible,[aria-pressed=true]) span{white-space:normal!important;overflow-wrap:anywhere;overflow:visible!important}
 .dns-live-node:is(:focus,:focus-visible,[aria-pressed=true]){position:relative;z-index:2;min-height:max-content;background:var(--card)}
 .task-brief{font-size:12px}
-.task-linked-log{border-top:1px solid var(--line);padding-block:8px;overflow-wrap:anywhere}
+.task-center-panel .task-inline-detail { padding: 0 var(--panel-padding) var(--panel-padding); }
+.task-center-panel .task-detail-heading {
+  flex-wrap: nowrap;
+  margin: 0 0 var(--group-gap);
+  gap: 8px;
+}
+.task-detail-heading > strong { max-height: 3lh; overflow: auto; white-space: normal; text-wrap: balance; }
+.task-inline-detail .task-result-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--group-gap);
+  font-size: 13px;
+  line-height: 20px;
+}
+.task-result-detail > * { flex: none; }
+.task-result-detail p { margin: 0; white-space: pre-wrap; }
+.task-detail-summary, .task-linked-log, .task-detail-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.task-detail-line, .task-detail-line strong, .task-time {
+  display: flex;
+  align-items: center;
+  gap: var(--button-gap);
+}
+.task-detail-line { justify-content: space-between; flex-wrap: wrap; }
+.task-time { flex-wrap: wrap; row-gap: 0; font-variant-numeric: tabular-nums; }
+.task-time, .task-linked-log .muted { font-size: 12px; }
+.task-detail-line .task-log-toggle {
+  min-height: var(--button-height-compact);
+  padding-inline: 6px;
+  text-decoration: none;
+}
+.task-detail-line .task-log-toggle:focus-visible { outline-offset: -2px; }
+.task-log-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.task-linked-log {
+  padding: 8px 12px;
+  background: var(--button);
+  border-radius: var(--radius);
+  gap: 4px;
+}
+.task-detail-steps { border-top: 1px solid var(--line); padding-top: var(--group-gap); }
+.task-result-detail > .button { align-self: flex-end; }
 @media(max-width:900px){.task-brief{display:none}}
 @media(pointer:coarse),(max-width:800px){
  :is(.check,td,th,.field,.settings-section) input[type=checkbox]{position:relative}

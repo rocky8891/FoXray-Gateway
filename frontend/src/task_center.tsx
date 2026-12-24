@@ -10,7 +10,9 @@ import {
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ListTodo,
@@ -35,14 +37,35 @@ export function topOperationDialog() {
     .reduce<HTMLDialogElement | null>((top, dialog) =>
       !top || Number(dialog.dataset.foxrayModalOrder || 0) >= Number(top.dataset.foxrayModalOrder || 0) ? dialog : top, null);
 }
-function TaskLog({id}:{id:string}) {
-  const result=useResource<Operation>("/api/operations/"+encodeURIComponent(id),0);
-  const row=result.data;
-  return <section className="task-linked-log">
-    <strong>{row?.action.startsWith("probe.")?"检测日志":row?.action.startsWith("diagnostic.")?"诊断日志":"操作记录"}</strong>
-    <ErrorLine error={result.error}/>
-    {row?<><p>{timestamp(row.time)} · {row.action} · {statusLabel(row.status)}</p><p>{row.message}</p></>:result.loading&&"读取中…"}
-  </section>;
+function TaskLog({ id, task }: { id: string; task: Task }) {
+  const result = useResource<Operation>("/api/operations/" + encodeURIComponent(id), 0);
+  const row = result.data;
+  const duplicate = row && (row.message === task.message || row.message === task.title + "：" + task.message);
+  return (
+    <section className="task-linked-log" aria-label="关联日志">
+      <ErrorLine error={result.error} />
+      {row ? <>
+        <div className="task-detail-line">
+          <strong>{row.action.startsWith("probe.") ? "检测日志" : row.action.startsWith("diagnostic.") ? "诊断日志" : "操作记录"}</strong>
+          <span className={statusClass(row.status)}>{statusLabel(row.status)}</span>
+        </div>
+        <p className="muted">{timestamp(row.time)} · {row.action}</p>
+        {!duplicate && <p>{row.message}</p>}
+      </> : result.loading && <span role="status">读取中…</span>}
+    </section>
+  );
+}
+function TaskTime({ task }: { task: Task }) {
+  const { started, finished } = task;
+  if (!finished) return <p className="muted">开始 {timestamp(started)}</p>;
+  const end = new Date(finished * 1000);
+  const sameDay = started > 0 && new Date(started * 1000).toDateString() === end.toDateString();
+  return (
+    <p className="task-time muted">
+      <span>{timestamp(started)}</span>
+      <span>至 {sameDay ? end.toLocaleTimeString("zh-CN", { hour12: false }) : timestamp(finished)}</span>
+    </p>
+  );
 }
 type Detail = { task: Task } | { notice: OperationNotice };
 const visibleTask = (task: Task) =>
@@ -403,14 +426,14 @@ export function Tasks({
             {detail ? (
               <div className="task-inline-detail">
                 <div className="task-detail-heading">
+                  <Button variant="ghost" size="compact" title="返回列表" ariaLabel="返回列表" onClick={() => setDetail(null)}><ArrowLeft /></Button>
                   <strong>
                     {"task" in detail
                       ? detail.task.title
                       : detail.notice.operation || "执行结果"}
                   </strong>
-                  <Button onClick={() => setDetail(null)}>返回列表</Button>
-                  {topDialog && <Button variant="ghost" onClick={() => setOpen(false)} title="关闭任务详情"><X size={16} /></Button>}
                   <CopyButton
+                    iconOnly
                     text={
                       "task" in detail
                         ? JSON.stringify(
@@ -424,6 +447,7 @@ export function Tasks({
                           )
                     }
                   />
+                  {topDialog && <Button variant="ghost" size="compact" onClick={() => setOpen(false)} title="关闭任务详情" ariaLabel="关闭任务详情"><X /></Button>}
                 </div>
                 {"task" in detail ? (
                   (() => {
@@ -431,21 +455,30 @@ export function Tasks({
                       tasks.find((t) => t.id === detail.task.id) || detail.task;
                     return (
                       <div className="task-result-detail">
-                        <p className={statusClass(task.status)}>
-                          {statusLabel(task.status)}
-                        </p>
-                        <p className="small muted">
-                          开始 {timestamp(task.started)}
-                          {task.finished
-                            ? " · 结束 " + timestamp(task.finished)
-                            : ""}
-                        </p>
-                        <p>{task.message}</p>
-                        {task.log_id && <Button onClick={()=>setLinked(linked?"":task.log_id!)}>{linked?"收起关联日志":"查看关联日志"}</Button>}
-                        {linked && <TaskLog key={linked} id={linked}/>}
-                        {(task.details || []).map((line, i) => (
-                          <p key={i}>{line}</p>
-                        ))}
+                        <div className="task-detail-summary">
+                          <div className="task-detail-line">
+                            <strong className={statusClass(task.status)}>
+                              <StatusIcon status={task.status} />{statusLabel(task.status)}
+                            </strong>
+                            {task.log_id && (
+                              <button type="button" className="link-button task-log-toggle"
+                                aria-expanded={linked === task.log_id}
+                                aria-label={linked === task.log_id ? "收起关联日志" : "查看关联日志"}
+                                onClick={() => setLinked(linked ? "" : task.log_id!)}>
+                                关联日志<ChevronDown size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                          <TaskTime task={task} />
+                          {task.message && <p>{task.message}</p>}
+                        </div>
+                        {linked && linked === task.log_id && <TaskLog key={linked} id={linked} task={task} />}
+                        {!!task.details?.length && (
+                          <section className="task-detail-steps">
+                            <strong>执行明细</strong>
+                            {task.details.map((line, i) => <p key={i}>{line}</p>)}
+                          </section>
+                        )}
                         {task.status === "running" && (
                           <Button
                             variant="danger"

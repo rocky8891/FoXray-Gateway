@@ -948,9 +948,6 @@ header .brand .brand-logo, header nav .nav-home-fox-icon {
 }
 .overview-side-tools .home-header-toggle svg, header .brand .brand-logo { overflow: visible; }
 .overview-side-tools button.home-header-toggle svg { width: 27px !important; height: 29px !important; flex: none; }
-.task-detail-heading { display: flex; flex-wrap: wrap; }
-.task-detail-heading > strong { flex: 0 0 100%; order: -1; white-space: normal; overflow-wrap: anywhere; }
-.task-detail-heading > .button:last-child { margin-left: auto; }
 .monitor-items-settings .host-metric-settings { padding: 0; margin: 16px 0 0; }
 .monitor-items-settings > .save-group-footer { margin-top: 16px; }
 .host-monitor-page :is(.host-runtime-panel,.host-history-charts>.panel,.host-connections-wrap>.panel) {

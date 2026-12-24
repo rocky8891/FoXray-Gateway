@@ -143,8 +143,7 @@ func (p *warpSmartPlan) rotate(c warpCoverage, pool warpRechecks, official M, at
 	p.targets = next
 }
 
-// Detect a probable outage only after consecutive endpoint failures and two
-// failed checks to independent HTTPS services. Never use this signal to score.
+// These are TCP connects, not HTTPS requests or proof of WARP reachability.
 func warpDirectAlive(ctx context.Context) bool {
 	child, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
 	defer cancel()
@@ -173,7 +172,33 @@ func warpLikelyOffline(ctx context.Context, check func(context.Context) bool) bo
 	return !check(ctx) && ctx.Err() == nil
 }
 
-const warpOfflineMessage = "连续建隧失败，两个独立直连目标连续两轮均不可达，疑似断网；提前结束，保留原候选与隧道"
+// A route may block both TCP targets but still carry MASQUE. Keep a control
+// from this job only. A fresh handshake may veto an outage, never earn points.
+type warpPathGuard struct {
+	control string
+	direct  func(context.Context) bool
+	recheck func(string) bool
+	report  func(string)
+}
+
+func (g *warpPathGuard) check(ctx context.Context, stage string) error {
+	if !warpLikelyOffline(ctx, g.direct) {
+		return ctx.Err()
+	}
+	reason := stage + "，两个直连目标连续两轮 TCP 连接失败"
+	if g.control != "" && g.recheck != nil {
+		ok := g.recheck(g.control)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if ok {
+			g.report(reason + "；本轮已响应端点再次握手成功，继续优选")
+			return nil
+		}
+		reason += "，本轮已响应端点再次握手失败"
+	}
+	return fmt.Errorf("%s；提前结束，保留原候选与隧道", reason)
+}
 
 func warpPassLine(label string, passed, total int) string {
 	if total == 0 {
@@ -212,7 +237,7 @@ func (s *udpScreen) summary() string {
 	return fmt.Sprintf("%s；%s；握手有响应端口：%s；同端口暂缓 %d 个。未通过表示本次未确认握手，不等于永久不可用", warpPassLine("快速握手", s.fastOK, s.fast), warpPassLine("慢速补测", s.slowOK, s.slow), firstNonempty(strings.Join(ports, "、"), "无"), s.skipped)
 }
 func (s *udpScreen) run(ctx context.Context, targets []string, sources map[string]string, pinned string,
-	attempt func(string, bool) bool, offline func() bool) ([]string, error) {
+	attempt func(string, bool) bool, path *warpPathGuard) ([]string, error) {
 	s.ports = map[string]bool{}
 	tries := map[string]int{}
 	s.passed = map[string]bool{}
@@ -250,6 +275,7 @@ func (s *udpScreen) run(ctx context.Context, targets []string, sources map[strin
 		}
 		if ok {
 			s.fastOK++
+			path.control = t
 			s.ports[port] = true
 			s.ports[familyPort] = true
 			s.passed[t] = true
@@ -259,8 +285,10 @@ func (s *udpScreen) run(ctx context.Context, targets []string, sources map[strin
 				retries = append(retries, t)
 			}
 			streak++
-			if streak%4 == 0 && offline() {
-				return nil, fmt.Errorf("%s", warpOfflineMessage)
+			if streak%4 == 0 {
+				if err := path.check(ctx, "快速握手连续 4 次未响应"); err != nil {
+					return nil, err
+				}
 			}
 		}
 		tries[familyPort]++
@@ -283,6 +311,7 @@ func (s *udpScreen) run(ctx context.Context, targets []string, sources map[strin
 		s.slow++
 		if attempt(t, true) {
 			s.slowOK++
+			path.control = t
 			s.ports[port] = true
 			s.ports[familyPort] = true
 			s.passed[t] = true
@@ -301,7 +330,7 @@ func (s *udpScreen) run(ctx context.Context, targets []string, sources map[strin
 	return result, nil
 }
 
-func (a *App) screenSmartUDP(ctx context.Context, j *Job, env scoutProbeEnvironment, plan warpSmartPlan, pool warpRechecks, official M, pinned string, at int64, seed int) ([]string, int, error) {
+func (a *App) screenSmartUDP(ctx context.Context, j *Job, env scoutProbeEnvironment, plan warpSmartPlan, pool warpRechecks, official M, pinned string, at int64, seed int, path *warpPathGuard) ([]string, int, error) {
 	visits := a.udpCoverage(at)
 	routes := map[string]bool{}
 	plan.rotate(visits, pool, official, at, seed, func(t string) bool {
@@ -339,7 +368,7 @@ func (a *App) screenSmartUDP(ctx context.Context, j *Job, env scoutProbeEnvironm
 		}
 		passed[t] = ok
 		return ok
-	}, func() bool { return warpLikelyOffline(ctx, warpDirectAlive) })
+	}, path)
 	a.jobDetail(j, s.summary())
 	if err != nil {
 		return nil, len(plan.targets), err
