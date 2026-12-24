@@ -585,3 +585,7 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - saveXraySettingsLocked → proxyControlConfigLocked → auditProxyApply 按出口 ID 判断。切换等待时间与出口变更保持一致；仅改变代理/私有 DNS 上游不重建已接管的 Xray。legacyReapplySQL 仅识别有明确原、目标且相同的成功行，历史失败及缺字段的记录继续可查。
 - submitTask → auditWithID → loadTaskReads / queryTaskHistory：实时和历史同用 logReadSQL，事务确认后刷新；任务列表按任务 ID 合并，筛选未读 error。核验方法见 [v0.9.311 验收](VERIFICATION_v0.9.311.md)。旧审计不能还原具体改动，耗时不可从服务停启时刻反推。
+
+### 2026-12-24 · v0.9.311 环境 1 上线复核
+
+- 管理与独立 DNS 切至 8ec7e13，转发进程未重启。只读执行已部署版本的 legacyReapplySQL 对照操作库，原 71 条中命中 67 条同出口成功，余下 4 条均为已读。任务失败阅读状态核对以已加载范围为限。见[验收](VERIFICATION_v0.9.311.md)及[部署回退](DEPLOYMENT_v0.9.311.md)。
