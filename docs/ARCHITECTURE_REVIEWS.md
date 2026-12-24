@@ -594,3 +594,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - 复核 v0.9.311：warp.tsx 将三类 collections 合并后先选完整筛选结果，Table 内才分页，导致 29 条选中超出原 scan 上限。环境 1 只读查看到 10 条旧版 WireGuard UDP 候选，均无建隧和有效指标。discoverWarp 只在成功时替换对应协议的列表，整轮失败保留原候选。旧口径失败地址可供复测，不能直接参与推荐；不能由旧失败推断当前可用性。
 - v0.9.312 WarpPage → usePagination → Table 共用页切片，显式跨页使用筛选键快照。warpAction → scanWarpTargets 在探测锁内核对候选，按 10 个一批分协议保存历史。warpScoutView 与 pruneWarpSelection 共用资格判定，提交前用最新客户端状态和检测时间校验，不写入视图派生字段。见[本地验收和未测项](VERIFICATION_v0.9.312.md)。
+
+### 2026-12-24 · v0.9.312 环境 1 上线复核
+
+- 8bd8374 已部署。WARP 三类候选共 39 条，升级前后文件摘要一致；真实检测、批量清理和端点切换未在生产触发。线上资源与本地正式构建一致。见[验收](VERIFICATION_v0.9.312.md)及[回退](DEPLOYMENT_v0.9.312.md)。
+- 复核 history_intervals.go：storeMeasurementAt 在当前汇总窗口内沿用历史行的 t，storeLatencyStats 更新实际采样时间。升级后 WireGuard ICMP 和 WARP 均出现代表点早于进程启动、采样仍在继续的情况。核验续写时按服务与节点检查 latency_stats.last，不能只统计启动后 samples 或 icmp_samples 的新增行数。
