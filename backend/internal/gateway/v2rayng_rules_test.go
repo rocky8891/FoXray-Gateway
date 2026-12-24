@@ -20,7 +20,7 @@ func TestV2rayNGPresetRulesValidate(t *testing.T) {
 		rows := presets[profile]
 		if profile == "gfwlist" && len(rows) == n {
 			// Supply example subscription results for the two template slots.
-			for i, layer := range map[int]string{2: "direct_exception", 7: "public_list"} {
+			for i, layer := range map[int]string{2: "direct_exception", 8: "public_list"} {
 				r := obj(rows[i])
 				if r["layer"] != layer {
 					t.Fatalf("missing %s slot before broader rules", layer)

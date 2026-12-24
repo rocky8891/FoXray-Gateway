@@ -24,6 +24,8 @@ func main() {
 	dnsCheck := flag.Bool("dns-worker-status", false, "verify DNS worker version, policy and active listeners")
 	dnsInstall := flag.String("dns-worker-unit", "", "check, install or remove managed DNS startup units")
 	rollbackManagerUpdate := flag.Bool("rollback-manager-update", false, "run independent upgrade rollback")
+	presetMaintenance := flag.String("preset-maintenance", "", "root-only preset migration: preview, apply or rollback")
+	presetExpected := flag.String("preset-expected", "", "expected preset revision from preview")
 	captureMaintenance := flag.String("capture-maintenance", "", "root-only capture transaction: checkpoint, reconcile, verify, rollback, commit")
 	captureRecord := flag.String("capture-record", "", "private capture transaction record")
 	setupCaptureTUN := flag.Bool("setup-capture-tun", false, "set and verify scoped TUN rp_filter")
@@ -96,6 +98,17 @@ func main() {
 		if err := gateway.SetupCaptureTUN(*base, *installCaptureTUN); err != nil {
 			log.Fatal(err)
 		}
+		return
+	}
+	if *presetMaintenance != "" {
+		if *readonly || *checkMigration {
+			log.Fatal("只读模式不能执行预置规则维护")
+		}
+		result, err := gateway.PresetMaintenance(*base, *presetMaintenance, *presetExpected)
+		if err != nil {
+			log.Fatal(err)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return
 	}
 	if *captureMaintenance != "" {

@@ -1,3 +1,4 @@
+import {ResourcePicker} from "./rule_resources";
 import { groupLabel, RuleSubscriptions } from "./rule_subscriptions";
 import type { OperationNotice } from "./task_center";
 import ngPresets from "./v2rayng_presets.json";
@@ -60,7 +61,7 @@ const ipTogglePolicy = (policy: unknown, enabled: boolean) => {
   const custom = Array.isArray(cidrs) && cidrs.length > 0;
   return { mode: enabled ? (custom ? "custom" : "default") : "off", ...(custom ? { cidrs } : {}) };
 };
-const ruleTypeLabel = (type: unknown) => type === "any" ? "any" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
+const ruleTypeLabel = (type: unknown) => type === "subscription" ? "订阅引用" : type === "any" ? "any" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
 const ruleDisplayName = (row: Dict) => {
   if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
   if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
@@ -112,11 +113,12 @@ const emptyRules: Dict[] = [];
 function templateRules(profile: unknown, exceptions: Dict[], main: Dict[], warpOnly = false): Dict[] {
   const rows: Dict[] = ngPresets[String(profile) as keyof typeof ngPresets] || [];
   if (profile !== "gfwlist") {
-    return orderRoutingRules([...rows.map(row => warpOnly && row.protocol
+    const filtered=profile==="bypass_cn"&&main.length?rows.filter(r=>!(r.type==="geosite"&&String(r.targets)==="cn")):rows;
+    return orderRoutingRules([...filtered.map(row => warpOnly && row.protocol
       ? { ...structuredClone(row), enabled: false } : structuredClone(row)), ...main]);
   }
   return rows.flatMap(row => row.layer === "direct_exception" ? exceptions :
-    row.layer === "public_list" ? main : [structuredClone(row)]);
+    row.layer === "public_list" ? (main.length?main:[{...freshRule(),name:"境外域名代理",layer:"builtin",action:"proxy",type:"geosite",targets:["geolocation-!cn"]}]) : [structuredClone(row)]);
 }
 const extraTemplates: Dict[] = [
   { name: "BitTorrent 直连", type: "any", protocol: "bittorrent" },
@@ -198,7 +200,11 @@ export function CustomRulesEditor({
   const [query, setQuery] = useState("");
   const [columnFilters, setColumnFilters] = useState<Record<string,string>>({});
   const [sort, setSort] = useState<{key: string; direction: number}>();
+  const sharedLists = useResource<Dict>("/api/rulesets/resources", 0, value.some(row=>row.type==="subscription"));
+  const resourceNames = new Map(list(sharedLists.data?.items).map(r=>[String(r.id),String(r.name)]));
   const viewValue = (row: Dict, key: string) => {
+    if(key==="targets" && row.type==="subscription" && Array.isArray(row.targets))
+      return row.targets.map(id=>resourceNames.get(String(id)) || (sharedLists.loading?"加载中…":"引用不可用")).join("、");
     if (key === "name") return ruleDisplayName(row);
     if (key === "priority") return priorityOf(row);
     if (key === "layer") return groupLabel(row);
@@ -348,7 +354,7 @@ export function CustomRulesEditor({
       const records = [["优先级", "分组", "启用", "名称", "动作", "类型", "目标", "协议", "端口", "应用"]];
       for (const row of rows) {
         const targets = await loadTargets(row);
-        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), targets.join("\n") || (row.type === "any" ? "any" : ""), String(viewValue(row,"network")), String(viewValue(row,"port")), String(viewValue(row,"protocol"))]);
+        records.push([String(viewValue(row,"priority")), String(viewValue(row,"layer")), String(viewValue(row,"enabled")), ruleDisplayName(row), String(viewValue(row,"action")), String(viewValue(row,"type")), row.type==="subscription"?String(viewValue(row,"targets")):targets.join("\n") || (row.type === "any" ? "any" : ""), String(viewValue(row,"network")), String(viewValue(row,"port")), String(viewValue(row,"protocol"))]);
       }
       const cell = (value: string) => `"${(/^(?:\s*[=+\-@]|[\t\r\n])/.test(value) ? "'" + value : value).replaceAll('"', '""')}"`;
       downloadFile("Xray分流规则.csv", "\ufeff" + records.map(row => row.map(cell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
@@ -451,6 +457,10 @@ export function CustomRulesEditor({
             render: (r, i) => groupFor(r) ? (
               <button type="button" className="rule-target-link" onClick={() => setExpanded(true)}>
                 <Globe size={14}/>{groupFor(r)!.reduce((n, row) => n + Number(row.targets_count ?? (row.targets as string[])?.length ?? 0), 0).toLocaleString()} 项
+              </button>
+            ) : r.type === "subscription" ? (
+              <button type="button" className="rule-target-link" disabled={readOnly} onClick={()=>void editRule(filteredRows[i].index,r)}>
+                <Globe size={14}/><span>{String(viewValue(r,"targets"))}</span>
               </button>
             ) : r.system === "default" || r.type === "any" ? String(listText(r.targets) || "any") : (
               <button
@@ -721,7 +731,7 @@ export function CustomRulesEditor({
                 onChange={event => setEditing({ ...editing, priority: Number(event.target.value) })} />
             </Field>
             <Field label="规则分组" info="根据数据来源自动分类。分组不改变优先级。将订阅列表中的规则转为自定义后，可独立维护它的匹配目标。">
-              {!editing.row.feed_url && !["geoip","geosite"].includes(String(editing.row.type)) && ["public_list","direct_exception","builtin"].includes(ruleLayer(editing.row)) ?
+              {!editing.row.feed_url && !["geoip","geosite","subscription"].includes(String(editing.row.type)) && ["public_list","direct_exception","builtin"].includes(ruleLayer(editing.row)) ?
                 <select value={ruleLayer(editing.row)} onChange={() => setEditing({...editing,row:{...editing.row,layer:"",source:undefined,source_kind:undefined}})}>
                   <option value={ruleLayer(editing.row)}>{groupLabel(editing.row)}</option><option value="">转为自定义规则</option>
                 </select> : <input value={groupLabel(editing.row)} readOnly />}
@@ -743,7 +753,7 @@ export function CustomRulesEditor({
             <div className="routing-rule-target-field routing-rule-match-grid">
               <Field label="目标类型">
                 <select value={String(editing.row.type)} onChange={e => setEditing({ ...editing, row: { ...editing.row, type: e.target.value, targets_text: "" } })}>
-                  <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
+                  <option value="domain">域名及子域名</option><option value="ip">IP / CIDR</option><option value="any">any（不限目标）</option><option value="subscription">订阅引用</option><option value="geoip">GeoIP 标签</option><option value="geosite">GeoSite 标签</option>
                 </select>
               </Field>
               <Field label="传输协议" info="仅 WARP 模式下，不限端口的 TCP + UDP 域名/IP 规则也适用于 ICMP。ICMP 专用规则仅由 WARP 内核接管处理。"><select value={String(editing.row.network)} onChange={e => setEditing({ ...editing, row: { ...editing.row, network: e.target.value, ...(["icmp","all"].includes(e.target.value) ? { port:"", protocol:"", ...(e.target.value==="icmp" && editing.row.action==="proxy" ? { action:"warp", node_id:"" } : {}) } : {}) } })}>
@@ -757,7 +767,7 @@ export function CustomRulesEditor({
             {canBind(editing.row) && <FeedFields rule={editing.row} onChange={row=>setEditing({...editing,row})} />}
             {editing.row.type !== "any" && <div className="routing-rule-target-field">
               <Field label="目标（每行一个）">
-                {editing.row.type === "geoip" || editing.row.type === "geosite" ? (
+                {editing.row.type==="subscription" ? <ResourcePicker value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))} onChange={value=>setEditing({...editing,row:{...editing.row,targets_text:value}})}/> : editing.row.type === "geoip" || editing.row.type === "geosite" ? (
                   <GeoTagPicker key={String(editing.row.type)} kind={editing.row.type} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))}
                     onChange={value => setEditing({ ...editing, row: { ...editing.row, targets_text: value } })} />
                 ) : <textarea rows={4} value={String(editing.row.targets_text ?? listText(editing.row.targets, "\n"))} onChange={e => setEditing({ ...editing, row: { ...editing.row, targets_text: e.target.value } })} />}
@@ -834,10 +844,7 @@ export function ruleSetPresets(): Dict[] {
     name,
     profile: id,
     predefined: true,
-    source:
-      id === "global"
-        ? ""
-        : `https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/${id === "bypass_cn" ? "direct" : "proxy"}-list.txt`,
+    source: "",
     source_format: "domain-list",
     auto_update: false,
     interval_hours: 24,
@@ -916,6 +923,7 @@ export function RuleSetsEditor({
   const templates = ruleSetPresets().map(set=>warpOnly?{...set,rules:list(set.rules).map(row=>row.protocol?{...row,enabled:false}:row)}:set);
   const missingTemplates = templates.filter(template => !sets.some(set => set.id === template.id));
   const [rowFeed,setRowFeed]=useState<{set:Dict; rule:Dict} | null>(null);
+  const [feedReview,setFeedReview]=useState<{summary:string;apply:()=>void}>();
   const [updatePending, setUpdatePending] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const [updateMessage, setUpdateMessage] = useState("");
@@ -939,8 +947,16 @@ export function RuleSetsEditor({
       if(!current||stableJSON(current)!==stableJSON(set))throw new Error("更新期间规则已变化，请重试。");
       if(!Array.isArray(result.rules))throw new Error("未收到可用的订阅数据。");
       const next={...current, rules:result.rules, ...(slot==="main"? {updated:result.updated, ...(rollback?{auto_update:false}:{})} :slot==="exceptions"?{direct_exceptions_updated:result.updated,...(rollback?{exception_hours:0}:{})}:{})};
-      latest.onChange(latest.sets.map(s=>s.id===id?next:s),latest.activeID);
-      setUpdateMessage(String(set.name)+(rollback?" 已回退到上一版数据，自动更新已关闭":" 的匹配数据已更新")+"，请保存分流配置后生效。");
+      const diff=record(result.diff);
+      const summary=diff.count===undefined?"":("共 "+diff.count+" 项，新增 "+diff.added+" 项，移除 "+diff.removed+" 项。");
+      const apply=()=>{
+        const view=latestRules.current;
+        if(stableJSON(view.sets.find(s=>s.id===id))!==stableJSON(set)){setUpdateError("规则已变化，请重新预览。");return}
+        view.onChange(view.sets.map(s=>s.id===id?next:s),view.activeID);
+        setUpdateMessage(String(set.name)+(rollback?" 已回退到上一版数据，自动更新已关闭":" 的匹配数据已更新")+"。"+summary+"请保存分流配置后生效。");
+      };
+      if(diff.abnormal&&!rollback)setFeedReview({summary:summary+(Array.isArray(diff.sample)?diff.sample.join("、"):""),apply});
+      else apply();
     }catch(e){setUpdateError(errorMessage(e));}finally{setUpdatePending(false);}
   };
   const restoreRules = async (set: Dict, adding = false) => {
@@ -950,7 +966,9 @@ export function RuleSetsEditor({
     setUpdateError("");
     setUpdateMessage("");
     try {
-      const source = String(set.source || "").trim();
+      const oldSource = String(set.source || "").trim();
+      const useTags = !!set.predefined && !set.auto_update && oldSource === "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/"+(set.profile==="bypass_cn"?"direct":"proxy")+"-list.txt";
+      const source = useTags ? "" : oldSource;
       const format = source === directExceptionSource ? "gfwlist-base64" : set.source_format;
       const request = (body: Dict) => api<Dict>("/api/rulesets/update-preview", { id: set.id, profile: set.profile, ...body }).then(result => {
         if (!Array.isArray(result.rules) || !result.rules.length) throw new Error(String(result.error || "规则源未返回可用规则"));
@@ -967,11 +985,11 @@ export function RuleSetsEditor({
       if (!current || stableJSON(current) !== stableJSON(set)) throw new Error("更新期间规则集已修改，请重新恢复默认。");
       const rules = list(current.rules).filter(row => !ruleLayer(row));
       const gfw = set.profile === "gfwlist";
-      const publicRules = !source && gfw ? list(current.rules).filter(r => r.layer === "public_list")
+      const publicRules = !useTags && !source && gfw ? list(current.rules).filter(r => r.layer === "public_list")
         : list(publicList?.rules).map(row => ({ ...row, layer: "public_list" }));
-      if (gfw && !publicRules.length) throw new Error("请先配置代理规则源，或保留现有代理域名列表。");
+
       const next = withDefaultAction({ ...current, private_domain_bypass: false, private_domain_targets: undefined, private_ip_bypass: { mode: "default" },
-        ...(gfw ? {manual_order:true} : {}),
+        manual_order:true, ...(useTags?{source:"",updated:0}:{}),
         rules: [...rules, ...templateRules(set.profile, list(exceptions?.rules), publicRules, warpOnly)],
         ...(publicList ? { updated: publicList.updated, source_format: format } : {}),
         ...(exceptions ? { direct_exceptions_updated: exceptions.updated } : {}),
@@ -1209,8 +1227,8 @@ export function RuleSetsEditor({
         }}>导入到草稿</Button></div>
       </Modal>}
       {chosen && restoreOpen && <Confirm title="恢复默认规则" message={chosen.profile === "gfwlist"
-        ? "将按 GFW 模板重建预置规则和订阅，保留自定义规则及规则源设置。默认直连，需安装共享规则库。模板不阻断全部 UDP 443，沿用当前代理 QUIC 开关。保存并应用后生效。"
-        : "将恢复内置规则（含默认规则），并从当前配置的规则源重新下载。自定义规则及规则源设置保持不变。v2rayNG 模板含 UDP 443 阻断和 Geo 标签规则，需安装共享规则库。结果保存到草稿。"}
+        ? "将重建 GFW 模板，保留自定义规则和自定义源。手动更新的默认公共列表改用共享标签。默认直连，需安装共享规则库。模板不阻断全部 UDP 443，沿用当前代理 QUIC 开关。保存并应用后生效。"
+        : "重建模板并保留自定义规则。大陆白名单优先使用共享标签，不再额外阻断全部 UDP 443。结果保存到草稿。"}
         onClose={() => setRestoreOpen(false)} onConfirm={() => void restoreRules(chosen)} />}
       {chosen && systemEdit === "ip" && <PrivateIPBypassEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={policy => { change(chosen.id, "private_ip_bypass", policy); setSystemEdit(undefined); }} />}
       {chosen && systemEdit === "domain" && <PrivateDomainEditor set={chosen} onClose={() => setSystemEdit(undefined)} onSave={targets => {
@@ -1229,6 +1247,7 @@ export function RuleSetsEditor({
           else { const rule=list(set.rules).find(r=>"row-"+r.feed_id===slot); if(rule)setRowFeed({set,rule}); }
         }}
         onClose={()=>setManageSources(false)} />}
+      {feedReview && <Confirm title="订阅变化较大，确认更新草稿？" message={feedReview.summary} onClose={()=>setFeedReview(undefined)} onConfirm={()=>{feedReview.apply();setFeedReview(undefined)}}/>}
       {rowFeed && <Modal title="配置规则订阅" onClose={()=>setRowFeed(null)}>
         <div className="form-grid"><FeedFields rule={rowFeed.rule} onChange={rule=>setRowFeed({...rowFeed,rule})}/></div>
         <div className="modal-actions"><Button onClick={()=>setRowFeed(null)}>取消</Button>

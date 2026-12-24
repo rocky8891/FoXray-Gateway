@@ -41,6 +41,10 @@ func TestGeoPublishedLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for profile, rules := range presets {
+		if profile == "gfwlist" {
+			rules[2] = M{"enabled": true, "type": "domain", "network": "tcp,udp", "action": "direct", "targets": []any{"example.org"}, "layer": "direct_exception"}
+			rules[8] = M{"enabled": true, "type": "geosite", "network": "tcp,udp", "action": "proxy", "targets": []any{"geolocation-!cn"}, "layer": "builtin"}
+		}
 		cfg := M{"geo_library": lib, "route_profile": profile, "active_rule_set": "preset", "rule_sets": []any{M{"id": "preset", "explicit_rules": true, "private_domain_bypass": false, "rules": rules}}, "endpoints": []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}}
 		engine, err := a.buildEngine(cfg, M{}, "n1")
 		if err != nil {
@@ -53,8 +57,8 @@ func TestGeoPublishedLibraries(t *testing.T) {
 				block443 = true
 			}
 		}
-		if !block443 {
-			t.Errorf("%s did not compile UDP 443 block", profile)
+		if block443 != (profile == "global") {
+			t.Errorf("%s unexpected unconditional UDP 443 policy: %v", profile, block443)
 		}
 	}
 	cfg := clone(a.cfg)

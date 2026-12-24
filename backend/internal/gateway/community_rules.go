@@ -154,7 +154,7 @@ func decodeRuleSource(raw []byte, previous M) ([]any, error) {
 	for i, v := range rules {
 		r := obj(v)
 		key := feedIdentity(r)
-		if seen[key] || r["type"] == "any" {
+		if seen[key] || r["type"] == "any" || r["type"]=="subscription" {
 			return nil, errors.New("JSON 订阅需要可区分的规则 ID 或名称以及明确的目标")
 		}
 		seen[key] = true

@@ -255,6 +255,11 @@ func routingComparable(c M) M {
 	refs := M{}
 	for _, v := range activeRules(c) {
 		r := obj(v)
+		if r["type"] == "subscription" && yes(r["enabled"]) {
+			for _, v := range arr(r["targets"]) {
+				refs["resource:"+str(v)] = obj(resources(c)[str(v)])["sha256"]
+			}
+		}
 		if k := geoKind(r); k != "" && yes(r["enabled"]) {
 			refs[k] = obj(obj(c["geo_library"])[k])["sha256"]
 		}
@@ -300,7 +305,11 @@ func (a *App) previewRuleSetUpdate(ctx context.Context, draft M) (M, error) {
 		rules, err = a.downloadRuleSet(ctx, previous)
 	} else {
 		var content string
-		content, err = downloadPublicFeed(ctx, source, 2048)
+		limit := int64(2048)
+		if format == "domain-list" || format == "ip-list" {
+			limit = 8192
+		}
+		content, err = downloadPublicFeed(ctx, source, limit)
 		if err == nil {
 			rules, err = decodeRuleSource([]byte(content), previous)
 		}

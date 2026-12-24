@@ -163,7 +163,7 @@ func dnsCompileConfig(cfg M) M {
 			continue
 		}
 		selected := M{}
-		for _, k := range []string{"id", "profile", "rules", "explicit_rules", "private_domain_bypass", "private_domain_targets", "default_action"} {
+		for _, k := range []string{"id", "profile", "rules", "explicit_rules", "manual_order", "private_domain_bypass", "private_domain_targets", "default_action"} {
 			if value, ok := set[k]; ok {
 				selected[k] = value
 			}
@@ -250,6 +250,11 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 		w["_dns_policy_version"] = p.WarpVersion
 	} else {
 		w["geo_error"] = true
+	}
+	shared := map[string]*selectorIndex{}
+	x["_match"] = buildSelectors(arr(x["custom_rules"]), shared)
+	if wp, ok := w["_warp_policy"].(*warpRoutingPolicy); ok {
+		wp.indexes = buildSelectors(wp.rules, shared)
 	}
 	return &dnsRuntimePolicy{digest: id, lan: x, warp: w, enabled: p.LAN}, nil
 }

@@ -154,6 +154,17 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		if _, e := integer(d["interval"], 60, 86400); e != nil {
 			return nil, e
 		}
+		if raw, ok := d["preferred_colo"]; ok {
+			v, valid := raw.(string)
+			if !valid {
+				return nil, errors.New("数据中心无效")
+			}
+			value, err := warpDataCenter(v)
+			if err != nil {
+				return nil, err
+			}
+			d["preferred_colo"] = value
+		}
 		if d["quality_mode"] != nil && d["quality_mode"] != warpMode(d) {
 			return nil, errors.New("优选模式无效")
 		}

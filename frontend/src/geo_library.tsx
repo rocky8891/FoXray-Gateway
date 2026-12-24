@@ -281,15 +281,35 @@ export function GeoTagTargetsModal({
     </Modal>
   );
 }
+const descriptions: Record<string,string> = {
+ "cn":"中国大陆","geolocation-!cn":"非中国大陆域名","category-ads-all":"广告与追踪","category-ai-!cn":"海外 AI 服务","apple-cn":"Apple 中国区","google-cn":"Google 中国区","china-list":"大陆加速域名","private":"局域网与保留地址","google":"谷歌","apple":"苹果","microsoft":"微软","youtube":"油管","telegram":"电报","netflix":"奈飞","github":"代码托管","gfw":"GFW 清单","greatfire":"GreatFire 补充","win-update":"Windows 更新","win-spy":"Windows 隐私追踪","win-extra":"Windows 其他服务","category-games":"游戏","cloudflare":"Cloudflare 网络","openai":"OpenAI 服务"
+};
 export function GeoTagPicker({ kind, value, onChange }: { kind: Kind; value: string; onChange: (value: string) => void }) {
   const r = useResource<Dict>(`/api/rulesets/geo?kind=${kind}`, 0);
   const tags = strings(r.data?.tags);
   const selected = value.split(/\s+/).filter(Boolean);
+  const storage="foxray:favorite:"+kind;
+  const [favorites,setFavorites]=useState<string[]>(()=>{try{return strings(JSON.parse(localStorage.getItem(storage)||"[]"))}catch{return []}});
+  const [search,setSearch]=useState(""),[group,setGroup]=useState("");
+  function toggle(tag:string){
+    const next=favorites.includes(tag)?favorites.filter(t=>t!==tag):[...favorites,tag];
+    setFavorites(next);localStorage.setItem(storage,JSON.stringify(next));
+  }
+  const label=(tag:string)=>kind+":"+tag+(descriptions[tag]?" · "+descriptions[tag]:"");
+  const options=tags.filter(t=>!selected.includes(t)&&label(t).toLowerCase().includes(search.trim().toLowerCase())&&(!group||(group==="favorite"?favorites.includes(t):group==="common"?!!descriptions[t]:t.startsWith(group))));
   return <>
+    <div className="form-grid">
+     <input type="search" aria-label="搜索标签" placeholder="搜索标签或中文说明" value={search} onChange={e=>setSearch(e.target.value)}/>
+     <select aria-label="标签分类" value={group} onChange={e=>setGroup(e.target.value)}>
+      <option value="">全部标签</option><option value="favorite">我的收藏</option><option value="common">常用标签</option>
+      {kind==="geosite"&&<><option value="category-">服务分类</option><option value="geolocation-">地区分类</option></>}
+     </select>
+    </div>
     <select data-search-options aria-label="添加共享标签" value="" disabled={!tags.length} onChange={e => onChange([...new Set([...selected, e.target.value])].join("\n"))}>
-      <option value="">{r.loading ? "读取共享规则库…" : tags.length ? "选择标签" : "请先安装共享规则库"}</option>
-      {tags.filter(tag => !selected.includes(tag)).map(tag => <option key={tag} value={tag}>{kind}:{tag}</option>)}
+      <option value="">{r.loading ? "读取共享规则库…" : !tags.length?"请先安装共享规则库":options.length?"选择标签":"没有可添加的标签"}</option>
+      {options.map(tag=><option key={tag} value={tag}>{label(tag)}</option>)}
     </select>
+    {Array.from(new Set(selected)).filter(t=>tags.includes(t)).map(t=><button key={t} type="button" className="rule-set-name" aria-pressed={favorites.includes(t)} onClick={()=>toggle(t)}>{label(t)} · {favorites.includes(t)?"取消收藏":"收藏"}</button>)}
     <textarea aria-label="已选共享标签" rows={3} value={value} onChange={e => onChange(e.target.value.toLowerCase())} />
   </>;
 }

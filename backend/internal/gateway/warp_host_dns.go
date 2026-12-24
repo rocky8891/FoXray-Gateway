@@ -275,12 +275,8 @@ func warpDNSDecisionIndexed(c M, domain string) (string, M, int, error) {
 		}
 		matched := r["type"] == "any"
 		if r["type"] == "domain" {
-			for _, target := range arr(r["targets"]) {
-				if dnsDomainMatches(domain, str(target)) {
-					matched = true
-					break
-				}
-			}
+			matched = selectorHit(p.indexes, i, r, domain, "")
+
 		}
 		if matched {
 			action := str(r["action"])

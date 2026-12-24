@@ -646,3 +646,16 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 ### 2026-12-24 · v0.9.315 环境 1 部署
 
 上述改动已随 0035cee 在环境 1 生效。独立 DNS 和管理服务运行二进制、页面资源、转发、候选及监控续写见[验收记录](VERIFICATION_v0.9.315.md)。后续正常优选触发直连检查时，核对任务详情中的复核结果和完整验证阶段；保留旧任务失败原文。
+
+### 2026-12-24 · v0.9.315 Loyalsoldier 规则订阅与分流引用复核
+
+- 基于 136285d。[分流配置](../frontend/src/views.tsx)以 draftOnly 打开 [RuleSetsEditor](../frontend/src/custom_rules.tsx)；[订阅管理](../frontend/src/rule_subscriptions.tsx)枚举全局两库、每集一个主源、GFW 直连例外及有 feed_url 的独立规则。不是任意多份命名列表的全局注册表。共享库在「管理」独立预览和应用，更新计划单独保存；规则修改走「保存到草稿 → 完成编辑 → 全部保存并应用」。
+- [GeoTagPicker](../frontend/src/geo_library.tsx)展示 kind:tag，持久化裸标签。[parseGeo → resolveGeoRules](../backend/internal/gateway/geo_library.go)按内容摘要缓存并展开域名或网段，每次展开最多 100 万项，标签不接受 @ 属性。更新缺已引用标签时阻止应用。[routingPlan.dnsRules](../backend/internal/gateway/routing_plan.go)跳过 GeoIP；[lanDNSDecisionContext](../backend/internal/gateway/lan_dns.go)在专属上游和排除之后按顺序匹配，端口须空或含 53、应用协议须为空、传输协议须匹配。域名按项遍历，正则在匹配路径编译；大组重复引用存在额外开销，未测生产时延。
+- [previewFeed](../backend/internal/gateway/rule_subscription_jobs.go) → [refreshList](../backend/internal/gateway/rule_subscriptions.go) → fetchFeed → [decodeRuleSource](../backend/internal/gateway/community_rules.go) → mergeFeed。单规则限 500 项；主源每 500 项拆分，平面数据上限 250000 项，规则集总分组数另受限。[新地址草稿预览](../backend/internal/gateway/rule_sets.go)非预置、未保存主源走 2 MiB 限额，已保存常规域名主源走 8 MiB。文件名不决定阻断动作。
+- 复验：取 [上游 release 快照 3966318](https://github.com/Loyalsoldier/v2ray-rules-dat/tree/396631878a737c718bba85b87d3a4eb849fb18d9) 与同版 sha256sum 对照，两库一致。离线 Linux Go 1.27.4 临时 overlay 直接调用 parseGeo、decodeRuleSource；GeoSite 1570、GeoIP 261 个可用标签。direct-list / proxy-list / reject-list 分别解析 108159 / 27053 / 217933 项（217 / 55 / 436 组）；reject-list 文本 4577495 字节，超新地址预览限制。proxy-list 与 geolocation-!cn 字面匹配项交集 26900，不能据此认定两种文件始终等价。
+- 环境 1 仅复核已安装库摘要、订阅计划和公开标签交集。两库为默认源，分别有 GeoSite 1568、GeoIP 260 个标签，两库和两个公共主列表均手动更新。按已保存目标去重做精确交集，当前 27450 项公共代理列表包含 27449 项 geolocation-!cn。交集不等于实际命中或策略等价。未写入现场、未切换订阅或验证新版端到端应用。复验可用草稿「分流模拟」核对专用标签放在公共列表前后的 DNS 与业务结果。
+
+
+### 2026-12-24 · v0.9.316 共享资源、分流和 WARP
+
+复核 rule_resources → resolveGeoRules → routingPlan → Xray / DNS IPC / WARP，模拟走 rule_explain，ranking、补测和测速前经 orderWarpChoices。旧 DNS 投影遗漏 manual_order，已补齐。环境 1 既有代理主列表与已安装标签差 1 项、直连主列表完全一致。迁移先检查标签子集、原动作和绑定，保留差集，指纹约束并通过正常策略提交。隔离测试与生产复验方法见 [验收](VERIFICATION_v0.9.316.md)。未测极限吞吐，未以中心代码推算物理线路。

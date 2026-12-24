@@ -265,6 +265,7 @@ func (a *App) rankWarp(proto string, rows []any, policy M) {
 		}
 		return num(l["quality_score"]) > num(r["quality_score"])
 	})
+	orderWarpChoices(rows, policy)
 	if r := obj(rows[0]); yes(r["eligible"]) {
 		r["recommended"] = true
 	}

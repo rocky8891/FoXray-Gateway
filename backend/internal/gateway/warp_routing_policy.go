@@ -13,6 +13,7 @@ import (
 // WARP transports IP packets. Classify before policy routing instead of
 // capturing only web ports while sending every public DNS query to WARP.
 type warpRoutingPolicy struct {
+	indexes    []*selectorIndex
 	version    string
 	rules      []any
 	priorities []string
@@ -78,6 +79,7 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 	}
 	p := &warpRoutingPolicy{rules: resolved, priorities: priorities, geoTags: geoTags, fallback: fallback}
 	p.version = fingerprint(M{"rules": resolved, "fallback": fallback, "exclusions": c["capture_exclusions"], "bypass": c["bypass_ips"]})[:16]
+	p.indexes = buildSelectors(p.rules, map[string]*selectorIndex{})
 	return p, nil
 }
 
@@ -134,27 +136,19 @@ func (p *warpRoutingPolicy) packetDecision(cache M, target, network string, port
 		}
 		matched := r["type"] == "any"
 		if r["type"] == "ip" {
-			address, _ := netip.ParseAddr(target)
-			for _, v := range arr(r["targets"]) {
-				if ip, e := netip.ParseAddr(str(v)); e == nil && ip == address {
-					matched = true
-				}
-				if prefix, e := netip.ParsePrefix(str(v)); e == nil && prefix.Contains(address) {
-					matched = true
-				}
-			}
+			matched = selectorHit(p.indexes, idx, r, "", target)
+
 		}
 		if r["type"] == "domain" {
 			for domain, items := range cache {
 				if num(obj(items)[target]) <= now() {
 					continue
 				}
-				for _, v := range arr(r["targets"]) {
-					if dnsDomainMatches(domain, str(v)) {
-						matched = true
-						break
-					}
+				if selectorHit(p.indexes, idx, r, domain, "") {
+					matched = true
+					break
 				}
+
 			}
 		}
 		if matched {
@@ -384,13 +378,8 @@ func (a *App) rememberWarpDNS(c M, raw []byte) error {
 		if r["type"] != "domain" {
 			continue
 		}
-		matched := false
-		for _, v := range arr(r["targets"]) {
-			if dnsDomainMatches(domain, str(v)) {
-				matched = true
-				break
-			}
-		}
+		matched := selectorHit(p.indexes, i, r, domain, "")
+
 		if !matched {
 			continue
 		}
@@ -457,13 +446,8 @@ func (a *App) warpCachedDNSRules(p *warpRoutingPolicy) string {
 		}
 		addresses := map[string]float64{}
 		for domain, value := range cache {
-			matched := false
-			for _, target := range arr(r["targets"]) {
-				if dnsDomainMatches(domain, str(target)) {
-					matched = true
-					break
-				}
-			}
+			matched := selectorHit(p.indexes, i, r, domain, "")
+
 			if !matched {
 				continue
 			}

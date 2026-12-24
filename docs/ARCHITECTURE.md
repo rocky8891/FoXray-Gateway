@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.315。[部署与回退](DEPLOYMENT_v0.9.315.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.315_README.md)。
+适用版本 v0.9.316。[部署与回退](DEPLOYMENT_v0.9.316.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.316_README.md)。
 
 ## 进程与数据路径
 
@@ -13,6 +13,9 @@ flowchart LR
     M --> S[订阅预览与到期任务]
     S -->|保留本地策略并校验| P
     S --> V[(订阅状态与上一版匹配数据)]
+    S --> T[(按摘要保存的共享列表)]
+    T -->|同类引用去重| P
+    D --> I[后缀、精确域名和 CIDR 索引及预编译正则]
     M -->|启动依赖、策略准备和提交| D[foxray-dns.service]
     D -->|等待网络在线| N[network-online.target]
     M -->|配置接管| K[内核策略路由与 nftables]
@@ -342,3 +345,12 @@ WarpScout 0.19.0 以独立用户串行运行，SOCKS 监听就绪只作握手线
 [独立隧道](../backend/internal/gateway/warp_candidate_probe.go) → [真连接](../backend/internal/gateway/warp_metrics.go) → 质量、分时验证和官方验证。使用报告节点或同隧道 HTTPS trace 实测出口，只保存三字母代码，额外查询不计入延迟和成功率。任务中心复用 Job.details 展示分阶段通过率和失败分类。无新增常驻服务或数据库迁移。
 
 **v0.9.315 · 断网复核**：上图的断网复核适用于支持分段握手的 MASQUE UDP 智能优选。两处连续失败计数均按原阈值的倍数触发。两轮 TCP 直连对照均失败且本轮已有响应时，[warpPathGuard](../backend/internal/gateway/warp_screen.go) 用最近一次成功端点重新独立握手一次（最多 4.8 秒）。成功则继续当前阶段，失败或没有对照则保留原列表和隧道并结束。其他模式沿用双目标检查。取消优先，复核不进入初筛计数、覆盖记录、质量历史或推荐。任务中心按需读取关联日志，仅合并与摘要相同的正文。
+
+
+## v0.9.316 · 共享订阅、匹配与优选
+
+[共享列表](../backend/internal/gateway/rule_resources.go) GET/POST /api/rulesets/resources。geo_library.resources 保存清单和上一版本，private/rule-resources/<摘要>.txt 按内容寻址。每源 8 MiB、25 万项，最多 32 源，配置备份仍受 64 MiB 总限额；导出按清单校验当前及上一版。手动提交绑定预览摘要和原版本，定时任务复用单源互斥，到期轮询，自动更新移除超过 30% 或新增超过原总量时保留旧版。Geo 按标签数量保护，已引用标签缺失则拒绝应用。只有活动引用内容变化才需要重新加载相应路由。
+
+规则持久化稳定 ID，resolveGeoRules 同类合并，每次最多展开 100 万项。DNS IPC 只传选择器和必要元数据。独立 DNS 保留手动排序，编译阶段复用相同类型与摘要的索引；关键词仍需逐项检查。模拟对相同网络、端口和应用协议检查可证明的域名及子网覆盖，优先报告最早规则；正则和关键词不推导包含关系。模板优先共享标签，GFW 默认直连，大陆白名单默认代理。旧数据只在显式维护或恢复默认时迁移。
+
+[WARP 辅助排序](../backend/internal/gateway/warp_choices.go)：按推荐资格分组，按当前剩余最高分的 3 分窗口安排前三个位置。preferred_colo 为空不偏好，优先保持各位置质量，再参考指定中心和不同已知中心。用于已验证候选、首批补测和带宽抽样，不改质量分、冷却、三轮条件、改善阈值和官方验证。

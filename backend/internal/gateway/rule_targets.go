@@ -15,6 +15,11 @@ func compactRuleRows(value any) []any {
 			}
 		}
 		targets := arr(row["targets"])
+		if row["type"] == "subscription" {
+			copy["targets"] = clone(targets)
+			result = append(result, copy)
+			continue
+		}
 		copy["targets"] = []any{}
 		copy["targets_count"] = len(targets)
 		if len(targets) > 0 {
@@ -53,6 +58,12 @@ func (a *App) publicConfigLocked() M {
 	result := M{}
 	rules := a.publicRuleMetadataLocked()
 	for key, value := range a.cfg {
+		if key == "geo_library" {
+			lib := clone(obj(value))
+			delete(lib, "resources")
+			result[key] = lib
+			continue
+		}
 		if key == "geo_strategy" {
 			continue
 		} // Shared strategy has its own read/save endpoint.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -106,21 +107,30 @@ func (a *App) previewFeed(ctx context.Context, d M) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	before := feedItems(s, slot)
 	if err := a.refreshList(ctx, s, slot, yes(d["rollback"])); err != nil {
 		return nil, err
 	}
 	if yes(d["rollback"]) && strings.HasPrefix(slot, "row-") {
 		feedOwner(s, slot)["feed_hours"] = 0
 	}
+	diff := resourceDiff(before, feedItems(s, slot))
 	// Preserve compact references only for content supplied as a reference.
 	for i, v := range arr(s["rules"]) {
 		if len(refs) > 0 && refs[fingerprint(obj(v)["targets"])] {
 			arr(s["rules"])[i] = compactRuleRows([]any{v})[0]
 		}
 	}
-	return M{"rules": s["rules"], "updated": feedOwner(s, slot)[feedTime(slot)]}, nil
+	return M{"diff": diff, "rules": s["rules"], "updated": feedOwner(s, slot)[feedTime(slot)]}, nil
 }
 
+func feedItems(s M, slot string) []string {
+	var values []string
+	for _, r := range feedRows(s, slot) {
+		values = append(values, dnsOnlyStrings(obj(r)["targets"])...)
+	}
+	return uniq(values)
+}
 func (a *App) updateList(ctx context.Context, j *Job, key, slot string, automatic bool) error {
 	a.mu.RLock()
 	original := clone(ruleSetByID(a.cfg, key))
@@ -139,6 +149,15 @@ func (a *App) updateList(ctx context.Context, j *Job, key, slot string, automati
 		updated := clone(original)
 		if e := a.refreshList(ctx, updated, slot, false); e != nil {
 			return e
+		}
+		if automatic {
+			before, after := feedItems(original, slot), feedItems(updated, slot)
+			if yes(resourceDiff(before, after)["abnormal"]) {
+				return errors.New("订阅增删异常，请手动预览")
+			}
+			if slices.Equal(before, after) && fingerprint(feedData(feedRows(original, slot))) == fingerprint(feedData(feedRows(updated, slot))) {
+				return nil
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -227,6 +246,12 @@ func (a *App) installGeoFeed(ctx context.Context, k string, base M, b []byte) er
 	if e != nil {
 		return e
 	}
+	if previous := obj(base[k]); num(previous["tags"]) > 0 {
+		n := num(previous["tags"])
+		if float64(len(groups)) < n*0.7 || float64(len(groups)) > n*2 {
+			return errors.New("标签数量异常，请手动预览")
+		}
+	}
 	a.mutate.Lock()
 	defer a.mutate.Unlock()
 	lib := a.geoLibrary()
@@ -271,6 +296,9 @@ func (a *App) nextFeed() *feedTask {
 	for _, k := range []string{"geoip", "geosite"} {
 		consider("geo", k, num(obj(lib[k])["updated"]), num(lib[k+"_hours"]))
 	}
+	for k, v := range obj(lib["resources"]) {
+		consider("@resource", k, num(obj(v)["updated"]), num(obj(v)["hours"]))
+	}
 	for _, v := range arr(a.cfg["rule_sets"]) {
 		s := obj(v)
 		for _, slot := range listSlots(s) {
@@ -294,6 +322,9 @@ func (a *App) ruleSetLoop() {
 				done := make(chan struct{})
 				_, e := a.submitAutomatic("更新规则订阅", "rules.update", func(ctx context.Context, j *Job) error {
 					defer close(done)
+					if task.key == "@resource" {
+						return a.autoResource(ctx, task.slot)
+					}
 					if task.slot == "geoip" || task.slot == "geosite" {
 						return a.updateGeoFeed(ctx, task.slot)
 					}

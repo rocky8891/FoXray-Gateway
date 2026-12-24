@@ -1,3 +1,4 @@
+import {ResourceManager} from "./rule_resources";
 import { useState } from "react";
 import { list, record, timestamp, type Dict } from "./api";
 import { Button, ErrorLine, Modal, Table, useResource } from "./ui";
@@ -12,7 +13,7 @@ type Entry = {
 export function groupLabel(r: Dict) {
   if (r.system || r.layer === "fallback") return "系统规则";
   if (r.layer === "public_list" || r.layer === "direct_exception" || r.feed_url ||
-      r.type === "geoip" || r.type === "geosite") return "订阅规则";
+      r.type === "subscription" || r.type === "geoip" || r.type === "geosite") return "订阅规则";
   return r.layer === "builtin" ? "预置规则" : "自定义规则";
 }
 function count(row: Dict) {
@@ -50,10 +51,12 @@ export function RuleSubscriptions({ sets, readOnly, pending, error, message, con
       add("row-"+rule.feed_id,String(rule.name || "独立列表"),[rule],rule.feed_url,rule.feed_hours,rule.feed_updated);
   }
 
-  return <Modal title="规则订阅管理" wide onClose={onClose}
-    description="GeoIP 和 GeoSite 在共享规则库中独立保存。列表的手动更新和回退先写入草稿，回退后暂停该来源自动更新，保存分流配置后生效。自动更新只替换匹配数据。">
+  return <Modal className="rule-subscriptions" title="规则订阅管理" wide onClose={onClose}
+    description="共享列表和 Geo 库独立保存，应用后所有引用同步生效。规则集订阅的手动更新和回退先写入草稿，保存分流配置后生效。回退后暂停该来源自动更新。">
     <ErrorLine error={error || library.error || status.error} />
     {(pending || message) && <p className="feedback-message" role="status">{pending ? "正在校验订阅数据…" : message}</p>}
+    <ResourceManager readOnly={readOnly} sets={sets}/>
+    <div className="management-toolbar"><strong>共享规则库与规则集订阅</strong></div>
     <Table rows={rows} rowKey={r=>r.key} columnSizingKey="rule-subscriptions" columns={[
       {key:"name",label:"订阅",fixedWidth:132,render:r=>r.name},
       {key:"refs",label:"引用规则",render:r=>r.refs.length===1 ? r.refs[0] : r.refs.length ?

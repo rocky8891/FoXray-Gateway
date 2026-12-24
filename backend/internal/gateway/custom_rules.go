@@ -41,7 +41,7 @@ func validateCustomRules(c M) error {
 			return errors.New("不支持此应用协议")
 		}
 		kind := str(r["type"])
-		if kind != "domain" && kind != "ip" && kind != "geoip" && kind != "geosite" && kind != "any" {
+		if kind != "domain" && kind != "ip" && kind != "geoip" && kind != "geosite" && kind != "subscription" && kind != "any" {
 			return errors.New("规则目标类型无效")
 		}
 		targets := arr(r["targets"])
@@ -53,6 +53,12 @@ func validateCustomRules(c M) error {
 		}
 		for _, v := range targets {
 			s := str(v)
+			if kind == "subscription" {
+				if !ruleNodeID.MatchString(s) || len(targets) > 32 {
+					return errors.New("无效的订阅引用")
+				}
+				continue
+			}
 			if kind == "geoip" || kind == "geosite" {
 				if !geoTag.MatchString(s) {
 					return errors.New("共享规则标签无效")

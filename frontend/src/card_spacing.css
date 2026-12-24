@@ -463,3 +463,5 @@
   flex: 0 1 max-content;
   max-width: 100%;
 }
+
+#root .modal.rule-subscriptions > .modal-body > .management-toolbar { margin-block: 0; }

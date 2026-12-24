@@ -385,6 +385,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, http.StatusOK, M{"items": items})
 	case path == "/api/system/history":
 		writeHistoryResponse(w, r, a.host.historyContext(r.Context(), q))
+	case path == "/api/rulesets/resources":
+		writeResponse(w, 200, a.resourceView(q))
 	case path == "/api/rulesets/subscriptions":
 		writeResponse(w, 200, a.subscriptionStatus())
 	case path == "/api/rulesets/geo":
@@ -710,6 +712,8 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 			return nil, errors.New("规则源未返回有效 JSON")
 		}
 		return M{"json": raw}, nil
+	case "/api/rulesets/resources":
+		return a.updateResource(r.Context(), d, false, uiAction)
 	case "/api/rulesets/feed-preview":
 		return a.previewFeed(r.Context(), d)
 	case "/api/rulesets/geo-schedule":

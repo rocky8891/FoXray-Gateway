@@ -320,7 +320,7 @@ export function WarpPage({ act }: { act: Act }) {
   } else if (busy && runningScope === "candidate") {
     candidateStatusText = "检测进行中，完成后自动更新列表。";
   }
-  const coloOf = (r: Dict) => /^[A-Z]{3}$/.test(String(r.colo)) ? String(r.colo) : "未确认";
+  const coloOf = (r: Dict) => /^[A-Z]{3}$/.test(String(r.colo)) ? displayColo(String(r.colo)) : "未确认";
   const colos = [...new Set(sourceRows.map(coloOf))].sort();
   if (candidateColo !== "all" && !colos.includes(candidateColo)) colos.push(candidateColo);
   const queryTerm = candidateQuery.trim().toLowerCase();
@@ -872,7 +872,7 @@ export function WarpPage({ act }: { act: Act }) {
                 </AdaptiveSearch>
               </div>
               <ResetFilters
-                active={candidateQuery !== "" || candidateColo !== "all" || candidateStatus !== "all" || candidateProtocol !== "all"}
+                active={sort.key!=="rank" || candidateQuery !== "" || candidateColo !== "all" || candidateStatus !== "all" || candidateProtocol !== "all"}
                 selectedCount={selectedCount}
                 summary={[
                   candidateQuery && `搜索：${candidateQuery}`,
@@ -885,6 +885,7 @@ export function WarpPage({ act }: { act: Act }) {
                   .join(" · ")}
                 onClick={() => {
                   clearSelection();
+                  setSort({key:"rank",direction:1});
                   setCandidateQuery("");
                   setCandidateColo("all");
                   setCandidateProtocol("all");
@@ -1250,6 +1251,12 @@ export function WarpSettings({ act }: { act: Act }) {
     </div>
   );
 }
+const coloCities: Record<string,string> = {
+  LAX:"洛杉矶",SJC:"圣何塞",SFO:"旧金山",SEA:"西雅图",PDX:"波特兰",DFW:"达拉斯",ORD:"芝加哥",EWR:"纽瓦克",IAD:"华盛顿",ATL:"亚特兰大",MIA:"迈阿密",PHX:"菲尼克斯",DEN:"丹佛",YVR:"温哥华",YYZ:"多伦多",
+  HKG:"香港",TPE:"台北",KHH:"高雄",NRT:"东京",KIX:"大阪",FUK:"福冈",ICN:"首尔",SIN:"新加坡",MNL:"马尼拉",BKK:"曼谷",KUL:"吉隆坡",CGK:"雅加达",BOM:"孟买",DEL:"新德里",SGN:"胡志明市",HAN:"河内",
+  SYD:"悉尼",MEL:"墨尔本",AKL:"奥克兰",FRA:"法兰克福",AMS:"阿姆斯特丹",LHR:"伦敦",CDG:"巴黎",MAD:"马德里",WAW:"华沙",ARN:"斯德哥尔摩",ZRH:"苏黎世",DXB:"迪拜",GRU:"圣保罗",JNB:"约翰内斯堡"
+};
+function displayColo(c:string){return coloCities[c] ? c+" · "+coloCities[c] : c}
 function WarpPolicy({
   data,
   act,
@@ -1262,6 +1269,7 @@ function WarpPolicy({
   const original = record(data?.policy),
     [policy, setPolicy] = useState<Dict | null>(null);
   const draft = policy || original;
+  const centers = [...new Set([...Object.keys(coloCities),String(draft.preferred_colo||""),...Object.values(record(data?.collections)).flatMap(rows=>list(rows).map(r=>String(r.colo)))])].filter(c=>/^[A-Z]{3}$/.test(c)).sort();
   return (
     <Panel>
       <PageHeader
@@ -1273,6 +1281,12 @@ function WarpPolicy({
         <Field label="优选策略" hint="带宽权重：均衡 3%，稳定 0%，速度 12%。速度优先需有效带宽。每日预算仅用于发现及官方优选，设为 0 暂停这两项的下载测速。">
           <select value={String(draft.quality_mode || "balanced")} onChange={e=>setPolicy({...draft,quality_mode:e.target.value})}>
             <option value="balanced">均衡优选</option><option value="stable">稳定优先</option><option value="speed">速度优先</option>
+          </select>
+        </Field>
+        <Field label="数据中心偏好" info="质量分相差不超过 3 分时优先选择此中心，后续名额优先分散线路。无合格匹配时按质量选择，不限制地区或放宽切换门槛。">
+          <select value={String(draft.preferred_colo||"")} onChange={e=>setPolicy({...draft,preferred_colo:e.target.value})}>
+            <option value="">不限地区</option>
+            {centers.map(c=><option key={c} value={c}>{displayColo(c)}</option>)}
           </select>
         </Field>
         <Field label="选择模式" hint="自动模式每 6 小时发现新端点，间隔复测已有候选。达到相对改善阈值才会尝试切换，期间可能短暂中断。">
@@ -1312,7 +1326,7 @@ function WarpPolicy({
           setPolicy({
             auto: false,
             interval: 600,
-            quality_mode: "balanced",
+            quality_mode: "balanced", preferred_colo:"",
             daily_mib: 120,
             confirmations: 2,
             improvement: 10,

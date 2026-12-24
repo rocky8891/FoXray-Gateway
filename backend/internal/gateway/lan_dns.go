@@ -130,6 +130,7 @@ func (d *LANResolver) policySnapshot() M {
 	} else {
 		c["_dns_policy_version"] = dnsPolicyFingerprint(c)
 	}
+	c["_match"] = buildSelectors(arr(c["custom_rules"]), map[string]*selectorIndex{})
 	d.policy = c
 	d.mu.Unlock()
 	if d.app != nil {
@@ -552,19 +553,9 @@ func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, 
 		if n := str(r["network"]); n != "tcp,udp" && n != "all" && n != network {
 			continue
 		}
-		matched := r["type"] == "any"
-		for _, value := range arr(r["targets"]) {
-			if r["type"] == "domain" {
-				matched = matched || dnsDomainMatches(domain, str(value))
-			} else if r["type"] == "ip" {
-				ip := net.ParseIP(original)
-				if _, cidr, e := net.ParseCIDR(str(value)); e == nil {
-					matched = matched || cidr.Contains(ip)
-				} else {
-					matched = matched || ip != nil && ip.Equal(net.ParseIP(str(value)))
-				}
-			}
-		}
+		idx, _ := c["_match"].([]*selectorIndex)
+		matched := r["type"] == "any" || selectorHit(idx, index, r, domain, original)
+
 		if matched {
 			reason := fmt.Sprintf("分流规则 %d", index+1)
 			prio := dnsPriorityPrefix(r, "")

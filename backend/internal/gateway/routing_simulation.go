@@ -68,7 +68,11 @@ func (a *App) simulateRoute(d M) (M, error) {
 	}
 	plan := compileRoutingPlan(cfg)
 	available := enabledRuleNodes(cfg)
-	warnings := plan.conflicts(available)
+	resolved, err := a.resolveGeoRules(cfg, plan.rows)
+	if err != nil {
+		return nil, err
+	}
+	warnings := append(plan.conflicts(available), plan.coverage(resolved)...)
 	result := M{"warnings": warnings, "dns": "未提供域名", "rule": "—", "fallback": false}
 	if name != "" && ip == "" {
 		warnings = append(warnings, "未提供目标 IP，无法判断仅按 IP 或网段匹配的规则。")
@@ -96,6 +100,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 				label := "默认规则"
 				if idx >= 0 {
 					label = firstNonempty(p.priorities[idx], "域名规则")
+					result["dns_source"] = a.explainSelector(cfg, plan, resolved, label, name, ip)
 				}
 				result["dns"] = label + " · " + dnsActionLabel(act)
 			}
@@ -115,16 +120,13 @@ func (a *App) simulateRoute(d M) (M, error) {
 				result["rule"] = "默认规则"
 				if idx >= 0 {
 					result["rule"] = firstNonempty(p.priorities[idx], "内置或排除规则")
+					result["source"] = a.explainSelector(cfg, plan, resolved, str(result["rule"]), name, ip)
 				}
 			}
 		}
 		warnings = append(warnings, "仅 WARP 按智能 DNS 和输入的域名与 IP 映射推演，实际结果还取决于地址集和系统搜索域。")
 		result["warnings"] = warnings
 		return result, nil
-	}
-	resolved, err := a.resolveGeoRules(cfg, plan.rows)
-	if err != nil {
-		return nil, err
 	}
 	if name != "" {
 		tmp := &App{cfg: cfg, base: a.base}
@@ -135,6 +137,8 @@ func (a *App) simulateRoute(d M) (M, error) {
 		obs := &dnsQueryObservation{}
 		ctx := context.WithValue(context.Background(), dnsObservationContextKey{}, obs)
 		action, fb := a.lanDNSDecisionContext(ctx, c, name, resolver, dnsNet)
+		priority, _, _ := strings.Cut(obs.Rule, " · ")
+		result["dns_source"] = a.explainSelector(cfg, plan, resolved, priority, name, resolver)
 		result["dns"] = obs.Rule + " · " + dnsActionLabel(action)
 		result["fallback"] = fb
 		if resolver == "" && dnsNeedsOriginalIP(c) {
@@ -169,6 +173,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 			if result["action"] == nil {
 				chosen = act
 				result["rule"] = tag
+				result["source"] = a.explainSelector(cfg, plan, resolved, tag, name, ip)
 				result["action"] = routeActionLabel(act)
 				if act != "direct" && act != "block" && act != "warp" && act != "current" {
 					result["action"] = "代理 · " + act

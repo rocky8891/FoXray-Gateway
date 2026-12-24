@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -111,7 +112,20 @@ func pendingWarpRound(r M, mode string) bool {
 func warpRoundPlan(state M, protocol, target string, since float64, previous []warpRoundCandidate) []warpRoundCandidate {
 	mode := warpMode(obj(state["policy"]))
 	var plan []warpRoundCandidate
-	for _, v := range arr(obj(state["collections"])[protocol]) {
+	rows := arr(obj(state["collections"])[protocol])
+	if target == "" && previous == nil {
+		pool := []any{}
+		for _, v := range rows {
+			r := obj(v)
+			if num(r["true_latency_attempt_at"]) >= since && pendingWarpRound(r, mode) {
+				pool = append(pool, v)
+			}
+		}
+		sort.SliceStable(pool, func(i, j int) bool { return num(obj(pool[i])["quality_score"]) > num(obj(pool[j])["quality_score"]) })
+		orderWarpChoices(pool, obj(state["policy"]))
+		rows = pool
+	}
+	for _, v := range rows {
 		r := obj(v)
 		addr := str(r["endpoint"])
 		sample := num(r["true_latency_attempt_at"])

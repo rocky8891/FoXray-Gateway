@@ -30,14 +30,15 @@
       "layer": "direct_exception"
     },
     {
-      "name": "Apple 中国区直连",
+      "name": "Apple / Google 中国区直连",
       "action": "direct",
       "port": "",
       "network": "tcp,udp",
       "protocol": "",
       "type": "geosite",
       "targets": [
-        "apple-cn"
+        "apple-cn",
+        "google-cn"
       ],
       "enabled": true,
       "layer": "builtin"
@@ -159,9 +160,6 @@
       "layer": "builtin"
     },
     {
-      "layer": "public_list"
-    },
-    {
       "name": "GFW / GreatFire 补充",
       "action": "proxy",
       "port": "",
@@ -174,6 +172,9 @@
       ],
       "enabled": false,
       "layer": "builtin"
+    },
+    {
+      "layer": "public_list"
     },
     {
       "name": "海外服务 IP",
@@ -208,30 +209,6 @@
   ],
   "bypass_cn": [
     {
-      "name": "阻断udp443",
-      "action": "block",
-      "port": "443",
-      "network": "udp",
-      "protocol": "",
-      "type": "any",
-      "targets": [],
-      "enabled": true,
-      "layer": "builtin"
-    },
-    {
-      "name": "代理Google",
-      "action": "proxy",
-      "port": "",
-      "network": "tcp,udp",
-      "protocol": "",
-      "type": "geosite",
-      "targets": [
-        "google"
-      ],
-      "enabled": true,
-      "layer": "builtin"
-    },
-    {
       "name": "绕过局域网IP",
       "action": "direct",
       "port": "",
@@ -253,6 +230,23 @@
       "type": "geosite",
       "targets": [
         "private"
+      ],
+      "enabled": true,
+      "layer": "builtin"
+    },
+    {
+      "name": "绕过中国公共DNS域名",
+      "action": "direct",
+      "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "domain",
+      "targets": [
+        "domain:alidns.com",
+        "domain:doh.pub",
+        "domain:dot.pub",
+        "domain:360.cn",
+        "domain:onedns.net"
       ],
       "enabled": true,
       "layer": "builtin"
@@ -305,31 +299,28 @@
       "layer": "builtin"
     },
     {
-      "name": "绕过中国公共DNS域名",
+      "name": "Apple / Google 中国区直连",
       "action": "direct",
       "port": "",
       "network": "tcp,udp",
       "protocol": "",
-      "type": "domain",
+      "type": "geosite",
       "targets": [
-        "domain:alidns.com",
-        "domain:doh.pub",
-        "domain:dot.pub",
-        "domain:360.cn",
-        "domain:onedns.net"
+        "apple-cn",
+        "google-cn"
       ],
       "enabled": true,
       "layer": "builtin"
     },
     {
-      "name": "绕过中国IP",
-      "action": "direct",
+      "name": "代理Google",
+      "action": "proxy",
       "port": "",
       "network": "tcp,udp",
       "protocol": "",
-      "type": "geoip",
+      "type": "geosite",
       "targets": [
-        "cn"
+        "google"
       ],
       "enabled": true,
       "layer": "builtin"
@@ -341,6 +332,19 @@
       "network": "tcp,udp",
       "protocol": "",
       "type": "geosite",
+      "targets": [
+        "cn"
+      ],
+      "enabled": true,
+      "layer": "builtin"
+    },
+    {
+      "name": "绕过中国IP",
+      "action": "direct",
+      "port": "",
+      "network": "tcp,udp",
+      "protocol": "",
+      "type": "geoip",
       "targets": [
         "cn"
       ],

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, errorMessage, type Dict } from "./api";
 import { Button, ErrorLine, Field, Modal } from "./ui";
 
-type Result = { dns: string; fallback: boolean; action: string; rule: string; warnings: string[] };
+type Result = { source?:string; dns_source?:string; dns: string; fallback: boolean; action: string; rule: string; warnings: string[] };
 const selectors = ["rule_sets", "active_rule_set", "custom_rules", "route_profile", "dns_private_upstreams",
   "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "vpn_exclusions",
   "capture_exclusions", "bypass_ips", "block_proxy_quic", "geo_strategy"];
@@ -56,7 +56,9 @@ export function RouteSimulation({value,warp,initial,onDiagnose}:{
       {result && <div className="settings-section" aria-live="polite">
         <div><strong>DNS 分流</strong>　{result.dns}{result.fallback?" · 允许回退代理":""}</div>
         <div><strong>业务分流</strong>　{result.rule} · {result.action}</div>
-        {result.warnings.length===0 && <div className="small muted">未发现相同条件冲突。正则表达式和不同网段的交集需另行核对。</div>}
+        {result.dns_source && result.dns_source!==result.source && <div>DNS 来源　{result.dns_source}</div>}
+        {result.source && <div>命中来源　{result.source}</div>}
+        {result.warnings.length===0 && <div className="small muted">未发现明确的重复或覆盖。正则和不同协议条件的交集需另行核对。</div>}
         {result.warnings.map((w,i)=><div key={i} className="hint">{w}</div>)}
       </div>}
       {!query.domain.trim() && query.ip.trim() && <p className="hint">要继续诊断 DNS，请补充目标域名。</p>}

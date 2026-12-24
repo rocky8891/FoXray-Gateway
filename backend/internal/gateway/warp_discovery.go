@@ -357,13 +357,22 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	report()
 	reported = true
 	sort.SliceStable(rows, func(i, k int) bool { return score(obj(rows[i])) > score(obj(rows[k])) })
+	samplePool := []any{}
+	for _, item := range rows {
+		r := obj(item)
+		if warpEligible(r) {
+			r["quality_score"] = score(r)
+			samplePool = append(samplePool, r)
+		}
+	}
+	orderWarpChoices(samplePool, obj(state["policy"]))
 	// Bound automatic bandwidth checks to the three best verified tunnels, 5 MiB each.
 	policy := a.warpMonitorPolicy()
 	if yes(policy["speed_enabled"]) {
 		policy = clone(policy)
 		policy["speed_timeout"], policy["speed_size_mb"] = 5, 5
-		for i := 0; i < len(rows) && i < 3; i++ {
-			r := obj(rows[i])
+		for i := 0; i < len(samplePool) && i < 3; i++ {
+			r := obj(samplePool[i])
 			if !warpEligible(r) {
 				continue
 			}
@@ -371,7 +380,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 				a.jobDetail(j, "下载预算已用完，跳过测速")
 				break
 			}
-			a.stage(j, fmt.Sprintf("下载测速 %d / %d · 优选候选抽样", i+1, min(3, len(rows))))
+			a.stage(j, fmt.Sprintf("下载测速 %d / %d · 优选候选抽样", i+1, min(3, len(samplePool))))
 			measured := a.candidateSpeed(ctx, protocol, str(r["endpoint"]), env, policy)
 			applyScoutBandwidth(r, measured)
 		}

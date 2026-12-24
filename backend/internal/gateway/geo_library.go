@@ -188,9 +188,50 @@ func (a *App) resolveGeoRules(c M, rules []any) ([]any, error) {
 	db := map[string]map[string][]string{}
 	out := make([]any, 0, len(rules))
 	expanded := 0
+	cache := map[string][]string{}
 	for _, v := range rules {
 		r := obj(v)
 		kind := geoKind(r)
+		if r["type"] == "subscription" {
+			row := clone(r)
+			selectors := []any{}
+			seen := map[string]bool{}
+			typ := ""
+			for _, key := range arr(r["targets"]) {
+				entry := obj(resources(c)[str(key)])
+				if entry["kind"] != "domain" && entry["kind"] != "ip" {
+					return nil, fmt.Errorf("规则 %s 引用不存在的共享订阅", str(r["name"]))
+				}
+				if typ != "" && typ != entry["kind"] {
+					return nil, errors.New("同一条规则不能混合域名与 IP 订阅")
+				}
+				typ = str(entry["kind"])
+				h := str(entry["sha256"])
+				if cache[h] == nil {
+					items, err := a.resourceTargets(entry)
+					if err != nil {
+						return nil, err
+					}
+					cache[h] = items
+				}
+				expanded += len(cache[h])
+				if expanded > 1000000 {
+					return nil, errors.New("规则集引用目标超过 100 万项")
+				}
+				for _, s := range cache[h] {
+					if !seen[s] {
+						selectors = append(selectors, s)
+						seen[s] = true
+					}
+				}
+			}
+			if len(selectors) == 0 {
+				return nil, errors.New("订阅引用不能为空")
+			}
+			row["type"], row["targets"] = typ, selectors
+			out = append(out, row)
+			continue
+		}
 		if kind == "" {
 			out = append(out, v)
 			continue
@@ -287,6 +328,7 @@ func (a *App) geoViewQuery(q url.Values) M {
 		pageSize = 500
 	}
 	lib := a.geoLibrary()
+	delete(lib, "resources")
 	a.mu.RLock()
 	strategy, shared := configuredGeoStrategy(a.cfg), str(a.cfg["geo_strategy"]) != ""
 	a.mu.RUnlock()

@@ -48,6 +48,9 @@ func backupAllowed(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "app/") {
+		if key, ok := strings.CutPrefix(name, "app/private/rule-resources/"); ok && strings.HasSuffix(key, ".txt") && geoDigest.MatchString(strings.TrimSuffix(key, ".txt")) {
+			return true
+		}
 		for _, rel := range appBackupFiles {
 			if name == "app/"+rel {
 				return true
@@ -165,6 +168,7 @@ func buildConfigArchive(base, systemRoot string, serviceState func([]string) any
 	defer out.Close()
 	var names []string
 	var remaining int64 = backupLimit
+	required := map[string]string{}
 	add := func(root *os.Root, scope, name string) error {
 		full := scope + "/" + name
 		if !backupAllowed(full) || len(names) >= 2048 {
@@ -191,11 +195,32 @@ func buildConfigArchive(base, systemRoot string, serviceState func([]string) any
 		} else {
 			raw, e = readBackupFile(root, name, remaining)
 		}
-		if errors.Is(e, os.ErrNotExist) {
+		if errors.Is(e, os.ErrNotExist) && required[full] == "" {
 			return nil
 		}
 		if e != nil {
 			return fmt.Errorf("无法备份 %s，请检查文件状态或容量后重试", displayName)
+		}
+		if full == "app/config.json" {
+			var cfg M
+			if json.Unmarshal(raw, &cfg) != nil {
+				return errors.New("配置无法解析，请核对后备份")
+			}
+			for _, v := range resources(cfg) {
+				for _, entry := range []M{obj(v), obj(obj(v)["previous"])} {
+					if len(entry) == 0 {
+						continue
+					}
+					h := str(entry["sha256"])
+					if !geoDigest.MatchString(h) {
+						return errors.New("共享列表摘要无效")
+					}
+					required["app/private/rule-resources/"+h+".txt"] = h
+				}
+			}
+		}
+		if h := required[full]; h != "" && resourceHash(raw) != h {
+			return errors.New("共享列表校验失败，未生成备份")
 		}
 		remaining -= int64(len(raw))
 		w, e := out.Create(full)
@@ -209,6 +234,11 @@ func buildConfigArchive(base, systemRoot string, serviceState func([]string) any
 	}
 	for _, name := range appBackupFiles {
 		if err = add(app, "app", name); err != nil {
+			return nil, err
+		}
+	}
+	for full := range required {
+		if err = add(app, "app", strings.TrimPrefix(full, "app/")); err != nil {
 			return nil, err
 		}
 	}
