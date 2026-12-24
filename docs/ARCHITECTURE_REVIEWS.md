@@ -616,3 +616,20 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - TableSelectionHeading 在跨页全选时覆盖叠页图形，勾形来自用户提供的 SVG，外框使用独立的 --radius-checkbox；行选择和键盘焦点仍由输入框处理。未选、半选、本页单勾保留原生外观。正式构建验证结果见[验收记录](VERIFICATION_v0.9.313.md)。
 - WarpPage → 行菜单「复测」→ scan 的请求仍限当前行的协议和地址；批量选择只改变本地状态，不自动发起检测或清理。后端除版本号外没有变更。
 - 环境 1 已部署 cd3e895，HTTPS 入口、脚本及样式对应正式构建，178 个网页文件通过摘要核对；检测、清理交互只在本地模拟。候选、转发进程、接管及监控续写见[现场验收](VERIFICATION_v0.9.313.md)和[回退说明](DEPLOYMENT_v0.9.313.md)。
+
+### 2026-12-24 · v0.9.313 WARP 候选发现与 Throne 1.4.7 对照
+
+- Throne 官方 1.4.7（1df394d）[WarpWorker](https://github.com/throneproj/Throne/blob/1.4.7/src/scanner/WarpWorker.cpp)：ScanManager 读取可编辑的分协议列表，空时回退 WarpPresets。先用本机握手响应筛选端口，再分段轮流抽样，对握手成功候选通过隧道做 URLTest，只有数据验证成功才进入结果。排序先按握手未应答比例，再按成功握手中位数。对话框预选首项，应用需要用户操作。与 dev aa4d753 比对，相关的 WarpWorker、WarpPresets、warpprobe 与查找窗口无差异。
+- FoXray [discoverWarp](../backend/internal/gateway/warp_discovery.go) → [planSmartUDP](../backend/internal/gateway/warp_smart_pool.go) 合并当前、官方观测、历史、内置、订阅及端口扩展，每轮至多 24 个候选。内置 MASQUE UDP 固定三个 IPv4 入口，MASQUE TCP 另设两段候选。probeScoutCandidate 与 scoutTrueLatency 独立建隧及验证复用请求；warpRoundEvidence 分时计数，verifyWarpSelection 用官方客户端比较、恢复或保留。parseScoutJSON 可接收三字符 colo，缺失不能推定位置。
+- 复验：比较上述版本的 WarpWorker::discoverPorts、roundTargets、dataCheck、better 与 FoXray 的 warp_discovery_sources.go、warp_quality.go 和 warp_verify_best.go。握手成功率不等于业务请求成功率。仅源码核对；未实测 Throne 在本地宽带的命中率或验证其候选与 warp-svc 的兼容性。
+
+### 2026-12-24 · v0.9.313 后续开发：实时分流页取消暂停显示
+
+- [XrayPage](../frontend/src/views.tsx) → [ProxyLive / LiveLane](../frontend/src/proxy_live.tsx) → [useResource](../frontend/src/ui.tsx)：直接展示实时状态、拓扑和记录，删除顶部吸顶栏、记录跳转和冻结快照。仅激活的页签轮询观测接口，输入搜索时仍防抖；后台采集与保留设置不变。草稿和离开保护仍由配置页维护。
+- 复验：正式前端构建与配置同步检查通过。Chromium 拦截接口返回模拟数据，在 1440 和 390 px 宽度下分别打开 DNS 和代理分流，状态卡顶部无占位，三块内容之间均为 12 px。检查自动刷新、切页停止隐藏页轮询、手动刷新、搜索、路径筛选、排序、分页、详情、总开关关闭提示。修改接管模式草稿后切换两个实时页，离开模块有确认提示，取消后草稿仍保留。未连接线上服务或部署。
+
+### 2026-12-24 · v0.9.314 端点发现、实时分流与部署
+
+- v0.9.313 的 planSmartUDP → [轮换与初筛](../backend/internal/gateway/warp_screen.go) → discoverWarp → scoutTrueLatency。检查 WarpScout v0.19.0 的 runSocksCmd：独立隧道握手后才绑定回环监听，监听后仍需另外验证数据。端口响应只作排队线索；独立账号、单任务串行和官方客户端保护保持分离。轮换只记端点、次数、最后尝试时间及是否握手。无 IPv6 路由时不进入验证。
+- [候选视图](../frontend/src/warp.tsx) 以实测代码筛选，缺失显示未确认，不从地址推断。Job.details 经任务中心显示阶段比率和失败分类。代理实时分流两页随同版交付。上轮 Throne 对照仍适用于旧发现机制。
+- [验收方法及边界](VERIFICATION_v0.9.314.md)：环境 1 上联没有 IPv6 默认路由，不能据此确认双栈网络下的实际端点质量。独立探测、实际切换耗时和新端点命中率需要在相同线路、多轮任务下比较。

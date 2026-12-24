@@ -14,7 +14,7 @@ import (
 // Built-in discovery samples known WARP ingress networks.
 var warpDiscoveryNetworks = map[string][]string{
 	"wg":        {"162.159.192.0/24", "162.159.193.0/24", "162.159.195.0/24", "188.114.96.0/22"},
-	"masque":    {"162.159.198.1/32", "162.159.198.2/32", "162.159.199.1/32"},
+	"masque":    {"162.159.198.1/32", "162.159.198.2/32", "162.159.199.1/32", "162.159.199.2/32", "2606:4700:103::1/128", "2606:4700:103::2/128", "2606:4700:104::1/128", "2606:4700:104::2/128"},
 	"masque-h2": {"162.159.198.0/24", "162.159.199.0/24"},
 }
 
@@ -77,8 +77,8 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 	}
 	for _, raw := range ranges {
 		prefix, err := netip.ParsePrefix(raw)
-		if err != nil || !prefix.Addr().Is4() {
-			return nil, fmt.Errorf("无效的 IPv4 候选网段：%s", raw)
+		if err != nil || (!prefix.Addr().Is4() && !warpIPv6Candidate(prefix.Addr())) {
+			return nil, fmt.Errorf("无效的 IPv4 或 WARP IPv6 候选网段：%s", raw)
 		}
 		prefix = prefix.Masked()
 		if source == "builtin" {
@@ -98,7 +98,7 @@ func parseWarpDiscoveryOptions(data M, protocol string, port int) (*warpDiscover
 		options.networks = append(options.networks, prefix)
 	}
 	if source == "manual" && len(options.listTargets(options.entries, port)) == 0 {
-		return nil, errors.New("清单中没有符合所选协议、端口和网段的 IPv4 候选")
+		return nil, errors.New("清单中没有符合所选协议、端口和网段的公网候选")
 	}
 	return options, nil
 }
@@ -116,7 +116,7 @@ func (o *warpDiscoveryOptions) matches(address string, port int) bool {
 		return false
 	}
 	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.Is4() || !publicWarpFeedIP(ip) {
+	if err != nil || !(ip.Is4() && publicWarpFeedIP(ip) || warpIPv6Candidate(ip)) {
 		return false
 	}
 	if len(o.networks) == 0 {
@@ -140,11 +140,14 @@ func (o *warpDiscoveryOptions) listTargets(content string, port int) []string {
 			continue
 		}
 		address := strings.Trim(fields[0], `"`)
-		if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
+		if ip, err := netip.ParseAddr(address); err == nil && (ip.Is4() || warpIPv6Candidate(ip)) {
 			if port == 0 {
 				continue
 			}
 			address = net.JoinHostPort(ip.String(), strconv.Itoa(port))
+		}
+		if ap, err := netip.ParseAddrPort(address); err == nil && ap.Addr().Is6() {
+			address = ap.String()
 		}
 		if o.matches(address, port) && !seen[address] {
 			results = append(results, address)
@@ -165,6 +168,13 @@ func (o *warpDiscoveryOptions) targets(ctx context.Context, port, seed int) ([]s
 	// Interleave ranges so a large first range cannot consume the sample budget.
 	pools := make([][]netip.Addr, len(o.networks))
 	for i, prefix := range o.networks {
+		if prefix.Addr().Is6() {
+			// Only fixed IPv6 ingress points are built in. Never enumerate an IPv6 range.
+			if prefix.IsSingleIP() && warpIPv6Candidate(prefix.Addr()) {
+				pools[i] = []netip.Addr{prefix.Addr()}
+			}
+			continue
+		}
 		for ip := prefix.Addr(); prefix.Contains(ip); ip = ip.Next() {
 			bytes := ip.As4()
 			if bytes[3] != 0 && bytes[3] != 255 {

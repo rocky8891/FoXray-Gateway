@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ func (a *App) readServices(summary bool) M {
 	return M{"services": out}
 }
 
-var endpointPattern = regexp.MustCompile(`(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+`)
+var endpointPattern = regexp.MustCompile(`\[[0-9a-fA-F:]+\]:[0-9]+|(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+`)
 
 func (a *App) warp() M {
 	a.warpMu.Lock()
@@ -157,7 +158,7 @@ func (a *App) warp() M {
 					m["endpoint"] = ipRE.FindString(line)
 				} else {
 					m["endpoint_address"] = address
-					m["endpoint"] = strings.Split(address, ":")[0]
+					m["endpoint"], _, _ = net.SplitHostPort(address)
 				}
 			}
 		}

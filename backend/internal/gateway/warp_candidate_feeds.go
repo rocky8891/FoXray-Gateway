@@ -270,7 +270,7 @@ func (a *App) refreshWarpFeeds(ctx context.Context, source string, automatic boo
 		feed := &settings.Feeds[i]
 		content, err := downloadWarpFeed(ctx, feed.URL)
 		if err == nil && !warpFeedHasCandidates(content) {
-			err = errors.New("清单已下载，但没有可识别的公网 IPv4 候选")
+			err = errors.New("清单已下载，但没有可识别的公网 IPv4 或 WARP IPv6 候选")
 		}
 		if err != nil {
 			feed.Error = err.Error()

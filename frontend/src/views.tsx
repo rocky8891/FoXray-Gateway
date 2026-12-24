@@ -1160,8 +1160,6 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
   const automatic=network && proxyTab==="auto-switch";
-  const lastProxyConfigTab = useRef<string>("config");
-  if (basic || advanced || automatic) lastProxyConfigTab.current = proxyTab;
   const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 5000, state.components.warp && (basic || advanced || automatic));
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
@@ -1350,13 +1348,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
       {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setSimulation(undefined);setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
-      {network && <ProxyLive state={state} active={proxyTab} onLocateDraft={() => {
-        const targetTab = lastProxyConfigTab.current || "config";
-        setDNSFocus(0);
-        setProxyTab(targetTab);
-        localStorage.setItem("foxray.proxy.tab", targetTab);
-        localStorage.removeItem("foxray.proxy.config.tab");
-      }} />}
+      {network && <ProxyLive state={state} active={proxyTab} />}
       {advanced && <LiveTopologySettings state={state} />}
       {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
       {warpPlan && <Confirm title={warpPlan.summary} message={<>

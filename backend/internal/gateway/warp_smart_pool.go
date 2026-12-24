@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -111,7 +112,7 @@ func (a *App) planSmartUDP(pool warpRechecks, current, official M, pinned string
 	base := append([]string{"162.159.199.1:443"}, smartUDP("")...)
 	var feeds [][]string
 	opts := warpDiscoveryOptions{allowedPorts: scoutProtocols["masque"], networks: []netip.Prefix{
-		netip.MustParsePrefix("162.159.197.0/24"), netip.MustParsePrefix("162.159.198.0/24"), netip.MustParsePrefix("162.159.199.0/24"),
+		netip.MustParsePrefix("162.159.197.0/24"), netip.MustParsePrefix("162.159.198.0/24"), netip.MustParsePrefix("162.159.199.0/24"), warpV6MASQUE[0], warpV6MASQUE[1],
 	}}
 	for _, s := range []string{"bestcf", "online"} {
 		for _, f := range a.readWarpFeeds(s).Feeds {
@@ -137,7 +138,7 @@ func (a *App) planSmartUDP(pool warpRechecks, current, official M, pinned string
 	ips := []string{"162.159.199.1"}
 	seenIP := map[string]bool{"162.159.199.1": true}
 	for _, addr := range history {
-		host, _, _ := strings.Cut(addr, ":")
+		host, _, _ := net.SplitHostPort(addr)
 		if !seenIP[host] && len(ips) < 24 {
 			ips = append(ips, host)
 			seenIP[host] = true
@@ -146,7 +147,7 @@ func (a *App) planSmartUDP(pool warpRechecks, current, official M, pinned string
 	ports := scoutProtocols["masque"]
 	for n := range ports {
 		for _, host := range ips {
-			explore = append(explore, host+":"+strconv.Itoa(ports[(seed+n)%len(ports)]))
+			explore = append(explore, net.JoinHostPort(host, strconv.Itoa(ports[(seed+n)%len(ports)])))
 		}
 	}
 	plan := warpSmartPlan{sources: map[string]string{}}

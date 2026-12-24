@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Pause, Play, RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import { type Dict, type State, list, record } from "./api";
-import { Button, ErrorLine, Modal, PageHeader, Panel, Table, type Column, useResource, useStickyState } from "./ui";
-import { type Draft } from "./drafts";
-import { ToolbarDrafts } from "./toolbar_drafts";
+import { Button, ErrorLine, Modal, PageHeader, Panel, Table, type Column, useResource } from "./ui";
 import { CopyButton, Pagination } from "./resource_controls";
 import { DNSTopology, DNSObservationDetail, formatDNSAnswers, type DNSRow, type DNSView } from "./dns_observations";
 import "./dns_observations.css";
@@ -37,7 +35,7 @@ function ProxyDetail({row,onClose,ruleOnly=false}:{row:ProxyRow;onClose:()=>void
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}<CopyButton text={text}/></div></Modal>;
 }
-export function ProxyLive({ state, active, onLocateDraft }: { state: State; active: string; onLocateDraft?: (item: Draft) => void }) {
+export function ProxyLive({ state, active }: { state: State; active: string }) {
  const settings = liveTopology(state), epochs = record(state.monitoring_items?._topology_epochs);
  return <>{(["dns", "proxy"] as const).map(kind => {
    const lane = settings[kind], visible = active === kind + "-live";
@@ -48,41 +46,34 @@ export function ProxyLive({ state, active, onLocateDraft }: { state: State; acti
        <p className="muted" role="status">{settings.enabled ? name + "实时拓扑已关闭" : "DNS & 代理实时拓扑总开关已关闭"}，已停止采集并清空内存记录。可在代理的高级设置中重新开启。</p>
      </Panel>
    ) : null;
-   return <LiveLane key={kind + "-" + lane.retention_minutes + "-" + lane.capacity + "-" + String(epochs[kind])} kind={kind} state={state} active={visible} onLocateDraft={onLocateDraft}/>;
+   return <LiveLane key={kind + "-" + lane.retention_minutes + "-" + lane.capacity + "-" + String(epochs[kind])} kind={kind} state={state} active={visible}/>;
  })}</>;
 }
-function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:State;active:boolean;onLocateDraft?:(item:Draft)=>void}) {
+function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boolean}) {
  const lane = liveTopology(state)[kind];
  const interval=lane.refresh_seconds*1000,isDNS=kind==="dns",name=isDNS?"DNS":"代理",widthKey=kind+"-live-records";
- const [paused,setPaused]=useState(false),[search,setSearch]=useState(""),[filter,setFilter]=useState("");
+ const [search,setSearch]=useState(""),[filter,setFilter]=useState("");
  const [page,setPage]=useState(1),[size,setSize]=useState(20),[filters,setFilters]=useState<ObservationFilters>({}),[sort,setSort]=useState<ObservationSort>({key:"time",direction:-1});
  const [selectedId,setSelectedId]=useState<string|null>(null),[detail,setDetail]=useState<LaneRow|null>(null);
  const [ruleOnly,setRuleOnly]=useState(false);
  const [settled,setSettled]=useState("");
  const typing=search!==settled;
  useEffect(()=>{
-   if(!typing||paused)return;
+   if(!typing)return;
    const timer=setTimeout(()=>{setSettled(search);setPage(1)},275);
    return ()=>clearTimeout(timer);
- },[search,typing,paused]);
+ },[search,typing]);
  const query=observationQuery(settled,filter,page,size,filters,sort);
  const path=(isDNS?"/api/network/dns/observations?":"/api/proxy/observations?")+query;
- const r=useResource<ObservationView>(path,interval,active&&!paused&&!typing);
+ const r=useResource<ObservationView>(path,interval,active&&!typing);
  const error=!typing&&r.errorPath===path?r.error:"";
- const result=!typing&&r.dataPath===path&&!error?r.data:null;
- const upstreams=useResource<Dict>("/api/network/dns/upstreams",interval,active&&isDNS&&!paused,true);
- const warpMode=useResource<Dict>("/api/warp/host-mode",interval,active&&!paused&&state.components.warp,true);
+ const data=!typing&&r.dataPath===path&&!error?r.data:null;
+ const upstreams=useResource<Dict>("/api/network/dns/upstreams",interval,active&&isDNS,true);
+ const warpMode=useResource<Dict>("/api/warp/host-mode",interval,active&&state.components.warp,true);
  const warp=warpMode.data ?? undefined;
- const [frozen,setFrozen]=useState<{state:State;warp?:Dict;data:ObservationView|null;upstreams:Dict|null;error:string;upstreamError:string;warpError:string}>();
- const current=paused&&frozen?frozen:{state,warp,data:result,upstreams:upstreams.data,error,upstreamError:upstreams.error,warpError:warpMode.error};
- const data=current.data,visibleState=current.state,visibleWarp=current.warp;
  const selected=data?.items?.find(row=>row.id===selectedId)??null;
- const togglePause=()=>{if(!paused&&data)setFrozen(structuredClone(current));setPaused(v=>!v)};
  // Hold the space above the search field while waiting, without showing the previous graph.
- const records=useRef<HTMLDivElement>(null);
  const graph=useRef<HTMLDivElement>(null),graphHeight=useRef(0);
- const actionsRef=useRef<HTMLDivElement>(null);
- const actionsStuck=useStickyState(actionsRef,active);
  useLayoutEffect(()=>{
    const element=graph.current;
    if(!active||!element||!data)return;
@@ -92,31 +83,31 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
    observer.observe(element);
    return ()=>observer.disconnect();
  },[active,data]);
- const policy=record(current.upstreams?.system_policy),collection=data?.collection;
- const ruleSet=list(visibleState.config.rule_sets).find(r=>r.id===visibleState.config.active_rule_set);
- const node=visibleState.nodes.find(n=>n.active);
- const capture=visibleState.state.recovery_issue?"接管恢复失败":visibleState.components.warp && (current.warpError || !visibleWarp)?"WARP 状态未确认":visibleWarp?.active?"WARP":visibleState.proxy.enabled?"Xray":"关闭接管";
- const range=visibleState.components.warp && (current.warpError || !visibleWarp)?"":visibleWarp?.active?(visibleWarp.lan_active?"本机 + LAN":"本机"):[visibleState.config.capture_host?"本机":"",visibleState.config.capture_lan?"LAN":""].filter(Boolean).join(" + ");
+ const policy=record(upstreams.data?.system_policy),collection=data?.collection;
+ const ruleSet=list(state.config.rule_sets).find(r=>r.id===state.config.active_rule_set);
+ const node=state.nodes.find(n=>n.active);
+ const capture=state.state.recovery_issue?"接管恢复失败":state.components.warp && (warpMode.error || !warp)?"WARP 状态未确认":warp?.active?"WARP":state.proxy.enabled?"Xray":"关闭接管";
+ const range=state.components.warp && (warpMode.error || !warp)?"":warp?.active?(warp.lan_active?"本机 + LAN":"本机"):[state.config.capture_host?"本机":"",state.config.capture_lan?"LAN":""].filter(Boolean).join(" + ");
  const total=data?.total||0,currentPage=data?.page||1;
  const change=()=>{setPage(1);setSelectedId(null)};
- const changeFilter=(id:string)=>{if(paused)return;setFilter(id);change()};
- const changeFilters=(f:ObservationFilters|((old:ObservationFilters)=>ObservationFilters))=>{if(paused)return;setFilters(f);change()};
+ const changeFilter=(id:string)=>{setFilter(id);change()};
+ const changeFilters=(f:ObservationFilters|((old:ObservationFilters)=>ObservationFilters))=>{setFilters(f);change()};
  const reset=()=>{setSettled("");setSearch("");setFilter("");setFilters({});setSort({key:"time",direction:-1});change()};
- const collectionName=isDNS?(current.error?"读取失败":!data?"读取中":current.upstreamError?"状态读取失败":!current.upstreams?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
+ const collectionName=isDNS?(error?"读取失败":!data?"读取中":upstreams.error?"状态读取失败":!upstreams.data?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
  ({disabled:"采集已关闭",waiting:"等待首次采集",unavailable:"采集不可用",ready:"采集运行中"}[String(collection?.state)]||"状态未确认");
- const captureCard=["接管模式与范围",capture+(capture!=="关闭接管"&&range?" · "+range:""),visibleState.state.recovery_issue?"error":capture==="关闭接管"||capture==="WARP 状态未确认"?"muted":"success"];
- const ruleCard=["活动规则集",String(ruleSet?.name||visibleState.config.active_rule_set||visibleState.config.route_profile||"未确认"),ruleSet?"success":"muted"];
- const collectionTone=current.error||(isDNS&&current.upstreamError)||collection?.state==="unavailable"?"error":isDNS?(data&&current.upstreams?(policy.ready?"success":"warning"):"muted") :collection?.state==="ready"?"success":collection?.state==="waiting"?"warning":"muted";
+ const captureCard=["接管模式与范围",capture+(capture!=="关闭接管"&&range?" · "+range:""),state.state.recovery_issue?"error":capture==="关闭接管"||capture==="WARP 状态未确认"?"muted":"success"];
+ const ruleCard=["活动规则集",String(ruleSet?.name||state.config.active_rule_set||state.config.route_profile||"未确认"),ruleSet?"success":"muted"];
+ const collectionTone=error||(isDNS&&upstreams.error)||collection?.state==="unavailable"?"error":isDNS?(data&&upstreams.data?(policy.ready?"success":"warning"):"muted") :collection?.state==="ready"?"success":collection?.state==="waiting"?"warning":"muted";
  const cards=isDNS?[
- ["DNS 运行状态",current.upstreamError?"读取失败":!current.upstreams?"读取中":policy.ready?"本地策略就绪":"策略未就绪",current.upstreamError?"error":!current.upstreams?"muted":policy.ready?"success":"warning"],
+ ["DNS 运行状态",upstreams.error?"读取失败":!upstreams.data?"读取中":policy.ready?"本地策略就绪":"策略未就绪",upstreams.error?"error":!upstreams.data?"muted":policy.ready?"success":"warning"],
  captureCard,ruleCard,["查询采集状态",collectionName,collectionTone],
  ]:[
  captureCard,
- ["当前默认出口",visibleState.components.warp && (current.warpError || !visibleWarp)?"WARP 状态未确认":visibleWarp?.active?"WARP":visibleState.proxy.enabled?node?.name||String(visibleState.config.selected||"未确认"):"系统路由",capture==="WARP 状态未确认"||visibleState.proxy.enabled&&!node&&!visibleState.config.selected?"muted":"success"],
- ruleCard,["连接采集状态",current.error?"读取失败":collectionName,collectionTone],
+ ["当前默认出口",state.components.warp && (warpMode.error || !warp)?"WARP 状态未确认":warp?.active?"WARP":state.proxy.enabled?node?.name||String(state.config.selected||"未确认"):"系统路由",capture==="WARP 状态未确认"||state.proxy.enabled&&!node&&!state.config.selected?"muted":"success"],
+ ruleCard,["连接采集状态",error?"读取失败":collectionName,collectionTone],
  ];
- const forwarderStatus=(value:unknown,yes:string,no:string)=>current.upstreamError?["读取失败","error"]:!current.upstreams?["读取中","muted"]:value===true?[yes,"success"]:value===false?[no,"warning"]:["未确认","muted"];
- const forwarder=[["dnsmasq",...forwarderStatus(current.upstreams?.dnsmasq_active,"运行中","未运行")],["开机自启",...forwarderStatus(current.upstreams?.dnsmasq_enabled,"已开启","未开启")]];
+ const forwarderStatus=(value:unknown,yes:string,no:string)=>upstreams.error?["读取失败","error"]:!upstreams.data?["读取中","muted"]:value===true?[yes,"success"]:value===false?[no,"warning"]:["未确认","muted"];
+ const forwarder=[["dnsmasq",...forwarderStatus(upstreams.data?.dnsmasq_active,"运行中","未运行")],["开机自启",...forwarderStatus(upstreams.data?.dnsmasq_enabled,"已开启","未开启")]];
  const resultOptions=(isDNS?["NOERROR","NXDOMAIN","BLOCKED","TIMEOUT","SERVFAIL","REFUSED","NO_RESPONSE","INVALID"]:["selected","observed","blocked"]).map(v=>[v,resultName(v)]);
  const columns:Column<LaneRow>[]=[
  {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>(currentPage-1)*size+i+1},
@@ -140,46 +131,40 @@ function LiveLane({kind,state,active,onLocateDraft}:{kind:"dns"|"proxy";state:St
  {key:"result",label:"结果",render:r=>resultName(r.result)},
  {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setRuleOnly(false);setSelectedId(r.id);setDetail(r)}}>详情</Button>},
  ];
- const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{if(paused)return;setSort(s);change()}, {
+ const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{setSort(s);change()}, {
  flow_class:["客户端转发","访问本机","隧道入站","隧道出站","隧道自身","隧道转发","系统检测","本机接管","Xray 接管","待确认"].map(v=>[v,v]),
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
  final_action:[["direct","直连"],["proxy","代理"],["warp","WARP"],["block","阻断"],["private","域名指定／系统路由"]],failover:[["true","是"],["false","否"]],fallback:[["true","是"],["false","否"]],
  });
  const activeFilters=!!search||!!filter||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
- const emptyText=current.error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
+ const emptyText=error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
- <div ref={actionsRef} className={"lane-actions"+(actionsStuck?" is-stuck":"")} role="group" aria-label={name+"分流操作"}>
-   <Button disabled={!paused&&!data} onClick={togglePause}>{paused?<Play/>:<Pause/>}{paused?"恢复显示":"暂停显示"}</Button>
-   <Button onClick={()=>records.current?.closest(".proxy-records-panel")?.scrollIntoView({block:"start"})}>查看记录</Button>
-   {paused&&<span className="small" role="status">显示已暂停，后台仍在采集</span>}
-   <ToolbarDrafts onLocateFallback={onLocateDraft} />
- </div>
- <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={visibleState.state.recovery_issue?"接管恢复失败："+visibleState.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
- <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">{paused?"已暂停显示，后台采集继续":"每 "+lane.refresh_seconds+" 秒自动刷新"} · {current.error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={current.error}/>
+ <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={state.state.recovery_issue?"接管恢复失败："+state.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
+ <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">每 {lane.refresh_seconds} 秒自动刷新 · {error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={error}/>
  {(selected||filter)&&<div className="path-summary small">
    {selected&&<><span>{[selected.source,selected.entry,selected.rule,isDNS?selected.upstream:selected.outbound,isDNS?selected.expected_exit:selected.exit].map(x=>x||"未确认").join(" → ")}</span>
     <button type="button" className="link-button" onClick={()=>setSelectedId(null)}>清除高亮</button></>}
-   {filter&&<span>路径筛选 · {data?.nodes?.find(n=>n.id===filter)?.label||"已选节点"} <button className="link-button" type="button" disabled={paused} onClick={()=>changeFilter("")}>清除路径</button></span>}
+   {filter&&<span>路径筛选 · {data?.nodes?.find(n=>n.id===filter)?.label||"已选节点"} <button className="link-button" type="button" onClick={()=>changeFilter("")}>清除路径</button></span>}
  </div>}
- <div className="proxy-topology-content" ref={graph} style={{minHeight:!data&&!current.error?graphHeight.current:undefined}}>{data&&data.total>0?<DNSTopology paused={paused} data={data} filter={filter} selected={isDNS?selected as DNSRow:null} selectedPath={!isDNS&&selected?proxyPath(selected as ProxyRow):undefined} onFilter={changeFilter} stageLabels={isDNS?dnsStages:proxyStages} label={name+"实时分流拓扑"}/>:<p className="muted">{!data&&!current.error?"正在读取…":emptyText}</p>}</div>
+ <div className="proxy-topology-content" ref={graph} style={{minHeight:!data&&!error?graphHeight.current:undefined}}>{data&&data.total>0?<DNSTopology data={data} filter={filter} selected={isDNS?selected as DNSRow:null} selectedPath={!isDNS&&selected?proxyPath(selected as ProxyRow):undefined} onFilter={changeFilter} stageLabels={isDNS?dnsStages:proxyStages} label={name+"实时分流拓扑"}/>:<p className="muted">{!data&&!error?"正在读取…":emptyText}</p>}</div>
  </Panel>
  <Panel className="proxy-records-panel"><PageHeader title={isDNS?"DNS 查询记录":"连接记录"} description={collection?.note?String(collection.note):data?.coverage}/>
- <div className="proxy-records-layout" ref={records}>
- <ErrorLine error={current.error?"查询失败，未显示旧记录。"+current.error:""}/>
- <div className="management-toolbar"><div className="proxy-live-toolbar-inputs" inert={paused}>
- <Button onClick={()=>{void r.refreshLatest();if(isDNS)void upstreams.refreshLatest();if(state.components.warp)void warpMode.refreshLatest()}}><RefreshCw/>{current.error?"重试":"刷新"}</Button>
- <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label={name+"记录搜索"} aria-describedby={kind+"-record-count"} placeholder={isDNS?"搜索客户端、域名或应答 IP":"搜索客户端、域名或目标 IP"} value={search} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing){setSettled(search);change()}}} onChange={e=>{setSearch(e.target.value);setSelectedId(null)}}/><span id={kind+"-record-count"} className="proxy-search-count" title={filter?"已筛选路径":"当前搜索与筛选结果"}>{current.error?"查询失败":!data?"查询中…":total+" 条符合条件"}{filter?" · 路径":""}</span></AdaptiveSearch>
+ <div className="proxy-records-layout">
+ <ErrorLine error={error?"查询失败，未显示旧记录。"+error:""}/>
+ <div className="management-toolbar"><div className="proxy-live-toolbar-inputs">
+ <Button onClick={()=>{void r.refreshLatest();if(isDNS)void upstreams.refreshLatest();if(state.components.warp)void warpMode.refreshLatest()}}><RefreshCw/>{error?"重试":"刷新"}</Button>
+ <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label={name+"记录搜索"} aria-describedby={kind+"-record-count"} placeholder={isDNS?"搜索客户端、域名或应答 IP":"搜索客户端、域名或目标 IP"} value={search} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing){setSettled(search);change()}}} onChange={e=>{setSearch(e.target.value);setSelectedId(null)}}/><span id={kind+"-record-count"} className="proxy-search-count" title={filter?"已筛选路径":"当前搜索与筛选结果"}>{error?"查询失败":!data?"查询中…":total+" 条符合条件"}{filter?" · 路径":""}</span></AdaptiveSearch>
  <ResetFilters active={activeFilters} summary="搜索、排序、列筛选和路径选择" onClick={reset}/></div>
  </div>
- {current.error?null:!data&&<p className="muted proxy-empty" role="status">查询中…</p>}
- <div className="proxy-records-table" data-paused={paused} hidden={!data}>
+ {error?null:!data&&<p className="muted proxy-empty" role="status">查询中…</p>}
+ <div className="proxy-records-table" hidden={!data}>
    <Table rows={data?.items ?? []} keepHeaders paginate={false} rowKey={r=>r.id} columnSizingKey={widthKey}
      paginationResetKey={observationQuery(settled,filter,1,size,filters,sort).toString()}
-     columns={paused?controlled.map(col=>({...col,heading:undefined})):controlled}/>
+     columns={controlled}/>
  </div>
  {data&&<>
  {!total&&<p className="muted proxy-empty" role="status">{emptyText}</p>}
- <div className="proxy-records-pagination" inert={paused}><Pagination value={{automatic:false,autoPageSize:undefined,items:data?.items||[],page:currentPage,pageSize:size,pageCount:Math.max(1,Math.ceil(total/size)),start:total?(currentPage-1)*size:0,end:Math.min(currentPage*size,total),count:total,setPage:p=>{setPage(p);setSelectedId(null)},setPageSize:v=>{setSize(v||20);change()}}}/></div>
+ <div className="proxy-records-pagination"><Pagination value={{automatic:false,autoPageSize:undefined,items:data?.items||[],page:currentPage,pageSize:size,pageCount:Math.max(1,Math.ceil(total/size)),start:total?(currentPage-1)*size:0,end:Math.min(currentPage*size,total),count:total,setPage:p=>{setPage(p);setSelectedId(null)},setPageSize:v=>{setSize(v||20);change()}}}/></div>
  </>}
  </div></Panel>
  {active&&detail&&(isDNS?<DNSObservationDetail key={detail.id+String(ruleOnly)} row={detail as DNSRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>:<ProxyDetail key={detail.id+String(ruleOnly)} row={detail as ProxyRow} ruleOnly={ruleOnly} onClose={()=>setDetail(null)}/>)}

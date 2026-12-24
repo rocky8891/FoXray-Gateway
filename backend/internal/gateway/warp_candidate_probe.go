@@ -87,6 +87,9 @@ func scoutScanArgs(env scoutProbeEnvironment, protocol, target, report string, l
 	return append(args, scoutMASQUEArgs(protocol)...)
 }
 func (a *App) probeScoutCandidate(ctx context.Context, env scoutProbeEnvironment, protocol, target string, latency bool) M {
+	if isWarpV6(target) && (!env.jsonReport || !a.warpV6Route(ctx, target, false)) {
+		return M{"endpoint": target, "protocol": protocol, "tested": true, "tested_at": now(), "durable": false, "probe_profile": scoutProbeProfile, "probe_error": "缺少 IPv6 上联路由或探测工具不支持"}
+	}
 	report := filepath.Join("/var/lib/foxray-scout", "go-report-"+id()+".txt")
 	defer os.Remove(report)
 	child, cancel := context.WithTimeout(ctx, 65*time.Second)
@@ -142,8 +145,8 @@ func parseScoutJSON(raw, protocol, target string) M {
 		if row.RTT != nil && row.Loss != nil && *row.RTT >= 0 && *row.Loss >= 0 && *row.Loss <= 100 {
 			r["rtt_ms"], r["loss_pct"] = *row.RTT, *row.Loss
 		}
-		if len(row.Node) == 3 {
-			r["colo"] = row.Node
+		if colo := warpColo(row.Node); colo != "" {
+			r["colo"] = colo
 		}
 		break
 	}
@@ -200,6 +203,10 @@ func mergeScoutMetrics(old, measured M, metrics []string) M {
 		result[key] = measured[key]
 	}
 	delete(result, "probe_error")
+	delete(result, "colo")
+	if colo := warpColo(str(measured["colo"])); colo != "" && yes(measured["durable"]) {
+		result["colo"] = colo
+	}
 	if yes(measured["durable"]) {
 		delete(result, "discovery_unconfirmed")
 	}

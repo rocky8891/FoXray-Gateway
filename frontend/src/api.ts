@@ -222,7 +222,7 @@ export async function api<T>(
       );
     if (body !== undefined && data?.ok !== false && !data?.error && isConfigurationWrite(path)) {
       if (path === "/api/monitoring/topology" || path === "/api/monitoring/modules") {
-        // Notify same-origin tabs, including paused views, without storing configuration.
+        // Notify same-origin tabs without storing configuration.
         try { localStorage.setItem("foxray.topology.changed", String(Date.now())); } catch { /* state refresh also checks epochs */ }
       }
       if (path.split("?")[0] === "/api/config")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -136,6 +137,10 @@ func endpointValid(address string) bool {
 	host, p, e := net.SplitHostPort(address)
 	if e != nil {
 		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() {
+		ap, err := netip.ParseAddrPort(address)
+		return err == nil && ap.Port() > 0 && ap.String() == address && warpIPv6Candidate(addr)
 	}
 	ip := net.ParseIP(host)
 	port, e := strconv.Atoi(p)
@@ -344,6 +349,9 @@ func (a *App) activateWarpLocked(ctx context.Context, j *Job, protocol, endpoint
 	a.jobDetail(j, fmt.Sprintf("目标端点：%s；隧道类型：%s", endpoint, protocol))
 	if endpoint != "" {
 		a.stage(j, "通过独立认证隧道预检候选端点，原隧道保持连接")
+		if isWarpV6(endpoint) && !a.warpV6Route(ctx, endpoint, true) {
+			return errors.New("官方客户端没有此 IPv6 出口，保留当前隧道")
+		}
 		if err := a.preflightWarpCandidate(ctx, protocol, endpoint); err != nil {
 			return err
 		}
@@ -543,6 +551,9 @@ func (a *App) scanWarpTargetsLocked(ctx context.Context, j *Job, targets []warpS
 		r = mergeScoutMetrics(old, r, metrics)
 		r["protocol"] = protocol
 		r["transport"] = warpProtocolTransport(protocol)
+		if isWarpV6(target) {
+			r["independent_only"] = !a.warpV6Route(ctx, target, true)
+		}
 		if trueLatency {
 			measured := M{"ok": false, "error": "候选隧道未通过，未发起真连接"}
 			if yes(r["durable"]) {

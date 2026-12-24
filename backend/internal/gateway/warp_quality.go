@@ -123,7 +123,7 @@ func fullWarpHTTPS(r M) bool {
 	return yes(r["true_latency_attempt_ok"]) && num(r["https_samples"]) >= 3 && num(r["true_latency_success_pct"]) >= 99.99
 }
 func warpEligible(r M) bool {
-	if warpOfficialPenalty(r) > 0 {
+	if yes(r["independent_only"]) || warpOfficialPenalty(r) > 0 {
 		return false
 	}
 	t := now()

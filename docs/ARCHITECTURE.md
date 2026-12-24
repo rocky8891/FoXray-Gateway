@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.313。[部署与回退](DEPLOYMENT_v0.9.313.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.313_README.md)。
+适用版本 v0.9.314。[部署与回退](DEPLOYMENT_v0.9.314.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.314_README.md)。
 
 ## 进程与数据路径
 
@@ -134,7 +134,7 @@ flowchart LR
 
 - [日志已读状态](../backend/internal/gateway/log_read.go)使用 `operation-history.sqlite3` 中的 `log_read_cutoffs` 和 `log_read_entries`，在同一安装的管理用户之间共享。操作日志自动已读。v0.9.311 起任务写入审计后同时发布终态和 log_id。/api/tasks 批量按主键查询，/api/tasks/history 每页 50 条随查询返回 read。任务确认与操作日志自动已读分开；[前端](../frontend/src/read_state.tsx)根据服务端确认而非请求 ui_action 更新阅读状态。无日志的本地通知仍在浏览器确认。
 - [保存策略](../backend/internal/gateway/xray_settings.go)在 Xray 已启用且实际接管时，把仅代理 DNS 或私有上游列表的调整交由 DNS 策略同步，保留提交失败回退和缓存失效；不跳过直接上游、核心路由或 WARP 接管策略的必要更新。[应用代理](../backend/internal/gateway/proxy.go)成功后仅原出口与目标不同时更新 lastSwitch 并写 switch.result。proxy.updated 记录是否换出口、原因、配置字段名与应用耗时。查询时把旧版已知同出口成功行映射到自动已读的 proxy.reapplied，未改原始行或旧版保留策略。
-- DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。
+- DNS 观测和代理拓扑使用有界内存窗口。v0.9.314 的 [实时分流页](../frontend/src/proxy_live.tsx) 按各自配置的间隔刷新拓扑和记录，不再保存暂停快照。切换页签后隐藏页停止轮询，采集继续；关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。
 - [隧道计数与方向](../backend/internal/gateway/connections_business.go)保留原有双向字节计数。附加的被动集合仅匹配 ct direction original，按设备、地址族、协议和原方向端点记录 60 秒，每集合上限 4096。WireGuard 看 prerouting 入接口、postrouting 出接口及 forward 转发。WARP 在独立命名空间区分 output 本地和 forward 转发。附加规则安装失败保留原统计。仅方向集合中的记录不能单独生成业务流。
 - [隧道归因](../backend/internal/gateway/tunnel_observations.go)区分接口方向与实际出站。WireGuard 仅有入站证据时只标入口，回包不能证明出口。WARP 排除已识别的 DNS 上游，核对探测、本地发包、主机接管、Xray 套接字和转发链。仅匹配隧道地址不认定为本地进程。列表和详情提供 flow_class，支持按流量类型排序、筛选。
 - v0.9.282 增加 WireGuard 的 input 被动集合。原始方向报文的 DNAT 状态位为零、目标地址精确匹配网关接口地址且无转发或出站冲突时，标记为「访问本机」。复用同轮 WARP 采集的主机地址。没有 WARP 采集时，仅在出现 input 候选时批量读取一次主机地址。地址读取失败时保留已有方向证据。此分类不代表应用成功应答。
@@ -238,12 +238,18 @@ flowchart LR
   P1 -->|全部通过| P2[仅移除当前候选列表项]
   Y[本机成功入口与订阅缓存] --> U1[智能 UDP 限额去重与端口探索]
   L --> U1
-  U1 --> D
-  P --> D[专用账号 IPv4 直连]
+  U1 --> U2[轮换与上联路由检查]
+  U2 --> U3[分端口快速握手与慢速补测]
+  U3 --> U4[(30 天覆盖记录)]
+  U4 --> U2
+  U3 -->|疑似断网| B
+  U3 -->|最多 24 个完整验证| D
+  P -->|自定义或其他协议| D[专用账号按可用地址族直连]
   R --> D
   D --> S[独立 WarpScout]
   S --> H[首访、复用延迟与抖动、HTTPS 成功率及限额测速]
   H --> Q[(warp_quality)]
+  H --> U5[独立隧道出口数据中心与任务通过率]
   Q --> L[历史成功端点与失败退避]
   L -->|内置范围内优先重测| P
   L -->|自动复测避开冷却| R
@@ -321,3 +327,11 @@ flowchart LR
 - 独立预检、正式客户端切换和当前隧道检测分别采证。[官方结果](../backend/internal/gateway/warp_official_results.go)按本机、协议、IP:端口维护上次验证状态和时间、连续失败次数、最近成功边界。旧条目按一次处理，不读取任务日志补造次数。独立预检、取消、恢复旧配置不写为目标的官方成功。手动指定目标按建连确认，比较优选还需隧道质量复核。
 - GET /api/warp/scout 由 [scoutStatus](../backend/internal/gateway/warp.go) 每次重新计算 official_guards、行内冷却、可推荐性与 can_compare_current。失败后 1/2/4/8/16/24 小时禁止指定该端点；30 天内未恢复时每次失败扣 10 分、最多 30 分，排除推荐。近 30 天同协议最后一次成功后至少 3 个不同目标失败，最近失败后 6 小时禁止该协议指定目标切换。后端在 warpOperate 锁内重新读取记录，早于预检和断开；原隧道恢复不经此门槛。
 - [testCurrentWarp](../backend/internal/gateway/warp_metrics.go) 在采样前后核对协议、端点、观测连接起点。warp-endpoint-results.json 在没有实际端口时按 tunnel:协议:IP 保存，接口以 tunnel_only 和 current_metrics 展示，不注入端口测速、候选或 warp_quality；端口可见时沿用旧键并核对协议。未观测到的瞬时同地址重连无法完全识别。
+
+### v0.9.314 · WARP 智能发现
+
+[discoverWarp](../backend/internal/gateway/warp_discovery.go) 在 v0.9.305 的 24 个优先名额外，引入[握手初筛与覆盖记录](../backend/internal/gateway/warp_screen.go)。仅 MASQUE UDP 智能任务合并轮换入口，最多 32 个。内置 162.159.198 和 199 的 .1、.2 及 2606:4700:103::、104:: 两段的 ::1、::2；逐个入口验证，不将网段视为可用结论。主机按上联检查 IPv6 路由；官方客户端独立检查其网络命名空间，切换前复核。自定义优选继续限定所选范围。
+
+WarpScout 0.19.0 以独立用户串行运行，SOCKS 监听就绪只作握手线索。快速阶段 1.6 秒，按地址族和端口控制失败预算，慢速补测最多 8 个、每个 4.8 秒。实际尝试过的地址按上次覆盖时间轮换，warp-udp-coverage.json 按地址端口原子更新，最多 512 条、30 天，不参与评分。完整验证最多 24 个。连续 4 次快筛或 3 个隧道失败后，两轮独立直连目标均失败则终止并保留旧列表。0.16.1 保留完整探测路径。
+
+[独立隧道](../backend/internal/gateway/warp_candidate_probe.go) → [真连接](../backend/internal/gateway/warp_metrics.go) → 质量、分时验证和官方验证。使用报告节点或同隧道 HTTPS trace 实测出口，只保存三字母代码，额外查询不计入延迟和成功率。任务中心复用 Job.details 展示分阶段通过率和失败分类。无新增常驻服务或数据库迁移。

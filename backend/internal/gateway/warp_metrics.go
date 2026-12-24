@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,6 +38,9 @@ func validateWarpMetrics(data M, policy M) ([]string, error) {
 }
 
 func applyScoutTrueLatency(result, measured M) {
+	if colo := warpColo(str(measured["colo"])); colo != "" {
+		result["colo"] = colo
+	}
 	warpLatencyStats(result, measured)
 	result["true_latency_attempt_at"], result["true_latency_attempt_ok"] = now(), yes(measured["ok"])
 	if yes(measured["ok"]) {
@@ -59,7 +64,16 @@ func (a *App) scoutTrueLatency(ctx context.Context, protocol, target string, env
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(proxy)
 		defer transport.CloseIdleConnections()
-		return latencyWithClient(child, &http.Client{Transport: transport, Timeout: time.Duration(num(policy["timeout"])) * time.Second}, str(policy["latency_url"]))
+		client := &http.Client{Transport: transport, Timeout: time.Duration(num(policy["timeout"])) * time.Second}
+		measured := latencyWithClient(child, client, str(policy["latency_url"]))
+		if yes(measured["ok"]) && protocol != "wg" {
+			// A trace through this same tunnel observes its actual exit; do not
+			// infer the colo from an anycast IP or include it in the three samples.
+			if colo := warpTraceColo(child, transport); colo != "" {
+				measured["colo"] = colo
+			}
+		}
+		return measured
 	})
 }
 
@@ -263,4 +277,44 @@ func (a *App) recordWarpMetrics(origin context.Context, latencyResult, speedResu
 		_ = a.storeMeasurement("warp", false, latencyResult)
 	}
 	a.saveMetrics()
+}
+
+func warpColo(raw string) string {
+	v := strings.ToUpper(strings.TrimSpace(raw))
+	if len(v) != 3 {
+		return ""
+	}
+	for _, c := range v {
+		if c < 'A' || c > 'Z' {
+			return ""
+		}
+	}
+	return v
+}
+
+func warpTraceColo(ctx context.Context, transport http.RoundTripper) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://www.cloudflare.com/cdn-cgi/trace", nil)
+	if err != nil {
+		return ""
+	}
+	res, err := transport.RoundTrip(req)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 4097))
+	if err != nil || len(raw) > 4096 {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if value, ok := strings.CutPrefix(line, "colo="); ok {
+			return warpColo(value)
+		}
+	}
+	return ""
 }

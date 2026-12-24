@@ -1,8 +1,5 @@
 .scope-label{margin-inline-end:auto;align-self:center}
-.lane-actions,.selection-info,.path-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.lane-actions{position:sticky;top:0;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);transition:border-radius .15s,border-color .15s,box-shadow .15s}
-:is(.section-shortcuts,.lane-actions){padding:8px var(--panel-padding)}
-.proxy-records-panel{scroll-margin-top:84px}
+.selection-info,.path-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .selection-info{margin-block:var(--group-gap);color:var(--muted)}
 /* Reserve the longest count so that the first click cannot move the header. */
 .selection-count{display:inline-grid;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -11,7 +8,6 @@
 .selection-links{display:inline-flex;gap:8px;flex-wrap:wrap}
 .selection-info button{min-height:32px}
 .compact-log-state{display:none}
-.proxy-records-table[data-paused=true] th button{pointer-events:none}
 .time-range-custom{flex-wrap:wrap}
 @media(max-width:800px){
  .compact-log-state{display:block;font-weight:600;white-space:nowrap}
@@ -23,6 +19,7 @@
 }
 
 .section-shortcuts{
+  padding:8px var(--panel-padding);
   position:sticky;
   top:0;
   z-index:20;
@@ -36,7 +33,7 @@
   border-radius:var(--radius);
   transition:border-radius .15s,border-color .15s,box-shadow .15s;
 }
-:is(.section-shortcuts,.lane-actions).is-stuck{
+.section-shortcuts.is-stuck{
   border-radius:0;
   border-top-width:0;
   padding-top:9px;
@@ -206,7 +203,6 @@
  #root .log-table-panel tbody td:is([data-column=time],[data-column=t]) .adaptive-cell-content {white-space:normal;overflow-wrap:anywhere;display:block;max-width:100%;overflow:hidden}
  #root .log-table-panel tbody td:is([data-column=time],[data-column=t]) {white-space:normal!important;overflow-wrap:anywhere;overflow:hidden!important}
  #root .log-table-panel .diagnostic-log-actions .actions {flex-wrap:wrap}
- #root .proxy-live-page .lane-actions {z-index:20}
 }
 
 #secondary-navigation:has(.more-tabs){display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}

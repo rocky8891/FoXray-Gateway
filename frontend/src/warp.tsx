@@ -52,7 +52,7 @@ import type { Act } from "./nodes";
 const warpProtocolOrder = ["masque-h2", "masque", "wg"] as const;
 const candidateOrigins: Record<string, string> = {
   current: "当前对照", official: "客户端记录", history: "历史优选", builtin: "内置",
-  feed: "订阅", explore: "端口探索", manual: "手动导入", bestcf: "BestCF", online: "在线清单",
+  rotation: "轮换入口", feed: "订阅", explore: "端口探索", manual: "手动导入", bestcf: "BestCF", online: "在线清单",
 };
 const warpProtocolLabels: Record<string, string> = {
   "masque-h2": "MASQUE TCP",
@@ -94,7 +94,8 @@ export function WarpPage({ act }: { act: Act }) {
   const [sort, setSort] = useState({ key: "rank", direction: 1 });
   const [candidateQuery, setCandidateQuery] = useState(""),
     [candidateStatus, setCandidateStatus] = useState("all"),
-    [candidateProtocol, setCandidateProtocol] = useState("all");
+    [candidateProtocol, setCandidateProtocol] = useState("all"),
+    [candidateColo, setCandidateColo] = useState("all");
   const [tab, setTab] = useState(() => {
     const saved = localStorage.getItem("foxray.warp.tab");
     if (saved === "services" || saved === "mode") {
@@ -154,7 +155,7 @@ export function WarpPage({ act }: { act: Act }) {
   const feedDirty = feedURLs.trim() !== savedURLs || feedInterval !== savedInterval;
   const defaultDiscoveryRanges = discoveryProtocol === "wg"
     ? "162.159.192.0/24"
-    : discoveryProtocol === "masque" ? "162.159.198.1/32, 162.159.198.2/32, 162.159.199.1/32"
+    : discoveryProtocol === "masque" ? "162.159.198.1/32, 162.159.198.2/32, 162.159.199.1/32, 162.159.199.2/32, 2606:4700:103::1/128, 2606:4700:103::2/128, 2606:4700:104::1/128, 2606:4700:104::2/128"
     : "162.159.198.0/24, 162.159.199.0/24";
   const candidateRanges = candidateRangesDraft ?? (candidateSource === "builtin" ? defaultDiscoveryRanges : "");
   const [submitting, setSubmitting] = useState(false),
@@ -319,14 +320,18 @@ export function WarpPage({ act }: { act: Act }) {
   } else if (busy && runningScope === "candidate") {
     candidateStatusText = "检测进行中，完成后自动更新列表。";
   }
+  const coloOf = (r: Dict) => /^[A-Z]{3}$/.test(String(r.colo)) ? String(r.colo) : "未确认";
+  const colos = [...new Set(sourceRows.map(coloOf))].sort();
+  if (candidateColo !== "all" && !colos.includes(candidateColo)) colos.push(candidateColo);
   const queryTerm = candidateQuery.trim().toLowerCase();
   const rows: Dict[] = sourceRows
     .filter(
       (r: Dict) =>
-        `${String(r.endpoint)} ${String(r.transport)}`
+        `${String(r.endpoint)} ${String(r.transport)} ${coloOf(r)}`
           .toLowerCase()
           .includes(queryTerm) &&
         (candidateProtocol === "all" || String(r.protocol) === candidateProtocol) &&
+        (candidateColo === "all" || coloOf(r) === candidateColo) &&
         (candidateStatus === "all" ||
           (candidateStatus === "empty"
             ? !!r.prunable
@@ -338,7 +343,7 @@ export function WarpPage({ act }: { act: Act }) {
     )
     .sort((a: Dict, b: Dict) => {
       const value = (r: Dict): string | number | null =>
-        sort.key === "endpoint"
+        sort.key === "colo" ? coloOf(r) : sort.key === "endpoint"
           ? String(r.endpoint)
           : sort.key === "protocol"
             ? String(r.transport)
@@ -362,7 +367,7 @@ export function WarpPage({ act }: { act: Act }) {
           : Number(x) - Number(y)) * sort.direction
       );
     });
-  const pageScope = JSON.stringify([tab, protocol, candidateProtocol, candidateStatus, queryTerm, sort]);
+  const pageScope = JSON.stringify([tab, protocol, candidateProtocol, candidateStatus, candidateColo, queryTerm, sort]);
   const pagination = usePagination(rows, pageScope);
   const { chosen: visibleSelectedRows, column: candidateSelection, scope } =
     useRowSelection(rows, row => String(row.key), {
@@ -698,11 +703,11 @@ export function WarpPage({ act }: { act: Act }) {
                     <option value="online">在线清单 URL</option>
                   </select>
                 </Field>
-                <Field label="候选网段" hint={candidateSource === "builtin" ? "留空使用内置默认网段。可输入多个 IPv4 CIDR，用逗号分隔。" : "留空接受清单中的公网 IPv4。填写 IPv4 CIDR 可进一步筛选，用逗号分隔。"}>
+                <Field label="候选网段" hint={candidateSource === "builtin" ? "留空使用内置默认网段。内置网段用逗号分隔。MASQUE UDP 有 IPv6 上联时可探测双栈入口。" : "支持公网 IPv4 和 WARP 专用 IPv6 地址。可用逗号分隔多个 CIDR。"}>
                   <input type="text" value={candidateRanges} placeholder={candidateSource === "builtin" ? defaultDiscoveryRanges : "留空不按网段筛选"} onChange={(e) => setCandidateRanges(e.target.value)} />
                 </Field>
               </div>
-              {candidateSource === "manual" && <Field label="候选清单" hint="每行第一列填写 IPv4:端口。若已指定探测端口，也可只填 IPv4。">
+              {candidateSource === "manual" && <Field label="候选清单" hint="每行首列填 IPv4:端口 或 [IPv6]:端口。已选端口时可只填 IP。">
                 <textarea rows={6} maxLength={16384} value={candidateEntries} onChange={(e) => setCandidateEntries(e.target.value)} />
               </Field>}
               {usesFeed && <SettingsSection className="warp-candidate-feed-settings">
@@ -766,7 +771,8 @@ export function WarpPage({ act }: { act: Act }) {
               description={
                 <>
                   {"独立预选不能保证官方客户端连通。客户端只报告 IP 时，手动应用推荐可使用经进程套接字与双向连接交叉确认的端口对比。切换前会再次核对。原来使用自动端点时，回退恢复自动选择，地址或端口可能变化。"}
-                  <p>MASQUE UDP 智能优选每轮最多验证 24 个端点，合并近 30 天通过检测的端点、客户端记录、内置地址及近 7 天更新的 WARP 清单，并尝试其他端口。更多菜单中的「自定义优选」只使用所选来源，「恢复上次候选列表」只交换列表，不切换隧道。</p>
+                  <p>MASQUE UDP 智能优选合并历史、客户端、订阅和轮换入口。每轮最多初筛 32 个端点，按握手响应选择端口，慢速补测后最多完整验证 24 个。任务详情列出各阶段通过率和失败原因。</p>
+                  <p>数据中心是独立隧道观测到的 Cloudflare 出口代码，不代表固定机房或官方隧道。无记录显示「未确认」，可按列筛选。更多菜单中的「自定义优选」只使用所选来源，「恢复上次候选列表」只交换列表，不切换隧道。</p>
                   <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
@@ -859,17 +865,18 @@ export function WarpPage({ act }: { act: Act }) {
                   <Search size={16} />
                   <input
                     aria-label="搜索候选端点"
-                    placeholder="查询端点地址或协议"
+                    placeholder="搜索地址、协议或数据中心"
                     value={candidateQuery}
                     onChange={(e) => setCandidateQuery(e.target.value)}
                   />
                 </AdaptiveSearch>
               </div>
               <ResetFilters
-                active={candidateQuery !== "" || candidateStatus !== "all" || candidateProtocol !== "all"}
+                active={candidateQuery !== "" || candidateColo !== "all" || candidateStatus !== "all" || candidateProtocol !== "all"}
                 selectedCount={selectedCount}
                 summary={[
                   candidateQuery && `搜索：${candidateQuery}`,
+                  candidateColo !== "all" && `数据中心：${candidateColo}`,
                   candidateProtocol !== "all" && `类型：${warpProtocolLabel(candidateProtocol)}`,
                   candidateStatus !== "all" && `状态：${candidateStatus}`,
                   `${rows.length} 项`,
@@ -879,6 +886,7 @@ export function WarpPage({ act }: { act: Act }) {
                 onClick={() => {
                   clearSelection();
                   setCandidateQuery("");
+                  setCandidateColo("all");
                   setCandidateProtocol("all");
                   setCandidateStatus("all");
                 }}
@@ -932,6 +940,25 @@ export function WarpPage({ act }: { act: Act }) {
                   render: (r) => <span>{text(r.transport)}</span>,
                 },
                 {
+                  key: "colo",
+                  label: "数据中心",
+                  heading: (
+                    <span className="table-heading-tools">
+                      {heading("colo", "数据中心")}
+                      <ListFilter label="候选数据中心筛选" column active={candidateColo !== "all"}>
+                        <Field label="数据中心">
+                          <select aria-label="候选数据中心" value={candidateColo} onChange={e => setCandidateColo(e.target.value)}>
+                            <option value="all">全部数据中心</option>
+                            {colos.map(c => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </Field>
+                        <Button onClick={() => setCandidateColo("all")}>重置</Button>
+                      </ListFilter>
+                    </span>
+                  ),
+                  render: (r) => <span className={coloOf(r) === "未确认" ? "muted" : undefined}>{coloOf(r)}</span>,
+                },
+                {
                   key: "state",
                   label: "隧道状态",
                   heading: (
@@ -970,6 +997,7 @@ export function WarpPage({ act }: { act: Act }) {
                           : r.tested
                             ? "未建连"
                             : "未检测"}</span>
+                    {!!r.independent_only && <small>仅独立检测 · 官方客户端无 IPv6 路由</small>}
                     {!!r.prunable && <small>上次检测 {timestamp(r.tested_at)}</small>}
                     {!!r.official_at && <small>{"官方验证：" + timestamp(r.official_at)}</small>}
                     {!!r.official_count && <small>官方成功率 {Number(Number(r.official_success).toFixed(1))}% · {text(r.official_count)} 次</small>}
@@ -1097,7 +1125,7 @@ export function WarpPage({ act }: { act: Act }) {
                         },
                         {
                           label: r.current ? "当前隧道" : r.official_blocked ? "暂停切换" : "切换",
-                          disabled: busy || !!r.current || !!r.official_blocked || !passedProbe(r),
+                          disabled: busy || !!r.current || !!r.independent_only || !!r.official_blocked || !passedProbe(r),
                           onClick: () =>
                             setConfirm({
                               operation: "activate",
@@ -1112,7 +1140,7 @@ export function WarpPage({ act }: { act: Act }) {
                 },
               ]}
             />
-            {!rows.length && <Empty>请选择协议并发现候选。</Empty>}
+            {!rows.length && <Empty>{sourceRows.length ? "没有符合筛选条件的候选端点。" : "请选择协议并发现候选。"}</Empty>}
           </Panel>
         </>
       )}

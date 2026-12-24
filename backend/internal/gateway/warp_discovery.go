@@ -134,14 +134,15 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		}
 		if len(targets) == 0 {
 			if port == 0 {
-				return errors.New("清单没有符合网段条件且带端口的公网 IPv4 候选，原候选保留")
+				return errors.New("清单没有符合网段条件且带端口的公网 IPv4 或 WARP IPv6 候选，原候选保留")
 			}
 			return errors.New("所选来源没有符合协议、端口和网段的候选，原候选保留")
 		}
-		if !smart && (!options.matches(pinned, port) || (port == 0 && !slices.Contains(targets, pinned))) {
+		if !smart && (!options.matches(pinned, port) || (source != "builtin" && !slices.Contains(targets, pinned))) {
 			pinned = ""
 		}
 	}
+	screened := 0
 	var preferred []string
 	var sources map[string]string
 	if source == "builtin" {
@@ -153,8 +154,11 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 		var skipped int
 		if smart && protocol == "masque" {
 			plan := a.planSmartUDP(pool, current, official, pinned, at, int(seed.Int64()))
-			targets, sources, limitChecks = plan.targets, plan.sources, warpSmartLimit
-			a.jobDetail(j, fmt.Sprintf("历史 %d，官方与内置 %d，订阅 %d，扩展端口 %d，冷却跳过 %d", countSources(sources, "history"), countSources(sources, "current", "official", "builtin"), countSources(sources, "feed"), countSources(sources, "explore"), plan.skipped))
+			sources, limitChecks = plan.sources, warpSmartLimit
+			targets, screened, err = a.screenSmartUDP(ctx, j, env, plan, pool, official, pinned, at, int(seed.Int64()))
+			if err != nil {
+				return err
+			}
 		} else {
 			preferred, targets, skipped = pool.plan(selected[0], protocol, port, targets, pinned, previous, official, at)
 			a.jobDetail(j, fmt.Sprintf("历史优先复测 %d 个，冷却跳过 %d 个", len(preferred), skipped))
@@ -163,11 +167,25 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			return errors.New("候选均在冷却期，保留原列表和原隧道")
 		}
 	}
+	if sources != nil && !slices.Contains(targets, pinned) {
+		pinned = ""
+	}
+	if sources == nil {
+		active := func(t string) bool { return !isWarpV6(t) || (env.jsonReport && a.warpV6Route(ctx, t, false)) }
+		targets = slices.DeleteFunc(targets, func(t string) bool { return !active(t) })
+		preferred = slices.DeleteFunc(preferred, func(t string) bool { return !active(t) })
+		if !active(pinned) {
+			pinned = ""
+		}
+		if len(targets)+len(preferred) == 0 && pinned == "" {
+			return errors.New("候选无可用上联路由或探测工具不支持 IPv6，原列表保留")
+		}
+	}
 	sampled := len(targets) + len(preferred)
 	if pinned != "" && !slices.Contains(targets, pinned) {
 		sampled++
 	}
-	a.jobDetail(j, fmt.Sprintf("采样 %d 个端点；使用官方同域名口径，原隧道保持连接", sampled))
+	a.jobDetail(j, fmt.Sprintf("入围 %d 个端点；使用官方同域名口径，原隧道保持连接", sampled))
 	type reachable struct {
 		target string
 		ms     float64
@@ -228,8 +246,20 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	rows := []any{}
 	var history []M
 	passed, timedOut, tested := 0, 0, 0
+	attempted, confirmed, reused, failures, highLoss := 0, 0, 0, 0, 0
+	report := func() {
+		a.jobDetail(j, fmt.Sprintf("%s；%s；%s", warpPassLine("独立隧道", passed, attempted), warpPassLine("HTTPS 三次成功", confirmed, passed), warpPassLine("确认两次复用", reused, confirmed)))
+		a.jobDetail(j, fmt.Sprintf("隧道未通过 %d 个（认证或数据不通），探测超时 %d 次，丢包超过 20%% %d 个，HTTPS 不完整 %d 个，复用不足 %d 个", attempted-passed, timedOut, highLoss, passed-confirmed, confirmed-reused))
+	}
+	reported := false
+	defer func() {
+		if !reported {
+			report()
+		}
+	}()
 	reached := make(map[string]bool)
 	if protocol == "masque-h2" {
+		a.jobDetail(j, warpPassLine("TCP 初筛", len(ready), len(targets)))
 		for _, r := range ready {
 			reached[r.target] = true
 		}
@@ -272,27 +302,50 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 			}
 			failedPreviouslyVerified[candidate.target] = !yes(r["durable"])
 		}
+		attempted++
+		if isWarpV6(candidate.target) {
+			r["independent_only"] = !a.warpV6Route(ctx, candidate.target, true)
+		}
 		r["candidate_origin"] = firstNonempty(sources[candidate.target], source)
 		history = append(history, r)
 		r["tcp_connect_ms"] = candidate.ms
 		applyWarpOfficial(r, obj(official[protocol+":"+candidate.target]), guard, now())
 		if yes(r["durable"]) {
 			reached[candidate.target] = true
+			failures = 0
+			if num(r["loss_pct"]) > 20 {
+				highLoss++
+			}
 			r["rtt_at"], r["loss_at"] = r["tested_at"], r["tested_at"]
 			passed++
 			child, cancel = context.WithTimeout(ctx, 24*time.Second)
+			a.stage(j, fmt.Sprintf("验证 HTTPS 与连接复用 · %d/%d", i+1, len(short)))
 			applyScoutTrueLatency(r, a.scoutTrueLatency(child, protocol, candidate.target, env))
+			if fullWarpHTTPS(r) {
+				confirmed++
+				if num(r["reuse_samples"]) == 2 {
+					reused++
+				}
+			}
 			cancel()
 			rows = append(rows, r)
 		} else if candidate.target == pinned {
 			r["pinned"], r["current"], r["official_connected"] = true, true, yes(current["connected"])
 			rows = append(rows, r)
 		}
+		if !yes(r["durable"]) {
+			failures++
+			if failures%3 == 0 && warpLikelyOffline(ctx, warpDirectAlive) {
+				return errors.New(warpOfflineMessage)
+			}
+		}
 		a.jobDetail(j, scoutResultSummary(candidate.target, mergeScoutMetrics(nil, r, []string{"latency", "loss"}), []string{"latency", "loss"}))
 	}
 	if ctx.Err() != nil {
 		return errors.New("端点发现已取消，原候选列表保留")
 	}
+	report()
+	reported = true
 	sort.SliceStable(rows, func(i, k int) bool { return score(obj(rows[i])) > score(obj(rows[k])) })
 	// Bound automatic bandwidth checks to the three best verified tunnels, 5 MiB each.
 	policy := a.warpMonitorPolicy()
@@ -342,7 +395,7 @@ func (a *App) discoverWarp(ctx context.Context, j *Job, protocol string, port in
 	backup[protocol] = clone(previous)
 	collections[protocol] = rows
 	state["collections"], state["previous"] = collections, backup
-	state["discovery"] = M{"sampled": sampled, "reachable": len(reached), "verified": passed, "attempts": tested, "timeouts": timedOut, "protocol": protocol, "port": port, "finished": now(), "profile": scoutProbeProfile, "source": source}
+	state["discovery"] = M{"sampled": max(sampled, screened), "tunnel_checked": attempted, "https_passed": confirmed, "reuse_passed": reused, "reachable": len(reached), "verified": passed, "attempts": tested, "timeouts": timedOut, "protocol": protocol, "port": port, "finished": now(), "profile": scoutProbeProfile, "source": source}
 	if err := writeJSON(filepath.Join(a.base, "warp-scout-results.json"), state); err != nil {
 		return err
 	}

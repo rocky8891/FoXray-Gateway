@@ -3,8 +3,8 @@ package gateway
 import (
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
-	"strings"
 )
 
 const (
@@ -47,7 +47,7 @@ func warpCandidatePrunable(row, current M) bool {
 	}
 	// With only an IP from the client, protect every port on that IP.
 	if yes(current["connected"]) && scoutProtocol(current) == str(row["protocol"]) {
-		host, _, _ := strings.Cut(addr, ":")
+		host, _, _ := net.SplitHostPort(addr)
 		if str(current["endpoint"]) == host || str(current["endpoint"]) == "" && str(current["endpoint_address"]) == "" {
 			return false
 		}
