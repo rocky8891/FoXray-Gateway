@@ -137,9 +137,26 @@ func (a *App) pruneLogs(force bool) error {
 	a.lastLogPrune = time.Now()
 	return nil
 }
+
+// Keep the original audit rows and their retention policy intact. A missing
+// endpoint or a failed attempt is not evidence of a successful reapplication.
+const legacyReapplySQL = `(action='switch.result' AND status='success' AND
+ CASE WHEN json_valid(details) THEN COALESCE(json_extract(details,'$.source'),'')<>''
+ AND json_extract(details,'$.source')=COALESCE(json_extract(details,'$.target'),'') ELSE 0 END)`
+
+func operationView(row M) M {
+	d := obj(row["details"])
+	if row["action"] == "switch.result" && row["status"] == "success" && str(d["source"]) != "" && str(d["source"]) == str(d["target"]) {
+		row["action"] = "proxy.reapplied"
+		row["message"] = "代理配置已重新应用，出口未变（历史记录）"
+		row["read"] = true
+	}
+	return row
+}
+
 func (a *App) switchLogs() M {
 	result := []M{}
-	rows, err := a.logdb.Query("SELECT id,t,status,message,details," + logReadSQL + " FROM operations WHERE action='switch.result' ORDER BY t DESC LIMIT 1000")
+	rows, err := a.logdb.Query("SELECT id,t,status,message,details," + logReadSQL + " FROM operations WHERE action='switch.result' AND NOT " + legacyReapplySQL + " ORDER BY t DESC LIMIT 1000")
 	if err != nil {
 		return M{"items": result, "error": "切换日志读取失败"}
 	}
@@ -152,6 +169,9 @@ func (a *App) switchLogs() M {
 			row := M{}
 			_ = json.Unmarshal([]byte(raw), &row)
 			row["time"], row["status"], row["error"] = stamp, status, message
+			if status == "success" {
+				row["error"] = ""
+			}
 			row["id"], row["read"] = identity, read
 			result = append(result, row)
 		}

@@ -25,10 +25,11 @@ function syncServerReadState() {
       let imported = false;
       try { imported = localStorage.getItem(migrationKey) === "done"; } catch { /* Retry safely next session. */ }
       if (!imported) {
-        const keys = [...loadReadState()];
+        const keys = [...loadReadState()].filter(key => !key.startsWith("ui:"));
         const groups = loadReadCutoffs();
         if (keys.length || Object.keys(groups).length) {
           const result = await api<ReadState>(readPath, { keys, groups });
+          keys.forEach(key => confirmed.add(key));
           acceptReadCutoffs(result.groups);
         }
         try { localStorage.setItem(migrationKey, "done"); } catch { /* Imports are idempotent. */ }
@@ -110,13 +111,13 @@ export function MarkAllReadButton({disabled,filtered,count,onMatch,canMatch,onCl
   </>;
 }
 
-export const switchReadKeys = (row: { id?: unknown; time?: unknown; target?: unknown; ui_action?: unknown }) =>
-  [...(row.id ? ["log:" + String(row.id)] : []), "switch:" + String(row.time) + ":" + String(row.target), ...(row.ui_action ? ["ui:" + String(row.ui_action)] : [])];
-
-export const taskReadKeys = (task: Pick<Task, "id" | "log_id" | "ui_action">) =>
-  ["task:" + task.id, ...(task.log_id ? ["log:" + task.log_id] : []), ...(task.ui_action ? ["ui:" + task.ui_action] : [])];
-export const logReadKeys = (row: Pick<Operation, "id" | "details">) =>
-  ["log:" + row.id, ...(row.details?.job_id ? ["task:" + String(row.details.job_id)] : []), ...(row.details?.ui_action ? ["ui:" + String(row.details.ui_action)] : [])];
+// A UI action can create several independent records. Only the exact
+// persisted log identity acknowledges a result; local notices have no log.
+export const switchReadKeys = (row: { id?: unknown; time?: unknown; target?: unknown }) =>
+  row.id ? ["log:" + String(row.id)] : ["switch:" + String(row.time) + ":" + String(row.target)];
+export const taskReadKeys = (task: Pick<Task, "id" | "log_id">) =>
+  task.log_id ? ["log:" + task.log_id] : ["task:" + task.id];
+export const logReadKeys = (row: Pick<Operation, "id">) => ["log:" + row.id];
 export function useReadState() {
   const [read, setRead] = useState(loadReadState);
   const [cutoffs, setCutoffs] = useState(loadReadCutoffs);
@@ -145,9 +146,10 @@ export function useReadState() {
     }
     saveReadState(rows.flatMap(keysOf), groups);
   };
-  const isRead = (keys: string[]) => keys.some(key => read.has(key));
-  const isLogRead = (scope: LogReadScope, time: unknown, keys: string[]) =>
-    (Number(time) > 0 && Number(time) <= (cutoffs[scope] || 0)) || isRead(keys);
+  const isRead = (keys: string[], serverRead?: boolean) =>
+    serverRead === true || keys.some(key => confirmed.has(key) || (serverRead === undefined && read.has(key)));
+  const isLogRead = (scope: LogReadScope, time: unknown, keys: string[], serverRead?: boolean) =>
+    (Number(time) > 0 && Number(time) <= (cutoffs[scope] || 0)) || isRead(keys, serverRead);
   return { isRead, isLogRead, markRead, markAllLogsRead, ...status };
 }
 export function ReadBadge({ read }: { read: boolean }) {

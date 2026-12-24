@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const Version = "0.9.310"
+const Version = "0.9.311"
 
 type M = map[string]any
 
@@ -286,6 +286,7 @@ func limitedRead(r io.Reader, limit int64) ([]byte, error) {
 }
 
 type Job struct {
+	LogID        string   `json:"log_id,omitempty"`
 	ID           string   `json:"id"`
 	Title        string   `json:"title"`
 	Group        string   `json:"group"`
@@ -341,30 +342,37 @@ func (a *App) submitTask(title, group, source string, fn func(context.Context, *
 	go func() {
 		defer func() { <-a.jobs.gate; cancel() }()
 		e := fn(ctx, j)
-		a.jobs.mu.Lock()
-		j.Finished = now()
-		j.Status = "success"
-		if e != nil {
-			j.Status = "error"
-			var partial *partialTaskError
-			if errors.As(e, &partial) {
-				j.Status = "partial"
-			}
-			j.Message = e.Error()
-		} else if j.Message == "" {
-			j.Message = "操作完成"
-		}
-		a.jobs.mu.Unlock()
 		a.jobs.mu.RLock()
+		message := j.Message
 		details := append([]string{}, j.Details...)
 		a.jobs.mu.RUnlock()
+		finished, status := now(), "success"
+		if e != nil {
+			status = "error"
+			var partial *partialTaskError
+			if errors.As(e, &partial) {
+				status = "partial"
+			}
+			message = e.Error()
+		} else if message == "" {
+			message = "操作完成"
+		}
 		if len(details) > 200 {
 			details = details[len(details)-200:]
 		}
-		a.maintainControlState()
+		// Publish a terminal result together with its persisted identity. Do not
+		// hold the jobs lock while SQLite is busy.
+		logID := ""
 		if !isPeriodicNodeTask(j.Source, j.Group) {
-			a.audit(group, j.Title+"："+j.Message, e == nil, M{"job_id": j.ID, "result_status": j.Status, "results": details, "source": j.Source, "title": j.Title, "started": j.Started, "finished": j.Finished}, j.UIAction)
+			identity := id()
+			if err := a.auditWithID(identity, group, j.Title+"："+message, e == nil, M{"job_id": j.ID, "result_status": status, "results": details, "source": j.Source, "title": j.Title, "started": j.Started, "finished": finished}, j.UIAction); err == nil {
+				logID = identity
+			}
 		}
+		a.jobs.mu.Lock()
+		j.LogID, j.Finished, j.Status, j.Message = logID, finished, status, message
+		a.jobs.mu.Unlock()
+		a.maintainControlState()
 	}()
 	return j.ID, nil
 }

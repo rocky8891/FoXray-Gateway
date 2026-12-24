@@ -752,7 +752,7 @@ func (a *App) subscriptionFallbackLocked(ids map[string]bool, c M, active string
 		}
 		if fallback == "" {
 			if yes(a.warp()["connected"]) {
-				if e := a.proxyControlLocked(M{"enabled": false}, uiAction...); e != nil {
+				if e := a.proxyControlLocked(M{"enabled": false, "method": "fallback"}, uiAction...); e != nil {
 					return c, active, applied, e
 				}
 				applied = false
@@ -761,7 +761,7 @@ func (a *App) subscriptionFallbackLocked(ids map[string]bool, c M, active string
 				return c, active, applied, errors.New("当前出口在所选节点中，且没有已验证回退；请先切换可用出口")
 			}
 		} else {
-			if e := a.proxyControlLocked(M{"enabled": true, "selected": fallback, "mode": "manual"}, uiAction...); e != nil {
+			if e := a.proxyControlLocked(M{"enabled": true, "selected": fallback, "mode": "manual", "method": "fallback"}, uiAction...); e != nil {
 				return c, active, applied, e
 			}
 			active = fallback

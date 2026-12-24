@@ -574,3 +574,14 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - WARP 候选在 warp.tsx 合并协议、筛选排序，ui.tsx 的 Table 分页后由 table_column_sizing.tsx 测量可见单元格。旧版失败说明紧接块级时间，SettingInfo 把前一行宽度当作负间距补偿，测量克隆又计入该间距。在 1440 px 合成数据上把该行换页，480 px 异常列宽随之移动。
 - 新版说明跟随主值，仅对同一行相邻内容补偿间距。Table 按结果集共用首次有效自动宽度，外部分页使用不含页码的查询标识；实时分流加载时保留表格组件但清空并隐藏数据。仅手动宽度写浏览器本地。后端不增加请求或存储。
 - 复核见[验收](VERIFICATION_v0.9.310.md)，真实用户本机手调列宽和缩放未读取。
+
+### 2026-12-24 · v0.9.310 同出口策略重应用、切换日志与任务已读
+
+- [保存配置](../backend/internal/gateway/xray_settings.go)判断路由相关配置发生变化且代理启用或此前已接管时，调用 [proxyControlConfigLocked](../backend/internal/gateway/proxy.go)。重新应用成功即更新 lastSwitch 并写 switch.result，默认方式 manual、耗时固定为 0，成功时错误消息为空；[noteExitSwitch](../backend/internal/gateway/exit_runtime.go) 在原出口与目标相同时跳过出口驻留时间更新，但不阻止写日志。
+- 环境 1 只读复核：按非空 ui_action 关联 switch.result、proxy.updated、policy.save，并比较原出口和目标。留存 71 条中 67 条出口相同，服务端未读的 14 条均属此类。抽查一例 routing_changed 为真且 icmp_changed 为假，同期 foxray-engine 的 systemd 日志显示停止到再次启动完成约 2.76 秒。该时长不等于业务中断时长，审计未记录具体改动字段。
+- [切换列表](../backend/internal/gateway/log_retention.go)读取逐条标记及分类截止时间。前端 [api](../frontend/src/api.ts) 发起操作时先在本地确认 ui_action，[已读同步](../frontend/src/read_state.tsx)常规写回仅提交日志 ID 和分类截止时间。[任务历史](../backend/internal/gateway/task_history.go)未返回服务端已读字段，[任务中心](../frontend/src/task_center.tsx)按浏览器已读键计算已加载结果中的失败待看数。复验可按 log_id 对照任务历史和 log_read_entries，再在两个独立浏览器存储环境比较同一条结果。本次未读取用户浏览器状态，不能据数据库反推界面中的未读任务明细。
+
+### 2026-12-24 · v0.9.311 切换与任务阅读状态
+
+- saveXraySettingsLocked → proxyControlConfigLocked → auditProxyApply 按出口 ID 判断。切换等待时间与出口变更保持一致；仅改变代理/私有 DNS 上游不重建已接管的 Xray。legacyReapplySQL 仅识别有明确原、目标且相同的成功行，历史失败及缺字段的记录继续可查。
+- submitTask → auditWithID → loadTaskReads / queryTaskHistory：实时和历史同用 logReadSQL，事务确认后刷新；任务列表按任务 ID 合并，筛选未读 error。核验方法见 [v0.9.311 验收](VERIFICATION_v0.9.311.md)。旧审计不能还原具体改动，耗时不可从服务停启时刻反推。

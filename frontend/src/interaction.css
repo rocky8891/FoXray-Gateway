@@ -220,11 +220,15 @@
 @media(max-width:599px){
   #root header .header-status>.header-tools:has(.module-more){
     --header-control-size:32px;
-    grid-template-columns:max-content repeat(4,32px);
+    grid-template-columns:max-content max-content repeat(3,32px);
     gap:2px;
   }
   #root header .header-tools:has(.module-more) :is(.task-center-trigger,.button,.more-actions-trigger){
     min-width:32px!important;width:32px!important;padding-inline:2px!important;
+  }
+  #root header .header-tools:has(.module-more) .task-center-trigger {
+    width:max-content!important;
+    max-width:none!important;
   }
 }
 .topology-node-label{overflow-wrap:anywhere;margin-block:var(--space-sm,8px)}

@@ -1,4 +1,3 @@
-import { markResultsRead } from "./read_store";
 import { isConfigurationWrite, refreshConfiguration, watchConfigurationTask } from "./config_sync";
 
 export type Dict = Record<string, unknown>;
@@ -120,6 +119,7 @@ export interface State {
   proxy: Dict;
 }
 export interface Task {
+  read?: boolean;
   ui_action?: string;
   source?: "manual" | "automatic" | "unknown";
   log_id?: string;
@@ -206,7 +206,6 @@ export async function api<T>(
   const timeout = upload ? 310000 : body !== undefined ? 45000 : firewallInventory ? 32000 : 12000;
   const timer = setTimeout(abort, timeout);
   const uiAction = body === undefined || path === "/api/logs/read-state" ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-  if (uiAction) markResultsRead(["ui:" + uiAction]);
   try {
     const response = await fetch(path, {
       method: body === undefined ? "GET" : "POST",

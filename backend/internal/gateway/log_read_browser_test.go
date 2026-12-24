@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,6 +29,19 @@ func TestLogReadBrowserServer(t *testing.T) {
 	insertReadLog(t, a, "browser-switch", "switch.result", stamp, M{"target": "direct", "method": "auto", "source": "fixture"})
 	insertReadLog(t, a, "browser-dns", "diagnostic.result", stamp, M{"parameters": M{"kind": "dns"}})
 	insertReadLog(t, a, "browser-path", "diagnostic.result", stamp, M{"parameters": M{"kind": "path"}})
+	insertReadLog(t, a, "same-exit", "switch.result", stamp+60, M{"source": "same", "target": "same"})
+	for i := 0; i < 12; i++ {
+		key := fmt.Sprintf("browser-task-%02d", i)
+		if err := a.audit("warp.current-test", key, i >= 10, M{"job_id": key, "title": key, "source": "manual"}, testUIAction); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := a.taskCenterHistory("")["items"].([]M)
+	for _, r := range rows {
+		if r["id"] == "browser-task-00" {
+			saveRead(t, a, M{}, "log:"+str(r["log_id"]))
+		}
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:19059")
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +51,9 @@ func TestLogReadBrowserServer(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/management/session":
 			writeResponse(w, 200, M{"authenticated": true, "initial": false, "username": "isolated-fixture", "mode": "account"})
+		case "/__fixture/stop":
+			writeResponse(w, 200, M{"ok": true})
+			_ = listener.Close()
 		case "/__fixture/fail":
 			_, err := a.logdb.Exec(`CREATE TRIGGER IF NOT EXISTS reject_fixture_read BEFORE INSERT ON log_read_cutoffs BEGIN SELECT RAISE(ABORT,'fixture failure'); END`)
 			writeResponse(w, 200, M{"ok": err == nil})
@@ -61,7 +78,7 @@ func TestLogReadBrowserServer(t *testing.T) {
 		}
 	})
 	fmt.Println("LOG_READ_BROWSER_READY http://127.0.0.1:19059")
-	if err = http.Serve(listener, handler); err != nil {
+	if err = http.Serve(listener, handler); err != nil && !errors.Is(err, net.ErrClosed) {
 		t.Fatal(err)
 	}
 }

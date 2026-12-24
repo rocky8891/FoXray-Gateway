@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.310。[部署与回退](DEPLOYMENT_v0.9.310.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.310_README.md)。
+适用版本 v0.9.311。[部署与回退](DEPLOYMENT_v0.9.311.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.311_README.md)。
 
 ## 进程与数据路径
 
@@ -33,7 +33,8 @@ flowchart LR
     X -->|决策回调| M
     D -->|解析观测| M
     M --> H[(监控历史库)]
-    M --> O[(操作与已读状态库)]
+    M <-->|逐条确认及分类边界| O[(操作与已读状态库)]
+    P -->|出口变化或同出口重应用| O
 ```
 
 管理服务提供页面、认证、策略、任务、采集和查询。Xray、独立 DNS、WARP 各自运行。WireGuard 主要在内核处理。Komari 独立部署，管理端提供接入。独立 DNS 未启用时仍有进程内解析路径。具体服务启用状态需在目标环境核对。
@@ -131,7 +132,8 @@ flowchart LR
     Phases --> Chart[分节点复用趋势与稳定性统计]
 ```
 
-- [日志已读状态](../backend/internal/gateway/log_read.go)使用 `operation-history.sqlite3` 中的 `log_read_cutoffs` 和 `log_read_entries`，在同一安装的管理用户之间共享。操作日志自动已读。
+- [日志已读状态](../backend/internal/gateway/log_read.go)使用 `operation-history.sqlite3` 中的 `log_read_cutoffs` 和 `log_read_entries`，在同一安装的管理用户之间共享。操作日志自动已读。v0.9.311 起任务写入审计后同时发布终态和 log_id。/api/tasks 批量按主键查询，/api/tasks/history 每页 50 条随查询返回 read。任务确认与操作日志自动已读分开；[前端](../frontend/src/read_state.tsx)根据服务端确认而非请求 ui_action 更新阅读状态。无日志的本地通知仍在浏览器确认。
+- [保存策略](../backend/internal/gateway/xray_settings.go)在 Xray 已启用且实际接管时，把仅代理 DNS 或私有上游列表的调整交由 DNS 策略同步，保留提交失败回退和缓存失效；不跳过直接上游、核心路由或 WARP 接管策略的必要更新。[应用代理](../backend/internal/gateway/proxy.go)成功后仅原出口与目标不同时更新 lastSwitch 并写 switch.result。proxy.updated 记录是否换出口、原因、配置字段名与应用耗时。查询时把旧版已知同出口成功行映射到自动已读的 proxy.reapplied，未改原始行或旧版保留策略。
 - DNS 观测和代理拓扑使用有界内存窗口。暂停页面冻结展示，关闭对应采集开关后清空窗口。核心出站选择、隧道实测流量和业务访问成功分别判定。
 - [隧道计数与方向](../backend/internal/gateway/connections_business.go)保留原有双向字节计数。附加的被动集合仅匹配 ct direction original，按设备、地址族、协议和原方向端点记录 60 秒，每集合上限 4096。WireGuard 看 prerouting 入接口、postrouting 出接口及 forward 转发。WARP 在独立命名空间区分 output 本地和 forward 转发。附加规则安装失败保留原统计。仅方向集合中的记录不能单独生成业务流。
 - [隧道归因](../backend/internal/gateway/tunnel_observations.go)区分接口方向与实际出站。WireGuard 仅有入站证据时只标入口，回包不能证明出口。WARP 排除已识别的 DNS 上游，核对探测、本地发包、主机接管、Xray 套接字和转发链。仅匹配隧道地址不认定为本地进程。列表和详情提供 flow_class，支持按流量类型排序、筛选。

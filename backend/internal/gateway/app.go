@@ -365,6 +365,9 @@ func (a *App) writeMetrics() {
 	_ = writeJSON(filepath.Join(a.base, "measurements.json"), data)
 }
 func (a *App) audit(action, message string, ok bool, details M, uiAction ...string) error {
+	return a.auditWithID(id(), action, message, ok, details, uiAction...)
+}
+func (a *App) auditWithID(logID, action, message string, ok bool, details M, uiAction ...string) error {
 	status, level := "success", "info"
 	if !ok {
 		status, level = "error", "error"
@@ -380,7 +383,7 @@ func (a *App) audit(action, message string, ok bool, details M, uiAction ...stri
 		status, level = "partial", "warning"
 	}
 	b, _ := json.Marshal(details)
-	_, err := a.logdb.Exec("INSERT INTO operations(id,t,level,action,status,message,details) VALUES(?,?,?,?,?,?,?)", id(), now(), level, action, status, label(message), string(b))
+	_, err := a.logdb.Exec("INSERT INTO operations(id,t,level,action,status,message,details) VALUES(?,?,?,?,?,?,?)", logID, now(), level, action, status, label(message), string(b))
 	if err != nil {
 		return err
 	}
@@ -391,7 +394,7 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 	q := "SELECT id,t,level,action,status,message,details," + logReadSQL + " FROM operations WHERE 1=1"
 	args := []any{}
 	if kind == "" {
-		q += " AND (" + logScope("operations") + ")"
+		q += " AND (" + logScope("operations") + " OR " + legacyReapplySQL + ")"
 	}
 	if before != "" {
 		q += " AND t<(SELECT t FROM operations WHERE id=?)"
@@ -423,7 +426,7 @@ func (a *App) operations(before, kind string, diagnosticKind ...string) M {
 			if rows.Scan(&identity, &t, &level, &action, &status, &message, &details, &read) == nil {
 				d := M{}
 				_ = json.Unmarshal([]byte(details), &d)
-				items = append(items, M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read})
+				items = append(items, operationView(M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read}))
 			}
 		}
 	}
@@ -443,7 +446,7 @@ func (a *App) operation(identity string) M {
 	}
 	d := M{}
 	_ = json.Unmarshal([]byte(details), &d)
-	return M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read}
+	return operationView(M{"id": identity, "time": t, "level": level, "action": action, "status": status, "message": message, "details": d, "read": operationLogAutoRead(action) || read})
 }
 func (a *App) maintenance() {
 	timer := time.NewTicker(time.Hour)

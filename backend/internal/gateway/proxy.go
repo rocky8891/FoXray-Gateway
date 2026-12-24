@@ -649,6 +649,7 @@ func (a *App) proxyControlLocked(data M, uiAction ...string) error {
 	return a.proxyControlConfigLocked(data, nil, uiAction...)
 }
 func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) error {
+	started := time.Now()
 	if captureMaintenanceActive(a.base) {
 		return errors.New("接管维护进行中，暂缓出口切换")
 	}
@@ -722,7 +723,9 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	a.recoveryIssue = ""
 	a.settings["proxy_paused"] = false
 	_ = writeJSON(filepath.Join(a.base, "manager-settings.json"), a.settings)
-	a.lastSwitch = now()
+	if oldActive != target {
+		a.lastSwitch = now()
+	}
 	e := a.persist()
 	a.mu.Unlock()
 	if e == nil {
@@ -769,8 +772,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 		if !yes(c["domain_identification"]) {
 			a.proxyObservations.clearDomains()
 		}
-		a.switchRecord(oldActive, target, str(first(data["method"], "manual")), true, "", uiAction...)
-		a.audit("proxy.updated", "代理状态已更新", true, M{"active": target, "enabled": c["enabled"], "route_profile": c["route_profile"]}, uiAction...)
+		a.auditProxyApply(oldConfig, c, oldActive, target, str(data["method"]), prepared != nil, started, uiAction...)
 	}
 	return e
 }
@@ -877,15 +879,54 @@ func validateConfig(c M) error {
 	}
 	return nil
 }
-func (a *App) switchRecord(source, target, method string, ok bool, message string, uiAction ...string) {
-	if ok {
+
+// Only field names from the existing configuration are recorded, never values.
+func changedPolicyFields(before, after M) []string {
+	fields := []string{}
+	for k, old := range before {
+		if fingerprint(old) != fingerprint(after[k]) {
+			fields = append(fields, k)
+		}
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+func (a *App) auditProxyApply(before, after M, source, target, method string, prepared bool, started time.Time, uiAction ...string) {
+	duration := time.Since(started).Seconds()
+	reason := "手动应用代理设置"
+	switch {
+	case prepared:
+		method, reason = "config", "保存路由相关配置"
+	case method == "ordered":
+		reason = "按出口优先级自动选择"
+	case method == "auto":
+		reason = "根据节点健康和评分自动选择"
+		if target == "warp" {
+			reason = "节点连续检测失败，自动回退至 WARP"
+		}
+	case method == "fallback":
+		reason = "节点清单变化，重新选择可用出口"
+	default:
+		method = "manual"
+		if before["enabled"] != after["enabled"] {
+			if yes(after["enabled"]) {
+				reason = "手动启用代理"
+			} else {
+				reason = "手动关闭代理"
+			}
+		} else if source != target {
+			reason = "手动选择出口"
+		}
+	}
+	fields := changedPolicyFields(before, after)
+	msg := "代理配置已重新应用，出口未变"
+	if source != target {
 		a.noteExitSwitch(source, target)
+		a.audit("switch.result", reason, true, M{"source": source, "target": target, "method": method, "status": "success", "duration": duration, "reason": reason, "changed_fields": fields}, uiAction...)
+		msg = "代理出口已变更"
 	}
-	status := "success"
-	if !ok {
-		status = "error"
-	}
-	a.audit("switch.result", message, ok, M{"time": now(), "source": source, "target": target, "method": method, "status": status, "error": message, "duration": 0}, uiAction...)
+	a.audit("proxy.updated", msg+"（"+reason+"）", true, M{"active": target, "enabled": after["enabled"], "route_profile": after["route_profile"], "reason": reason, "changed_fields": fields, "duration": duration, "exit_changed": source != target}, uiAction...)
 }
 func fingerprint(v any) string {
 	var buf bytes.Buffer

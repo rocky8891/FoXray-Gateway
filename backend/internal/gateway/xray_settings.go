@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"path/filepath"
+	"time"
 )
 
 func validateICMPPolicy(policy M) error {
@@ -23,6 +24,7 @@ func (a *App) saveXraySettings(data M, uiAction ...string) error {
 	return a.saveXraySettingsLocked(data, uiAction...)
 }
 func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
+	started := time.Now()
 	if captureMaintenanceActive(a.base) {
 		return errors.New("接管维护进行中，暂缓配置写入")
 	}
@@ -95,6 +97,17 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 			delete(networkConfig, key)
 		}
 	}
+	// Private and proxied resolver lists belong to DNS, not the Xray
+	// engine or its capture rules. WARP-only mode still needs host policy sync.
+	if wasApplied && yes(oldConfig["enabled"]) && yes(next["enabled"]) {
+		for _, key := range []string{"dns_proxy_servers", "dns_private_upstreams"} {
+			if value, ok := oldConfig[key]; ok {
+				networkConfig[key] = value
+			} else {
+				delete(networkConfig, key)
+			}
+		}
+	}
 	routingChanged := fingerprint(routingComparable(networkConfig)) != fingerprint(routingComparable(oldConfig))
 	appliedByProxy := routingChanged && (yes(next["enabled"]) || wasApplied)
 	if appliedByProxy {
@@ -152,6 +165,10 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 	if !yes(next["domain_identification"]) {
 		a.proxyObservations.clearDomains()
 	}
-	a.audit("policy.save", "Xray 配置与 ICMP 设置已统一保存", true, M{"routing_changed": routingChanged, "icmp_changed": icmpChanged}, uiAction...)
+	fields := changedPolicyFields(oldConfig, next)
+	if icmpChanged {
+		fields = append(fields, "icmp_policy")
+	}
+	a.audit("policy.save", "Xray 配置与 ICMP 设置已统一保存", true, M{"routing_changed": routingChanged, "proxy_applied": appliedByProxy, "changed_fields": fields, "duration": time.Since(started).Seconds(), "icmp_changed": icmpChanged}, uiAction...)
 	return nil
 }

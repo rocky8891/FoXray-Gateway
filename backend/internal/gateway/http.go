@@ -260,9 +260,13 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		a.jobs.mu.RLock()
 		items := []M{}
 		for _, j := range a.jobs.items {
-			items = append(items, M{"id": j.ID, "title": j.Title, "group": j.Group, "source": j.Source, "ui_action": j.UIAction, "status": j.Status, "message": j.Message, "started": j.Started, "finished": j.Finished, "details": append([]string{}, j.Details...)})
+			items = append(items, M{"id": j.ID, "log_id": j.LogID, "title": j.Title, "group": j.Group, "source": j.Source, "ui_action": j.UIAction, "status": j.Status, "message": j.Message, "started": j.Started, "finished": j.Finished, "details": append([]string{}, j.Details...)})
 		}
 		a.jobs.mu.RUnlock()
+		if err := a.loadTaskReads(items); err != nil {
+			writeResponse(w, 503, M{"error": "任务阅读状态暂不可读取"})
+			return
+		}
 		writeResponse(w, 200, M{"tasks": items})
 	case path == "/api/tasks/history":
 		writeResponse(w, 200, a.taskCenterHistory(q.Get("before")))

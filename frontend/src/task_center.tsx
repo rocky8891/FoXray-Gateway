@@ -121,7 +121,17 @@ export function Tasks({
     [loading, setLoading] = useState(false),
     [failure, setFailure] = useState("");
   const [pageSize, setPageSize] = useState(() => (innerHeight < 650 ? 3 : 5));
-  const { isRead, markRead } = useReadState();
+  const { isRead, markRead, saving } = useReadState();
+  const [failuresOnly, setFailuresOnly] = useState(false);
+  const taskRead = (t: Task) => isRead(taskReadKeys(t), t.read);
+  const showFailures = () => {
+    setFailuresOnly(true);
+    setTab("history");
+    setDetail(null);
+    setPage(0);
+    advance.current = false;
+    setOpen(true);
+  };
   const panelRoot = useRef<HTMLElement>(null);
   const toastRoot = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null),
@@ -277,7 +287,7 @@ export function Tasks({
           cursor
             ? [
                 ...new Map(
-                  [...old, ...data.items].map((t) => [t.id, t]),
+                  [...old, ...data.items].map((t) => [t.log_id || t.id, t]),
                 ).values(),
               ]
             : data.items,
@@ -297,9 +307,18 @@ export function Tasks({
     return () => controller.abort();
   }, [open, tab, cursor, historyVersion]);
   const running = tasks.filter((t) => !terminal(t));
-  const unread = [...new Map([...tasks, ...history.filter(visibleTask), ...localHistory].map(t => [t.id,t])).values()]
-    .filter((t) => terminal(t) && !isRead(taskReadKeys(t)));
-  const unreadErrors = unread.filter((t) => t.status === "error").length;
+  // Keep the history and live versions of a job from disagreeing on
+  // acknowledgments when a poll and a history request cross.
+  const results = new Map<string, Task>();
+  for (const t of [...history.filter(visibleTask), ...localHistory, ...tasks.filter(terminal)]) {
+    const old = results.get(t.id);
+    if (old && old.group !== "diagnostic.result" && t.group === "diagnostic.result") continue;
+    results.set(t.id, old?.read && old.log_id === t.log_id ? { ...t, read: true } : t);
+  }
+  const historyRows = [...results.values()].sort((a, b) => b.finished - a.finished);
+  const unread = historyRows.filter(t => !taskRead(t));
+  const failedRows = unread.filter(t => t.status === "error");
+  const unreadErrors = failedRows.length;
   const unreadPartial = unread.filter((t) => t.status === "partial").length;
   const warning = resource.error
     ? "任务状态刷新失败"
@@ -317,16 +336,7 @@ export function Tasks({
     onWarningChange?.(warning);
   }, [onWarningChange, warning]);
   const count = running.length + unread.length;
-  const historyRows = [
-    ...new Map(
-      [
-        ...tasks.filter(terminal),
-        ...localHistory,
-        ...history.filter(visibleTask),
-      ].map((t) => [t.id, t]),
-    ).values(),
-  ].sort((a, b) => b.finished - a.finished);
-  const rows = tab === "current" ? running : historyRows;
+  const rows = tab === "current" ? running : failuresOnly ? failedRows : historyRows;
   const currentPage = Math.min(
       page,
       Math.max(0, Math.ceil(rows.length / pageSize) - 1),
@@ -360,7 +370,10 @@ export function Tasks({
         aria-expanded={open}
         onClick={() => {
           closeToast();
-          if(!open)setTab(running.length?"current":"history");
+          if (!open) {
+            setFailuresOnly(false);
+            setTab(running.length ? "current" : "history");
+          }
           setOpen((v) => !v);
           setDetail(null);
           setPage(0);
@@ -370,7 +383,6 @@ export function Tasks({
         <ListTodo size={18} />
         <span>任务</span>
         {running.length>0&&<span className="task-brief">执行中 {running.length}</span>}
-        {unreadErrors>0&&<span className="task-brief poor">失败待看 {unreadErrors}</span>}
         <span
           className={"task-count " + (running.length ? "running" : "unread") + (!count ? " empty" : "")}
           aria-hidden={!count}
@@ -378,6 +390,8 @@ export function Tasks({
           {count > 99 ? "99+" : count}
         </span>
       </button>
+      {unreadErrors > 0 && <button type="button" className="task-brief task-failure-filter poor"
+        aria-label="筛选未读失败任务" onClick={() => { closeToast(); showFailures(); }}>失败待看 {unreadErrors}</button>}
       {panelVisible &&
         createPortal(
           <section
@@ -467,6 +481,7 @@ export function Tasks({
                     role="tab"
                     aria-selected={tab === "history"}
                     onClick={() => {
+                      setFailuresOnly(false);
                       setTab("history");
                       setPage(0);
                       setCursor("");
@@ -478,6 +493,7 @@ export function Tasks({
                     role="tab"
                     aria-selected={tab === "current"}
                     onClick={() => {
+                      setFailuresOnly(false);
                       setTab("current");
                       setPage(0);
                     }}
@@ -488,16 +504,23 @@ export function Tasks({
                 <div className="task-center-summary muted">
                   <span>
                     {tab === "history"
-                      ? `已加载 ${historyRows.length} 条结果`
+                      ? failuresOnly ? "失败待看 " + unreadErrors : "已加载 " + historyRows.length + " 条结果"
                       : `排队等待 ${running.filter(t => t.status === "queued").length}`}
                   </span>
-                  <span className={unreadErrors ? "poor" : undefined}>失败待看 {unreadErrors}</span>
+                  <button type="button" aria-pressed={failuresOnly} className={"task-failure-filter" + (unreadErrors ? " poor" : "")}
+                    disabled={!failuresOnly && !unreadErrors}
+                    onClick={() => {
+                      if (failuresOnly) { setFailuresOnly(false); setPage(0); }
+                      else showFailures();
+                    }}>
+                    {failuresOnly ? "显示全部" : "失败待看 " + unreadErrors}
+                  </button>
                 </div>
                 <ErrorLine error={resource.error || (tab==="history"?failure:"")} />
                 <div className="task-center-rows">
                   {rows.slice(start, start + pageSize).map((t) => (
                     <button
-                      className={"task-center-row" + (terminal(t) && !isRead(taskReadKeys(t)) ? " unread" : "")}
+                      className={"task-center-row" + (terminal(t) && !taskRead(t) ? " unread" : "")}
                       key={t.id}
                       onClick={() => showDetail({ task: t })}
                     >
@@ -510,7 +533,7 @@ export function Tasks({
                         {timestamp(t.finished || t.started)}
                         {t.source === "automatic" ? " · 自动" : t.source === "manual" ? " · 手动" : ""}
                       </small>
-                      {terminal(t) && <ReadBadge read={isRead(taskReadKeys(t))} />}
+                      {terminal(t) && <ReadBadge read={taskRead(t)} />}
                     </button>
                   ))}
                   {!rows.length && (
@@ -519,16 +542,16 @@ export function Tasks({
                         ? "正在读取…"
                         : tab === "current"
                           ? "暂无执行中的任务"
-                          : "暂无任务结果"}
+                          : failuresOnly ? "没有待查看的失败任务" : "暂无任务结果"}
                     </Empty>
                   )}
                 </div>
                 <div className="task-center-footer">
-                  {tab === "history" && <Button size="compact" variant="ghost" ariaLabel="全部标为已读"
-                    title="仅标记已加载的任务结果。关联日志由服务端确认，未关联日志的任务标记保存在本浏览器。"
-                    disabled={!historyRows.some(t => !isRead(taskReadKeys(t)))}
-                    onClick={() => markRead(historyRows.flatMap(taskReadKeys))}>
-                    <ReadAllIcon /><span>全部标为已读</span>
+                  {tab === "history" && <Button size="compact" variant="ghost" ariaLabel={failuresOnly ? "失败标为已读" : "全部标为已读"}
+                    title={failuresOnly ? "仅标记已加载的未读失败任务" : "仅标记已加载的任务结果。关联日志由服务端确认，未关联日志的任务标记保存在本浏览器。"}
+                    disabled={saving || !rows.some(t => !taskRead(t))}
+                    onClick={() => markRead(rows.filter(t => !taskRead(t)).flatMap(taskReadKeys))}>
+                    <ReadAllIcon /><span>{failuresOnly ? "失败标为已读" : "全部标为已读"}</span>
                   </Button>}
                   <nav aria-label="任务分页">
                     <Button
@@ -546,7 +569,7 @@ export function Tasks({
                       disabled={
                         loading ||
                         (start + pageSize >= rows.length &&
-                          !(tab === "history" && next))
+                          !(tab === "history" && !failuresOnly && next))
                       }
                       onClick={() => {
                         if (start + pageSize < rows.length)

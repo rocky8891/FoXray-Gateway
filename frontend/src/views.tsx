@@ -685,7 +685,7 @@ export function Operations({
   };
   const widthKey = `logs-${kind || "operations"}`;
   const logScope = () => kind === "probe" ? "probes" : "operations";
-  const isLogRead = (row: Operation) => kind !== "probe" || row.read === true || isWithinReadState(logScope(), row.time, logReadKeys(row));
+  const isLogRead = (row: Operation) => kind !== "probe" || isWithinReadState(logScope(), row.time, logReadKeys(row), row.read);
   const read = (row: Operation) => isLogRead(row) ? "已读" : "未读";
   const status = (row: Operation) => row.status === "partial" ? "部分成功" : row.status === "error" ? "失败" : "成功";
   const table = useLogTable(rows, { time: row => row.time, date: row=>timestamp(row.time), action: row=>row.action, message: row=>row.message, read, status }, "time");
@@ -797,19 +797,34 @@ export function Switches() {
     "/api/switches",
     5000,
   );
-  const isLogRead = (row: Dict) => row.read === true || isWithinReadState("switches", row.time, switchReadKeys(row));
+  const isLogRead = (row: Dict) => isWithinReadState("switches", row.time, switchReadKeys(row), typeof row.read === "boolean" ? row.read : undefined);
   const read = (row: Dict) => isLogRead(row) ? "已读" : "未读";
-  const method = (row: Dict) => row.method === "auto" ? "自动" : "手动";
+  const method = (row: Dict) => {
+    switch (row.method) {
+      case "config": return "配置保存";
+      case "ordered": return "自动优先级";
+      case "auto": return "自动";
+      case "fallback": return "节点回退";
+      case "manual": return "手动";
+      default: return "未知";
+    }
+  };
+  const reason = (row: Dict) => text(row.error || row.reason || "未记录");
+  const duration = (row: Dict) => {
+    const seconds = Number(row.duration);
+    if (!(seconds > 0)) return "未记录";
+    return seconds < 0.001 ? "<1 ms" : seconds < 1 ? Math.round(seconds * 1000) + " ms" : seconds.toFixed(2) + " 秒";
+  };
   const status = (row: Dict) => row.status === "success" ? "成功" : "失败";
-  const table = useLogTable(data?.items || [], { t: row => Number(row.time), date: row=>timestamp(row.time), method, source: row => text(row.source), target: row => text(row.target), duration: row => Number(row.duration) || 0, error: row => text(row.error), read, status }, "t");
+  const table = useLogTable(data?.items || [], { t: row => Number(row.time), date: row=>timestamp(row.time), method, source: row => text(row.source), target: row => text(row.target), duration: row => Number(row.duration) || 0, error: reason, read, status }, "t");
   return (
     <Panel className="log-table-panel">
       <PageHeader
         title="切换日志"
-        description="记录最近 500 次出口切换，含自动／手动与失败原因；保存于服务器"
+        description="最近 1000 条出口变更及失败记录；同出口重新应用见操作日志"
         actions={<>
           <Button onClick={() => void refresh()}>刷新</Button>
-          {table.tools("logs-switches", "切换日志", [["时间", row => timestamp(row.time)], ["方式", method], ["原出口", row => row.source], ["目标出口", row => row.target], ["耗时（秒）", row => row.duration], ["原因", row => row.error], ["阅读状态", read], ["结果", status]])}
+          {table.tools("logs-switches", "切换日志", [["时间", row => timestamp(row.time)], ["方式", method], ["原出口", row => row.source], ["目标出口", row => row.target], ["耗时", duration], ["原因", reason], ["阅读状态", read], ["结果", status]])}
           <MarkAllReadButton filtered={table.filtered} count={table.rows.length}
               disabled={saving || !(data?.items || []).some(r => !isLogRead(r))}
               canMatch={table.rows.some(r=>!isLogRead(r))}
@@ -822,23 +837,23 @@ export function Switches() {
       <Table
         columnSizingKey="logs-switches"
         rows={table.rows}
-        rowKey={(r) => String(r.time) + String(r.target)}
+        rowKey={(r) => String(r.id)}
         columns={table.columns([
           { key: "i", label: "序号", render: (_, i) => i + 1 },
           { key: "t", label: "时间", render: (r) => <><span className="compact-log-state">{status(r)} · {read(r)}</span><span className="log-display-time">{timestamp(r.time)}</span></> },
           {
             key: "method",
             label: "方式",
-            render: (r) => (r.method === "auto" ? "自动" : "手动"),
+            render: method,
           },
           { key: "source", label: "原出口", render: (r) => text(r.source) },
           { key: "target", label: "目标出口", render: (r) => text(r.target) },
           {
             key: "duration",
             label: "耗时",
-            render: (r) => text(r.duration) + " 秒",
+            render: duration,
           },
-          { key: "error", label: "原因", render: (r) => text(r.error) },
+          { key: "error", label: "原因", render: reason },
           { key: "read", label: "阅读状态", render: (r) => <ReadBadge read={isLogRead(r)} /> },
           { key: "status", label: "结果", render: (r) => (r.status === "success" ? "成功" : "失败") },
           { key: "details", label: "详情", render: (r) => <Button iconOnly title="查看日志" ariaLabel="查看日志" onClick={() => { setDetail(r); markRead(switchReadKeys(r)); }}>{labelIcon("查看日志", 18)}</Button> },
@@ -846,11 +861,12 @@ export function Switches() {
       />
       {detail && <Modal title="切换日志详情" className="log-detail-modal" inlineCopy copyText={JSON.stringify(detail, null, 2)} onClose={() => setDetail(null)}>
         <LogDetailHeading title={detail.status === "success" ? "出口切换成功" : "出口切换失败"} copyText={JSON.stringify(detail, null, 2)} />
-        <p>{timestamp(detail.time)} · {detail.method === "auto" ? "自动" : "手动"} · {detail.status === "success" ? "成功" : "失败"}</p>
+        <p>{timestamp(detail.time)} · {method(detail)} · {detail.status === "success" ? "成功" : "失败"}</p>
         <p>原出口：{text(detail.source)}</p>
         <p>目标出口：{text(detail.target)}</p>
-        <p>耗时：{text(detail.duration)} 秒</p>
-        <p>原因：{text(detail.error)}</p>
+        <p>耗时：{duration(detail)}</p>
+        <p>原因：{reason(detail)}</p>
+        {Array.isArray(detail.changed_fields) && detail.changed_fields.length > 0 && <p>变更字段：{detail.changed_fields.join("、")}</p>}
       </Modal>}
     </Panel>
   );
@@ -1981,9 +1997,8 @@ export function DiagnosticLog({ act, firewallOnly = false, pathOnly = false, dns
     }
   }, [diagnostic.result, markRead]);
   const diagnosticKind = (row: Operation) => {const kind=record(row.details?.parameters).kind;return kind === "firewall" ? "firewall" : kind === "dns" ? "dns" : "path"};
-  const isFirewall = (row: Operation) => diagnosticKind(row) === "firewall";
   const logScope = (row: Operation) => diagnosticKind(row) === "firewall" ? "diagnostics-firewall" : diagnosticKind(row) === "dns" ? "diagnostics-dns" : "diagnostics-path";
-  const isLogRead = (row: Operation) => row.read === true || (isFirewall(row) && Boolean(row.details?.ui_action)) || isWithinReadState(logScope(row), row.time, logReadKeys(row));
+  const isLogRead = (row: Operation) => isWithinReadState(logScope(row), row.time, logReadKeys(row), row.read);
   const rows = (history.data?.items || []).filter(row =>
     (row.action === "diagnostic.result" || row.action === "diagnostic.finished") &&
     (!(scope || kind) || diagnosticKind(row) === (scope || kind)),
