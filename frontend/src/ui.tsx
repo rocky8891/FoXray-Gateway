@@ -1125,6 +1125,7 @@ export function Table<T>({
   pageSizeLimit,
   autoPageSize,
   paginationResetKey,
+  pagination: controlledPagination,
   columnSizingKey,
   toolbar,
   showAutoWidth = true,
@@ -1141,6 +1142,7 @@ export function Table<T>({
   pageSizeLimit?: number;
   autoPageSize?: number;
   paginationResetKey?: string;
+  pagination?: ReturnType<typeof usePagination<T>>;
   columnSizingKey?: string;
   toolbar?: ReactNode;
   showAutoWidth?: boolean;
@@ -1152,7 +1154,8 @@ export function Table<T>({
     0,
   );
   const pageScope = paginationResetKey ?? rows.map(rowKey).join("\u001f");
-  const pagination = usePagination(rows, pageScope, pageSizeLimit, autoPageSize);
+  const localPagination = usePagination(controlledPagination ? [] : rows, pageScope, pageSizeLimit, autoPageSize);
+  const pagination = controlledPagination ?? localPagination;
   const shown = paginate ? pagination.items : rows;
   const offset = paginate ? pagination.start : 0;
   const selection=columns.find(c=>c.selection)?.selection;

@@ -11,7 +11,7 @@ export const warpMetricChoices = [
   ["true_latency", "真延迟"],
   ["speed", "下载速度"],
 ] as const;
-export function useWarpMetricSelection(key: string) {
+export function useWarpMetricSelection(key: string, includeSpeed = true) {
   const [metrics, setMetrics] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(key) || "null");
@@ -22,7 +22,7 @@ export function useWarpMetricSelection(key: string) {
     } catch {
       /* Invalid storage falls back to the initial full selection. */
     }
-    return warpMetricChoices.map(([k]) => k);
+    return warpMetricChoices.map(([k]) => k).filter(k => includeSpeed || k !== "speed");
   });
   useEffect(() => {
     try {
@@ -54,6 +54,8 @@ export function warpTaskProgress(task: Task | null, metrics: string[]) {
 }
 export function DetectionControl({
   label,
+  selectedCount,
+  acrossPages,
   metrics,
   onChange,
   onRun,
@@ -66,6 +68,8 @@ export function DetectionControl({
   cancelling,
 }: {
   label: string;
+  selectedCount?: number;
+  acrossPages?: boolean;
   metrics: string[];
   onChange: (metrics: string[]) => void;
   onRun: () => void;
@@ -131,6 +135,7 @@ export function DetectionControl({
       document.removeEventListener("pointerdown", outside);
     };
   }, [open]);
+  const batchLabel = acrossPages ? "跨页复测" : "复测已选";
   return (
     <div className="detection-control detection-split">
       <Button
@@ -144,14 +149,16 @@ export function DetectionControl({
             : disabledReason ||
               (!metrics.length
                 ? "请至少选择一个检测项目"
-                : "按当前选择立即检测")
+                : selectedCount != null
+                  ? batchLabel + " · " + selectedCount + " 个端点：" + warpMetricChoices.filter(([k]) => metrics.includes(k)).map(([, name]) => name).join("、")
+                  : "按当前选择立即检测")
         }
         ariaLabel={
           running
             ? cancelling
               ? "正在取消检测"
               : "取消检测"
-            : label + "开始检测"
+            : selectedCount != null ? batchLabel + "端点 " + selectedCount + " 个" : label + "开始检测"
         }
       >
         {running ? (
@@ -159,12 +166,12 @@ export function DetectionControl({
         ) : (
           <ProbeIcon size={18} />
         )}
-        <span aria-live="polite">
+        <span aria-live="polite" className={selectedCount != null && !running ? "warp-batch-count" : undefined}>
           {running
             ? cancelling
               ? "取消中…"
               : `检测中${progress ? " " + progress : "…"}`
-            : `检测 · ${metrics.length} 项`}
+            : selectedCount != null ? <span>{batchLabel} · {selectedCount}</span> : `检测 · ${metrics.length} 项`}
         </span>
       </Button>
       <button

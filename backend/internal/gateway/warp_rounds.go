@@ -23,6 +23,7 @@ func (a *App) warpScoutView() M {
 		for _, v := range arr(rows) {
 			r := obj(v)
 			r["can_complete_rounds"] = yes(state["latency_enabled"]) && pendingWarpRound(r, mode)
+			r["prunable"] = warpCandidatePrunable(r, obj(state["current"]))
 		}
 	}
 	a.jobs.mu.RLock()

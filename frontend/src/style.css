@@ -6958,6 +6958,10 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 }
 .resource-name{border:0;background:none;padding:0;color:var(--metric-blue);font:inherit;cursor:pointer;text-align:left}.resource-name:hover{text-decoration:underline}
 .warp-candidates-panel>.checks{margin:10px 0}
+.warp-selection-scope{display:inline-grid;vertical-align:middle}
+.warp-selection-scope>*{grid-area:1/1}
+.warp-selection-scope:has(svg) input{appearance:none;background:var(--accent);border:0;border-radius:var(--radius-xs)}
+.warp-selection-scope svg{pointer-events:none;position:relative;color:var(--bg)}
 .warp-candidates-panel>.management-toolbar{margin-top:0;flex-wrap:wrap!important}
 .warp-candidates-panel .management-toolbar>.management-query-tools:has(.is-collapsed){flex:0 0 auto}
 @media(max-width:720px){

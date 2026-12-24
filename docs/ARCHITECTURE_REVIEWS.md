@@ -589,3 +589,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 ### 2026-12-24 · v0.9.311 环境 1 上线复核
 
 - 管理与独立 DNS 切至 8ec7e13，转发进程未重启。只读执行已部署版本的 legacyReapplySQL 对照操作库，原 71 条中命中 67 条同出口成功，余下 4 条均为已读。任务失败阅读状态核对以已加载范围为限。见[验收](VERIFICATION_v0.9.311.md)及[部署回退](DEPLOYMENT_v0.9.311.md)。
+
+### 2026-12-24 · v0.9.312 WARP 候选复测与手动清理
+
+- 复核 v0.9.311：warp.tsx 将三类 collections 合并后先选完整筛选结果，Table 内才分页，导致 29 条选中超出原 scan 上限。环境 1 只读查看到 10 条旧版 WireGuard UDP 候选，均无建隧和有效指标。discoverWarp 只在成功时替换对应协议的列表，整轮失败保留原候选。旧口径失败地址可供复测，不能直接参与推荐；不能由旧失败推断当前可用性。
+- v0.9.312 WarpPage → usePagination → Table 共用页切片，显式跨页使用筛选键快照。warpAction → scanWarpTargets 在探测锁内核对候选，按 10 个一批分协议保存历史。warpScoutView 与 pruneWarpSelection 共用资格判定，提交前用最新客户端状态和检测时间校验，不写入视图派生字段。见[本地验收和未测项](VERIFICATION_v0.9.312.md)。

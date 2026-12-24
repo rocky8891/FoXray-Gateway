@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.311。[部署与回退](DEPLOYMENT_v0.9.311.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.311_README.md)。
+适用版本 v0.9.312。[部署与回退](DEPLOYMENT_v0.9.312.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.312_README.md)。
 
 ## 进程与数据路径
 
@@ -233,6 +233,9 @@ flowchart LR
   U0[智能或自定义优选] --> P[按协议候选池]
   T[自动计划] --> P
   T --> R[复测]
+  UI1[本页或跨页选择] -->|校验候选身份| R
+  UI1 -->|确认无数据端点| P1{核对检测时间和保护条件}
+  P1 -->|全部通过| P2[仅移除当前候选列表项]
   Y[本机成功入口与订阅缓存] --> U1[智能 UDP 限额去重与端口探索]
   L --> U1
   U1 --> D
@@ -268,6 +271,12 @@ flowchart LR
 ~~~
 
 [发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。首访单列，复用请求取中位数；P95 是复用请求的小样本尾延迟。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。周期自动切换计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，均衡和速度模式下基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### 2026-12-24 · v0.9.312 候选表选择、复测与清理
+
+[候选表](../frontend/src/warp.tsx)与公共 Table 共用分页结果。跨页全选用筛选后协议和端点键的快照，刷新不追加新地址。POST /api/warp/scout 的 scan 在 selected_only=true 时只接受列表中已有的最多 100 个候选，持探测锁核对后串行复测；超过 10 个且含下载需确认。每 10 个及末批分协议保存质量历史，保留整批失败保护。原普通 scan 仍限 10 个。
+
+[候选管理](../backend/internal/gateway/warp_selection.go)向 GET 视图添加 prunable。prune 要求 confirmed、协议、端点与 tested_at，和优选、连接操作、独立检测互斥。重新读取客户端状态并用持久化快照副本核验；未检测、有握手或可用数值、当前或配置地址、近期成功、官方验证或保护中的记录不清理。任何目标不符整批拒绝。仅原子更新 warp-scout-results.json 的 collections 和对应 items，不改 previous、官方连接记录、配置或 SQLite 历史。
 
 ### 2026-12-23 · v0.9.308 手动比较和补测排期
 

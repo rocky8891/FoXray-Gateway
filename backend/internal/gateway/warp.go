@@ -58,6 +58,9 @@ func scoutProtocol(m M) string {
 func (a *App) scoutStatus() M {
 	m := M{"collections": M{"wg": []any{}, "masque": []any{}, "masque-h2": []any{}}, "previous": M{}, "job": M{"status": "idle"}}
 	_ = readJSON(filepath.Join(a.base, "warp-scout-results.json"), &m)
+	return a.enrichScoutStatus(m)
+}
+func (a *App) enrichScoutStatus(m M) M {
 	current := a.warp()
 	protocol := scoutProtocol(current)
 	endpoint := warpCandidateAddress(current)
@@ -224,6 +227,9 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		})
 		return M{"ok": err == nil, "id": job}, err
 	}
+	if op == "prune" {
+		return a.pruneWarpSelection(d)
+	}
 	if op == "restore" {
 		if !a.scoutOperate.TryLock() {
 			return nil, errors.New("候选检测进行中，请等待完成后恢复候选")
@@ -265,9 +271,16 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 		return M{"ok": e == nil, "id": j}, e
 	}
 	if op == "scan" {
+		selectedOnly := yes(d["selected_only"])
+		if selectedOnly && (len(arr(d["items"])) == 0 || len(arr(d["items"])) > warpSelectionLimit) {
+			return nil, fmt.Errorf("每次最多复测 %d 个已选端点", warpSelectionLimit)
+		}
 		for _, metric := range arr(d["metrics"]) {
 			if str(metric) == "speed" && !yes(a.warpMonitorPolicy()["speed_enabled"]) {
 				return nil, errors.New("WARP 速度检测已关闭，请取消下载带宽指标")
+			}
+			if str(metric) == "speed" && selectedOnly && len(arr(d["items"])) > warpScanBatch && !yes(d["confirmed"]) {
+				return nil, errors.New("大批量下载测速需要确认")
 			}
 		}
 		targets := []warpScanTarget{}
@@ -302,14 +315,16 @@ func (a *App) warpAction(path string, d M, uiAction ...string) (M, error) {
 				}
 			}
 		}
-		if len(targets) < 1 || len(targets) > 10 {
+		if len(targets) < 1 || !selectedOnly && len(targets) > warpScanBatch {
 			return nil, errors.New("每次选择1至10个端点")
 		}
 		metrics, err := validateWarpMetrics(d, a.warpMonitorPolicy())
 		if err != nil {
 			return nil, err
 		}
-		j, e := a.submitUI(uiActionID(uiAction...), "WARP 候选端点检测", "warp.scan", func(ctx context.Context, j *Job) error { return a.scanWarpTargets(ctx, j, targets, metrics) })
+		j, e := a.submitUI(uiActionID(uiAction...), "WARP 候选端点检测", "warp.scan", func(ctx context.Context, j *Job) error {
+			return a.scanWarpTargets(ctx, j, targets, metrics, selectedOnly)
+		})
 		return M{"ok": e == nil, "id": j}, e
 	}
 	return nil, errors.New("WARP 操作不支持")
@@ -470,14 +485,17 @@ func (a *App) scanWarp(ctx context.Context, j *Job, protocol string, targets, me
 	for _, target := range targets {
 		items = append(items, warpScanTarget{protocol: protocol, endpoint: target})
 	}
-	return a.scanWarpTargets(ctx, j, items, metrics)
+	return a.scanWarpTargets(ctx, j, items, metrics, false)
 }
 
-func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTarget, metrics []string) error {
+func (a *App) scanWarpTargets(ctx context.Context, j *Job, targets []warpScanTarget, metrics []string, selectedOnly bool) error {
 	if !a.scoutOperate.TryLock() {
 		return errors.New("已有独立端点检测进行中")
 	}
 	defer a.scoutOperate.Unlock()
+	if selectedOnly && !warpSelectionPresent(obj(a.scoutStatus()["collections"]), targets) {
+		return errors.New("候选列表已更新，请刷新后重新选择")
+	}
 	return a.scanWarpTargetsLocked(ctx, j, targets, metrics)
 }
 
@@ -570,12 +588,18 @@ func (a *App) scanWarpTargetsLocked(ctx context.Context, j *Job, targets []warpS
 			return errors.New("候选检测结果保存失败")
 		}
 		a.jobDetail(j, warpProtocolTransport(protocol)+" · "+scoutResultSummary(target, r, metrics))
+		// Keep the all-failed WAN guard and checkpoint each group independently.
+		if (index+1)%warpScanBatch == 0 || index+1 == len(targets) {
+			for kind, batch := range history {
+				if err := a.saveWarpQuality(kind, batch); err != nil {
+					return err
+				}
+			}
+			clear(history)
+		}
 	}
 	for protocol := range touched {
 		rows := arr(collections[protocol])
-		if err := a.saveWarpQuality(protocol, history[protocol]); err != nil {
-			return err
-		}
 		sort.SliceStable(rows, func(i, j int) bool {
 			l, r := obj(rows[i]), obj(rows[j])
 			if yes(l["durable"]) != yes(r["durable"]) {

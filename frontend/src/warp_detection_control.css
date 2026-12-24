@@ -1,3 +1,16 @@
+.warp-batch-count {
+  display: inline-grid;
+  font-variant-numeric: tabular-nums;
+}
+.warp-batch-count::before,
+.warp-batch-count > span {
+  grid-area: 1 / 1;
+}
+/* A second click must land on the same header checkbox, even on small screens. */
+.warp-batch-count::before {
+  content: "复测已选 · 100";
+  visibility: hidden;
+}
 .detection-split {
   gap: 0;
   box-sizing: border-box;

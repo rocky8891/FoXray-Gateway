@@ -5,18 +5,19 @@ import { allowLeave } from "./drafts";
 import { hasChanges } from "./settings_save";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
+import { usePagination } from "./resource_controls";
 import {
   DetectionControl,
   useWarpMetricSelection,
   warpTaskProgress,
 } from "./warp_detection_control";
 import { ListFilter, SortHeading } from "./list_controls";
-import { Search, RefreshCw, RotateCcw, PlugZap, Unplug } from "lucide-react";
+import { CheckCheck, Search, RefreshCw, RotateCcw, PlugZap, Unplug, Trash2 } from "lucide-react";
 import { ActionMenu } from "./action_menu";
 import { NumberInput } from "./ui";
 import { labelIcon } from "./ui_icons";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   errorMessage,
@@ -63,6 +64,7 @@ function warpProtocolLabel(value: unknown) {
   return warpProtocolLabels[key] || key || "—";
 }
 function candidateProgress(r: Dict, profile: string) {
+  if (r.prunable) return "无有效数据";
   if (r.official_blocked) return "暂停切换";
   if (r.history_error) return "历史不可用";
   if (r.official_ok === false) return "需手动复验";
@@ -84,6 +86,7 @@ export function WarpPage({ act }: { act: Act }) {
   const scout = useResource<Dict>("/api/warp/scout", 15000);
   const [metrics, setMetrics] = useWarpMetricSelection(
     "foxray.warp.candidate-test.metrics",
+    false,
   );
   const [currentMetrics, setCurrentMetrics] = useWarpMetricSelection(
     "foxray.warp.current-test.metrics",
@@ -118,6 +121,8 @@ export function WarpPage({ act }: { act: Act }) {
     [confirm, setConfirm] = useState<Dict | null>(null),
     [failure, setFailure] = useState("");
   const [historyTarget, setHistoryTarget] = useState<Dict | null>(null);
+  const [pruneSelection, setPruneSelection] = useState<Dict[] | null>(null);
+  const [largeScan, setLargeScan] = useState<Dict | null>(null);
   const [deep,setDeep] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(false);
   const [discoveryProtocol, setDiscoveryProtocol] = useState(protocol);
@@ -324,7 +329,9 @@ export function WarpPage({ act }: { act: Act }) {
           .includes(queryTerm) &&
         (candidateProtocol === "all" || String(r.protocol) === candidateProtocol) &&
         (candidateStatus === "all" ||
-          (candidateStatus === "current"
+          (candidateStatus === "empty"
+            ? !!r.prunable
+            : candidateStatus === "current"
             ? !!r.current
             : candidateStatus === "passed"
               ? passedProbe(r)
@@ -356,8 +363,34 @@ export function WarpPage({ act }: { act: Act }) {
           : Number(x) - Number(y)) * sort.direction
       );
     });
-  const visibleSelectedRows = rows.filter((r) => selected.has(String(r.key)));
-  const visibleSelected = visibleSelectedRows.map((r) => String(r.endpoint));
+  const pageScope = JSON.stringify([tab, protocol, candidateProtocol, candidateStatus, queryTerm, sort]);
+  const pagination = usePagination(rows, pageScope);
+  const pageRows = pagination.items;
+  const [acrossPages, setAcrossPages] = useState(false);
+  const allBeforeClick = useRef(false);
+  const clearSelection = () => {
+    setAcrossPages(false);
+    setSelected(new Set());
+  };
+  useEffect(() => { clearSelection(); }, [pageScope, pagination.pageSize]);
+  useEffect(() => {
+    if (!acrossPages) setSelected(new Set());
+  }, [pagination.page]);
+  const visibleSelectedRows = (acrossPages ? rows : pageRows).filter(r => selected.has(String(r.key)));
+  const selectedCount = visibleSelectedRows.length;
+  const pageSelected = pageRows.filter(r => selected.has(String(r.key))).length;
+  const allSelected = selectedCount > 0 && selectedCount === rows.length;
+  const toggleAllPages = (clear: boolean) => {
+    setAcrossPages(!clear && pagination.pageCount > 1);
+    setSelected(clear ? new Set() : new Set(rows.map(r => String(r.key))));
+  };
+  const selectionHint = `单击全选本页（${pageRows.length} 个），双击或 Shift + 空格全选所有页（${rows.length} 个），仅限当前筛选结果`;
+  const selectionSummary = acrossPages && selectedCount
+    ? `已选${allSelected ? "全部 " : " "}${selectedCount} 个端点（跨页）`
+    : selectedCount
+    ? `本页已选 ${selectedCount} 个端点`
+    : "";
+  const prunable = visibleSelectedRows.filter(r => r.prunable === true);
   const visibleSelectedItems = visibleSelectedRows.map((r) => ({
     protocol: String(r.protocol),
     endpoint: String(r.endpoint),
@@ -387,6 +420,7 @@ export function WarpPage({ act }: { act: Act }) {
         <option value="current">当前隧道</option>
         <option value="passed">探测通过</option>
         <option value="failed">未通过或未测</option>
+        <option value="empty">无有效数据（可清理）</option>
       </select>
     </Field>
   );
@@ -403,9 +437,6 @@ export function WarpPage({ act }: { act: Act }) {
       }
     />
   );
-  useEffect(() => {
-    setSelected(new Set());
-  }, [protocol]);
   const runAction = async (path: string, data: Dict) => {
     if (busy) return;
     const refreshingFeeds = path.startsWith("/api/warp/candidate-feeds") && data.operation === "refresh";
@@ -432,6 +463,7 @@ export function WarpPage({ act }: { act: Act }) {
         backgroundRounds = result.round_task === true;
       });
       if (ok) {
+        if (data.operation === "prune" || data.selected_only) clearSelection();
         if (taskId && !backgroundRounds) setPendingTask(taskId);
         else if (!refreshingFeeds) await scout.refreshLatest();
       }
@@ -739,7 +771,7 @@ export function WarpPage({ act }: { act: Act }) {
                   setDiscoveryOpen(false);
                   setProtocol(discoveryProtocol);
                   setPort(selectedPort);
-                  setSelected(new Set());
+                  clearSelection();
                   void action("discover", { deep, protocol: discoveryProtocol, port: selectedPort || undefined, use_list_ports: useListPorts, candidate_source: candidateSource, candidate_ranges: candidateRanges, candidate_entries: candidateSource === "manual" ? candidateEntries : "" });
                 }}>开始发现</Button>
               </div>
@@ -760,8 +792,9 @@ export function WarpPage({ act }: { act: Act }) {
                   <p>官方连接失败后，该端点首次冷却 1 小时，连续失败逐次加倍，最长 24 小时。冷却结束可手动重试，未通过官方验证前 30 天内不再推荐。近 30 天内上次官方成功后有 3 个不同端点失败，暂停该协议切换 6 小时。</p>
                   <p>
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
-                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。每轮最多抽样测速 3 个，每个最多 5 MiB；手动检测每批最多 10 个候选。
+                    100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。优选每轮最多抽样测速 3 个，每个最多 5 MiB。
                   </p>
+                  <p>单击表头复选框只选本页；双击、Shift + 空格或更多菜单可全选筛选结果的所有页。切换筛选会清空选择。每次最多复测 100 个，每 10 个一批，按各行协议和端口依次执行。右侧箭头可选检测项目，下载测速会额外消耗流量。筛选「无有效数据」后，可在更多菜单中清理已选的失败记录，仅移出候选列表。</p>
                   <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「只复测此端点」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
@@ -795,11 +828,11 @@ export function WarpPage({ act }: { act: Act }) {
               <div className="actions">
                 <DetectionControl
                   label="候选端点"
+                  selectedCount={selectedCount}
+                  acrossPages={acrossPages && selectedCount > 0}
                   metrics={metrics}
                   onChange={setMetrics}
-                  disabled={
-                    busy || !visibleSelected.length || visibleSelected.length > 10
-                  }
+                  disabled={busy || !selectedCount || selectedCount > 100 || !scout.data?.installed}
                   locked={busy}
                   running={busy && runningScope === "candidate"}
                   progress={warpTaskProgress(pendingTaskData, runningMetrics)}
@@ -807,23 +840,19 @@ export function WarpPage({ act }: { act: Act }) {
                     pendingTask ? () => void cancelDetection() : undefined
                   }
                   cancelling={cancelling}
-                  disabledReason={
-                    !visibleSelected.length
-                      ? "请先选择候选端点"
-                      : visibleSelected.length > 10
-                        ? "每批最多选择 10 个端点"
-                        : undefined
-                  }
-                  onRun={() =>
-                    void action("scan", {
-                      protocol: visibleSelectedItems[0]?.protocol || effectiveProtocol,
-                      items: visibleSelectedItems,
-                      endpoints: visibleSelected,
-                      metrics: metrics,
-                    })
-                  }
+                  disabledReason={!scout.data?.installed ? "未安装独立检测工具" : !selectedCount ? "请先勾选候选端点" : selectedCount > 100 ? "每次最多复测 100 个，请缩小选择范围" : undefined}
+                  onRun={() => {
+                    const request = { protocol: visibleSelectedItems[0].protocol, port: undefined,
+                      items: visibleSelectedItems, selected_only: true, metrics };
+                    if (selectedCount > 10 && metrics.includes("speed")) setLargeScan(request);
+                    else void action("scan", request);
+                  }}
                 />
                 <ActionMenu label="候选端点" triggerLabel="更多" items={[
+                  ...(pagination.pageCount > 1 ? [{
+                    label: allSelected ? "取消全选" : "全选所有页 · " + rows.length,
+                    onClick: () => toggleAllPages(allSelected),
+                  }] : []),
                   {
                     label: "自定义优选", icon: <RefreshCw size={15} />, disabled: busy || !!roundId,
                     onClick: () => {
@@ -836,7 +865,14 @@ export function WarpPage({ act }: { act: Act }) {
                   {
                     label: "恢复上次候选列表", icon: <RotateCcw size={15} />,
                     disabled: busy || !!roundId || !list(record(scout.data?.previous)[effectiveProtocol]).length,
-                    onClick: () => void action("restore", { protocol: effectiveProtocol }),
+                    onClick: () => void action("restore", { protocol: effectiveProtocol, port: undefined }),
+                  },
+                  {
+                    label: "清理已选无数据端点" + (prunable.length ? " · " + prunable.length : ""),
+                    icon: <Trash2 size={15} />, danger: true, divider: true,
+                    disabled: busy || !!roundId || !prunable.length || prunable.length > 100,
+                    title: roundId ? "请等待自动复测完成" : prunable.length > 100 ? "每次最多清理 100 个，请缩小选择范围" : "仅清理已选、检测失败且无有效数据的端点",
+                    onClick: () => setPruneSelection(prunable),
                   },
                 ]} />
               </div>
@@ -853,7 +889,7 @@ export function WarpPage({ act }: { act: Act }) {
               </div>
               <ResetFilters
                 active={candidateQuery !== "" || candidateStatus !== "all" || candidateProtocol !== "all"}
-                selectedCount={visibleSelected.length}
+                selectedCount={selectedCount}
                 summary={[
                   candidateQuery && `搜索：${candidateQuery}`,
                   candidateProtocol !== "all" && `类型：${warpProtocolLabel(candidateProtocol)}`,
@@ -863,7 +899,7 @@ export function WarpPage({ act }: { act: Act }) {
                   .filter(Boolean)
                   .join(" · ")}
                 onClick={() => {
-                  setSelected(new Set());
+                  clearSelection();
                   setCandidateQuery("");
                   setCandidateProtocol("all");
                   setCandidateStatus("all");
@@ -873,35 +909,46 @@ export function WarpPage({ act }: { act: Act }) {
 
             <Table columnSizingKey="warp-endpoints"
               rows={rows}
+              pagination={pagination}
+              paginationResetKey={pageScope}
               total={sourceRows.length}
-              selectedCount={visibleSelected.length}
+              selectedCount={selectedCount}
               rowKey={(r) => String(r.key)}
               columns={[
                 {
                   key: "select",
                   label: "选择",
                   heading: (
+                    <span className="warp-selection-scope">
                     <input
                       type="checkbox"
-                      aria-label="全选当前筛选端点"
+                      aria-label="全选本页候选端点"
+                      title={selectionHint}
+                      aria-description={selectionSummary + " " + selectionHint}
+                      aria-keyshortcuts="Shift+Space"
                       ref={(element) => {
                         if (element)
                           element.indeterminate =
-                            visibleSelected.length > 0 &&
-                            visibleSelected.length < rows.length;
+                            pageSelected > 0 && pageSelected < pageRows.length;
                       }}
-                      checked={
-                        rows.length > 0 &&
-                        rows.every((r) => selected.has(String(r.key)))
-                      }
-                      onChange={(e) =>
-                        setSelected(
-                          e.target.checked
-                            ? new Set(rows.map((r) => String(r.key)))
-                            : new Set(),
-                        )
-                      }
+                      checked={pageSelected > 0 && pageSelected === pageRows.length}
+                      onChange={e => {
+                        // The first click fires before dblclick; remember its initial scope.
+                        if ((e.nativeEvent as MouseEvent).detail > 1) return;
+                        allBeforeClick.current = allSelected;
+                        setAcrossPages(false);
+                        setSelected(e.target.checked || acrossPages ? new Set(pageRows.map(r => String(r.key))) : new Set());
+                      }}
+                      onDoubleClick={() => toggleAllPages(allBeforeClick.current)}
+                      onKeyDown={e => {
+                        if (e.shiftKey && e.key === " ") {
+                          e.preventDefault();
+                          if (!e.repeat) toggleAllPages(allSelected);
+                        }
+                      }}
                     />
+                    {allSelected && acrossPages && <CheckCheck aria-hidden="true" size={16} strokeWidth={3} />}
+                    </span>
                   ),
                   render: (r) => (
                     <input
@@ -979,6 +1026,8 @@ export function WarpPage({ act }: { act: Act }) {
                         ? "官方连接已验证"
                       : r.discovery_unconfirmed
                         ? "上次通过，本次未确认"
+                      : r.prunable
+                        ? "检测失败"
                       : r.tested && r.probe_profile !== probeProfile
                         ? "旧检测结果，请重测"
                       : r.durable
@@ -988,6 +1037,7 @@ export function WarpPage({ act }: { act: Act }) {
                           : r.tested
                             ? "未建连"
                             : "未检测"}</span>
+                    {!!r.prunable && <small>上次检测 {timestamp(r.tested_at)}</small>}
                     {!!r.official_at && <small>{"官方验证：" + timestamp(r.official_at)}</small>}
                     {!!r.official_count && <small>官方成功率 {Number(Number(r.official_success).toFixed(1))}% · {text(r.official_count)} 次</small>}
                     {!!(r.cooldown_until || r.protocol_until) && <small className="fair">暂停切换至 {timestamp(Math.max(Number(r.cooldown_until || 0), Number(r.protocol_until || 0)))}</small>}
@@ -1106,6 +1156,7 @@ export function WarpPage({ act }: { act: Act }) {
                           onClick: () =>
                             void action("scan", {
                               protocol: String(r.protocol),
+                              port: undefined,
                               items: [{ protocol: String(r.protocol), endpoint: r.endpoint }],
                               endpoints: [r.endpoint],
                               metrics: ["latency", "loss","true_latency"],
@@ -1132,6 +1183,27 @@ export function WarpPage({ act }: { act: Act }) {
           </Panel>
         </>
       )}
+      {largeScan && <Confirm
+        title="批量复测并下载测速"
+        message={`将对已选的 ${list(largeScan.items).length} 个端点分批复测。每个成功建隧的端点都会下载测速，可能消耗较多流量。可取消并在检测项中去掉「下载速度」。`}
+        confirmLabel="开始复测"
+        onClose={() => setLargeScan(null)}
+        onConfirm={() => { setLargeScan(null); void action("scan", { ...largeScan, confirmed: true }); }}
+      />}
+      {pruneSelection && <Confirm
+        title="清理无有效数据的候选端点"
+        message={<>
+          <p>从候选列表移除以下 {pruneSelection.length} 个检测失败且无有效数据的端点。保留当前隧道、其他端点、质量历史和上次候选列表。再次发现时仍可能列出这些地址。</p>
+          <ul>{pruneSelection.map(r => <li key={String(r.key)}>{text(r.transport)} · {text(r.endpoint)}</li>)}</ul>
+        </>}
+        danger confirmLabel="确认清理"
+        onClose={() => setPruneSelection(null)}
+        onConfirm={() => {
+          setPruneSelection(null);
+          void action("prune", { confirmed: true, port: undefined,
+            items: pruneSelection.map(({ protocol, endpoint, tested_at }) => ({ protocol, endpoint, tested_at })) });
+        }}
+      />}
       {confirm && (
         <Confirm
           title={
