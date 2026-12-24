@@ -712,6 +712,7 @@ export function FirewallPage({ act }: { act: Act }) {
         </CompactFilters>
 
         <Table columnSizingKey="firewall-rules"
+          paginationResetKey={JSON.stringify([driver, zone, category, origin, configScope, ruleType, protocol, status, owner, ruleAction, query, sort, linkedRule])}
           rows={rows}
           total={categoryRows.length}
           selectedCount={chosen.length}

@@ -767,6 +767,7 @@ export function NetworkPage({
         <Table
           keepHeaders
           columnSizingKey={"network-" + kind}
+          paginationResetKey={JSON.stringify([kind, section, family, filterState, query, columnFilters, sort])}
           rows={rows}
           total={sourceRows.length}
           selectedCount={selection.chosen.length}

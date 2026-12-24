@@ -5,19 +5,19 @@ import { allowLeave } from "./drafts";
 import { hasChanges } from "./settings_save";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
-import { usePagination } from "./resource_controls";
+import { usePagination, useRowSelection } from "./resource_controls";
 import {
   DetectionControl,
   useWarpMetricSelection,
   warpTaskProgress,
 } from "./warp_detection_control";
 import { ListFilter, SortHeading } from "./list_controls";
-import { CheckCheck, Search, RefreshCw, RotateCcw, PlugZap, Unplug, Trash2 } from "lucide-react";
+import { Search, RefreshCw, RotateCcw, PlugZap, Unplug, Trash2 } from "lucide-react";
 import { ActionMenu } from "./action_menu";
 import { NumberInput } from "./ui";
 import { labelIcon } from "./ui_icons";
 import { SaveCard, SettingsSaveProvider } from "./settings_save";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   api,
   errorMessage,
@@ -117,7 +117,6 @@ export function WarpPage({ act }: { act: Act }) {
   const [chosenProtocol, setProtocol] = useState<string>();
   const protocol = chosenProtocol ?? activeProtocol;
   const [port, setPort] = useState(0),
-    [selected, setSelected] = useState<Set<string>>(new Set()),
     [confirm, setConfirm] = useState<Dict | null>(null),
     [failure, setFailure] = useState("");
   const [historyTarget, setHistoryTarget] = useState<Dict | null>(null);
@@ -365,31 +364,16 @@ export function WarpPage({ act }: { act: Act }) {
     });
   const pageScope = JSON.stringify([tab, protocol, candidateProtocol, candidateStatus, queryTerm, sort]);
   const pagination = usePagination(rows, pageScope);
-  const pageRows = pagination.items;
-  const [acrossPages, setAcrossPages] = useState(false);
-  const allBeforeClick = useRef(false);
-  const clearSelection = () => {
-    setAcrossPages(false);
-    setSelected(new Set());
-  };
-  useEffect(() => { clearSelection(); }, [pageScope, pagination.pageSize]);
-  useEffect(() => {
-    if (!acrossPages) setSelected(new Set());
-  }, [pagination.page]);
-  const visibleSelectedRows = (acrossPages ? rows : pageRows).filter(r => selected.has(String(r.key)));
-  const selectedCount = visibleSelectedRows.length;
-  const pageSelected = pageRows.filter(r => selected.has(String(r.key))).length;
-  const allSelected = selectedCount > 0 && selectedCount === rows.length;
-  const toggleAllPages = (clear: boolean) => {
-    setAcrossPages(!clear && pagination.pageCount > 1);
-    setSelected(clear ? new Set() : new Set(rows.map(r => String(r.key))));
-  };
-  const selectionHint = `单击全选本页（${pageRows.length} 个），双击或 Shift + 空格全选所有页（${rows.length} 个），仅限当前筛选结果`;
-  const selectionSummary = acrossPages && selectedCount
-    ? `已选${allSelected ? "全部 " : " "}${selectedCount} 个端点（跨页）`
-    : selectedCount
-    ? `本页已选 ${selectedCount} 个端点`
-    : "";
+  const { chosen: visibleSelectedRows, column: candidateSelection, scope } =
+    useRowSelection(rows, row => String(row.key), {
+      label: "候选端点",
+      rowLabel: r => "选择 " + text(r.transport) + " " + text(r.endpoint),
+      summary: false,
+    });
+  const { count: selectedCount, clear: clearSelection } = scope;
+  const acrossPages = scope.across && pagination.pageCount > 1;
+  useEffect(() => { if (tab !== "tunnel") clearSelection(); }, [tab]);
+  const allSelected = acrossPages && selectedCount === rows.length;
   const prunable = visibleSelectedRows.filter(r => r.prunable === true);
   const visibleSelectedItems = visibleSelectedRows.map((r) => ({
     protocol: String(r.protocol),
@@ -482,12 +466,6 @@ export function WarpPage({ act }: { act: Act }) {
       port: port || undefined,
       count: 10,
       ...extra,
-    });
-  const setChecked = (key: string, on: boolean) =>
-    setSelected((old) => {
-      const next = new Set(old);
-      on ? next.add(key) : next.delete(key);
-      return next;
     });
   const stamp = (r: Dict, key: string) =>
     r[key]
@@ -795,7 +773,7 @@ export function WarpPage({ act }: { act: Act }) {
                     100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。优选每轮最多抽样测速 3 个，每个最多 5 MiB。
                   </p>
                   <p>单击表头复选框只选本页；双击、Shift + 空格或更多菜单可全选筛选结果的所有页。切换筛选会清空选择。每次最多复测 100 个，每 10 个一批，按各行协议和端口依次执行。右侧箭头可选检测项目，下载测速会额外消耗流量。筛选「无有效数据」后，可在更多菜单中清理已选的失败记录，仅移出候选列表。</p>
-                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「只复测此端点」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
+                  <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「复测」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
               }
@@ -851,7 +829,7 @@ export function WarpPage({ act }: { act: Act }) {
                 <ActionMenu label="候选端点" triggerLabel="更多" items={[
                   ...(pagination.pageCount > 1 ? [{
                     label: allSelected ? "取消全选" : "全选所有页 · " + rows.length,
-                    onClick: () => toggleAllPages(allSelected),
+                    onClick: allSelected ? scope.clear : scope.selectAll,
                   }] : []),
                   {
                     label: "自定义优选", icon: <RefreshCw size={15} />, disabled: busy || !!roundId,
@@ -915,52 +893,7 @@ export function WarpPage({ act }: { act: Act }) {
               selectedCount={selectedCount}
               rowKey={(r) => String(r.key)}
               columns={[
-                {
-                  key: "select",
-                  label: "选择",
-                  heading: (
-                    <span className="warp-selection-scope">
-                    <input
-                      type="checkbox"
-                      aria-label="全选本页候选端点"
-                      title={selectionHint}
-                      aria-description={selectionSummary + " " + selectionHint}
-                      aria-keyshortcuts="Shift+Space"
-                      ref={(element) => {
-                        if (element)
-                          element.indeterminate =
-                            pageSelected > 0 && pageSelected < pageRows.length;
-                      }}
-                      checked={pageSelected > 0 && pageSelected === pageRows.length}
-                      onChange={e => {
-                        // The first click fires before dblclick; remember its initial scope.
-                        if ((e.nativeEvent as MouseEvent).detail > 1) return;
-                        allBeforeClick.current = allSelected;
-                        setAcrossPages(false);
-                        setSelected(e.target.checked || acrossPages ? new Set(pageRows.map(r => String(r.key))) : new Set());
-                      }}
-                      onDoubleClick={() => toggleAllPages(allBeforeClick.current)}
-                      onKeyDown={e => {
-                        if (e.shiftKey && e.key === " ") {
-                          e.preventDefault();
-                          if (!e.repeat) toggleAllPages(allSelected);
-                        }
-                      }}
-                    />
-                    {allSelected && acrossPages && <CheckCheck aria-hidden="true" size={16} strokeWidth={3} />}
-                    </span>
-                  ),
-                  render: (r) => (
-                    <input
-                      type="checkbox"
-                      aria-label={"选择 " + text(r.transport) + " " + text(r.endpoint)}
-                      checked={selected.has(String(r.key))}
-                      onChange={(e) =>
-                        setChecked(String(r.key), e.target.checked)
-                      }
-                    />
-                  ),
-                },
+                { ...candidateSelection, key: "select" },
                 {
                   key: "serial",
                   label: "序号",
@@ -1151,7 +1084,7 @@ export function WarpPage({ act }: { act: Act }) {
                           }),
                         }] : []),
                         {
-                          label: "只复测此端点",
+                          label: "复测",
                           disabled: busy,
                           onClick: () =>
                             void action("scan", {

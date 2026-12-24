@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.312。[部署与回退](DEPLOYMENT_v0.9.312.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.312_README.md)。
+适用版本 v0.9.313。[部署与回退](DEPLOYMENT_v0.9.313.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.313_README.md)。
 
 ## 进程与数据路径
 
@@ -271,6 +271,10 @@ flowchart LR
 ~~~
 
 [发现](../backend/internal/gateway/warp_discovery.go) 与 [复测](../backend/internal/gateway/warp.go) 串行使用独立账户，0.19.0 解析 JSON，0.16.1 保留文本兼容。 [评价](../backend/internal/gateway/warp_quality.go) 按协议、端点和秒保存至 latency-history.sqlite3，30 天，约 5 万条；同一秒的边界批次一并保留。整轮无 3/3 成功样本时不写质量历史。GET /api/warp/quality 按端点返回小时桶；原 /api/warp/scout 返回 recent 排名。首访单列，复用请求取中位数；P95 是复用请求的小样本尾延迟。无测速时不写虚构带宽；当有可推荐候选具备带宽时使用统一权重，未测项不得分。所有可推荐候选都没有带宽时，均衡与稳定策略不比较带宽。周期自动切换计划在手动模式、断联、维护、关闭真连接检测时暂停。v0.9.295 以 WARP 检测模式和模块监控共同控制自动调度；关闭不阻止用户手动检测或必要的官方端点回退。官方客户端的 [验证与回退](../backend/internal/gateway/warp_verify_best.go) 使用相对改善百分比，均衡和速度模式下基线带宽有效时要求候选有可比测速。重连留存与端点评分分开验证。
+
+### 2026-12-24 · v0.9.313 表格批量选择
+
+[useRowSelection 和 TableSelectionHeading](../frontend/src/table_selection.tsx)共用一份勾选键集合。业务页传入筛选、排序后的行和选择键，[Table](../frontend/src/ui.tsx)提供与渲染一致的当前页切片。单击替换为本页的可选项，双击按筛选结果建立快照；翻页只保留跨页选择。刷新只剔除失效键，查询条件、排序及页大小变化清空选择。折叠规则从可见行展开到底层规则后再计数；WARP 以协议及端点作键。选中状态只存在前端，不发探测、清理或配置请求。
 
 ### 2026-12-24 · v0.9.312 候选表选择、复测与清理
 

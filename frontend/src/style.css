@@ -1,4 +1,4 @@
-:root{--radius-modal:12px;--radius-section:8px;--radius-xs:4px;--radius:6px;--radius-lg:10px;--radius-pill:9999px}
+:root{--radius-modal:12px;--radius-section:8px;--radius-checkbox:2px;--radius-xs:4px;--radius:6px;--radius-lg:10px;--radius-pill:9999px}
 :root {
   font-family: Inter, "Microsoft YaHei", system-ui, sans-serif;
   text-decoration-skip-ink: none;
@@ -6958,10 +6958,53 @@ header .brand{align-items:center}header .brand .brand-logo{width:44px;height:44p
 }
 .resource-name{border:0;background:none;padding:0;color:var(--metric-blue);font:inherit;cursor:pointer;text-align:left}.resource-name:hover{text-decoration:underline}
 .warp-candidates-panel>.checks{margin:10px 0}
-.warp-selection-scope{display:inline-grid;vertical-align:middle}
-.warp-selection-scope>*{grid-area:1/1}
-.warp-selection-scope:has(svg) input{appearance:none;background:var(--accent);border:0;border-radius:var(--radius-xs)}
-.warp-selection-scope svg{pointer-events:none;position:relative;color:var(--bg)}
+.table-selection-scope {
+  display: inline-grid;
+  position: relative;
+  vertical-align: middle;
+  touch-action: manipulation;
+  user-select: none;
+}
+.table-selection-scope input:not(:disabled) { cursor: pointer; }
+.table-selection-scope input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.table-selection-scope[data-scope="all"] input {
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-checkbox);
+  background: transparent;
+}
+.table-selection-pages {
+  position: absolute;
+  inset: 0;
+  color: var(--accent);
+  pointer-events: none;
+}
+.table-selection-pages::before,
+.table-selection-pages svg {
+  position: absolute;
+  box-sizing: border-box;
+  width: 81.25%;
+  height: 81.25%;
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius-checkbox);
+}
+.table-selection-pages::before {
+  content: "";
+  inset: auto auto 0 0;
+  clip-path: polygon(0 0, 16% 0, 16% 84%, 100% 84%, 100% 100%, 0 100%);
+}
+.table-selection-pages svg {
+  inset: 0 0 auto auto;
+  stroke: currentColor;
+  stroke-width: 24;
+  stroke-linejoin: round;
+}
+@media (forced-colors: active) {
+  .table-selection-pages { color: Highlight; }
+}
 .warp-candidates-panel>.management-toolbar{margin-top:0;flex-wrap:wrap!important}
 .warp-candidates-panel .management-toolbar>.management-query-tools:has(.is-collapsed){flex:0 0 auto}
 @media(max-width:720px){

@@ -112,7 +112,8 @@ export function WireGuardProbeTargets({ items, policy, onChange, onRefresh }: {
       <AdaptiveSearch tableWidthKey="wg-probe-targets"><Search size={15}/><input aria-label="搜索探测目标" placeholder="查询接口、备注或 IP" value={query} onChange={e=>setQuery(e.target.value)}/></AdaptiveSearch>
 
     </CompactFilters>
-    <Table columnSizingKey="wg-probe-targets" keepHeaders rows={rows} rowKey={row=>row.name} total={all.length} selectedCount={selection.chosen.length}
+    <Table columnSizingKey="wg-probe-targets"
+          paginationResetKey={JSON.stringify([query, filters, sort])} keepHeaders rows={rows} rowKey={row=>row.name} total={all.length} selectedCount={selection.chosen.length}
       columns={[selection.column, ...([
         {key:"name",label:"接口",render:r=><><strong>{r.name}</strong>{r.remark&&<small>{r.remark}</small>}</>},
         {key:"status",label:"状态",render:r=><span className={r.active?"accent":"muted"}>{r.active?"运行中":"已停止"}</span>},

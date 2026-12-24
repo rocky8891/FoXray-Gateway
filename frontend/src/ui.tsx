@@ -1,3 +1,4 @@
+import { TableSelectionHeading, type TableSelection } from "./table_selection";
 import "./info_spacing.css";
 import { InfoContent } from "./info_content";
 import { ActionMenu, type MenuAction } from "./action_menu";
@@ -1100,7 +1101,7 @@ export function RowActions({
   return <>{rowActions(children, label)}</>;
 }
 export type Column<T> = {
-  selection?: { count: number; eligible: number; selected: (row:T)=>boolean; selectPage: (rows:T[])=>void; clear:()=>void };
+  selection?: TableSelection<T>;
   width?: string;
   fixedWidth?: number;
   inlineAction?: boolean;
@@ -1158,9 +1159,24 @@ export function Table<T>({
   const pagination = controlledPagination ?? localPagination;
   const shown = paginate ? pagination.items : rows;
   const offset = paginate ? pagination.start : 0;
-  const selection=columns.find(c=>c.selection)?.selection;
-  const selectedPages = selection && selection.count && paginate
-    ? new Set(rows.flatMap((row,index)=>selection.selected(row)?[Math.floor(index/pagination.pageSize)]:[])).size : 0;
+  const selection = columns.find(c => c.selection)?.selection;
+  const multiple = paginate && pagination.pageCount > 1;
+  const previous = useRef({ pageScope, page: pagination.page, size: pagination.pageSize });
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = { pageScope, page: pagination.page, size: pagination.pageSize };
+    if (!selection?.count) return;
+    if (last.pageScope !== pageScope || last.size !== pagination.pageSize ||
+        (!selection.across && (last.page !== pagination.page ||
+          shown.flatMap(selection.members).filter(selection.selected).length !== selection.count))) {
+      selection.clear();
+    }
+  });
+  const header = (c: Column<T>) => c.selection
+    ? <TableSelectionHeading selection={c.selection} shown={shown} multiple={multiple} />
+    : c.heading ?? c.label;
+  const selectedPages = selection?.summary && selection.across && multiple
+    ? new Set(rows.flatMap((row, index) => selection.members(row).some(selection.selected) ? [Math.floor(index / pagination.pageSize)] : [])).size : 0;
   const tableRef = useRef<HTMLTableElement>(null);
   const [fullPage, setFullPage] = useState<{ scope: string; size: number; height: number }>();
   useLayoutEffect(() => {
@@ -1203,10 +1219,16 @@ export function Table<T>({
     <>
       {showAutoWidth && (!modalTable || resizeInModal) && (widthSlot ? createPortal(widthControl, widthSlot) : !toolbar && <div className="adaptive-table-tools">{widthControl}</div>)}
       {toolbar && <div className="adaptive-table-tools">{showAutoWidth && !widthSlot && widthControl}<div className="adaptive-table-actions">{toolbar}</div></div>}
-      {selection && (selection.count>0 || (paginate && pagination.pageCount>1)) && <div className="selection-info small" role="group" aria-label="批量选择范围">
-        <span aria-live="polite">已选{selection.count===selection.eligible&&selection.count>0?"全部 ":" "}{selection.count} 项{selectedPages>1?"，跨 "+selectedPages+" 页":""}</span>
-        {paginate && pagination.pageCount>1 && <button className="link-button" type="button" onClick={()=>selection.selectPage(shown)}>只选本页</button>}
-        {selection.count>0 && <button type="button" className="link-button" onClick={selection.clear}>清空选择</button>}
+      {selection?.summary && multiple && <div className="selection-info small" role="group" aria-label="批量选择范围">
+        <span className="selection-count">
+          <span aria-hidden="true">已选 {selection.eligible} 项，跨 {pagination.pageCount} 页</span>
+          <span aria-live="polite">已选 {selection.count} 项{selectedPages > 1 ? "，跨 " + selectedPages + " 页" : ""}</span>
+        </span>
+        <span className="selection-links">
+          <button className="link-button" type="button" onClick={() => selection.selectPage(shown.flatMap(selection.members))}>只选本页</button>
+          <button className="link-button" type="button" onClick={selection.selectAll}>全选所有页</button>
+          <button className="link-button" type="button" disabled={!selection.count} onClick={selection.clear}>清空选择</button>
+        </span>
       </div>}
       <div className="table-wrap" style={{ minHeight: reservedPageHeight }}>
         <table
@@ -1252,13 +1274,13 @@ export function Table<T>({
                   style={sizing.fixed(c) ? { "--fixed-column-width": sizing.width(c) + "px" } as React.CSSProperties : undefined}
                   aria-sort={c.sortDirection}
                 >
-                  {sizing.enabled ? <><span className="adaptive-column-heading">{c.heading || c.label}</span>{sizing.handle(c)}</> : <>
+                  {sizing.enabled ? <><span className="adaptive-column-heading">{header(c)}</span>{sizing.handle(c)}</> : <>
                   {columnIndex === 0 ? (
                     <span className="first-cell-content">
-                      {c.heading || c.label}
+                      {header(c)}
                     </span>
                   ) : (
-                    c.heading || c.label
+                    header(c)
                   )}
                   </>}
                 </th>

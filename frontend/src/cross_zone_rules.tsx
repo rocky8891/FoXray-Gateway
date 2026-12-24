@@ -113,7 +113,8 @@ export function CrossZoneRules({act, resource, originsComplete, filter, resetFil
     </CompactFilters>
     <ErrorLine error={resource.error || String(resource.data?.error || "") } />
     {resource.loading && !resource.data && <p className="hint">正在读取域间规则…</p>}
-    <Table columnSizingKey="cross-zone-rules" keepHeaders rows={rows} total={items.length} selectedCount={selection.chosen.length} columns={[selection.column, ...columns.map(column => {
+    <Table columnSizingKey="cross-zone-rules"
+          paginationResetKey={JSON.stringify([filter, filters, query, priorityOrder, linkedRule])} keepHeaders rows={rows} total={items.length} selectedCount={selection.chosen.length} columns={[selection.column, ...columns.map(column => {
       const facet = facets[column.key];
       if (!facet) return column;
       const options = column.key === "state" ? [] : [...new Set(items.map(facet).filter(Boolean))].sort();

@@ -35,7 +35,8 @@ export function DNSMasqRules({rows:sourceRows,issues,readOnly,refresh,onEdit,tit
    <Field label="管理状态"><select aria-label="dnsmasq 管理状态筛选" value={filters.editable||""} onChange={e=>setFilter("editable",e.target.value)}><option value="">全部状态</option><option value="可编辑">可编辑</option><option value="只读">只读</option></select></Field>
   </CompactFilters>
   {issues.map((issue,i)=><ErrorLine key={i} error={issue}/>)}
-  <Table columnSizingKey={widthKey} keepHeaders rows={rows} total={sourceRows.length} selectedCount={selection.chosen.length} rowKey={row=>String(row.id)} columns={columns}/>
+  <Table columnSizingKey={widthKey}
+          paginationResetKey={JSON.stringify([query, filters, sort])} keepHeaders rows={rows} total={sourceRows.length} selectedCount={selection.chosen.length} rowKey={row=>String(row.id)} columns={columns}/>
   {details&&<Modal title="dnsmasq 转发规则详情" onClose={()=>setDetails(undefined)} wide><JsonDetails data={details}/></Modal>}
  </Panel>;
 }

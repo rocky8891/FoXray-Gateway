@@ -8,7 +8,7 @@ import { ActionMenu } from "./action_menu";
 import { AdaptiveSearch } from "./adaptive_search";
 import { NumberInput } from "./ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { downloadFile, usePagination, Pagination } from "./resource_controls";
+import { downloadFile, usePagination, Pagination, useRowSelection } from "./resource_controls";
 import {
   Button,
   Field,
@@ -211,9 +211,8 @@ export function CustomRulesEditor({
     if (key === "targets") return String(row.targets_preview || listText(row.targets) || (row.type === "any" ? "any" : ""));
     return String(row[key] || (key === "port" ? "any" : ""));
   };
-  const resetView = () => { setQuery(""); setColumnFilters({}); setSort(undefined); setSelectedRows(new Set()); };
+  const resetView = () => { setQuery(""); setColumnFilters({}); setSort(undefined); scope.clear(); };
   const [search, setSearch] = useState<{ query: string; matches: Record<string, string> }>({ query: "", matches: {} });
-  const [selectedRows, setSelectedRows] = useState<Set<Dict | string>>(new Set());
   const selectionKey = (row: Dict) => row.system ? String(row.system) : row;
   const [bulkDelete, setBulkDelete] = useState<Dict[] | null>(null);
   const targetCache = useRef(new Map<string, string[]>());
@@ -316,22 +315,19 @@ export function CustomRulesEditor({
     return compared * sort.direction || priorityOf(a.row) - priorityOf(b.row);
   });
   const selectable = matches.map(({ row }) => row);
-  const visibleSelection = selectable.filter(row => selectedRows.has(selectionKey(row)));
-  const allSelected = selectable.length > 0 && visibleSelection.length === selectable.length;
-  const selectRows = (rows: Dict[], checked: boolean) => {
-    setSelectedRows(previous => {
-      const next = new Set(previous);
-      for (const row of rows) checked ? next.add(selectionKey(row)) : next.delete(selectionKey(row));
-      return next;
+  const tableRows = filteredRows.map(({row}) => row);
+  const { chosen: visibleSelection, column: selectionColumn, scope } =
+    useRowSelection(tableRows, selectionKey, {
+      label: "规则", rowLabel: row => `选择优先级 ${priorityOf(row)} 的规则`,
+      group: groupFor, summary: false,
     });
-  };
   const applyBulkEnabled = (enabled: boolean) => {
     const selected = new Set(visibleSelection);
     onChange(value.map(row => selected.has(row) ? { ...row, enabled } : row), {
       ip: visibleSelection.some(row => row.system === "ip") ? enabled : undefined,
       domain: visibleSelection.some(row => row.system === "domain") ? enabled : undefined,
     });
-    setSelectedRows(new Set());
+    scope.clear();
   };
   const offset = systemRows.filter(row => row.system !== "default").length;
   const maxPriority = offset + value.length + (editing?.index === -1 ? 1 : 0);
@@ -403,24 +399,13 @@ export function CustomRulesEditor({
         columnSizingKey="xray-routing-rules"
         resizeInModal
         toolbar={toolbar}
-        rows={filteredRows.map(({row}) => row)}
+        rows={tableRows}
         rowKey={(row) => String(row.system ?? editableIndexes.get(row))}
-        paginationResetKey={JSON.stringify([search.query, columnFilters, sort, expanded])}
+        paginationResetKey={JSON.stringify([query, search.query, columnFilters, sort, expanded])}
         keepHeaders
         selectedCount={visibleSelection.length}
         columns={([
-          {
-            key: "selected",
-            label: "选择",
-            heading: <input type="checkbox" aria-label="全选当前筛选规则" checked={allSelected}
-              disabled={!selectable.length}
-              ref={input => { if (input) input.indeterminate = !allSelected && visibleSelection.length > 0; }}
-              onChange={event => selectRows(selectable, event.target.checked)} />,
-            render: row => <input type="checkbox" aria-label={`选择优先级 ${priorityOf(row)} 的规则`}
-              checked={(groupFor(row) ?? [row]).every(r => selectedRows.has(selectionKey(r)))}
-              ref={el => {if (el) el.indeterminate = !el.checked && !!groupFor(row)?.some(r => selectedRows.has(r));}}
-              onChange={event => selectRows(groupFor(row) ?? [row], event.target.checked)} />,
-          },
+          selectionColumn,
           { key: "priority", label: "优先级", fixedWidth: 88, className: "rule-priority-cell",
             render: row => groupFor(row) ? `${priorityOf(row)}–${priorityOf(groupFor(row)!.at(-1)!)}` : priorityOf(row) },
           { key: "layer", label: "分组", render: row => viewValue(row, "layer") },
@@ -818,7 +803,7 @@ export function CustomRulesEditor({
           onConfirm={() => {
             const selected = new Set(bulkDelete);
             onChange(value.filter(row => !selected.has(row)));
-            setSelectedRows(new Set());
+            scope.clear();
             setBulkDelete(null);
           }} />
       )}

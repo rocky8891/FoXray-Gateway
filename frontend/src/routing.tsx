@@ -536,6 +536,7 @@ export function RoutingPage({
           <p className="hint">系统规则读取不完整，请刷新后核对。</p>
         )}
         <Table columnSizingKey="routing-rules"
+          paginationResetKey={JSON.stringify([kind, family, owner, status, table, query, sort])}
           keepHeaders
           rows={rows}
           total={scopeRows.length}

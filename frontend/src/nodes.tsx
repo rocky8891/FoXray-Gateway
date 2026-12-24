@@ -5,6 +5,7 @@ import { SelectAllIcon } from "./action_icons";
 import {
   ExportButton,
   PaginatedCards,
+  useRowSelection,
   SortIcon as ArrowUpDown,
 } from "./resource_controls";
 import type { HomeRandomTheme } from "./overview_random_theme";
@@ -1308,8 +1309,8 @@ export function Home({
 export function NodeTable({
   nodes,
   actions,
-  selection,
-  onSelect,
+  selectionColumn,
+  paginationResetKey,
   onSort,
   sort,
   showActions = true,
@@ -1330,8 +1331,8 @@ export function NodeTable({
   headerFilters?: Record<string, React.ReactNode>;
   nodes: Node[];
   actions: (n: Node) => React.ReactNode;
-  selection?: Set<string>;
-  onSelect?: (id: string, checked: boolean) => void;
+  selectionColumn?: Column<Node>;
+  paginationResetKey?: string;
   onSort?: (key: string) => void;
   sort?: { key: string; direction: number };
   showActions?: boolean;
@@ -1350,40 +1351,7 @@ export function NodeTable({
       name
     );
   const columns: Column<Node>[] = [
-    ...(selection && onSelect
-      ? [
-          {
-            key: "selected",
-            label: "选择",
-            heading: (
-              <input
-                type="checkbox"
-                aria-label="全选当前筛选节点"
-                ref={(element) => {
-                  if (element)
-                    element.indeterminate =
-                      nodes.some((n) => selection.has(n.id)) &&
-                      !nodes.every((n) => selection.has(n.id));
-                }}
-                checked={
-                  nodes.length > 0 && nodes.every((n) => selection.has(n.id))
-                }
-                onChange={(e) =>
-                  nodes.forEach((n) => onSelect(n.id, e.target.checked))
-                }
-              />
-            ),
-            render: (n: Node) => (
-              <input
-                type="checkbox"
-                aria-label={"选择 " + n.name}
-                checked={selection.has(n.id)}
-                onChange={(e) => onSelect(n.id, e.target.checked)}
-              />
-            ),
-          },
-        ]
-      : []),
+    ...(selectionColumn ? [selectionColumn] : []),
     { key: "serial", label: "序号", render: (_, i) => i + 1 },
     {
       key: "name",
@@ -1465,6 +1433,7 @@ export function NodeTable({
   return (
     <Table columnSizingKey={tableWidthKey}
       rows={nodes}
+      paginationResetKey={paginationResetKey}
       pageSizeLimit={pageSizeLimit}
       autoPageSize={autoPageSize}
       total={total}
@@ -1489,7 +1458,6 @@ export function Nodes({
 }) {
   const [filters, setFilters] = useState<Filters>(filterDefaults),
     [view, setView] = useView("xray.nodes", "list"),
-    [selection, setSelection] = useState<Set<string>>(new Set()),
     [importing, setImporting] = useState(false),
     [editing, setEditing] = useState<Node | null>(null),
     [config, setConfig] = useState<Dict | null>(null),
@@ -1497,15 +1465,11 @@ export function Nodes({
       null,
     );
   const visible = filterNodes(state, filters);
-  const selected = [...selection].filter((id) =>
-    visible.some((n) => n.id === id),
-  );
-  const select = (id: string, on: boolean) =>
-    setSelection((old) => {
-      const next = new Set(old);
-      on ? next.add(id) : next.delete(id);
-      return next;
-    });
+  const nodeSelection = useRowSelection(visible, n => n.id, {
+    label: "节点", rowLabel: n => "选择 " + n.name, summary: false,
+  });
+  const selection = nodeSelection.selected;
+  const selected = nodeSelection.chosen.map(n => n.id);
   const actions = (n: Node) => (
     <ActionMenu
       label={n.name}
@@ -1616,19 +1580,8 @@ export function Nodes({
           selectionControl={
             <Button
               iconOnly
-              ariaLabel={
-                visible.length > 0 && visible.every((n) => selection.has(n.id))
-                  ? "取消全选"
-                  : "全选"
-              }
-              onClick={() =>
-                setSelection(
-                  visible.length > 0 &&
-                    visible.every((n) => selection.has(n.id))
-                    ? new Set()
-                    : new Set(visible.map((n) => n.id)),
-                )
-              }
+              ariaLabel={selected.length && selected.length === visible.length ? "取消全选" : "全选"}
+              onClick={selected.length && selected.length === visible.length ? nodeSelection.scope.clear : nodeSelection.scope.selectAll}
               title="选择当前筛选范围全部节点，包含其他分页及停用节点"
             >
               <SelectAllIcon />
@@ -1654,7 +1607,7 @@ export function Nodes({
               .filter(Boolean)
               .join(" · ")}
             onClick={() => {
-              setSelection(new Set());
+              nodeSelection.scope.clear();
               setFilters({
                 ...filters,
                 query: "",
@@ -1719,7 +1672,7 @@ export function Nodes({
                     "button,a,input,select,textarea,.setting-info",
                   )
                 )
-                  select(n.id, !selection.has(n.id));
+                  nodeSelection.toggle(n, !selection.has(n.id));
               }}
               onKeyDown={(e) => {
                 if (
@@ -1727,7 +1680,7 @@ export function Nodes({
                   (e.key === " " || e.key === "Enter")
                 ) {
                   e.preventDefault();
-                  select(n.id, !selection.has(n.id));
+                  nodeSelection.toggle(n, !selection.has(n.id));
                 }
               }}
             >
@@ -1760,8 +1713,8 @@ export function Nodes({
           )}
           nodes={visible}
           actions={actions}
-          selection={selection}
-          onSelect={select}
+          selectionColumn={nodeSelection.column}
+          paginationResetKey={JSON.stringify(filters)}
           sort={{ key: filters.sort, direction: filters.direction }}
           onSort={(key) =>
             setFilters({
@@ -2078,8 +2031,7 @@ export function Subscriptions({
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState("all"),
     [sort, setSort] = useState("name"),
-    [descending, setDescending] = useState(false),
-    [selected, setSelected] = useState<string[]>([]);
+    [descending, setDescending] = useState(false);
   const subscriptions = state.native.subscriptions;
   const statusText = (s: Subscription) =>
     s.enabled === false
@@ -2139,7 +2091,10 @@ export function Subscriptions({
           a.id.localeCompare(b.id))
       );
     });
-  const selectedIDs = selected.filter((id) => rows.some((s) => s.id === id));
+  const subscriptionSelection = useRowSelection(rows, s => s.id, {
+    label: "订阅", rowLabel: s => "选择订阅 " + s.name, summary: false,
+  });
+  const selectedIDs = subscriptionSelection.chosen.map(s => s.id);
   const batch = async (operation: string, ids = selectedIDs) => {
     if (
       await act("/api/subscriptions/batch", {
@@ -2148,16 +2103,9 @@ export function Subscriptions({
         conflict_policy: "skip",
       })
     )
-      setSelected([]);
+      subscriptionSelection.scope.clear();
   };
-  const allSubscriptionsSelected =
-    rows.length > 0 && rows.every((s) => selectedIDs.includes(s.id));
-  const selectSubscriptions = (checked: boolean) =>
-    setSelected(
-      checked
-        ? [...new Set([...selectedIDs, ...rows.map((s) => s.id)])]
-        : selectedIDs.filter((id) => !rows.some((s) => s.id === id)),
-    );
+  const allSubscriptionsSelected = rows.length > 0 && selectedIDs.length === rows.length;
   const subscriptionStatusControl = (
     <Field label="状态">
       <select
@@ -2171,23 +2119,6 @@ export function Subscriptions({
         <option value="auto">自动更新</option>
       </select>
     </Field>
-  );
-  const selection = (s: Subscription, compact = false) => (
-    <label className="check">
-      <input
-        aria-label={"选择订阅 " + s.name}
-        type="checkbox"
-        checked={selectedIDs.includes(s.id)}
-        onChange={(e) =>
-          setSelected(
-            e.target.checked
-              ? [...selectedIDs, s.id]
-              : selectedIDs.filter((id) => id !== s.id),
-          )
-        }
-      />
-      {!compact && "选择"}
-    </label>
   );
   const added = (s: Subscription) =>
     s.created ? timestamp(s.created) : "未记录";
@@ -2329,20 +2260,7 @@ export function Subscriptions({
               <Button
                 iconOnly
                 ariaLabel={allSubscriptionsSelected ? "取消全选" : "全选"}
-                onClick={() =>
-                  setSelected(
-                    allSubscriptionsSelected
-                      ? selectedIDs.filter(
-                          (id) => !rows.some((s) => s.id === id),
-                        )
-                      : [
-                          ...new Set([
-                            ...selectedIDs,
-                            ...rows.map((s) => s.id),
-                          ]),
-                        ],
-                  )
-                }
+                onClick={allSubscriptionsSelected ? subscriptionSelection.scope.clear : subscriptionSelection.scope.selectAll}
                 title="选择当前筛选范围全部订阅，包含其他分页和停用订阅"
               >
                 <SelectAllIcon />
@@ -2362,7 +2280,7 @@ export function Subscriptions({
               .filter(Boolean)
               .join(" · ")}
             onClick={() => {
-              setSelected([]);
+              subscriptionSelection.scope.clear();
               setQuery("");
               setStatus("all");
             }}
@@ -2423,11 +2341,7 @@ export function Subscriptions({
                     "button,a,input,select,textarea,.setting-info",
                   )
                 )
-                  setSelected(
-                    selectedIDs.includes(s.id)
-                      ? selected.filter((id) => id !== s.id)
-                      : [...selected, s.id],
-                  );
+                  subscriptionSelection.toggle(s, !subscriptionSelection.selected.has(s.id));
               }}
               onKeyDown={(e) => {
                 if (
@@ -2435,11 +2349,7 @@ export function Subscriptions({
                   (e.key === " " || e.key === "Enter")
                 ) {
                   e.preventDefault();
-                  setSelected(
-                    selectedIDs.includes(s.id)
-                      ? selected.filter((id) => id !== s.id)
-                      : [...selected, s.id],
-                  );
+                  subscriptionSelection.toggle(s, !subscriptionSelection.selected.has(s.id));
                 }
               }}
             >
@@ -2489,29 +2399,13 @@ export function Subscriptions({
         </PaginatedCards>
       ) : (
         <Table columnSizingKey="subscriptions"
+          paginationResetKey={JSON.stringify([query, status, sort, descending])}
           total={subscriptions.length}
           selectedCount={selectedIDs.length}
           rows={rows}
           rowKey={(s) => s.id}
           columns={[
-            {
-              key: "selected",
-              label: "选择",
-              heading: (
-                <input
-                  type="checkbox"
-                  aria-label="全选筛选订阅"
-                  ref={(element) => {
-                    if (element)
-                      element.indeterminate =
-                        selectedIDs.length > 0 && !allSubscriptionsSelected;
-                  }}
-                  checked={allSubscriptionsSelected}
-                  onChange={(e) => selectSubscriptions(e.target.checked)}
-                />
-              ),
-              render: (s) => selection(s, true),
-            },
+            subscriptionSelection.column,
             { key: "serial", label: "序号", render: (_, i) => i + 1 },
             {
               key: "name",
@@ -2668,7 +2562,7 @@ export function Subscriptions({
                 }).then((ok) => {
                   if (ok) {
                     setRemove(null);
-                    setSelected([]);
+                    subscriptionSelection.scope.clear();
                   }
                 });
               }}

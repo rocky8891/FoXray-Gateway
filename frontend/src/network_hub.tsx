@@ -508,6 +508,7 @@ function Interfaces({ act }: { act: Act }) {
         <ErrorLine error={resource.error || failure} />
         {resource.data?.complete===false&&<p className="hint">接口快照未完整读取，统计暂不可用，请刷新核对。</p>}
         <Table columnSizingKey="network-interfaces"
+          paginationResetKey={JSON.stringify([query, columnFilters, sort])}
           keepHeaders
           rows={rows}
           total={list(resource.data?.items).length}
