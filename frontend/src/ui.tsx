@@ -1131,6 +1131,7 @@ export function Table<T>({
   toolbar,
   showAutoWidth = true,
   resizeInModal = false,
+  reservePageHeight = true,
 }: {
   rows: T[];
   columns: Column<T>[];
@@ -1148,6 +1149,7 @@ export function Table<T>({
   toolbar?: ReactNode;
   showAutoWidth?: boolean;
   resizeInModal?: boolean;
+  reservePageHeight?: boolean;
 }) {
   const edgeWidth = (c: Column<T>) => fixedTableColumnWidth(c, columns.indexOf(c), columns.length);
   const minTableWidth = columns.reduce(
@@ -1182,7 +1184,7 @@ export function Table<T>({
   useLayoutEffect(() => {
     const table = tableRef.current;
     const wrap = table?.parentElement;
-    if (!paginate || pagination.pageCount < 2 || shown.length !== pagination.pageSize || !table || !wrap) return;
+    if (!reservePageHeight || !paginate || pagination.pageCount < 2 || shown.length !== pagination.pageSize || !table || !wrap) return;
     const measure = () => {
       const border = wrap.offsetHeight - wrap.clientHeight;
       const height = table.offsetHeight + Math.max(0, border);
@@ -1194,8 +1196,8 @@ export function Table<T>({
     const observer = new ResizeObserver(measure);
     observer.observe(table);
     return () => observer.disconnect();
-  }, [paginate, pageScope, pagination.page, pagination.pageCount, pagination.pageSize, shown.length]);
-  const reservedPageHeight = paginate && pagination.pageCount > 1 && shown.length < pagination.pageSize &&
+  }, [paginate, pageScope, pagination.page, pagination.pageCount, pagination.pageSize, shown.length, reservePageHeight]);
+  const reservedPageHeight = reservePageHeight && paginate && pagination.pageCount > 1 && shown.length < pagination.pageSize &&
     fullPage?.scope === pageScope && fullPage.size === pagination.pageSize ? fullPage.height : undefined;
   const widthKey = columnSizingKey ?? columns.map(column => column.key + "=" + column.label).join("|");
   const modalTable = useContext(ModalTableContext);

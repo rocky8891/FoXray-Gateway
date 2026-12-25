@@ -33,8 +33,13 @@ func warpCandidatePrunable(row, current M) bool {
 	addr := str(row["endpoint"])
 	if !endpointValid(addr) || !yes(row["tested"]) || num(row["tested_at"]) <= 0 ||
 		row["durable"] != false || yes(row["handshake"]) || yes(row["discovery_unconfirmed"]) ||
-		yes(row["current"]) || yes(row["history_error"]) || num(row["history_success"]) > 0 ||
-		yes(row["official_blocked"]) || row["official_ok"] != nil || num(row["official_count"]) > 0 {
+		yes(row["current"]) || yes(row["history_error"]) || num(row["history_success"]) > 0 {
+		return false
+	}
+	// An official failure is not useful evidence by itself. Keep successful
+	// official history protected, but allow a candidate with only failed
+	// official attempts to be removed from the candidate list.
+	if yes(row["official_ok"]) || num(row["official_success"]) > 0 {
 		return false
 	}
 	for _, field := range []string{"rtt_ms", "loss_pct", "speed_kib_s", "true_latency_ms", "first_ms", "median_ms"} {

@@ -14,7 +14,8 @@ func TestWarpPruneSelection(t *testing.T) {
 	a.components["warp"] = true
 	const addr = "162.159.192.1:2408"
 	const other = "162.159.192.2:2408"
-	row := M{"protocol": "wg", "endpoint": addr, "tested": true, "tested_at": 100, "durable": false}
+	row := M{"protocol": "wg", "endpoint": addr, "tested": true, "tested_at": 100, "durable": false,
+		"official_ok": false, "official_count": 3, "official_success": 0, "official_blocked": true}
 	measured := M{"protocol": "wg", "endpoint": other, "tested": true, "tested_at": 100, "durable": false, "loss_pct": 0}
 	tcp := M{"protocol": "masque-h2", "endpoint": addr, "tested": true, "tested_at": 100, "durable": false}
 	path := filepath.Join(a.base, "warp-scout-results.json")
@@ -70,8 +71,18 @@ func TestWarpPruneProtectsEvidence(t *testing.T) {
 	if !warpCandidatePrunable(r, M{}) {
 		t.Fatal("failed candidate was not listed")
 	}
-	for k, v := range (M{"handshake": true, "tested": false, "durable": true, "history_success": 50, "official_ok": false,
-		"history_error": true, "current": true, "speed_kib_s": 10, "first_ms": 150, "rtt_ms": 0, "discovery_unconfirmed": true}) {
+	// Failed official attempts do not count as successful evidence and remain
+	// removable when no other usable measurements exist.
+	failedOfficial := clone(r)
+	failedOfficial["official_ok"] = false
+	failedOfficial["official_count"] = 3
+	failedOfficial["official_success"] = 0
+	failedOfficial["official_blocked"] = true
+	if !warpCandidatePrunable(failedOfficial, M{}) {
+		t.Fatal("official-only failure should remain removable")
+	}
+	for k, v := range (M{"handshake": true, "tested": false, "durable": true, "history_success": 50, "official_ok": true,
+		"official_success": 100., "history_error": true, "current": true, "speed_kib_s": 10, "first_ms": 150, "rtt_ms": 0, "discovery_unconfirmed": true}) {
 		row := clone(r)
 		row[k] = v
 		if warpCandidatePrunable(row, M{}) {

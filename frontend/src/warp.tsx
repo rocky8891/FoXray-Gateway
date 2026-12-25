@@ -64,7 +64,7 @@ function warpProtocolLabel(value: unknown) {
   return warpProtocolLabels[key] || key || "—";
 }
 function candidateProgress(r: Dict, profile: string) {
-  if (r.prunable) return "无有效数据";
+  if (r.prunable) return "失败且无有效数据";
   if (r.official_blocked) return "暂停切换";
   if (r.history_error) return "历史不可用";
   if (r.official_ok === false) return "需手动复验";
@@ -409,7 +409,7 @@ export function WarpPage({ act }: { act: Act }) {
         <option value="current">当前隧道</option>
         <option value="passed">探测通过</option>
         <option value="failed">未通过或未测</option>
-        <option value="empty">无有效数据（可清理）</option>
+        <option value="empty">失败且无有效数据（可清理）</option>
       </select>
     </Field>
   );
@@ -778,7 +778,7 @@ export function WarpPage({ act }: { act: Act }) {
                     RTT／丢包与带宽分别保留检测时间。未建立隧道不记作 0 ms 或
                     100% 丢包。预检域名与官方客户端一致；独立预检通过仍需实际切换确认。优选每轮最多抽样测速 3 个，每个最多 5 MiB。
                   </p>
-                  <p>单击表头复选框只选本页；双击、Shift + 空格或更多菜单可全选筛选结果的所有页。切换筛选会清空选择。每次最多复测 100 个，每 10 个一批，按各行协议和端口依次执行。右侧箭头可选检测项目，下载测速会额外消耗流量。筛选「无有效数据」后，可在更多菜单中清理已选的失败记录，仅移出候选列表。</p>
+                  <p>单击表头复选框只选本页；双击、Shift + 空格或更多菜单可全选筛选结果的所有页。切换筛选会清空选择。每次最多复测 100 个，每 10 个一批，按各行协议和端口依次执行。右侧箭头可选检测项目，下载测速会额外消耗流量。筛选「失败且无有效数据」后，可在更多菜单中清理已选的失败记录，仅移出候选列表，历史检测记录仍保留。</p>
                   <p>推荐需要连续 3 轮通过，每轮间隔至少 5 分钟，最近一轮在 30 分钟内。每轮需 HTTPS 三次成功、两次确认复用且丢包不超过 20%。开启真连接延迟后，「智能优选」会在后台自动复测排名靠前的最多 3 个合格候选，最多补两轮，不重复下载测速。关闭页面不影响任务，可在此取消。也可在行菜单选择「自动补齐验证」或「复测」。补测只更新推荐，不切换隧道。评分优先考虑 30 天内的独立检测和官方建联成功率、复用延迟、抖动及丢包。
                   </p>
                 </>
@@ -852,10 +852,10 @@ export function WarpPage({ act }: { act: Act }) {
                     onClick: () => void action("restore", { protocol: effectiveProtocol, port: undefined }),
                   },
                   {
-                    label: "清理已选无数据端点" + (prunable.length ? " · " + prunable.length : ""),
+                    label: "清理已选失败端点" + (prunable.length ? " · " + prunable.length : ""),
                     icon: <Trash2 size={15} />, danger: true, divider: true,
                     disabled: busy || !!roundId || !prunable.length || prunable.length > 100,
-                    title: roundId ? "请等待自动复测完成" : prunable.length > 100 ? "每次最多清理 100 个，请缩小选择范围" : "仅清理已选、检测失败且无有效数据的端点",
+                    title: roundId ? "请等待自动复测完成" : prunable.length > 100 ? "每次最多清理 100 个，请缩小选择范围" : "仅清理已选、失败且无有效数据的端点；只移出候选列表，历史记录保留",
                     onClick: () => setPruneSelection(prunable),
                   },
                 ]} />
@@ -895,6 +895,7 @@ export function WarpPage({ act }: { act: Act }) {
             </div>
 
             <Table columnSizingKey="warp-endpoints"
+              reservePageHeight={false}
               rows={rows}
               pagination={pagination}
               paginationResetKey={pageScope}
@@ -1153,9 +1154,9 @@ export function WarpPage({ act }: { act: Act }) {
         onConfirm={() => { setLargeScan(null); void action("scan", { ...largeScan, confirmed: true }); }}
       />}
       {pruneSelection && <Confirm
-        title="清理无有效数据的候选端点"
+        title="清理失败且无有效数据的候选端点"
         message={<>
-          <p>从候选列表移除以下 {pruneSelection.length} 个检测失败且无有效数据的端点。保留当前隧道、其他端点、质量历史和上次候选列表。再次发现时仍可能列出这些地址。</p>
+          <p>从候选列表移除以下 {pruneSelection.length} 个失败且无有效数据的端点。只移出候选列表，保留当前隧道、其他端点、质量历史和上次候选列表。再次发现时仍可能列出这些地址。</p>
           <ul>{pruneSelection.map(r => <li key={String(r.key)}>{text(r.transport)} · {text(r.endpoint)}</li>)}</ul>
         </>}
         danger confirmLabel="确认清理"
