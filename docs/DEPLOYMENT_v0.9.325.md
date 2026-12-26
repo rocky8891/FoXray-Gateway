@@ -34,5 +34,10 @@ python3 upgrade_v0.9.325.py --rollback /opt/foxray/private/migration-v0.9.325-<�
 
 ## 实际执行结果
 
-- 待环境 1 部署完成后补录预演、应用、健康检查、DNS 双协议和受管服务状态证据。
+- 环境 1（192.168.1.8）已完成 v0.9.324 → v0.9.325 升级，迁移记录为 `/opt/foxray/private/migration-v0.9.325-20261226-143112.json`，`verified=true`，`previous_version=0.9.324`，`version=0.9.325`。
+- 北京时间 2026-12-26 22:42 现场复核：`https://192.168.1.8:18443/api/health` 返回 `HTTP 200`、`ok=true`、`dns_ready=true`、`version=0.9.325`；HTTP 18880 健康接口同样返回 `HTTP 200`。
+- `foxray.service`、`foxray-dns.service`、`foxray-engine.service`、`warp-svc.service`、`dnsmasq.service`、`komari.service` 均为 `active/enabled`。Xray、WARP、dnsmasq、Komari 进程继续运行，未重启整机或替换 Xray 核心。
+- DNS 53、1053、1057 的 UDP/TCP 查询均取得 A 记录应答；管理 HTTPS 18443、HTTP 18880 监听正常。
+- 浏览器视觉验收使用正式前端静态包配合隔离合成接口，未向现场写入业务记录。宽屏 1440×900 与窄屏 390×900 均通过：实时拓扑标题区为固定上下两行、统一信息蓝、桌面右边界对齐，窄屏自动换行且横向溢出为 0；截图见 `output/playwright/v0.9.325-topology-1440.png`、`output/playwright/v0.9.325-topology-390.png`。
+- 诊断结果视觉验收同样通过：字段值和路径正文为 13px/22px，字段标签为 12px/18px，窄屏横向溢出为 0；截图见 `output/playwright/v0.9.325-diagnostic-1440.png`、`output/playwright/v0.9.325-diagnostic-390.png`。
 - 环境 2（172.20.18.96）不操作。
