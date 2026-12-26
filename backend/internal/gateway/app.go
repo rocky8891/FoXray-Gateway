@@ -111,6 +111,9 @@ type App struct {
 	stateJSON                               atomic.Value
 	snapshotAt                              atomic.Int64
 	scoutBudgetMu                           sync.Mutex
+	topologyDiagnosticMu                    sync.Mutex
+	topologyDiagnostic                      *topologyDiagnosticState
+	topologyDiagnosticLast                  M
 }
 
 func New(base, ui string, readonly bool) (*App, error) {
@@ -320,6 +323,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, e
 }
 func (a *App) Close() {
+	a.stopTopologyDiagnostic("管理服务关闭")
 	a.cancel()
 	if a.latencyDone != nil {
 		<-a.latencyDone

@@ -485,6 +485,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.monitorModules())
 	case path == "/api/monitoring/topology":
 		writeResponse(w, 200, topologyView(a.monitorItemsSnapshot()))
+	case path == "/api/monitoring/topology/diagnostic":
+		writeResponse(w, 200, a.topologyDiagnosticView())
 	case path == "/api/connections/host":
 		a.connections.mu.RLock()
 		value := clone(obj(a.connections.currentSummaries()["host"]))
@@ -851,6 +853,15 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 		return M{"ok": err == nil}, err
 	case "/api/monitoring/topology":
 		return a.saveLiveTopology(d)
+	case "/api/monitoring/topology/diagnostic":
+		if action := str(d["action"]); action == "stop" {
+			return a.stopTopologyDiagnostic("用户手动结束临时排障采集"), nil
+		}
+		minutes, err := integer(d["minutes"], 15, 60)
+		if err != nil || (minutes != 15 && minutes != 30 && minutes != 60) {
+			return nil, errors.New("临时排障时长只能是 15、30 或 60 分钟")
+		}
+		return a.startTopologyDiagnostic(minutes)
 	case "/api/monitoring/presentation":
 		err := a.savePresentation(d)
 		return M{"ok": err == nil}, err

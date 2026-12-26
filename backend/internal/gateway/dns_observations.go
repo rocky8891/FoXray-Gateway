@@ -43,6 +43,8 @@ type dnsQueryObservation struct {
 	RuleID        string             `json:"rule_id"`
 	Rule          string             `json:"rule"`
 	PolicyVersion string             `json:"policy_version"`
+	RuleStatus    string             `json:"rule_status,omitempty"`
+	RuleNote      string             `json:"rule_note,omitempty"`
 	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
 	InitialAction string             `json:"initial_action"`
 	FinalAction   string             `json:"final_action"`
@@ -62,8 +64,11 @@ type dnsQueryObservation struct {
 }
 type dnsObservationStore struct {
 	observationWindow[*dnsQueryObservation]
-	ruleVersions map[string]map[string]*proxyRuleSnapshot
-	versionOrder []string
+	ruleVersions    map[string]map[string]*proxyRuleSnapshot
+	versionOrder    []string
+	quality         M
+	qualityRevision uint64
+	qualityReady    bool
 }
 
 func (r *dnsQueryObservation) observationTimestamp() float64 { return r.Completed }
@@ -76,6 +81,7 @@ func (s *dnsObservationStore) add(row *dnsQueryObservation, at time.Time) {
 }
 func (s *dnsObservationStore) addLocked(row *dnsQueryObservation, at time.Time) {
 	s.sequence++
+	normalizeDNSObservationStatuses(row)
 	row.ID = strconv.FormatInt(at.UnixMilli(), 36) + "-" + strconv.FormatUint(s.sequence, 36)
 	row.Completed = float64(at.UnixMilli()) / 1000
 	s.pushLocked(row, at)
@@ -352,6 +358,7 @@ func dnsObservationPath(row *dnsQueryObservation) []dnsTopologyNode {
 func (s *dnsObservationStore) view(q url.Values) M {
 	policy, result, rows := s.prepare(q)
 	if rows != nil {
+		result.quality = s.qualitySnapshot(rows, result.evicted, result.dropped)
 		matched := rows[:0]
 		filtered := hasObservationFilters(q)
 		nodes := map[string]*dnsTopologyNode{}
@@ -422,6 +429,9 @@ func (s *dnsObservationStore) view(q url.Values) M {
 		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
 		s.remember(result)
 	}
+	if result.quality == nil {
+		result.quality = s.qualitySnapshot(nil, result.evicted, result.dropped)
+	}
 	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
 	page, _ := strconv.Atoi(q.Get("page"))
 	if page < 1 {
@@ -440,9 +450,9 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	end := min(start+size, len(matched))
 	items := make([]M, 0, end-start)
 	for _, row := range matched[start:end] {
-		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
+		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "rule_status": row.RuleStatus, "rule_note": row.RuleNote, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 	}
-	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
+	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }
 func (s *dnsObservationStore) detail(id string) *dnsQueryObservation {
 	for _, row := range s.snapshot(time.Now()) {

@@ -191,6 +191,26 @@ func TestLiveTopologyValidationAndAPI(t *testing.T) {
 	}
 }
 
+func TestTemporaryTopologyDiagnosticRestoresSettings(t *testing.T) {
+	a, _ := fixture(t)
+	a.readonly = false
+	before := topologyView(a.monitorItemsSnapshot())
+	started, err := a.startTopologyDiagnostic(15)
+	if err != nil || !yes(started["active"]) {
+		t.Fatalf("diagnostic did not start: %v %v", started, err)
+	}
+	if !yes(topologyView(a.monitorItemsSnapshot())["enabled"]) {
+		t.Fatal("diagnostic did not enable the master switch")
+	}
+	stopped := a.stopTopologyDiagnostic("test")
+	if yes(stopped["active"]) || obj(stopped["report"]) == nil {
+		t.Fatalf("diagnostic did not stop cleanly: %v", stopped)
+	}
+	if fingerprint(before) != fingerprint(topologyView(a.monitorItemsSnapshot())) {
+		t.Fatal("diagnostic did not restore the original topology settings")
+	}
+}
+
 func TestLiveTopologyConcurrentResizeAndCache(t *testing.T) {
 	a, _ := fixture(t)
 	s := &a.proxyObservations

@@ -16,29 +16,34 @@ const proxyNoExit = "无"
 
 // Only public metadata is retained. No outbound configuration or credentials enter the store.
 type proxyObservation struct {
-	ID              string             `json:"id"`
-	Time            float64            `json:"time"`
-	Source          string             `json:"source"`
-	Destination     string             `json:"destination"`
-	Domain          string             `json:"domain"`
-	DomainBasis     string             `json:"domain_basis,omitempty"`
-	DomainNote      string             `json:"domain_note,omitempty"`
-	Protocol        string             `json:"protocol"`
-	FlowClass       string             `json:"flow_class"`
-	Entry           string             `json:"entry"`
-	Rule            string             `json:"rule"`
-	RuleID          string             `json:"rule_id"`
-	PolicyVersion   string             `json:"policy_version"`
-	RuleSnapshot    *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
-	Outbound        string             `json:"outbound"`
-	OutboundTag     string             `json:"outbound_tag"`
-	Exit            string             `json:"exit"`
-	ExitExpected    bool               `json:"exit_expected"`
-	Result          string             `json:"result"`
-	Basis           string             `json:"basis"`
-	linkedKernelKey string
-	pendingXrayKey  string
-	evidence        int
+	ID                string             `json:"id"`
+	Time              float64            `json:"time"`
+	Source            string             `json:"source"`
+	Destination       string             `json:"destination"`
+	Domain            string             `json:"domain"`
+	DomainBasis       string             `json:"domain_basis,omitempty"`
+	DomainNote        string             `json:"domain_note,omitempty"`
+	DomainStatus      string             `json:"domain_status,omitempty"`
+	Protocol          string             `json:"protocol"`
+	FlowClass         string             `json:"flow_class"`
+	Entry             string             `json:"entry"`
+	Rule              string             `json:"rule"`
+	RuleID            string             `json:"rule_id"`
+	PolicyVersion     string             `json:"policy_version"`
+	RuleSnapshot      *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
+	Outbound          string             `json:"outbound"`
+	OutboundTag       string             `json:"outbound_tag"`
+	Exit              string             `json:"exit"`
+	ExitExpected      bool               `json:"exit_expected"`
+	Result            string             `json:"result"`
+	Basis             string             `json:"basis"`
+	RuleStatus        string             `json:"rule_status,omitempty"`
+	RuleNote          string             `json:"rule_note,omitempty"`
+	AssociationStatus string             `json:"association_status,omitempty"`
+	AssociationNote   string             `json:"association_note,omitempty"`
+	linkedKernelKey   string
+	pendingXrayKey    string
+	evidence          int
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
 type kernelVisit struct {
@@ -49,6 +54,9 @@ type proxyObservationStore struct {
 	observationWindow[proxyObservation]
 	kernelSeen      map[string]kernelVisit
 	warpDNSFlows    map[string]float64
+	quality         M
+	qualityRevision uint64
+	qualityReady    bool
 	engineMu        sync.Mutex
 	domainMu        sync.Mutex
 	domainEnriching bool
@@ -90,6 +98,7 @@ func (s *proxyObservationStore) addLocked(row proxyObservation, at time.Time) {
 	if s.disabled {
 		return
 	}
+	normalizeProxyObservationStatuses(&row)
 	s.sequence++
 	row.ID = strconv.FormatInt(at.UnixNano(), 36) + "-" + strconv.FormatUint(s.sequence, 36)
 	s.pushLocked(row, at)
@@ -489,6 +498,7 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 		}
 		if old != nil {
 			if obs.evidence > old.evidence && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
+				normalizeProxyObservationStatuses(&obs)
 				obs.ID, obs.Time = old.ID, old.Time
 				*old = obs
 				s.invalidateLocked()
@@ -521,7 +531,9 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 }
 func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
-	labels := []string{r.Source, r.Entry, r.Rule, r.Outbound, r.Exit}
+	// Topology aggregates a source by IP; the original source port remains in
+	// the record and detail view. This avoids one node per ephemeral SNAT port.
+	labels := []string{topologySourceLabel(r.Source), r.Entry, r.Rule, r.Outbound, r.Exit}
 	path := make([]dnsTopologyNode, 5)
 	for i, k := range kinds {
 		key := labels[i]
@@ -545,6 +557,7 @@ func (s *proxyObservationStore) snapshot() []proxyObservation {
 func (s *proxyObservationStore) view(q url.Values) M {
 	policy, result, rows := s.prepare(q)
 	if rows != nil {
+		result.quality = s.qualitySnapshot(rows, result.evicted, result.dropped)
 		matched := rows[:0]
 		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 		filtered := hasObservationFilters(q)
@@ -621,6 +634,9 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
 		s.remember(result)
 	}
+	if result.quality == nil {
+		result.quality = s.qualitySnapshot(nil, result.evicted, result.dropped)
+	}
 	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
 	size, _ := strconv.Atoi(q.Get("page_size"))
 	if size < 1 {
@@ -630,7 +646,7 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	page, _ := strconv.Atoi(q.Get("page"))
 	page = max(1, min(page, max(1, (len(matched)+size-1)/size)))
 	start := min((page-1)*size, len(matched))
-	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
+	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	s.mu.Lock()
@@ -651,6 +667,7 @@ func (s *proxyObservationStore) clearDomains() {
 		s.rows[i].Domain = ""
 		s.rows[i].DomainBasis = ""
 		s.rows[i].DomainNote = "域名识别已关闭"
+		s.rows[i].DomainStatus = "disabled"
 	}
 	s.invalidateLocked()
 }

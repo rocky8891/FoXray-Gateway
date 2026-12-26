@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result domain_basis")
+var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result domain_basis domain_status rule_status association_status")
 var dnsObservationFields = strings.Fields("time source domain type answers entry rule upstream final_action expected_exit result duration_ms failover fallback")
 
 // Shared list semantics: validate before reading, filter the entire window, sort, then paginate.
@@ -237,7 +237,8 @@ func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values
 	}
 }
 func proxyObservationValues(r proxyObservation) M {
-	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "domain_basis": r.DomainBasis, "domain_state": proxyDomainState(r), "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
+	normalizeProxyObservationStatuses(&r)
+	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "domain_basis": r.DomainBasis, "domain_state": proxyDomainState(r), "domain_status": r.DomainStatus, "rule_status": r.RuleStatus, "association_status": r.AssociationStatus, "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
 }
 
 func proxyDomainState(r proxyObservation) string {

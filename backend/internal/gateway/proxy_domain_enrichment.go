@@ -64,6 +64,7 @@ func (a *App) scheduleProxyDomainEnrichment() {
 				row.Domain = name
 				row.DomainBasis = "DNS 推断"
 				row.DomainNote = "同一客户端、目标 IP 与连接时间窗口内的唯一 DNS 映射；仅用于展示，不改写分流决策"
+				normalizeProxyObservationStatuses(row)
 				changed = true
 			}
 		}

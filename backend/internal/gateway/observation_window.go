@@ -17,7 +17,10 @@ type observationWindow[T interface{ observationTimestamp() float64 }] struct {
 	disabled                       bool
 	policy                         topologyLane
 	earliest                       float64
+	evicted                        uint64
+	dropped                        uint64
 	cached                         *observationResult[T]
+	cachedViews                    map[string]*observationResult[T]
 }
 type observationResult[T any] struct {
 	revision             uint64
@@ -29,6 +32,9 @@ type observationResult[T any] struct {
 	edges                []*dnsTopologyEdge
 	topologyNodesLimited bool
 	topologyEdgesLimited bool
+	evicted              uint64
+	dropped              uint64
+	quality              M
 }
 
 func (s *observationWindow[T]) policyLocked() topologyLane {
@@ -40,6 +46,7 @@ func (s *observationWindow[T]) policyLocked() topologyLane {
 func (s *observationWindow[T]) invalidateLocked() {
 	s.revision++
 	s.cached = nil
+	s.cachedViews = nil
 }
 func (s *observationWindow[T]) configureLocked(policy topologyLane, generation uint64) {
 	if s.policy == policy && s.generation == generation {
@@ -62,13 +69,25 @@ func (s *observationWindow[T]) pushLocked(row T, at time.Time) {
 	policy := s.policyLocked()
 	ts := row.observationTimestamp()
 	if s.disabled || ts < float64(at.Add(-policy.ttl()).UnixMilli())/1000 {
+		s.dropped++
 		return
 	}
 	if len(s.rows) == 0 {
-		s.rows = make([]T, policy.capacity)
+		// Do not allocate the configured maximum up front. A 100k diagnostic
+		// ceiling must not cost that memory during ordinary low-volume runs.
+		s.rows = make([]T, min(policy.capacity, 256))
+	}
+	if s.count == len(s.rows) && s.count < policy.capacity {
+		newCap := min(policy.capacity, max(len(s.rows)*2, s.count+1))
+		grown := make([]T, newCap)
+		for i := 0; i < s.count; i++ {
+			grown[i] = s.rows[(s.head+i)%len(s.rows)]
+		}
+		s.rows, s.head = grown, 0
 	}
 	s.rows[(s.head+s.count)%len(s.rows)] = row
 	if s.count == len(s.rows) {
+		s.evicted++
 		s.head = (s.head + 1) % len(s.rows)
 	} else {
 		s.count++
@@ -142,15 +161,28 @@ func (s *observationWindow[T]) prepare(q url.Values) (topologyLane, *observation
 	at := time.Now()
 	s.pruneLocked(at)
 	policy := s.policyLocked()
-	if s.cached != nil && s.cached.key == key {
-		return policy, s.cached, nil
+	if cached := s.cachedViews[key]; cached != nil {
+		s.cached = cached
+		return policy, cached, nil
 	}
-	return policy, &observationResult[T]{key: key, retained: s.count, revision: s.revision}, s.copyLocked(at)
+	return policy, &observationResult[T]{key: key, retained: s.count, revision: s.revision, evicted: s.evicted, dropped: s.dropped}, s.copyLocked(at)
 }
 func (s *observationWindow[T]) remember(result *observationResult[T]) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.disabled && result.revision == s.revision && len(result.key) <= 4096 {
+		if s.cachedViews == nil {
+			s.cachedViews = make(map[string]*observationResult[T])
+		}
+		if len(s.cachedViews) >= 8 {
+			// Keep the cache bounded. The current view is also retained for the
+			// common pagination path, while older filter combinations are dropped.
+			for key := range s.cachedViews {
+				delete(s.cachedViews, key)
+				break
+			}
+		}
+		s.cachedViews[result.key] = result
 		s.cached = result
 	}
 }

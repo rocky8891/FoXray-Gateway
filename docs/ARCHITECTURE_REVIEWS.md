@@ -753,3 +753,19 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - **Phase 4.1（journald D-Bus 降噪）**：实测发现 `warp-svc` 标准输出在模块名与冒号之间插入 ANSI 颜色转义（`\x1b[0m\x1b[2m:\x1b[0m`），字面匹配 `power_notifier: dbus connection failed` 会失效；改写 `/etc/systemd/system/warp-svc.service.d/90-log-info.conf` 为 `LogFilterPatterns=~network_info::linux::power_notifier.*dbus connection failed, trying again in` 后，`PID=1469126` 连续运行 2.5 分钟期间 journald 保留 `590` 行常规 INFO/WARN 日志、D-Bus 重试告警降至 `0` 行，且不改变 `/run/dbus:ro` 隔离与 `verifyWarp()` 校验（原件留存于 `/opt/foxray/private/warp-phase0-backup-20261226/90-log-info.conf.orig`）。
 - **Phase 4.2（`jemalloc` 隔离与线上验证）**：核实 `/bin/warp-svc` 文件能力为 `=ei`（无 `+p`，`AT_SECURE=0`），在 `warp-svc.service` 完整 systemd 沙箱与 SELinux Enforcing 下可通过 Python `os.execve` 注入 `LD_PRELOAD=/usr/lib64/libjemalloc.so.2` 与 `MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,narenas:2`。首次切换（`07:37:22Z`，`PID=1467744`，无崩溃/异常退出）遇到 `162.159.198.2` MASQUE UDP 短时丢包抖动（同时影响回退后的 glibc 进程 `1468266` 耗时 112 秒建隧），70 秒健康检查准确自动回退至 `v0.9.321` glibc，现场验证了受管回退闭环。网络恢复后于 `07:42:04Z` 重试，8.9 秒切入 `jemalloc`（`PID=1469126`）：`THP_enabled=0`、`AnonHugePages=0`、netns inode `4026532668` 与无 D-Bus 隔离全通过；10 MB WARP 下载 + 12 秒衰减后 `PSS=112.93 MiB`；首个 2 分钟 `upload_stats` 周期（`07:44:07.292Z`）+ 23 秒衰减后 `PSS=112.78 MiB`、`VmHWM=116.04 MiB`、cgroup `66.42 / 69.27 MiB`、`NRestarts=0`、整机可用内存 `2,457 MiB`（较 Phase 0 基线释放 `+359 MiB`）、全业务与 53/1053/1057 双协议 DNS 6/6 正常。
 - **未确定项与复验方法**：`2026.9.3927.0 + jemalloc` 在 24h / 72h / 7d 连续运行下的 `PSS` 斜率及 2 分钟 `upload_stats` 大快照演化仍需长周期观测；复验可直接查询 `GET /api/system/service-memory?hours=168` 或在环境 1 运行 `/opt/foxray/private/warp-memory-v0.9.321/warp_memory_watch_v0.9.321.py --report`。环境 2 未变更。
+
+### 2026-12-26 · v0.9.321 环境 1 `warp-svc` 内存优化复核
+
+- **现场版本与进程**：环境 1（192.168.1.8）管理服务为 v0.9.321，`cloudflare-warp` 为 `2026.9.3927.0-1.el10`；`warp-svc` 主进程自 07:42:04 UTC 运行，`NRestarts=0`，当前 30 个线程、37 个 FD，无 OOM 事件。服务已实际加载 `/usr/lib64/libjemalloc.so.2`，`MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,narenas:2`，THP 为 0。
+- **短期实测**：07:37:36–08:07:37 UTC 的 `service_memory_samples` 共 7 个 `warp-svc` 样本；最新 PID=1469126 代次的 PSS 为 112.99–115.28 MiB，RSS 为 115.99–118.32 MiB，匿名内存为 64.54–66.57 MiB，cgroup current 为 66.81–69.09 MiB，cgroup peak 为 69.59–69.80 MiB。UDP 套接字由切换初期 2 个稳定到 1 个，20 分钟内 PSS 仅增加约 2.3 MiB，未见断网后快速膨胀。
+- **与旧基线对比**：v0.9.319 现场旧进程曾达到 PSS 445.17 MiB、RSS 448.01 MiB；v0.9.321 的 `MALLOC_ARENA_MAX=2` 阶段已降至 PSS 101.55–104.01 MiB，jemalloc 阶段现场约 112.78 MiB，当前新代次约 113–115 MiB。结论是内存优化已经产生明显效果，当前约 118 MiB RSS 主要由约 66 MiB 私有匿名内存和约 53 MiB 文件映射组成，不能把 RSS 全部视为可回收堆泄漏。
+- **主机影响**：主机总内存约 3.6 GiB，可用约 2.4 GiB，无 Swap、无 OOM；本次检查未发现 `warp-svc` 已造成系统内存压力。当前 30 分钟窗口过短，不能据此证明 24 小时、72 小时或 7 天无长期斜率。
+- **监控缺口**：内置只读巡检脚本 `warp_memory_watch_v0.9.321.py --report` 当前 JSONL 只有 07:44:50 UTC 的一条新代次快照，因此返回 `observed_hours=0`、`slope=null`；主机监控已在 SQLite `service_memory_samples` 中按 5 分钟写入 7 条记录。两套采样存储目前不是同一条数据源，长周期判断应以 SQLite/API 的同一 `(pid, started_us)` 代次为准。
+- **未确定项与复验方法**：继续保留 24h、72h、7d 观测；若同一 PID 代次达到 72 小时后 PSS 日均增速仍超过 40 MiB/天，或 PSS 超过 350–384 MiB，再执行只读报告并评估显式 `--reclaim-memory`。在长周期证据形成前，不建议再次切换分配器、设置低 `MemoryMax` 或自动重启 WARP。
+
+### 2026-12-26 · v0.9.322 DNS 与代理实时拓扑专项收尾（本地验证）
+
+- 质量统计修正为业务口径：代理排除访问本机、系统检测、隧道自身；DNS 排除诊断记录。异步 DNS 回填后刷新 `domain_status`，关闭域名识别时写入 `disabled`，裸 IPv6 来源不再按最后一个冒号截断。
+- `observationWindow` 从固定最大容量预分配改为按需分段扩容（初始 256，最高到配置上限），过滤/排序快照保留最多 8 组有界缓存，翻页复用快照。该设计不会改变保留时间、淘汰顺序或原始观测内容。
+- 新增 `POST /api/monitoring/topology/diagnostic`：15/30/60 分钟临时打开 DNS 与代理拓扑，自动恢复开始前的设置；报告只返回质量、容量和采集状态。未新增数据库表、未写入业务凭据。
+- 针对性 Go 测试（质量、拓扑开关、代理/DNS/WireGuard）和前端正式构建已通过；全量 Go 回归正在等待完成。10 万条高峰浏览器渲染、环境 2 现场验收及长周期内存曲线仍需后续验证。

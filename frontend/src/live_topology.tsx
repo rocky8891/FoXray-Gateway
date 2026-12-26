@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { api, record, type State } from "./api";
+import { useEffect, useState } from "react";
+import { api, record, type Dict, type State } from "./api";
 import { ModalNote, Button, ErrorLine, Field, Modal, NumberInput, PageHeader, Panel, SettingsSection, useResource } from "./ui";
 
 const initial = { enabled: true, refresh_seconds: 5, retention_minutes: 10, capacity: 10000 };
 const defaults = { enabled: true, dns: { ...initial }, proxy: { ...initial } };
 type Settings = typeof defaults;
 type Response = Settings & { revision: string };
+type DiagnosticResponse = { active: boolean; started?: number; expires?: number; minutes?: number; last?: Dict };
 const path = "/api/monitoring/topology";
 const lanes = [["dns", "DNS"], ["proxy", "代理"]] as const;
 const fields = [
@@ -34,6 +35,7 @@ export function LiveTopologySettings({ state }: { state: State }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [diagnosticOpen, setDiagnosticOpen] = useState(false);
   const toggle = async () => {
     setError("");
     setBusy(true);
@@ -52,6 +54,7 @@ export function LiveTopologySettings({ state }: { state: State }) {
         description="此处与全局设置共用一个总开关。关闭后停止两类拓扑采集与刷新，立即清空内存记录。解析、转发、诊断及连接统计继续运行。"
         actions={<div className="actions">
           <Button disabled={busy || state.read_only} onClick={() => { setError(""); setOpen(true); }}>配置实时拓扑</Button>
+          <Button disabled={busy || state.read_only} onClick={() => { setError(""); setDiagnosticOpen(true); }}>临时排障采集</Button>
           <Button variant={current.enabled ? "danger" : "secondary"} disabled={busy || state.read_only} onClick={() => void toggle()}>
             {current.enabled ? "一键关闭实时拓扑" : "开启实时拓扑总开关"}
           </Button>
@@ -70,8 +73,31 @@ export function LiveTopologySettings({ state }: { state: State }) {
       </div>
       <ErrorLine error={error}/>
       {open && <TopologyDialog close={() => setOpen(false)} />}
+      {diagnosticOpen && <DiagnosticDialog close={() => setDiagnosticOpen(false)} />}
     </Panel>
   );
+}
+
+function DiagnosticDialog({ close }: { close: () => void }) {
+  const res = useResource<DiagnosticResponse>("/api/monitoring/topology/diagnostic", 0);
+  const [minutes, setMinutes] = useState(15);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { if (res.data?.active && res.data.minutes) setMinutes(res.data.minutes); }, [res.data]);
+  const act = async (body: Dict) => {
+    setBusy(true); setError("");
+    try { await api<DiagnosticResponse>("/api/monitoring/topology/diagnostic", body); await res.refreshLatest(); }
+    catch (e) { setError(e instanceof Error ? e.message : "临时排障采集操作失败"); }
+    finally { setBusy(false); }
+  };
+  const active = Boolean(res.data?.active);
+  return <Modal title="临时排障采集" onClose={() => { if (!busy) close(); }}>
+    <ModalNote>临时开启 DNS 与代理实时拓扑，结束后自动恢复原设置。采集数据只保留在内存，报告仅包含统计和状态，不包含凭据。</ModalNote>
+    {active ? <p role="status">正在采集 · {res.data?.minutes} 分钟窗口，预计 {res.data?.expires ? new Date(res.data.expires*1000).toLocaleString() : "—"} 自动恢复。</p> : <Field label="采集时长"><select value={minutes} disabled={busy} onChange={e=>setMinutes(Number(e.target.value))}><option value={15}>15 分钟</option><option value={30}>30 分钟</option><option value={60}>60 分钟</option></select></Field>}
+    {res.data?.last && <pre className="small" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(res.data.last,null,2)}</pre>}
+    <ErrorLine error={error || res.error}/>
+    <div className="modal-actions">{active ? <Button variant="danger" disabled={busy} onClick={()=>void act({action:"stop"})}>结束并恢复设置</Button> : <Button variant="primary" disabled={busy} onClick={()=>void act({minutes})}>开始采集</Button>}<Button disabled={busy} onClick={close}>关闭</Button></div>
+  </Modal>;
 }
 
 function TopologyDialog({ close }: { close: () => void }) {

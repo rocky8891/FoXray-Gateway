@@ -6,7 +6,7 @@ import { CopyButton } from "./resource_controls";
 export type RuleSnapshot = { name: string; explanation?: string; position: number; action: string; outbound_tag: string; conditions: { field: string; label: string; values: string[]; total: number }[]; unshown_conditions: boolean };
 export type DNSNode = { id: string; kind: string; label: string; count: number };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
-export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
+export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; rule_status?: string; rule_note?: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
 export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; rule_snapshot?: RuleSnapshot; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
 export type DNSView = { items: DNSRow[]; total: number; retained: number; nodes: DNSNode[]; edges: DNSEdge[]; page: number; page_size: number; updated: number; coverage: string };
 export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { display: string; full: string } {
@@ -89,7 +89,7 @@ export function DNSObservationDetail({ row, onClose, ruleOnly = false }: { row:D
       ["快照状态", "未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"] as [string, string],
     ]),
   ] : [];
-  const fields: [string, string][]=showRule?ruleFields:d?[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],["命中规则",d.rule],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]]:[];
+  const fields: [string, string][]=showRule?ruleFields:d?[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],["命中规则",d.rule],["规则状态",d.rule_status||"missing"],["规则说明",d.rule_note||""],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]]:[];
   const title = showRule ? "命中规则详情" : "DNS 查询详情";
   const copyText=d?(showRule
     ? [title, ...fields.map(([k,v])=>k+"："+v)].join("\n")
