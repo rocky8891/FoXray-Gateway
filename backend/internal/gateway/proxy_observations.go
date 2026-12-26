@@ -21,6 +21,8 @@ type proxyObservation struct {
 	Source          string             `json:"source"`
 	Destination     string             `json:"destination"`
 	Domain          string             `json:"domain"`
+	DomainBasis     string             `json:"domain_basis,omitempty"`
+	DomainNote      string             `json:"domain_note,omitempty"`
 	Protocol        string             `json:"protocol"`
 	FlowClass       string             `json:"flow_class"`
 	Entry           string             `json:"entry"`
@@ -45,10 +47,12 @@ type kernelVisit struct {
 }
 type proxyObservationStore struct {
 	observationWindow[proxyObservation]
-	kernelSeen   map[string]kernelVisit
-	warpDNSFlows map[string]float64
-	engineMu     sync.Mutex
-	engine       proxyEngineSnapshot
+	kernelSeen      map[string]kernelVisit
+	warpDNSFlows    map[string]float64
+	engineMu        sync.Mutex
+	domainMu        sync.Mutex
+	domainEnriching bool
+	engine          proxyEngineSnapshot
 }
 type proxyEngineSnapshot struct {
 	engineStamp   time.Time
@@ -203,9 +207,15 @@ func (a *App) observeProxyRoute(e routeEvent) {
 		exit = meta.iface + "（配置绑定）"
 		basis += "传输出口为事件时配置绑定，未获得逐报文接口证据。"
 	}
-	domain := ""
+	domain, domainBasis, domainNote := "", "", ""
 	if domainsEnabled {
-		domain = routeEventDomain(e).domain
+		evidence := routeEventDomain(e)
+		domain, domainBasis, domainNote = evidence.domain, evidence.basis, evidence.note
+		if domain == "" {
+			domainNote = "未捕获可靠 Host/SNI，等待同一客户端与目标 IP 的唯一 DNS 映射"
+		}
+	} else {
+		domainNote = "域名识别已关闭"
 	}
 	rule := "未采集"
 	var ruleSnapshot *proxyRuleSnapshot
@@ -222,11 +232,14 @@ func (a *App) observeProxyRoute(e routeEvent) {
 		}
 	}
 	target := eventTarget(e)
-	row := proxyObservation{FlowClass: "Xray 接管", Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
+	row := proxyObservation{FlowClass: "Xray 接管", Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, DomainBasis: domainBasis, DomainNote: domainNote, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
 	if e.Outbound == "out-warp" && s.upgradePendingXrayWarpLocked(row, time.Now()) {
 		return
 	}
 	s.addLocked(row, time.Now())
+	if domainsEnabled && domain == "" {
+		go a.scheduleProxyDomainEnrichment()
+	}
 }
 
 func (s *proxyObservationStore) recordWarpDNSFlow(proto, localAddr, remoteAddr string, at float64) {
@@ -602,8 +615,10 @@ func (s *proxyObservationStore) view(q url.Values) M {
 			return !a.Expected && b.Expected
 		})
 		sortObservationRows(q, matched)
+		nodeList, edgeList, nodesLimited, edgesLimited := limitTopology(nodeList, edgeList)
 		clear(rows[len(matched):])
 		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
+		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
 		s.remember(result)
 	}
 	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
@@ -615,7 +630,7 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	page, _ := strconv.Atoi(q.Get("page"))
 	page = max(1, min(page, max(1, (len(matched)+size-1)/size)))
 	start := min((page-1)*size, len(matched))
-	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
+	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	s.mu.Lock()
@@ -634,6 +649,8 @@ func (s *proxyObservationStore) clearDomains() {
 	defer s.mu.Unlock()
 	for i := range s.rows {
 		s.rows[i].Domain = ""
+		s.rows[i].DomainBasis = ""
+		s.rows[i].DomainNote = "域名识别已关闭"
 	}
 	s.invalidateLocked()
 }

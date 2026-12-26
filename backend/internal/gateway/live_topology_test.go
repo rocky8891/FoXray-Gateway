@@ -40,7 +40,7 @@ func TestLiveTopologyDefaultsMigrationAndPersistence(t *testing.T) {
 		t.Fatal("explicit or missing details switch changed")
 	}
 	for _, name := range []string{"dns", "proxy"} {
-		if p := topologyConfig(a.monitorItemsSnapshot(), name); p != (topologyLane{true, 17, 10, 2000}) {
+		if p := topologyConfig(a.monitorItemsSnapshot(), name); p != (topologyLane{true, 17, 10, 10000}) {
 			t.Fatal("legacy refresh not inherited", p)
 		}
 	}
@@ -70,7 +70,7 @@ func TestLiveTopologyDefaultsMigrationAndPersistence(t *testing.T) {
 	if p := topologyConfig(b.monitorItemsSnapshot(), "dns"); p != (topologyLane{true, 2, 3, 8}) {
 		t.Fatal(p)
 	}
-	if p := topologyConfig(b.monitorItemsSnapshot(), "proxy"); p != (topologyLane{false, 17, 10, 2000}) {
+	if p := topologyConfig(b.monitorItemsSnapshot(), "proxy"); p != (topologyLane{false, 17, 10, 10000}) {
 		t.Fatal(p)
 	}
 	if b.monitorEnabled("warp", "connection_details") || !b.monitorEnabled("xray", "connection_details") {
@@ -171,7 +171,7 @@ func TestLiveTopologyValidationAndAPI(t *testing.T) {
 	if status != 200 || old["enabled"] != true || old["revision"] == nil {
 		t.Fatal(status, old)
 	}
-	for _, input := range []M{{"dns": M{"refresh_seconds": 0}}, {"dns": M{"retention_minutes": 61}}, {"proxy": M{"capacity": 5001}}, {"enabled": 1}, {"proxy": M{"refresh_seconds": 2.5}}, {"proxy": M{"capacity": "500"}}, {"other": 1}, {"dns": M{"enabled": nil}}} {
+	for _, input := range []M{{"dns": M{"refresh_seconds": 0}}, {"dns": M{"retention_minutes": 61}}, {"proxy": M{"capacity": 100001}}, {"enabled": 1}, {"proxy": M{"refresh_seconds": 2.5}}, {"proxy": M{"capacity": "500"}}, {"other": 1}, {"dns": M{"enabled": nil}}} {
 		if code, _ := call(http.MethodPost, input); code != 400 {
 			t.Fatalf("bad input accepted %v (%v)", input, code)
 		}

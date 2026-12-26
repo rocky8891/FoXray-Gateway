@@ -75,15 +75,15 @@ func TestProxyObservationCapacityExpiryFiltersAndKernelDedup(t *testing.T) {
 	a, _ := fixture(t)
 	s := &a.proxyObservations
 	s.mu.Lock()
-	for i := 0; i < 2010; i++ {
+	for i := 0; i < 10010; i++ {
 		s.addLocked(proxyObservation{Time: now(), Source: "192.0.2.1:1234", Destination: "198.51.100.1:443", Outbound: "直连", Entry: "Xray / tun", Rule: "未采集", Exit: "未确认", Result: "selected"}, time.Now())
 	}
 	s.mu.Unlock()
-	if len(s.snapshot()) != 2000 {
+	if len(s.snapshot()) != 10000 {
 		t.Fatal("capacity not bounded")
 	}
 	v := s.view(url.Values{"q": {"198.51.100.1"}, "page_size": {"1"}, "page": {"2"}, "node": {"upstream:直连"}})
-	if v["total"] != 2000 || len(v["items"].([]proxyObservation)) != 1 || v["page"] != 2 {
+	if v["total"] != 10000 || len(v["items"].([]proxyObservation)) != 1 || v["page"] != 2 {
 		t.Fatal("filter or pagination failed")
 	}
 	s.mu.Lock()

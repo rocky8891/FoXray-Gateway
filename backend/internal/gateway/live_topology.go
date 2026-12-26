@@ -36,7 +36,7 @@ func (p *topologyLane) patch(values M) error {
 		case "retention_minutes":
 			p.minutes, err = integer(v, 1, 60)
 		case "capacity":
-			p.capacity, err = integer(v, 1, 5000)
+			p.capacity, err = integer(v, 1, 100000)
 		default:
 			return errors.New("实时拓扑设置包含未知参数")
 		}

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result")
+var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result domain_basis")
 var dnsObservationFields = strings.Fields("time source domain type answers entry rule upstream final_action expected_exit result duration_ms failover fallback")
 
 // Shared list semantics: validate before reading, filter the entire window, sort, then paginate.
@@ -42,6 +42,11 @@ func validateObservationQuery(q url.Values, fields []string) error {
 				return fmt.Errorf("观测范围值无效")
 			}
 		}
+		if key == "domain_state" {
+			if len(values) != 1 || !slices.Contains([]string{"identified", "dns", "unidentified", "rule_missing", "association_unconfirmed", "default_direct", "blocked", "local", "system", "tunnel"}, values[0]) {
+				return fmt.Errorf("域名状态筛选值无效")
+			}
+		}
 		if field != "" && (!allowed[field] || len(values) != 1) {
 			return fmt.Errorf("观测筛选字段无效")
 		}
@@ -58,6 +63,9 @@ func validateObservationQuery(q url.Values, fields []string) error {
 	return nil
 }
 func observationMatch(q url.Values, row M) bool {
+	if state := q.Get("domain_state"); state != "" && row["domain_state"] != state {
+		return false
+	}
 	for key, values := range q {
 		if len(values) == 0 {
 			continue
@@ -103,6 +111,31 @@ type observationSortKey struct {
 	id, text string
 	number   float64
 	index    int
+}
+
+func limitTopology(nodes []*dnsTopologyNode, edges []*dnsTopologyEdge) ([]*dnsTopologyNode, []*dnsTopologyEdge, bool, bool) {
+	const maxNodes, maxEdges = 200, 500
+	nodesLimited, edgesLimited := len(nodes) > maxNodes, len(edges) > maxEdges
+	if nodesLimited {
+		nodes = nodes[:maxNodes]
+	}
+	if edgesLimited {
+		edges = edges[:maxEdges]
+	}
+	if nodesLimited {
+		allowed := make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			allowed[n.ID] = true
+		}
+		kept := edges[:0]
+		for _, edge := range edges {
+			if allowed[edge.From] && allowed[edge.To] {
+				kept = append(kept, edge)
+			}
+		}
+		edges = kept
+	}
+	return nodes, edges, nodesLimited, edgesLimited
 }
 
 // Compute the selected key once per matched event. In particular, avoid
@@ -204,7 +237,32 @@ func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values
 	}
 }
 func proxyObservationValues(r proxyObservation) M {
-	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
+	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "domain_basis": r.DomainBasis, "domain_state": proxyDomainState(r), "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Rule, "outbound": r.Outbound, "exit": r.Exit, "result": r.Result}
+}
+
+func proxyDomainState(r proxyObservation) string {
+	switch {
+	case r.FlowClass == "访问本机":
+		return "local"
+	case r.FlowClass == "系统检测":
+		return "system"
+	case r.FlowClass == "隧道自身":
+		return "tunnel"
+	case r.Result == "blocked" || r.Outbound == "阻断":
+		return "blocked"
+	case r.Rule == "多个候选，未确认" || strings.Contains(r.Basis, "无法唯一关联"):
+		return "association_unconfirmed"
+	case r.Rule == "未采集" || r.Rule == "规则未获取" || strings.Contains(r.Basis, "未取得对应版本的规则快照"):
+		return "rule_missing"
+	case r.Domain == "":
+		return "unidentified"
+	case r.DomainBasis == "DNS 推断":
+		return "dns"
+	case r.Outbound == "直连" || strings.Contains(strings.ToLower(r.Rule), "default"):
+		return "default_direct"
+	default:
+		return "identified"
+	}
 }
 func dnsObservationValues(r *dnsQueryObservation) M {
 	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "type": r.Type, "answers": dnsObservationAnswerText(r.Answers), "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}

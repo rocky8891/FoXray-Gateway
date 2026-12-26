@@ -20,13 +20,15 @@ type observationWindow[T interface{ observationTimestamp() float64 }] struct {
 	cached                         *observationResult[T]
 }
 type observationResult[T any] struct {
-	revision uint64
-	key      string
-	rows     []T
-	retained int
-	latest   float64
-	nodes    []*dnsTopologyNode
-	edges    []*dnsTopologyEdge
+	revision             uint64
+	key                  string
+	rows                 []T
+	retained             int
+	latest               float64
+	nodes                []*dnsTopologyNode
+	edges                []*dnsTopologyEdge
+	topologyNodesLimited bool
+	topologyEdgesLimited bool
 }
 
 func (s *observationWindow[T]) policyLocked() topologyLane {

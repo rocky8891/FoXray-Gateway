@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const dnsObservationCapacity = 2000
+const dnsObservationCapacity = 10000
 const dnsObservationTTL = 10 * time.Minute
 
 type dnsObservationContextKey struct{}
@@ -30,33 +30,33 @@ type dnsQueryAttempt struct {
 	LocalAddr  string  `json:"local_addr,omitempty"`
 }
 type dnsQueryObservation struct {
-	ID            string            `json:"id"`
-	Time          float64           `json:"time"`
-	Completed     float64           `json:"completed"`
-	Source        string            `json:"source"`
-	SourceBasis   string            `json:"source_basis"`
-	OriginalDNS   string            `json:"original_dns,omitempty"`
-	Domain        string            `json:"domain"`
-	Type          string            `json:"type"`
-	Transport     string            `json:"transport"`
-	Entry         string            `json:"entry"`
+	ID            string             `json:"id"`
+	Time          float64            `json:"time"`
+	Completed     float64            `json:"completed"`
+	Source        string             `json:"source"`
+	SourceBasis   string             `json:"source_basis"`
+	OriginalDNS   string             `json:"original_dns,omitempty"`
+	Domain        string             `json:"domain"`
+	Type          string             `json:"type"`
+	Transport     string             `json:"transport"`
+	Entry         string             `json:"entry"`
 	RuleID        string             `json:"rule_id"`
 	Rule          string             `json:"rule"`
 	PolicyVersion string             `json:"policy_version"`
 	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
-	InitialAction string            `json:"initial_action"`
-	FinalAction   string            `json:"final_action"`
-	Upstream      string            `json:"upstream"`
-	ExpectedExit  string            `json:"expected_exit"`
-	ExitBasis     string            `json:"exit_basis"`
-	Result        string            `json:"result"`
-	RCode         int               `json:"rcode"`
-	DurationMS    float64           `json:"duration_ms"`
-	Failover      bool              `json:"failover"`
-	Fallback      bool              `json:"fallback"`
-	Diagnostic    bool              `json:"diagnostic"`
-	Answers       []string          `json:"answers"`
-	Attempts      []dnsQueryAttempt `json:"attempts"`
+	InitialAction string             `json:"initial_action"`
+	FinalAction   string             `json:"final_action"`
+	Upstream      string             `json:"upstream"`
+	ExpectedExit  string             `json:"expected_exit"`
+	ExitBasis     string             `json:"exit_basis"`
+	Result        string             `json:"result"`
+	RCode         int                `json:"rcode"`
+	DurationMS    float64            `json:"duration_ms"`
+	Failover      bool               `json:"failover"`
+	Fallback      bool               `json:"fallback"`
+	Diagnostic    bool               `json:"diagnostic"`
+	Answers       []string           `json:"answers"`
+	Attempts      []dnsQueryAttempt  `json:"attempts"`
 	started       time.Time
 	generation    uint64
 }
@@ -416,8 +416,10 @@ func (s *dnsObservationStore) view(q url.Values) M {
 			return edgeList[i].From < edgeList[j].From
 		})
 		sortObservationRows(q, matched)
+		nodeList, edgeList, nodesLimited, edgesLimited := limitTopology(nodeList, edgeList)
 		clear(rows[len(matched):])
 		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
+		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
 		s.remember(result)
 	}
 	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
@@ -440,7 +442,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	for _, row := range matched[start:end] {
 		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 	}
-	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
+	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }
 func (s *dnsObservationStore) detail(id string) *dnsQueryObservation {
 	for _, row := range s.snapshot(time.Now()) {

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, record, type State } from "./api";
 import { ModalNote, Button, ErrorLine, Field, Modal, NumberInput, PageHeader, Panel, SettingsSection, useResource } from "./ui";
 
-const initial = { enabled: true, refresh_seconds: 5, retention_minutes: 10, capacity: 2000 };
+const initial = { enabled: true, refresh_seconds: 5, retention_minutes: 10, capacity: 10000 };
 const defaults = { enabled: true, dns: { ...initial }, proxy: { ...initial } };
 type Settings = typeof defaults;
 type Response = Settings & { revision: string };
@@ -11,7 +11,12 @@ const lanes = [["dns", "DNS"], ["proxy", "代理"]] as const;
 const fields = [
   ["refresh_seconds", "自动刷新（秒）", 3600],
   ["retention_minutes", "最近时间（分钟）", 60],
-  ["capacity", "最多保留（条）", 5000],
+  ["capacity", "最多保留（条）", 100000],
+] as const;
+const presets = [
+  ["daily", "日常运行 · 5 秒 / 10 分钟 / 1 万条", { refresh_seconds: 5, retention_minutes: 10, capacity: 10000 }],
+  ["traffic", "高流量 · 10 秒 / 15 分钟 / 3 万条", { refresh_seconds: 10, retention_minutes: 15, capacity: 30000 }],
+  ["diagnostic", "深度排障 · 5 秒 / 30 分钟 / 10 万条", { refresh_seconds: 5, retention_minutes: 30, capacity: 100000 }],
 ] as const;
 
 export function liveTopology(state: State): Settings {
@@ -74,6 +79,7 @@ function TopologyDialog({ close }: { close: () => void }) {
   const [draft, setDraft] = useState<Response>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [preset, setPreset] = useState("custom");
   const value = draft || res.data;
   const invalid = value && lanes.some(([id]) => fields.some(([k, , max]) =>
     !Number.isInteger(value[id][k]) || value[id][k] < 1 || value[id][k] > max));
@@ -95,15 +101,28 @@ function TopologyDialog({ close }: { close: () => void }) {
       {value && <>
         <label className="check">
           <input type="checkbox" checked={value.enabled} disabled={saving}
-            onChange={e => setDraft({ ...value, enabled: e.target.checked })} />
+            onChange={e => { setPreset("custom"); setDraft({ ...value, enabled: e.target.checked }); }} />
           DNS &amp; 代理实时拓扑总开关
         </label>
         <ModalNote>时间或条数先达到上限时淘汰最早记录。关闭任一拓扑会清空该类记录。总开关关闭时保留下方设置，重新开启后生效。</ModalNote>
+        <Field label="参数组合" info="选择组合后仍可逐项修改；修改任一字段后自动标记为自定义。">
+          <select value={preset} disabled={saving} onChange={e=>{
+            const next=presets.find(([id])=>id===e.target.value);
+            setPreset(e.target.value);
+            if(next){
+              const values=next[2];
+              setDraft({...value, dns:{...value.dns,...values}, proxy:{...value.proxy,...values}});
+            }
+          }}>
+            <option value="custom">自定义</option>
+            {presets.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select>
+        </Field>
         {lanes.map(([id, label]) => (
           <SettingsSection key={id}>
             <label className="check">
               <input type="checkbox" checked={value[id].enabled} disabled={saving}
-                onChange={e => setDraft({ ...value, [id]: { ...value[id], enabled: e.target.checked } })} />
+                onChange={e => { setPreset("custom"); setDraft({ ...value, [id]: { ...value[id], enabled: e.target.checked } }); }} />
               {label} 实时拓扑
             </label>
             <div className="form-grid">
@@ -111,7 +130,7 @@ function TopologyDialog({ close }: { close: () => void }) {
                 <Field key={key} label={title} validateNumber error={!Number.isInteger(value[id][key]) || value[id][key]<1 || value[id][key]>max ? label+" "+title+"需为 1～"+max+" 的整数":undefined} info={"允许范围为 1～" + max + " 的整数"}>
                   <NumberInput aria-label={label + " " + title} min={1} max={max} step={1} disabled={saving}
                     value={value[id][key]}
-                    onChange={e => setDraft({ ...value, [id]: { ...value[id], [key]: Number(e.target.value) } })} />
+                    onChange={e => { setPreset("custom"); setDraft({ ...value, [id]: { ...value[id], [key]: Number(e.target.value) } }); }} />
                 </Field>
               ))}
             </div>

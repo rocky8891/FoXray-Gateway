@@ -677,3 +677,27 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - `warpCandidatePrunable` 现在将仅有官方失败记录的候选视为可清理，但仍保护当前端点、成功官方记录、成功历史、有效质量指标和有效探测证据。前端将清理条件写成「失败且无有效数据」，并保留历史记录说明。
 - `Table.reservePageHeight` 默认保持旧表格行为，WARP 候选表显式关闭满页高度预留；正式构建、浏览器模拟及环境 1 资源标记核对通过。生产未触发真实清理、复测、优选或切换。
 - 现场记录见 [DEPLOYMENT_v0.9.318](DEPLOYMENT_v0.9.318.md) 与 [VERIFICATION_v0.9.318](VERIFICATION_v0.9.318.md)。
+
+### 2026-12-26 · v0.9.318 环境 1「域名未识别」现场复核
+
+- 北京时间 2026-12-26 11:04 左右只读核对环境 1（192.168.1.8）。foxray-engine、独立 DNS、WARP、dnsmasq、Komari 均 active，NRestarts=0。现场 RSS 约为 warp-svc 430.6 MiB、Xray 144.8 MiB、FoXray 管理进程 217.5 MiB、DNS worker 88.3 MiB。
+- routing.sock `/status` 返回 received=24968、identified=24968、rule_snapshots.missing=0、retained=1268；flow_classes 中 Xray 接管 1198。这里的 identified 只表示规则/策略版本已关联，不代表域名识别率。
+- DNS worker 1053、1057 均 ready；当前 inflight=0，代理熔断为 closed，累计 1 次熔断后恢复。conntrack 统计到 `.252` 相关 806 条，其中目的端口 443 共 266 条（未分协议）；原目的 53 端口 328 条均见网关 DNS 的重定向回复元组，不代表全部应答成功。
+- 采样更正：首轮 35.1 秒捕获 198 个 TCP/443 SYN，75 个目标，未去重重传。原脚本把非空列表当成命中；[DNS worker](../backend/internal/gateway/dns_worker.go) 对无匹配也会返回含空字符串的等长列表，已用保留测试地址复核。因此撤回首轮命中率，原样本无法重算。11:10:21–11:11:03 重新按 SYN 时间查询并校验 OK、长度和每个字符串，成功解析并按连接元组去重 13 条，涉及 7 个目标，8 条有唯一映射、5 条为空，另有 1 行未解析。未与实际空域名行一一对应，无法推算 TTL 过期占比或拓扑补齐率。
+- 源码链路复核：`proxy_observations.go:153-208` 的实时代理拓扑只从 Xray Webhook 的 `Target`/`Destination` 提取 HTTP Host、TLS SNI、QUIC SNI；Webhook 没有域名时直接留空。`connections.go:419-495` 的 DNS 回填仅作用于连接列表，且在过滤直连/阻断后执行，不会回填代理实时拓扑。`connection_dns.go:194-215` 仅在连接时间落于 TTL 且同一客户端/目标只有一个唯一域名时返回；多域名共享 IP、连接早于应答或 TTL 已过期都会保守返回空。
+- 结论：代理分流实时拓扑中的 Xray 回调行没有 DNS 回填，DNS 映射过期不会直接清空这些行的域名。活动连接列表的 TTL 影响程度未知。SNAT 下多个客户端共享源地址可能增加同 IP 多域名歧义。未修改代码、配置或生产服务，未部署。
+- 建议：先在实时拓扑中异步批量补充“同源客户端+目标 IP+真实首包时间”对应的唯一 DNS 域名，仅用于展示并标注“DNS 推断”；保留“核心 Host/SNI”“DNS 推断”“多域名歧义”“TTL 过期”“无记录/未捕获握手”等原因，不用 DNS 推断改写既有分流出口或规则结果。实施前先做 5–15 分钟聚合统计，确认空域名记录中各原因占比。
+
+### 2026-12-26 · v0.9.318 实时拓扑保留上限评估
+
+- 环境 1 只读，11:04:35–11:14:35（北京时间）。两路各 5 秒刷新、10 分钟、5000 条。[设置](../frontend/src/live_topology.tsx) 与 [校验](../backend/internal/gateway/live_topology.go) 限制每路 1–5000，初始值 2000。路由状态 retained 抽样 1268、2264、2282、2294、1777、1867、1887、1757（最高采样 45.9%）；同期 DNS worker 1053、1057 的 queries 增量为 2322、94，Dropped 保持 6。查询量不等于 DNS 窗口保留条数，未读取其登录后明细；不外推全天高峰。5000 条覆盖完整 600 秒要求任一滚动窗口进入的记录数不超过 5000（等效平均约 8.33 条/秒）。
+- [内存窗口](../backend/internal/gateway/observation_window.go) 首次写入按容量分配环，新增使该路查询缓存失效；prepare 复制未过期记录，[DNS](../backend/internal/gateway/dns_observations.go) 和 [代理](../backend/internal/gateway/proxy_observations.go) 的 view 先筛选、聚合节点和边、排序再分页。代理来源可包含端口，[界面](../frontend/src/dns_observations.tsx) 每列显示 7 项但仍接收全部图数据。WARP 关联还存在锁内遍历。[路由回调](../backend/internal/gateway/routing_webhook.go) 的 16384 个连接键与 [DNS 推断](../backend/internal/gateway/connection_dns.go) 的 16384 条映射均独立于拓扑容量。提高容量不会延长 DNS TTL 或补齐域名。
+- 本地 WSL amd64、Go 1.27.4、GOMAXPROCS=2、3b66f95，临时 go test -overlay 直接配置窗口（绕过设置上限，仅合成测试）。两路分别填满 5000 / 20000 / 100000 条，8 个源 IP、17 条规则、代理源端口 10000+i%50000、每条 DNS 一次尝试及一个答案。每轮追加一条使缓存失效，按时间倒排、取首 20 行并 json.Marshal 整个 view，5 次中位数：DNS 3.2 / 11.7 / 64.8 ms，代理 10.4 / 49.3 / 183.4 ms。代理未压缩响应 0.82 / 3.24 / 8.07 MiB；10 万条时约 5 万个来源组合，换成只用 8 个源 IP 的对照为 15.5 KiB、80.2 ms。单次分配量不等于常驻内存。代理结构体 304 B，10 万槽位首次分配约 29 MiB，不含字符串和查询副本。未测线上延时、浏览器渲染和并发上限。
+- 建议按源 IP 聚合图、明细保留端口，限制图数据和重建开销后再开放 10 万条排障上限。未改产品或线上设置，未部署。
+-
+### 2026-12-26 · v0.9.319 P0～P2 域名展示与实时拓扑优化
+
+- `observeProxyRoute` 先保留核心 Host/SNI 证据；缺失时由 `scheduleProxyDomainEnrichment` 在 Webhook 锁外批量调用 DNS worker，写入 `domain_basis=DNS 推断` 和说明。回填只改变展示字段，不改规则、出站或出口，无法唯一映射时继续显示目标 IP。
+- `proxyObservation` 增加域名证据字段，代理记录支持域名状态快捷筛选；前端目标单元格固定单行，可靠域名显示域名并在悬停显示 IP，无可靠域名直接显示 IP并在悬停显示原因。详情展示域名证据、IP、规则证据与限制。
+- 实时拓扑容量校验从 5000 提升到 100000，默认 10000；设置弹窗提供 1 万、3 万、10 万条组合并允许逐项修改。节点/连线响应分别限制 200/500，明细仍分页。环形窗口和查询缓存保持不变。
+- 验证重点：域名识别关闭、核心域名、DNS 唯一映射、无映射、共享 IP 歧义、容量边界和快捷筛选；未覆盖生产高峰下 10 万条浏览器渲染和 DNS worker 长时间不可用场景。

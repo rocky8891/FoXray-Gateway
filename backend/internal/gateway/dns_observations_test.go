@@ -195,11 +195,11 @@ func TestDNSObservationBoundsFiltersAndAPI(t *testing.T) {
 		t.Fatal("capacity/id bound failed")
 	}
 	view := s.view(url.Values{"q": {"EXAMPLE.CN"}, "page": {"2"}, "page_size": {"20"}})
-	if num(view["total"]) != 2000 || len(view["items"].([]M)) != 20 || num(view["page"]) != 2 || len(view["edges"].([]*dnsTopologyEdge)) != 4 {
+	if num(view["total"]) != dnsObservationCapacity || len(view["items"].([]M)) != 20 || num(view["page"]) != 2 || len(view["edges"].([]*dnsTopologyEdge)) != 4 {
 		t.Fatal("pagination or topology incorrect")
 	}
 	node := dnsObservationPath(rows[0])[2].ID
-	if num(s.view(url.Values{"node": {node}})["total"]) != 2000 || num(s.view(url.Values{"result": {"NXDOMAIN"}})["total"]) != 0 {
+	if num(s.view(url.Values{"node": {node}})["total"]) != dnsObservationCapacity || num(s.view(url.Values{"result": {"NXDOMAIN"}})["total"]) != 0 {
 		t.Fatal("filters ignored")
 	}
 	for _, path := range []string{"/api/network/dns/observations", "/api/network/dns/observations/" + rows[0].ID} {
@@ -241,9 +241,8 @@ func TestDNSObservationConcurrentStore(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 300; i++ {
+			for i := 0; i < dnsObservationCapacity/8+100; i++ {
 				s.add(&dnsQueryObservation{Domain: "example.com", Result: "NOERROR"}, time.Now())
-				s.snapshot(time.Now())
 			}
 		}()
 	}

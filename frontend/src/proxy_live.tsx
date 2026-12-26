@@ -10,7 +10,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { observationColumns, observationQuery, type ObservationFilters, type ObservationSort } from "./observation_controls";
 type RuleSnapshot={name:string;explanation?:string;position:number;action:string;outbound_tag:string;conditions:{field:string;label:string;values:string[];total:number}[];unshown_conditions:boolean};
-type ProxyRow = {id:string;flow_class?:string;time:number;source:string;destination:string;domain:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
+type ProxyRow = {id:string;flow_class?:string;time:number;source:string;destination:string;domain:string;domain_basis?:string;domain_note?:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
 type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict};
 const stamp=(t:number)=>t?new Date(t*1000).toLocaleString():"未更新";
@@ -19,6 +19,12 @@ const targetLabel=(r:LaneRow)=>{
  const port=String(r.destination||"").match(/:(\d+)$/)?.[1];
  return r.domain+(port?":"+port:"");
 };
+const targetTitle=(r:LaneRow)=>{
+ const ip=r.destination||"未采集";
+ if(r.domain)return ip+(r.domain_basis?" · "+r.domain_basis:"");
+ return (r.domain_note||"未取得可靠域名")+" · "+ip;
+};
+const ruleLabel=(value:string)=>({"未采集":"规则未获取","多个候选，未确认":"无法唯一关联"}[value]||value);
 const proxyStages=[["source","来源"],["entry","接管入口"],["rule","分流决策"],["upstream","实际出站"],["exit","传输出口"]];
 const dnsStages=[["source","来源"],["entry","解析入口"],["rule","DNS 决策"],["upstream","应答上游"],["exit","传输出口"]];
 const resultName=(r:string)=>({REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答",selected:"已选择出站",observed:"已观测流量",blocked:"已阻断",NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败"}[r]||r);
@@ -28,9 +34,9 @@ function ProxyDetail({row,onClose,ruleOnly=false}:{row:ProxyRow;onClose:()=>void
  const r=useResource<ProxyRow>("/api/proxy/observations/"+encodeURIComponent(row.id),0);
  const data=r.error?null:r.data;
  const snapshot=data?.rule_snapshot;
- const missingRule=data?.rule==="不适用"?"不适用":"未采集";
- const ruleFields=data?[["规则名称",data.rule],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],...(snapshot?[["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"],["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"],["规则动作",snapshot.action],["规则指定出口",snapshot.outbound_tag],...[...snapshot.conditions,...[["domain","目标域名"],["ip","目标 IP"],["port","目标端口"],["network","传输协议"],["protocol","应用协议"]].filter(([field])=>!snapshot.conditions.some(c=>c.field===field)).map(([field,label])=>({field,label,values:["any（不限）"],total:1}))].map(c=>[c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]),["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]]:[["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]])]:[];
- const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未采集"],["协议",data.protocol],["流量类型",data.flow_class||"待确认"],["接管入口",data.entry],["命中规则",data.rule],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],["实际选择出站",[data.outbound,data.outbound_tag].filter(Boolean).join(" · ")],["传输出口",data.exit+(data.exit_expected&&data.exit!=="未确认"?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
+ const missingRule=data?.rule==="不适用"?"不适用":"规则未获取";
+ const ruleFields=data?[["规则名称",ruleLabel(data.rule)],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],...(snapshot?[["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"],["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"],["规则动作",snapshot.action],["规则指定出口",snapshot.outbound_tag],...[...snapshot.conditions,...[["domain","目标域名"],["ip","目标 IP"],["port","目标端口"],["network","传输协议"],["protocol","应用协议"]].filter(([field])=>!snapshot.conditions.some(c=>c.field===field)).map(([field,label])=>({field,label,values:["any（不限）"],total:1}))].map(c=>[c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]),["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]]:[["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]])]:[];
+ const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未识别"],["域名证据",data.domain_basis||"无可靠域名"],["域名说明",data.domain_note||"未取得可靠 Host/SNI 或唯一 DNS 映射"],["协议",data.protocol],["流量类型",data.flow_class||"待确认"],["接管入口",data.entry],["命中规则",ruleLabel(data.rule)],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],["实际选择出站",[data.outbound,data.outbound_tag].filter(Boolean).join(" · ")],["传输出口",data.exit+(data.exit_expected&&data.exit!=="未确认"?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
  const title=showRule?"命中规则详情":"连接观测详情";
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}<CopyButton text={text}/></div></Modal>;
@@ -52,7 +58,7 @@ export function ProxyLive({ state, active }: { state: State; active: string }) {
 function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boolean}) {
  const lane = liveTopology(state)[kind];
  const interval=lane.refresh_seconds*1000,isDNS=kind==="dns",name=isDNS?"DNS":"代理",widthKey=kind+"-live-records";
- const [search,setSearch]=useState(""),[filter,setFilter]=useState("");
+ const [search,setSearch]=useState(""),[filter,setFilter]=useState(""),[domainState,setDomainState]=useState("");
  const [page,setPage]=useState(1),[size,setSize]=useState(20),[filters,setFilters]=useState<ObservationFilters>({}),[sort,setSort]=useState<ObservationSort>({key:"time",direction:-1});
  const [selectedId,setSelectedId]=useState<string|null>(null),[detail,setDetail]=useState<LaneRow|null>(null);
  const [ruleOnly,setRuleOnly]=useState(false);
@@ -64,6 +70,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
    return ()=>clearTimeout(timer);
  },[search,typing]);
  const query=observationQuery(settled,filter,page,size,filters,sort);
+ if(!isDNS&&domainState)query.set("domain_state",domainState);
  const path=(isDNS?"/api/network/dns/observations?":"/api/proxy/observations?")+query;
  const r=useResource<ObservationView>(path,interval,active&&!typing);
  const error=!typing&&r.errorPath===path?r.error:"";
@@ -92,7 +99,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  const change=()=>{setPage(1);setSelectedId(null)};
  const changeFilter=(id:string)=>{setFilter(id);change()};
  const changeFilters=(f:ObservationFilters|((old:ObservationFilters)=>ObservationFilters))=>{setFilters(f);change()};
- const reset=()=>{setSettled("");setSearch("");setFilter("");setFilters({});setSort({key:"time",direction:-1});change()};
+ const reset=()=>{setSettled("");setSearch("");setFilter("");setDomainState("");setFilters({});setSort({key:"time",direction:-1});change()};
  const collectionName=isDNS?(error?"读取失败":!data?"读取中":upstreams.error?"状态读取失败":!upstreams.data?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
  ({disabled:"采集已关闭",waiting:"等待首次采集",unavailable:"采集不可用",ready:"采集运行中"}[String(collection?.state)]||"状态未确认");
  const captureCard=["接管模式与范围",capture+(capture!=="关闭接管"&&range?" · "+range:""),state.state.recovery_issue?"error":capture==="关闭接管"||capture==="WARP 状态未确认"?"muted":"success"];
@@ -113,13 +120,13 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>(currentPage-1)*size+i+1},
  {key:"time",label:"时间",render:r=>stamp(r.time)},
  {key:"source",label:"来源",render:r=>r.source},
- {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" aria-pressed={selected?.id===r.id} onClick={()=>setSelectedId(selected?.id===r.id?null:r.id)}>{isDNS?r.domain:targetLabel(r)}</button>},
+ {key:isDNS?"domain":"destination",label:isDNS?"域名":"目标 / 域名",render:r=><button type="button" className="link-button" title={isDNS?undefined:targetTitle(r)} aria-pressed={selected?.id===r.id} onClick={()=>setSelectedId(selected?.id===r.id?null:r.id)}>{isDNS?r.domain:targetLabel(r)}</button>},
  ...(isDNS?[
  {key:"type",label:"类型",render:(r:LaneRow)=>r.type},
  {key:"answers",label:"解析 IP",render:(r:LaneRow)=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
  ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol},{key:"flow_class",label:"流量类型",render:(r:LaneRow)=>r.flow_class||"待确认"}]),
  {key:"entry",label:"入口",render:r=>r.entry},
- {key:"rule",label:"命中规则",render:r=>r.rule_id&&r.rule_id!=="unknown"?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{r.rule}</button>:r.rule},
+ {key:"rule",label:"命中规则",render:r=>r.rule_id&&r.rule_id!=="unknown"?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{ruleLabel(r.rule)}</button>:ruleLabel(r.rule)},
  ...(isDNS?[
  {key:"upstream",label:"应答上游",render:(r:LaneRow)=>r.upstream||"未获有效应答"},
  {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},
@@ -136,7 +143,7 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
  final_action:[["direct","直连"],["proxy","代理"],["warp","WARP"],["block","阻断"],["private","域名指定／系统路由"]],failover:[["true","是"],["false","否"]],fallback:[["true","是"],["false","否"]],
  });
- const activeFilters=!!search||!!filter||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
+ const activeFilters=!!search||!!filter||!!domainState||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
  const emptyText=error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
  <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={state.state.recovery_issue?"接管恢复失败："+state.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
@@ -154,6 +161,9 @@ function LiveLane({kind,state,active}:{kind:"dns"|"proxy";state:State;active:boo
  <div className="management-toolbar"><div className="proxy-live-toolbar-inputs">
  <Button onClick={()=>{void r.refreshLatest();if(isDNS)void upstreams.refreshLatest();if(state.components.warp)void warpMode.refreshLatest()}}><RefreshCw/>{error?"重试":"刷新"}</Button>
  <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label={name+"记录搜索"} aria-describedby={kind+"-record-count"} placeholder={isDNS?"搜索客户端、域名或应答 IP":"搜索客户端、域名或目标 IP"} value={search} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing){setSettled(search);change()}}} onChange={e=>{setSearch(e.target.value);setSelectedId(null)}}/><span id={kind+"-record-count"} className="proxy-search-count" title={filter?"已筛选路径":"当前搜索与筛选结果"}>{error?"查询失败":!data?"查询中…":total+" 条符合条件"}{filter?" · 路径":""}</span></AdaptiveSearch>
+ {!isDNS&&<select aria-label="连接快捷筛选" value={domainState} onChange={e=>{setDomainState(e.target.value);change()}}>
+  <option value="">快捷筛选</option><option value="identified">已识别域名</option><option value="dns">DNS 推断</option><option value="unidentified">域名未识别</option><option value="rule_missing">规则未获取</option><option value="association_unconfirmed">无法唯一关联</option><option value="default_direct">默认直连</option><option value="blocked">阻断</option><option value="local">访问本机</option><option value="system">系统检测</option><option value="tunnel">隧道自身</option>
+ </select>}
  <ResetFilters active={activeFilters} summary="搜索、排序、列筛选和路径选择" onClick={reset}/></div>
  </div>
  {error?null:!data&&<p className="muted proxy-empty" role="status">查询中…</p>}
