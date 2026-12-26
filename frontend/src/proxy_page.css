@@ -86,6 +86,9 @@
 #root .proxy-page .proxy-summary-value[data-tone=muted] { color:var(--muted); }
 .flow-decision-cell { display:inline-flex; align-items:center; gap:4px; min-width:0; }
 .flow-decision-status { display:inline-flex; align-items:center; min-width:0; font:inherit; line-height:inherit; }
+.flow-decision-status.flow-proxy, .flow-decision-button.flow-proxy { color:var(--metric-blue); }
+.flow-decision-status.flow-direct, .flow-decision-button.flow-direct { color:var(--metric-green); }
+.flow-decision-status.accent, .flow-decision-button.accent { color:var(--metric-green); }
 .flow-decision-status.fair, .flow-decision-button.fair { color:var(--metric-orange); }
 .flow-decision-status.poor, .flow-decision-button.poor { color:var(--feedback-error); }
 .flow-decision-status.muted, .flow-decision-button.muted { color:var(--muted); }

@@ -15,9 +15,9 @@ func TestWarpAttributionTunnelInternalAndLateReply(t *testing.T) {
 	a, _ := fixture(t)
 	attr := &warpAttributionContext{
 		warpLocalIPs: map[string]bool{
-			"172.16.0.2":                 true,
-			"10.254.253.2":               true,
-			"2606:4700:110:8480::1":      true,
+			"172.16.0.2":            true,
+			"10.254.253.2":          true,
+			"2606:4700:110:8480::1": true,
 		},
 		warpHostIPs: map[string]bool{"10.254.253.1": true},
 	}
@@ -114,7 +114,7 @@ tcp ESTAB 0 0 10.254.253.1%CloudflareWARP:50390 198.51.100.9:443 users:(("xray",
 			rev = &got[i]
 		}
 	}
-	if yt == nil || yt.Source != "192.168.1.50:54321" || yt.Entry != "Xray / tun" || yt.Rule != "域名WARP · 第 1 条" || yt.Exit != "CloudflareWARP" || yt.ExitExpected || yt.Result != "observed" || yt.RuleSnapshot == nil {
+	if yt == nil || yt.Source != "192.168.1.50:54321" || yt.Entry != "Xray / tun" || yt.Rule != "域名WARP" || yt.Exit != "CloudflareWARP" || yt.ExitExpected || yt.Result != "observed" || yt.RuleSnapshot == nil {
 		t.Fatalf("Xray->WARP correlation failed: %+v", yt)
 	}
 	if rev == nil || rev.Entry != "Xray / 出站" || !strings.HasPrefix(rev.Rule, "未采集") {
@@ -142,7 +142,7 @@ tcp ESTAB 0 0 10.254.253.1%CloudflareWARP:50390 198.51.100.9:443 users:(("xray",
 			revUpgraded = &gotAfter[i]
 		}
 	}
-	if revUpgraded == nil || revUpgraded.Source != "192.168.1.51:60000" || revUpgraded.Entry != "Xray / tun" || revUpgraded.Rule != "域名WARP · 第 1 条" || revUpgraded.Exit != "CloudflareWARP" || revUpgraded.ExitExpected || revUpgraded.RuleSnapshot == nil {
+	if revUpgraded == nil || revUpgraded.Source != "192.168.1.51:60000" || revUpgraded.Entry != "Xray / tun" || revUpgraded.Rule != "域名WARP" || revUpgraded.Exit != "CloudflareWARP" || revUpgraded.ExitExpected || revUpgraded.RuleSnapshot == nil {
 		t.Fatalf("reverse-order upgrade failed: %+v", revUpgraded)
 	}
 }
@@ -220,7 +220,7 @@ func TestWarpAttributionDirectTakeoverNFTAndConntrackFallback(t *testing.T) {
 	for _, r := range got {
 		byDst[r.Destination] = r
 	}
-	wantName := policy.priorities[googleIdx-1] + " · google · 第 " + strconv.Itoa(googleIdx) + " 条"
+	wantName := policy.priorities[googleIdx-1] + " · google"
 	if policy.priorities[googleIdx-1] == "" {
 		t.Fatalf("expected non-empty UI priority for google rule, got %+v", policy.priorities)
 	}

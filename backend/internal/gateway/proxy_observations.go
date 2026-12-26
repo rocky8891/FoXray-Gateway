@@ -533,17 +533,30 @@ func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
 	// Topology aggregates a source by IP; the original source port remains in
 	// the record and detail view. This avoids one node per ephemeral SNAT port.
-	labels := []string{topologySourceLabel(r.Source), r.Entry, displayRuleDecisionLabel(r.Rule), r.Outbound, r.Exit}
+	action := ""
+	if r.OutboundTag == "out-warp" || r.Outbound == "WARP" {
+		action = "warp"
+	} else if r.Outbound == "直连" {
+		action = "direct"
+	} else if r.Outbound == "阻断" || r.Result == "blocked" {
+		action = "block"
+	} else if strings.HasPrefix(r.OutboundTag, "out-") && r.Outbound != "未确认" {
+		action = "proxy"
+	}
+	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(r.Rule), r.Rule, r.RuleStatus, action, r.Result)
+	labels := []string{topologySourceLabel(r.Source), r.Entry, ruleLabel, r.Outbound, r.Exit}
 	path := make([]dnsTopologyNode, 5)
 	for i, k := range kinds {
 		key := labels[i]
+		tone := ""
 		if k == "rule" {
 			key = r.PolicyVersion + "|" + r.Rule
 			if r.RuleID != "" {
 				key = r.PolicyVersion + "|" + r.RuleID
 			}
+			tone = observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
 		}
-		path[i] = dnsTopologyNode{ID: k + ":" + key, Kind: k, Label: labels[i]}
+		path[i] = dnsTopologyNode{ID: k + ":" + key, Kind: k, Label: labels[i], Tone: tone}
 	}
 	return path
 }
@@ -592,8 +605,10 @@ func (s *proxyObservationStore) view(q url.Values) M {
 					nodes[n.ID] = &copy
 				}
 				nodes[n.ID].Count++
+				nodes[n.ID].Tone = mergeObservationTone(nodes[n.ID].Tone, n.Tone)
 				if i > 0 {
-					ruleUnknown := row.Rule == "未采集" || strings.HasPrefix(row.Rule, "未采集")
+					notApplicable := row.FlowClass == "访问本机" || row.FlowClass == "系统检测" || row.FlowClass == "隧道自身" || row.Rule == "不适用"
+					ruleUnknown := !notApplicable && (row.RuleStatus == "missing" || row.Rule == "未采集" || row.Rule == "规则未获取" || strings.HasPrefix(row.Rule, "未采集") || strings.HasPrefix(row.Rule, "WARP 规则 "))
 					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && (row.ExitExpected || row.Outbound == "未确认")
 					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
 					if edges[key] == nil {

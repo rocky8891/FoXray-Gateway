@@ -22,6 +22,12 @@
 .dns-live-node:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .dns-live-node>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%; }
 .dns-live-node>strong { color:var(--metric-blue); font-variant-numeric:tabular-nums; }
+#root .dns-live-node.rule-tone-confirmed>span { color:var(--metric-green); }
+#root .dns-live-node.rule-tone-proxy>span { color:var(--metric-blue); }
+#root .dns-live-node.rule-tone-direct>span { color:var(--metric-green); }
+#root .dns-live-node.rule-tone-warning>span { color:var(--metric-orange); }
+#root .dns-live-node.rule-tone-danger>span { color:var(--feedback-error); }
+#root .dns-live-node.rule-tone-neutral>span { color:var(--muted); }
 #root .dns-live-node:is([aria-pressed=true],.path-selected) { border-color:var(--accent); background:var(--accent-bg); }
 .dns-live-links { position:absolute; inset:0; overflow:visible; pointer-events:none; }
 .dns-live-links path { stroke:var(--line); stroke-width:1.4; fill:none; }
@@ -29,6 +35,12 @@
 .dns-live-links .selected path { stroke:var(--accent); }
 :is(.dns-live-section, .dns-live-detail, .modal) .link-button { border:0; padding:0; background:none; color:var(--accent); font:inherit; text-align:start; cursor:pointer; text-decoration:underline; text-decoration-skip-ink:none; }
 :is(.dns-live-section, .dns-live-detail, .modal) .link-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.accent { color:var(--metric-green); }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.flow-proxy { color:var(--metric-blue); }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.flow-direct { color:var(--metric-green); }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.fair { color:var(--metric-orange); }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.poor { color:var(--feedback-error); }
+:is(.dns-live-section, .dns-live-detail, .modal) .flow-decision-status.muted { color:var(--muted); }
 .dns-live-section .link-button[aria-pressed=true] { font-weight:700; }
 #root .dns-live-section .table-wrap :is(th,td).dns-live-sequence { text-align:center!important; padding-inline:4px!important; }
 #root .dns-live-section .table-wrap .dns-live-sequence :is(.adaptive-cell-content,.adaptive-column-heading) { text-align:center!important; justify-content:center!important; }

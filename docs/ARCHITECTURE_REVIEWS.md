@@ -785,3 +785,11 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - **本版本补齐**：DNS 与代理记录均提供同一组快捷筛选（域名识别、DNS 推断、规则未获取、无法唯一关联、默认直连、阻断及系统类状态）；记录操作统一为多级操作菜单，可进入详情、命中规则、域名识别依据、分流模拟、DNS 诊断和复制连接信息；查询页大小限制为 500；拓扑接口增加每页点数、总点数、响应字节估算、预算上限和版本号；同一服务的拓扑查询并发限制为 2，超限返回 429 并提示稍后重试；JSON 响应统一写入 `Content-Length` 与 `X-Foxray-Response-Bytes`。分流模拟复用详情内现有推演，不连接目标或应用配置。
 - **缓存与性能边界**：观测窗口仍是有界环形缓冲，过滤／排序快照最多保留 8 组；缓存命中复用已聚合结果，缓存未命中仍需扫描当前保留窗口完成过滤、排序和拓扑聚合。本轮没有把该路径宣称为完全增量聚合，后续需以真实 10 万条数据和并发压测决定是否继续拆分增量索引。
 - **未完成的现场证据**：浏览器真实 10 万条渲染、生产 P95 查询和长时间高并发内存曲线仍未完成；本轮使用本地单元测试、前端正式构建和发布后接口验收，不向现场写入合成业务记录。
+
+### 2026-12-26 · v0.9.324 分流决策动作语义色与 DNS 广告阻断展示复核（本地未部署）
+
+- **调用路径**：DNS 决策由 `dnsObserveDecisionWithMeta` 进入 `dnsObservationPath`；Xray 事件由 `observeProxyRoute` 进入 `proxyObservationPath`；WARP 归因由 `classifyWarpLocked` 补齐连接证据；统一展示由后端 `observationRuleTone` / `contextualRuleDecisionLabel` 和前端 `FlowDecisionStatus` / `flowDecision` 负责。
+- **展示规则**：事件时有具体规则快照时，主值只显示「优先级 · 规则名」，规则顺序仍只放在详情。代理/WARP 动作使用蓝色系，直连使用绿色，阻断（包括 DNS 广告阻断）使用红色；规则未获取、规则快照缺失、无法唯一关联和归属未确认使用橙色；访问本机、系统检测、隧道自身使用灰色。默认 WARP/代理不再落到通用绿色，而按实际出站显示蓝色。
+- **证据边界**：规则名称来自事件对应的不可变快照或规则标识，不使用当前配置重算历史记录。`P7 · 广告域名` 这类 DNS 阻断保留具体规则名并标为 danger；WARP 已确认出站但缺少规则证据显示 `WARP · 规则未获取` 并提示缺少的是规则证据。
+- **验证**：已补充 Go 回归覆盖具体 WARP/直连规则、默认 WARP/代理/直连、DNS `P7 · 广告域名` 阻断及 `WARP · 规则未获取`；`go test ./internal/gateway -run 'TestObservationQualityAndUnifiedStatuses|TestObservationRuleDecisionLabelsAndActionTones|TestProxyRuleSnapshotsAreExactImmutableAndPublic|TestProxyRuleSnapshotPriorityTagsAndLegacyInference|TestWarpAttributionTunnelInternalAndLateReply|TestWarpAttributionDirectTakeoverNFTAndConntrackFallback' -count=1`、前端 `npm run build` 与 `git diff --check` 通过。
+- **限制**：本轮只修改源码、设计规范和架构复核记录，未发布、未部署，未做线上浏览器验收。

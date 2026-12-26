@@ -44,12 +44,11 @@ function ProxyDetail({row,onClose,ruleOnly=false,value,warp,onDiagnose}:{row:Pro
  const ruleFields: [string,string][]=[];
  if(data){
   ruleFields.push(["规则名称",decision?.label||ruleLabel(data.rule)]);
-  ruleFields.push(["规则顺序",decision?.ruleOrder?"第 "+decision.ruleOrder+" 条":"未确认"]);
   ruleFields.push(["核心规则标识",data.rule_id||missingRule]);
   ruleFields.push(["配置版本",data.policy_version||missingRule]);
+  ruleFields.push(["核心匹配顺序",snapshot?.position?"第 "+snapshot.position+" 条（事件时核心顺序）":"未取得事件时核心规则快照"]);
   if(snapshot){
    ruleFields.push(["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"]);
-   ruleFields.push(["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"]);
    ruleFields.push(["规则动作",snapshot.action]);
    ruleFields.push(["规则指定出口",snapshot.outbound_tag]);
    const fieldsSeen=new Set(snapshot.conditions.map(c=>c.field));
@@ -65,7 +64,7 @@ function ProxyDetail({row,onClose,ruleOnly=false,value,warp,onDiagnose}:{row:Pro
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  const port=String(data?.destination||"").match(/:(\d+)$/)?.[1]||"443";
  const simulation:SimulationQuery={domain:data?.domain||"",ip:String(data?.destination||"").replace(/^\[?([^\]:]+)\]?:(\d+)$/,"$1"),network:data?.protocol||"tcp",port,resolver:"",dns_network:"udp",protocol:"",warp:data?.outbound==="WARP"};
- return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{k==="命中规则"&&data.rule_id?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{v}</button>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}{data&&<RouteSimulation value={value} warp={warp} initial={simulation} onDiagnose={onDiagnose}/>}<Button onClick={()=>data&&onDiagnose(simulation)}>DNS诊断</Button><CopyButton text={text}/></div></Modal>;
+ return <Modal title={title} onClose={onClose} wide copyText={text} inlineCopy><ErrorLine error={r.error}/>{data&&<dl className="dns-live-detail">{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{(k==="命中规则"||k==="规则名称")&&decision?<FlowDecisionStatus row={data} onClick={!showRule&&k==="命中规则"&&data.rule_id?()=>setShowRule(true):undefined}/>:v}</dd></div>)}</dl>}<div className="modal-actions">{showRule&&!ruleOnly&&<Button onClick={()=>setShowRule(false)}>返回连接详情</Button>}{data&&<RouteSimulation value={value} warp={warp} initial={simulation} onDiagnose={onDiagnose}/>}<Button onClick={()=>data&&onDiagnose(simulation)}>DNS诊断</Button><CopyButton text={text}/></div></Modal>;
 }
 export function ProxyLive({ state, active, onDiagnose }: { state: State; active: string; onDiagnose:(query:SimulationQuery)=>void }) {
  const settings = liveTopology(state), epochs = record(state.monitoring_items?._topology_epochs);

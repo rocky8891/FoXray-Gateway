@@ -35,7 +35,7 @@ func TestProxyRuleSnapshotsAreExactImmutableAndPublic(t *testing.T) {
 		a.observeProxyRoute(event)
 	}
 	rows := a.proxyObservations.snapshot()
-	if len(rows) != 2 || rows[0].RuleSnapshot == nil || rows[0].Rule != "域名直连 · 第 1 条" || rows[1].RuleSnapshot == nil || !rows[1].RuleSnapshot.Unshown {
+	if len(rows) != 2 || rows[0].RuleSnapshot == nil || rows[0].Rule != "域名直连" || rows[1].RuleSnapshot == nil || !rows[1].RuleSnapshot.Unshown {
 		t.Fatalf("incorrect exact snapshots: %+v", rows)
 	}
 	if proxyObservationPath(rows[0])[2].ID == proxyObservationPath(rows[1])[2].ID {
@@ -129,7 +129,7 @@ func TestStatisticsRuleIdentityAndLegacySnapshots(t *testing.T) {
 			event := routeEvent{Timestamp: time.Now().Unix(), Inbound: "tun", Outbound: "out-direct", Network: "tcp", Source: "192.0.2.1:1234", Original: "198.51.100.1:443", PolicyVersion: routingEventVersion(engine), RuleID: callback[len(callback)-16:]}
 			a.observeProxyRoute(event)
 			rows := a.proxyObservations.snapshot()
-			if len(rows) != 1 || rows[0].RuleSnapshot == nil || rows[0].Rule != "default · 默认直连 · 第 1 条" || !strings.Contains(rows[0].RuleSnapshot.Explanation, "默认兜底") {
+			if len(rows) != 1 || rows[0].RuleSnapshot == nil || rows[0].Rule != "default · 默认直连" || !strings.Contains(rows[0].RuleSnapshot.Explanation, "默认兜底") {
 				t.Fatalf("statistics snapshot missing: %+v", rows)
 			}
 			if a.proxyObservationStatus()["attached"] != 1 {
@@ -193,13 +193,16 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	if byPos[2] == nil || strings.HasPrefix(byPos[2].Name, "default") {
 		t.Fatalf("smartdns-proxy rule must not get default tag: %+v", byPos[2])
 	}
-	if byPos[4] == nil || byPos[4].Name != "P2 · 域名WARP · 第 4 条" {
+	if byPos[3] == nil || byPos[3].Name != "P2 · 域名WARP" || byPos[3].Action != "阻断" {
+		t.Fatalf("derived QUIC block must retain concrete rule name: %+v", byPos[3])
+	}
+	if byPos[4] == nil || byPos[4].Name != "P2 · 域名WARP" {
 		t.Fatalf("unexpected P2 snapshot: %+v", byPos[4])
 	}
-	if byPos[6] == nil || byPos[6].Name != "P4 · 域名代理 · 第 6 条" {
+	if byPos[6] == nil || byPos[6].Name != "P4 · 域名代理" {
 		t.Fatalf("unexpected P4 snapshot: %+v", byPos[6])
 	}
-	if len(byPos) != 9 || byPos[9] == nil || byPos[9].Name != "default · 默认直连 · 第 9 条" {
+	if len(byPos) != 9 || byPos[9] == nil || byPos[9].Name != "default · 默认直连" {
 		t.Fatalf("unexpected default snapshot: %+v", byPos[9])
 	}
 
@@ -215,13 +218,13 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	for _, s := range legacySnaps {
 		legacyByPos[s.Position] = s
 	}
-	if legacyByPos[4] == nil || legacyByPos[4].Name != "P2 · 域名WARP · 第 4 条" {
+	if legacyByPos[4] == nil || legacyByPos[4].Name != "P2 · 域名WARP" {
 		t.Fatalf("legacy exact inference failed for P2: %+v", legacyByPos[4])
 	}
-	if legacyByPos[6] == nil || legacyByPos[6].Name != "P4 · 域名代理 · 第 6 条" {
+	if legacyByPos[6] == nil || legacyByPos[6].Name != "P4 · 域名代理" {
 		t.Fatalf("legacy exact inference failed for P4: %+v", legacyByPos[6])
 	}
-	if legacyByPos[9] == nil || legacyByPos[9].Name != "default · 默认直连 · 第 9 条" {
+	if legacyByPos[9] == nil || legacyByPos[9].Name != "default · 默认直连" {
 		t.Fatalf("legacy exact inference failed for default: %+v", legacyByPos[9])
 	}
 
@@ -232,10 +235,10 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	for _, s := range driftedSnaps {
 		driftedByPos[s.Position] = s
 	}
-	if driftedByPos[6] == nil || driftedByPos[6].Name != "域名代理 · 第 6 条" {
+	if driftedByPos[6] == nil || driftedByPos[6].Name != "域名代理" {
 		t.Fatalf("drifted legacy engine must not invent priority tag: %+v", driftedByPos[6])
 	}
-	if driftedByPos[9] == nil || driftedByPos[9].Name != "default · 默认直连 · 第 9 条" {
+	if driftedByPos[9] == nil || driftedByPos[9].Name != "default · 默认直连" {
 		t.Fatalf("default fallback should still be labeled default: %+v", driftedByPos[9])
 	}
 }

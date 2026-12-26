@@ -2,10 +2,10 @@ import "./dns_observations.css";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Empty, ErrorLine, Modal, Table, useResource } from "./ui";
 import { CopyButton } from "./resource_controls";
-import { flowDecision, displayRuleName } from "./flow_decision_status";
+import { FlowDecisionStatus, flowDecision, displayRuleName } from "./flow_decision_status";
 
 export type RuleSnapshot = { name: string; explanation?: string; position: number; action: string; outbound_tag: string; conditions: { field: string; label: string; values: string[]; total: number }[]; unshown_conditions: boolean };
-export type DNSNode = { id: string; kind: string; label: string; count: number };
+export type DNSNode = { id: string; kind: string; label: string; count: number; tone?: string };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
 export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; rule_status?: string; rule_note?: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
 export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; rule_snapshot?: RuleSnapshot; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
@@ -62,7 +62,7 @@ export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stag
     {geometry.width>0&&<svg className={"dns-live-links"+(path.size?" has-path":"")} width={geometry.width} height={geometry.height} aria-hidden="true">
       {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to+String(edge.expected)} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)?"selected":"")}><path d={d}/></g>)}
     </svg>}
-    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes" style={{"--topology-offset":maxAnchor-anchor(group.shown.length)} as React.CSSProperties}>{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} onFocus={()=>setFocusedNode(node.label)} onBlur={()=>setFocusedNode("")} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")} aria-pressed={filter===node.id} title={node.label} aria-label={node.label+" · "+node.count+" 条"} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
+    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes" style={{"--topology-offset":maxAnchor-anchor(group.shown.length)} as React.CSSProperties}>{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} onFocus={()=>setFocusedNode(node.label)} onBlur={()=>setFocusedNode("")} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")+(node.kind==="rule"&&node.tone?" rule-tone-"+node.tone:"")} aria-pressed={filter===node.id} title={node.label} aria-label={node.label+" · "+node.count+" 条"} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
   </div>{focusedNode && <p className="topology-node-label small" role="status">节点 · {focusedNode}</p>}</>;
 }
 
@@ -75,12 +75,11 @@ export function DNSObservationDetail({ row, onClose, ruleOnly = false }: { row:D
   const canViewRule = Boolean(d?.rule_id && d.rule_id !== "unknown");
   const ruleFields: [string, string][] = d ? [
     ["规则名称", decision?.label || displayRuleName(d.rule)],
-    ["规则顺序", decision?.ruleOrder ? "第 " + decision.ruleOrder + " 条" : "未确认"],
     ["规则标识", d.rule_id || "未采集"],
     ["策略版本", d.policy_version || "未采集"],
+    ["核心匹配顺序", snapshot?.position ? "第 " + snapshot.position + " 条（事件时策略顺序）" : "未取得事件时核心规则快照"],
     ...(snapshot ? [
       ["规则含义", snapshot.explanation || "满足以下条件时按本条策略解析。"] as [string, string],
-      ["匹配顺序", "第 " + snapshot.position + " 条（事件时策略顺序）"] as [string, string],
       ["转发动作", snapshot.action] as [string, string],
       ["策略目标组", snapshot.outbound_tag] as [string, string],
       ...snapshot.conditions.map((c): [string, string] => [
@@ -101,7 +100,7 @@ export function DNSObservationDetail({ row, onClose, ruleOnly = false }: { row:D
     <ErrorLine error={r.error}/>
     {!d&&!r.error&&<p className="muted">正在读取…</p>}
     {d&&<><dl className="dns-live-detail">
-      {fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{!showRule&&label==="命中规则"&&canViewRule?<button type="button" className="link-button" onClick={()=>setShowRule(true)}>{value}</button>:value}</dd></div>)}
+      {fields.map(([label,value])=><div key={label}><dt>{label}</dt><dd style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{(label==="命中规则"||label==="规则名称")&&decision?<FlowDecisionStatus row={d} onClick={!showRule&&label==="命中规则"&&canViewRule?()=>setShowRule(true):undefined}/>:value}</dd></div>)}
     </dl>
     {!showRule&&<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
       {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/>

@@ -156,7 +156,7 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 		obs.FlowClass, obs.Entry, obs.evidence = "隧道转发", "WARP / 转发", proofDirection
 		obs.Basis = "WARP 网络空间观测到原始方向转发报文。原始客户端和分流规则待确认。"
 	} else if attr != nil && (attr.warpLocalIPs[extractAddrIP(src)] || attr.warpLocalIPs[extractAddrIP(dst)]) {
-		obs.Entry, obs.Rule, obs.OutboundTag, obs.evidence = warpInternalEntry, warpInternalRule, "out-warp", proofAddress
+		obs.FlowClass, obs.Entry, obs.Rule, obs.OutboundTag, obs.evidence = "隧道自身", warpInternalEntry, warpInternalRule, "out-warp", proofAddress
 		obs.Basis = "仅匹配 WARP 网络空间地址，无法确定具体进程、客户端或规则。"
 	}
 	return false

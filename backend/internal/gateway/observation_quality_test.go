@@ -31,6 +31,59 @@ func TestObservationQualityAndUnifiedStatuses(t *testing.T) {
 	}
 }
 
+func TestObservationRuleDecisionLabelsAndActionTones(t *testing.T) {
+	if got := displayRuleDecisionLabel("default · 默认WARP · 第 4 条"); got != "默认WARP" {
+		t.Fatalf("default rule label = %q", got)
+	}
+	if got := contextualRuleDecisionLabel(displayRuleDecisionLabel("未采集"), "未采集", "missing", "warp", "observed"); got != "WARP · 规则未获取" {
+		t.Fatalf("missing WARP label = %q", got)
+	}
+	if got := contextualRuleDecisionLabel(displayRuleDecisionLabel("核心规则 rule-7"), "核心规则 rule-7", "missing", "warp", "selected"); got != "WARP · 规则快照缺失" {
+		t.Fatalf("missing WARP snapshot label = %q", got)
+	}
+	if got := contextualRuleDecisionLabel(displayRuleDecisionLabel("核心规则 rule-8"), "核心规则 rule-8", "missing", "proxy-node:node-a", "selected"); got != "代理 · 规则快照缺失" {
+		t.Fatalf("missing proxy snapshot label = %q", got)
+	}
+	if got := displayRuleDecisionLabel("P7 · 广告域名 · 第 11 条"); got != "P7 · 广告域名" {
+		t.Fatalf("blocked rule label = %q", got)
+	}
+	if got := observationRuleTone("P7 · 广告域名", "confirmed", "", "BLOCKED", "block"); got != "danger" {
+		t.Fatalf("blocked rule tone = %q", got)
+	}
+	if got := observationRuleTone("P8 · 域名WARP", "confirmed", "", "selected", "warp"); got != "proxy" {
+		t.Fatalf("WARP rule tone = %q", got)
+	}
+	if got := observationRuleTone("P1 · 国内直连", "confirmed", "", "selected", "direct"); got != "direct" {
+		t.Fatalf("direct rule tone = %q", got)
+	}
+	if got := observationRuleTone("default · 默认WARP · 第 4 条", "confirmed", "", "selected", "warp"); got != "proxy" {
+		t.Fatalf("default WARP tone = %q", got)
+	}
+	if got := observationRuleTone("default · 默认代理 · 第 5 条", "confirmed", "", "selected", "proxy"); got != "proxy" {
+		t.Fatalf("default proxy tone = %q", got)
+	}
+	if got := observationRuleTone("default · 默认直连 · 第 35 条", "confirmed", "", "selected", "direct"); got != "direct" {
+		t.Fatalf("default direct tone = %q", got)
+	}
+	if got := observationRuleTone("未采集", "missing", "", "observed", "warp"); got != "warning" {
+		t.Fatalf("missing rule tone = %q", got)
+	}
+	if got := observationRuleTone("不适用", "not_applicable", "隧道自身", "observed", ""); got != "neutral" {
+		t.Fatalf("not-applicable rule tone = %q", got)
+	}
+	blockedPath := dnsObservationPath(&dnsQueryObservation{
+		PolicyVersion: "policy-1",
+		Rule:          "P7 · 广告域名 · 第 11 条",
+		RuleID:        "P7",
+		RuleStatus:    "confirmed",
+		FinalAction:   "block",
+		Result:        "BLOCKED",
+	})
+	if blockedPath[2].Label != "P7 · 广告域名" || blockedPath[2].Tone != "danger" {
+		t.Fatalf("DNS blocked rule presentation = %+v", blockedPath[2])
+	}
+}
+
 func TestObservationQualityExcludesDiagnosticsAndNonBusinessRows(t *testing.T) {
 	a, _ := fixture(t)
 	s := &a.dnsObservations

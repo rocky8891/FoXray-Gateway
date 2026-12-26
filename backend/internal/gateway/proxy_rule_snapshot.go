@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -122,11 +121,12 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		if snapshot.Unshown {
 			kind = "组合条件"
 		}
-		priorityTag := strings.TrimSpace(str(rule["ruleTag"]))
+		rawPriorityTag := strings.TrimSpace(str(rule["ruleTag"]))
+		derived := strings.HasSuffix(rawPriorityTag, ".quic")
+		priorityTag := rawPriorityTag
 		if priorityTag == "" && legacyRuleTags != nil {
 			priorityTag = legacyRuleTags[i]
 		}
-		derived := strings.HasSuffix(priorityTag, ".quic")
 		priorityTag = strings.TrimSuffix(priorityTag, ".quic")
 		if strings.HasPrefix(priorityTag, "legacy.default.") {
 			priorityTag = "default"
@@ -134,10 +134,28 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		if priorityTag == "" && kind == "默认" && (isSingleTunInbound(rule) || rule["inboundTag"] == nil) {
 			priorityTag = "default"
 		}
-		baseName := kind + action + " · 第 " + strconv.Itoa(i+1) + " 条"
-		if derived {
-			baseName = "QUIC 阻断 · " + baseName
+		nameAction := action
+		if derived && i+1 < len(engineRules) {
+			parent := obj(engineRules[i+1])
+			parentTag := strings.TrimSuffix(strings.TrimSpace(str(parent["ruleTag"])), ".quic")
+			if parentTag == priorityTag {
+				switch parentOutbound := str(parent["outboundTag"]); parentOutbound {
+				case "out-warp":
+					nameAction = "WARP"
+				case "out-direct":
+					nameAction = "直连"
+				case "out-block":
+					nameAction = "阻断"
+				default:
+					nameAction = "代理"
+				}
+			}
 		}
+		baseName := kind + nameAction
+		// A QUIC blocking rule is a derived execution of the same concrete
+		// rule. Keep the original rule name so the list identifies the rule
+		// that matched; the final blocked action is represented by the status
+		// color and snapshot action instead of duplicating the position/name.
 		if priorityTag != "" {
 			snapshot.Name = priorityTag + " · " + baseName
 		} else {

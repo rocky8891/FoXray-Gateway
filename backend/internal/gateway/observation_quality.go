@@ -96,7 +96,19 @@ func displayRuleDecisionLabel(value string) string {
 		return "不适用"
 	}
 	if strings.HasPrefix(strings.ToLower(raw), "default ·") {
-		return "默认直连"
+		parts := strings.Split(raw, "·")[1:]
+		kept := make([]string, 0, len(parts))
+		for _, part := range parts {
+			part = strings.TrimSpace(part)
+			if part == "" || (strings.HasPrefix(part, "第") && strings.HasSuffix(part, "条")) {
+				continue
+			}
+			kept = append(kept, part)
+		}
+		if len(kept) > 0 {
+			return strings.Join(kept, " · ")
+		}
+		return "默认规则"
 	}
 	parts := strings.Split(raw, "·")
 	kept := make([]string, 0, len(parts))
@@ -111,6 +123,84 @@ func displayRuleDecisionLabel(value string) string {
 		return raw
 	}
 	return strings.Join(kept, " · ")
+}
+
+// observationRuleTone is shared by DNS and proxy topology nodes. It combines
+// evidence quality with the confirmed transport action so the same rule node
+// has the same meaning in both topology views.
+func observationRuleTone(rule, status, flowClass, result, finalAction string) string {
+	if flowClass == "访问本机" || flowClass == "系统检测" || flowClass == "隧道自身" || rule == "不适用" {
+		return "neutral"
+	}
+	action := strings.ToLower(strings.TrimSpace(finalAction))
+	if strings.EqualFold(result, "blocked") || strings.EqualFold(result, "BLOCKED") || action == "block" || rule == "阻断" {
+		return "danger"
+	}
+	if status == "missing" || rule == "" || rule == "未采集" || rule == "规则未获取" || strings.HasPrefix(rule, "核心规则 ") || strings.HasPrefix(rule, "WARP 规则 ") {
+		return "warning"
+	}
+	// A confirmed action is more useful than a generic success color: proxy and
+	// WARP are blue, direct is green. This applies to both concrete rules and
+	// default policies; the label itself still decides whether a rule name is
+	// shown.
+	switch action {
+	case "warp", "proxy":
+		return "proxy"
+	case "direct":
+		return "direct"
+	}
+	if status == "confirmed" || strings.Contains(rule, " · ") || rule != "未确认" {
+		return "confirmed"
+	}
+	return "neutral"
+}
+
+func mergeObservationTone(current, next string) string {
+	rank := map[string]int{"": 0, "neutral": 1, "confirmed": 2, "proxy": 3, "direct": 3, "warning": 4, "danger": 5}
+	if rank[next] > rank[current] {
+		return next
+	}
+	return current
+}
+
+func contextualRuleDecisionLabel(label, rawRule, status, action, result string) string {
+	rawRule = strings.TrimSpace(rawRule)
+	normalizedAction := strings.ToLower(strings.TrimSpace(action))
+	if strings.HasPrefix(rawRule, "WARP 规则 ") {
+		return "WARP · 规则快照缺失"
+	}
+	if strings.HasPrefix(rawRule, "核心规则 ") {
+		if strings.HasPrefix(normalizedAction, "proxy") {
+			return "代理 · 规则快照缺失"
+		}
+		switch normalizedAction {
+		case "warp":
+			return "WARP · 规则快照缺失"
+		case "proxy":
+			return "代理 · 规则快照缺失"
+		case "direct":
+			return "直连 · 规则快照缺失"
+		default:
+			return "规则快照缺失"
+		}
+	}
+	missing := status == "missing" || rawRule == "" || rawRule == "未采集" || rawRule == "规则未获取"
+	if !missing {
+		return label
+	}
+	if strings.EqualFold(result, "blocked") || strings.EqualFold(result, "BLOCKED") || action == "block" {
+		return "阻断 · " + label
+	}
+	if strings.HasPrefix(normalizedAction, "proxy") {
+		return "代理 · " + label
+	}
+	switch normalizedAction {
+	case "warp":
+		return "WARP · " + label
+	case "direct":
+		return "直连 · " + label
+	}
+	return label
 }
 
 func normalizeProxyObservationStatuses(row *proxyObservation) {
@@ -138,7 +228,20 @@ func normalizeProxyObservationStatuses(row *proxyObservation) {
 		row.RuleNote = "已取得事件时规则标识或不可变规则快照"
 	} else {
 		row.RuleStatus = "missing"
-		row.RuleNote = "已发现连接，但没有取得事件时规则证据"
+		if row.Outbound == "WARP" || row.OutboundTag == "out-warp" {
+			switch {
+			case strings.Contains(row.Basis, "foxray_warp_host 表尚未启用"):
+				row.RuleNote = "已确认实际走 WARP，但 foxray_warp_host 尚未提供逐连接规则记录"
+			case strings.Contains(row.Basis, "未在内核规则集合中匹配"):
+				row.RuleNote = "已确认实际走 WARP，但未在内核规则集合中匹配到逐连接规则记录"
+			case strings.Contains(row.Basis, "未取得对应版本的规则快照"):
+				row.RuleNote = "已确认实际走 WARP，但缺少事件对应版本的规则快照"
+			default:
+				row.RuleNote = "已确认实际走 WARP，但没有取得事件时规则证据"
+			}
+		} else {
+			row.RuleNote = "已发现连接，但没有取得事件时规则证据"
+		}
 	}
 
 	if row.FlowClass == "访问本机" || row.FlowClass == "系统检测" || row.FlowClass == "隧道自身" {

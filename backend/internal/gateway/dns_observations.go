@@ -327,6 +327,7 @@ type dnsTopologyNode struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
 	Count int    `json:"count"`
+	Tone  string `json:"tone,omitempty"`
 }
 type dnsTopologyEdge struct {
 	From     string `json:"from"`
@@ -344,14 +345,17 @@ func dnsObservationPath(row *dnsQueryObservation) []dnsTopologyNode {
 		upstream = "不查询上游"
 	}
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
-	labels := []string{row.Source, row.Entry, displayRuleDecisionLabel(row.Rule), upstream, row.ExpectedExit}
+	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(row.Rule), row.Rule, row.RuleStatus, row.FinalAction, row.Result)
+	labels := []string{row.Source, row.Entry, ruleLabel, upstream, row.ExpectedExit}
 	path := make([]dnsTopologyNode, 0, 5)
 	for i, kind := range kinds {
 		key := labels[i]
+		tone := ""
 		if kind == "rule" {
 			key = row.PolicyVersion + "|" + row.RuleID + "|" + row.Rule
+			tone = observationRuleTone(row.Rule, row.RuleStatus, "", row.Result, row.FinalAction)
 		}
-		path = append(path, dnsTopologyNode{ID: kind + ":" + key, Kind: kind, Label: labels[i]})
+		path = append(path, dnsTopologyNode{ID: kind + ":" + key, Kind: kind, Label: labels[i], Tone: tone})
 	}
 	return path
 }
@@ -393,6 +397,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 					nodes[n.ID] = &copy
 				}
 				nodes[n.ID].Count++
+				nodes[n.ID].Tone = mergeObservationTone(nodes[n.ID].Tone, n.Tone)
 				if i > 0 {
 					key := path[i-1].ID + "\x00" + n.ID
 					if edges[key] == nil {
