@@ -801,3 +801,10 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 管理健康返回 `ok=true`、`dns_ready=true`、`version=0.9.324`；`foxray.service`、`foxray-dns.service`、`foxray-engine.service`、`warp-svc.service`、`dnsmasq.service`、`komari.service` 均为 `active/enabled`。当前管理二进制 SHA256 为 `4b4d03da54135823a356b8e22ee5b2fb79ea87f787a6fca2b19f3601903dd673`。
 - DNS worker 返回 v0.9.324，53、1053、1057 的 UDP/TCP 查询均取得应答；管理 HTTPS 返回 200，Xray/WARP/dnsmasq/Komari 进程保持运行，未重启整机或替换 Xray 核心。
 - 全量 Go 回归在 Windows 工作区仍受既有 SQLite 文件同步超时影响，并有一处依赖返回顺序的旧测试不稳定；本轮定向 Go 测试、前端正式构建、Python 回归和打包校验均通过。
+
+### 2026-12-26 · v0.9.325 诊断详情与实时拓扑标题展示复核
+
+- **复核范围**：`diagnostic_result.tsx`、`dns_diagnostic.css`、`style.css`、`proxy_live.tsx`、`proxy_page.css` 与 `docs/UI_DESIGN.md`。
+- **确认结果**：诊断字段值与路径正文此前未设置局部字号，继承全局段落样式，造成结果视觉过大；已统一为 13px/22px，字段标签为 12px/18px，提示文字保留公共小字号。实时拓扑标题区的刷新/保留状态和识别质量摘要已合并为右上角上下两行信息蓝，窄屏自动换行。
+- **验证方法**：执行前端正式构建、`git diff --check`，并在宽屏与窄屏检查诊断结果和 DNS／代理实时拓扑标题布局；未改变后端采集、存储和分流逻辑。
+- **部署范围**：本版本只部署环境 1（192.168.1.8），环境 2 不操作。

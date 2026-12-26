@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.324。[部署与回退](DEPLOYMENT_v0.9.324.md)覆盖管理端、独立 DNS 与网页，独立 Xray 核心仍不替换。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.324_README.md)。
+适用版本 v0.9.325。[部署与回退](DEPLOYMENT_v0.9.325.md)覆盖管理端、独立 DNS 与网页，独立 Xray 核心仍不替换。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.325_README.md)。
 
 ## 进程与数据路径
 
@@ -379,6 +379,11 @@ DNS 与代理观测仍使用各自的环形内存窗口和查询缓存，默认�
 - WARP 仍使用独立网络命名空间和 `/run/dbus:ro` 临时文件系统隔离，`verifyWarp()` 继续拒绝命名空间内出现主机 `system_bus_socket`。管理服务在 WARP 模块安装或校验路径幂等维护 `warp-svc.service.d/90-log-info.conf`，只过滤已确认的 `network_info::linux::power_notifier` D-Bus 重试日志，并在写入后执行 `systemctl daemon-reload`；不把主机完整 D-Bus 暴露给 WARP，也不改变服务启停状态。
 - `warp()` 对 `warp-cli status` 和 `warp-cli tunnel stats` 分别使用 60 秒缓存，对 `warp-cli settings` 使用绑定 `MainPID` 的 5 分钟缓存。服务停止、进程代次变化、显式失效或断开时清空对应缓存；缓存只减少 IPC 建连频率，不声称三个命令已合并为单次 CLI 调用。
 - 本版本不新增应用内 30 分钟内存斜率判定、重连次数告警或自动处置。既有只读 PSS/RSS/cgroup/UDP 采样接口保持兼容，长期斜率与阈值判断交由外部监控完成，避免把长期告警策略绑定到管理服务进程。
+
+### v0.9.325 · 诊断详情与拓扑标题展示
+
+- 诊断结果由 React 诊断组件统一渲染；字段标签使用 12px/18px，字段值及 DNS、转发路径正文使用 13px/22px，提示文字继续沿用公共提示字号。
+- DNS 与代理实时拓扑标题区由 proxy_live.tsx 组合刷新/保留状态和识别质量摘要，使用公共信息蓝，并在窄屏按可用宽度换行。该变更只影响展示层，不改变采集、存储、分流或拓扑查询预算。
 
 ### v0.9.324 · 实时拓扑查询预算与诊断联动
 
