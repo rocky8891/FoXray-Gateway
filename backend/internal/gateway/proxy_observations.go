@@ -533,7 +533,7 @@ func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
 	// Topology aggregates a source by IP; the original source port remains in
 	// the record and detail view. This avoids one node per ephemeral SNAT port.
-	labels := []string{topologySourceLabel(r.Source), r.Entry, r.Rule, r.Outbound, r.Exit}
+	labels := []string{topologySourceLabel(r.Source), r.Entry, displayRuleDecisionLabel(r.Rule), r.Outbound, r.Exit}
 	path := make([]dnsTopologyNode, 5)
 	for i, k := range kinds {
 		key := labels[i]

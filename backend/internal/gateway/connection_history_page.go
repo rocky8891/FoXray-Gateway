@@ -300,7 +300,7 @@ func normalizeHistoryState(state string) string {
 func historyTableClauses(q url.Values) ([]string, []any, string, bool) {
 	expressions := map[string]string{
 		"first_seen": "first", "last_packet": "last", "age": `json_extract(payload,'$.observed_seconds')`,
-		"state": "display_state", "routing": `CASE WHEN json_extract(payload,'$.routing_classification')='proxy' THEN '代理' ELSE '未确认' END`,
+		"state": "display_state", "routing": `CASE WHEN COALESCE(json_extract(payload,'$.system_probe'),0)=1 THEN '系统检测' WHEN json_extract(payload,'$.routing_classification')='proxy' THEN '代理' ELSE '归属未确认' END`,
 		"domain": `COALESCE(NULLIF(json_extract(payload,'$.domain'),''),'未观测')`, "interface": `COALESCE(NULLIF(json_extract(payload,'$.interface'),''),'未识别')`,
 	}
 	for _, key := range []string{"source", "destination", "protocol", "upload", "download", "upload_bps", "download_bps"} {

@@ -4,10 +4,50 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestEnsureWarpJournalFilterIsIdempotentAndKeepsServiceSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "warp-svc.service.d", "90-log-info.conf")
+	if err := ensureWarpJournalFilterAt(path); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != "[Service]\nLogFilterPatterns=~network_info::linux::power_notifier.*dbus connection failed, trying again in\n" {
+		t.Fatalf("unexpected initial drop-in: %q", first)
+	}
+	if err := ensureWarpJournalFilterAt(path); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(second) != string(first) {
+		t.Fatal("repeated filter installation changed the drop-in")
+	}
+	if err := os.WriteFile(path, []byte("[Unit]\nAfter=network.target\n\n[Service]\nEnvironment=FOO=bar\n\n[Install]\nWantedBy=multi-user.target\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureWarpJournalFilterAt(path); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(updated)
+	if strings.Count(text, "[Service]") != 1 || !strings.Contains(text, "Environment=FOO=bar") || !strings.Contains(text, "LogFilterPatterns=") || strings.Contains(text, "[Install]\nLogFilterPatterns=") {
+		t.Fatalf("filter was not inserted into the existing service section: %q", text)
+	}
+}
 
 func TestDisableModulesDoesNotStopServicesOrModifyProxy(t *testing.T) {
 	a, f := fixture(t)

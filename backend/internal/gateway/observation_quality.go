@@ -81,6 +81,38 @@ func topologySourceLabel(value string) string {
 	return value
 }
 
+// Keep the list and topology value compact. The immutable rule snapshot still
+// carries the original position and full name for the detail view.
+func displayRuleDecisionLabel(value string) string {
+	raw := strings.TrimSpace(value)
+	switch raw {
+	case "", "未采集":
+		return "规则未获取"
+	case "多个候选，未确认":
+		return "无法唯一关联"
+	case "未确认":
+		return "归属未确认"
+	case "不适用":
+		return "不适用"
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "default ·") {
+		return "默认直连"
+	}
+	parts := strings.Split(raw, "·")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" || (strings.HasPrefix(part, "第") && strings.HasSuffix(part, "条")) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	if len(kept) == 0 {
+		return raw
+	}
+	return strings.Join(kept, " · ")
+}
+
 func normalizeProxyObservationStatuses(row *proxyObservation) {
 	if row == nil {
 		return

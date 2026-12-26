@@ -344,7 +344,7 @@ func dnsObservationPath(row *dnsQueryObservation) []dnsTopologyNode {
 		upstream = "不查询上游"
 	}
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
-	labels := []string{row.Source, row.Entry, row.Rule, upstream, row.ExpectedExit}
+	labels := []string{row.Source, row.Entry, displayRuleDecisionLabel(row.Rule), upstream, row.ExpectedExit}
 	path := make([]dnsTopologyNode, 0, 5)
 	for i, kind := range kinds {
 		key := labels[i]

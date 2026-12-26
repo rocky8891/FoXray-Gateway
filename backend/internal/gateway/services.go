@@ -95,8 +95,12 @@ func (a *App) readServices(summary bool) M {
 var endpointPattern = regexp.MustCompile(`\[[0-9a-fA-F:]+\]:[0-9]+|(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+`)
 
 const (
-	warpStatusCacheTTL   = 30 * time.Second
+	// Status and tunnel stats use short independent caches to avoid repeated
+	// IPC connections while remaining responsive to endpoint and tunnel state
+	// changes. Settings are slower-changing and keep a longer cache.
+	warpStatusCacheTTL   = 60 * time.Second
 	warpSettingsCacheTTL = 5 * time.Minute
+	warpStatsCacheTTL    = 60 * time.Second
 )
 
 func (a *App) warp() M {
@@ -116,6 +120,9 @@ func (a *App) warp() M {
 		a.warpSettingsCache = ""
 		a.warpSettingsAt = time.Time{}
 		a.warpSettingsPID = ""
+		a.warpStatsCache = ""
+		a.warpStatsAt = time.Time{}
+		a.warpStatsPID = ""
 		a.noteWarpConnection(m)
 		a.warpCache = m
 		a.warpAt = time.Now()
@@ -167,9 +174,20 @@ func (a *App) warp() M {
 		}
 	}
 	if yes(m["connected"]) {
-		stats, statsErr := a.command(4, "", "warp-cli", "--accept-tos", "tunnel", "stats")
-		if statsErr != nil {
-			stats = ""
+		stats := ""
+		if a.warpStatsCache != "" && !a.warpStatsAt.IsZero() &&
+			time.Since(a.warpStatsAt) < warpStatsCacheTTL && a.warpStatsPID == pid {
+			stats = a.warpStatsCache
+		} else {
+			var statsErr error
+			stats, statsErr = a.command(4, "", "warp-cli", "--accept-tos", "tunnel", "stats")
+			if statsErr != nil {
+				stats = ""
+			} else if strings.TrimSpace(stats) != "" {
+				a.warpStatsCache = stats
+				a.warpStatsAt = time.Now()
+				a.warpStatsPID = pid
+			}
 		}
 		for _, line := range textLines(stats) {
 			if strings.Contains(line, "Endpoints:") {
@@ -185,8 +203,15 @@ func (a *App) warp() M {
 		}
 		m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), stats)
 		a.observeWarpEndpoint(m, str(service["pid"]), stats)
-	} else if str(m["protocol"]) != "" {
-		m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), "")
+	} else {
+		// Do not carry an endpoint snapshot across a disconnected interval;
+		// a later reconnect may use a different peer while keeping the same PID.
+		a.warpStatsCache = ""
+		a.warpStatsAt = time.Time{}
+		a.warpStatsPID = ""
+		if str(m["protocol"]) != "" {
+			m["transport"] = warpTunnelTransport(str(m["protocol"]), str(m["masque_options"]), "")
+		}
 	}
 	a.noteWarpConnection(m)
 	a.warpCache = m
@@ -199,6 +224,9 @@ func (a *App) invalidateWarp() {
 	a.warpSettingsAt = time.Time{}
 	a.warpSettingsCache = ""
 	a.warpSettingsPID = ""
+	a.warpStatsAt = time.Time{}
+	a.warpStatsCache = ""
+	a.warpStatsPID = ""
 	a.warpMu.Unlock()
 }
 func (a *App) verifyWarp() error {

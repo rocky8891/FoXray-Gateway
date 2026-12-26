@@ -28,6 +28,15 @@ func TestWarpSettingsCacheReducesCLICallsAndInvalidatesSafely(t *testing.T) {
 		}
 		return n
 	}
+	countStats := func() int {
+		n := 0
+		for _, c := range f.calls {
+			if strings.Join(c, " ") == "warp-cli --accept-tos tunnel stats" {
+				n++
+			}
+		}
+		return n
+	}
 
 	got1 := a.warp()
 	if !yes(got1["connected"]) || str(got1["protocol"]) != "MASQUE" || str(got1["masque_options"]) != "h3-with-h2-fallback" {
@@ -37,9 +46,9 @@ func TestWarpSettingsCacheReducesCLICallsAndInvalidatesSafely(t *testing.T) {
 		t.Fatalf("expected 1 settings call, got %d", countSettings())
 	}
 
-	// Expire only the 30s status cache while settings cache (5m) stays warm for same PID.
+	// Expire only the 60s status cache while settings cache (5m) stays warm for the same PID.
 	a.warpMu.Lock()
-	a.warpAt = time.Now().Add(-35 * time.Second)
+	a.warpAt = time.Now().Add(-65 * time.Second)
 	a.warpMu.Unlock()
 	got2 := a.warp()
 	if !yes(got2["connected"]) || str(got2["protocol"]) != "MASQUE" || str(got2["masque_options"]) != "h3-with-h2-fallback" {
@@ -48,17 +57,23 @@ func TestWarpSettingsCacheReducesCLICallsAndInvalidatesSafely(t *testing.T) {
 	if countSettings() != 1 {
 		t.Fatalf("settings should be served from 5m cache, got %d calls", countSettings())
 	}
+	if countStats() != 1 {
+		t.Fatalf("tunnel stats should be served from 60s cache, got %d calls", countStats())
+	}
 
 	// PID change must force settings refresh.
 	f.responses["systemctl show warp-svc -p ActiveState -p SubState -p MainPID -p UnitFileState"] =
 		"ActiveState=active\nSubState=running\nMainPID=2002\nUnitFileState=enabled"
 	f.responses["warp-cli --accept-tos settings"] = "WARP tunnel protocol: WireGuard"
 	a.warpMu.Lock()
-	a.warpAt = time.Now().Add(-35 * time.Second)
+	a.warpAt = time.Now().Add(-65 * time.Second)
 	a.warpMu.Unlock()
 	got3 := a.warp()
 	if str(got3["protocol"]) != "WireGuard" || countSettings() != 2 {
 		t.Fatalf("PID change did not refresh settings: got=%+v calls=%d", got3, countSettings())
+	}
+	if countStats() != 2 {
+		t.Fatalf("PID change should refresh the tunnel stats cache, got %d calls", countStats())
 	}
 
 	// Explicit invalidateWarp must also clear settings cache.

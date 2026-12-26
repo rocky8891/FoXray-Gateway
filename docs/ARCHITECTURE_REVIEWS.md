@@ -739,6 +739,8 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 浏览器在 DNS 实时拓扑中选中 `default · 默认直连` 路径，确认选中线仍为与普通线相同的细线，仅通过强调色、节点底色和路径筛选表达；线上 CSS 资源存在 `stroke-width:1.4px`，不存在拓扑选中规则的 `stroke-width:3.5`。
 - 未确定项：未对所有浏览器内核做像素级对比；该限制只影响渲染差异，不影响连线线宽规则、服务状态或数据链路。
 
+
+
 ### 2026-12-26 · v0.9.321 候选 · 环境 1 WARP 内存治理实施、2026.9.3927.0 升级与代码加固复核
 
 - **Phase 0（离线预检）**：备份环境 1 原 `warp-svc.service` 与 5 个 drop-in 至 `/opt/foxray/private/warp-phase0-backup-20261226/`，离线拆包比对 `cloudflare-warp-2026.9.3927.0-1.el10.x86_64.rpm`：`warp-svc.service` 与 `2026.8.2115.0` 无差异，`warp-cli` 全部 12 项 FoXray 解析关键词保留，但 `actors/actor-statistics/src/{handler,lib}.rs` 行号与日志文案完全一致；官方仓库已移除 `2026.8.2115.0` RPM。
@@ -769,3 +771,10 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - `observationWindow` 从固定最大容量预分配改为按需分段扩容（初始 256，最高到配置上限），过滤/排序快照保留最多 8 组有界缓存，翻页复用快照。该设计不会改变保留时间、淘汰顺序或原始观测内容。
 - 新增 `POST /api/monitoring/topology/diagnostic`：15/30/60 分钟临时打开 DNS 与代理拓扑，自动恢复开始前的设置；报告只返回质量、容量和采集状态。未新增数据库表、未写入业务凭据。
 - 针对性 Go 测试（质量、拓扑开关、代理/DNS/WireGuard）和前端正式构建已通过；全量 Go 回归正在等待完成。10 万条高峰浏览器渲染、环境 2 现场验收及长周期内存曲线仍需后续验证。
+### 2026-12-26 · v0.9.323 WARP D-Bus 日志与 IPC 减频复核
+
+- **调用链**：WARP 模块安装/校验 → `ensureWarpJournalFilterAt` 写入 `90-log-info.conf` → `systemctl daemon-reload`；运行态 `services.go:warp()` 在 `warpMu` 内分别命中状态、设置和隧道统计缓存。缓存键包含 `warp-svc` 的 `MainPID`，断开或 `invalidateWarp()` 会清空，避免把旧端点统计带入新连接。
+- **隔离证据**：保留 `TemporaryFileSystem=/run/dbus:ro`，`verifyWarp()` 仍要求 `/proc/<pid>/root/run/dbus/system_bus_socket` 不存在。日志过滤只作用于已确认的 power notifier 重试行；它降低 journald 记录和伴随分配压力，但不会阻止 `warp-svc` 内部继续尝试连接。
+- **查询口径**：`status` 与 `tunnel stats` 的 TTL 均为 60 秒，`settings` 为 5 分钟；这是分层缓存和减频，不是未经官方支持的“合并命令”。部署验收应在 10–15 分钟窗口比较 `warp-cli` 调用次数、WARP 连接和端点展示是否正常。
+- **内存监控边界**：用户撤回本轮 P1 应用内内存斜率监控。此次不加入 30 分钟增长阈值、重连计数告警或应用内自动判定；既有只读采样接口不删除，PSS、服务组内存、UDP 数和重连长期趋势由外部监控采集与告警。
+- **未确定项**：日志过滤不能证明上游重试行为已停止；仍需部署后核对 journald 新增 D-Bus retry 是否被过滤、`warp-cli` 调用频次是否下降，以及 WARP/DNS/代理业务基线是否保持。环境 2 本轮不变。

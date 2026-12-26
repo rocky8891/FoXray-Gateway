@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.322。[部署与回退](DEPLOYMENT_v0.9.322.md)覆盖管理端、独立 DNS 与网页，独立 Xray 核心仍不替换。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.322_README.md)。
+适用版本 v0.9.323。[部署与回退](DEPLOYMENT_v0.9.323.md)覆盖管理端、独立 DNS 与网页，独立 Xray 核心仍不替换。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.323_README.md)。
 
 ## 进程与数据路径
 
@@ -373,3 +373,9 @@ DNS 与代理观测仍使用各自的环形内存窗口和查询缓存，默认�
 - **拓扑内存和查询**：环形窗口按需从 256 槽分段扩容到配置上限，不再按 10 万条预分配；过滤/排序快照保留最多 8 组有界缓存，翻页复用同一快照。
 - **临时排障采集**：`POST /api/monitoring/topology/diagnostic` 支持 15/30/60 分钟临时开启 DNS 与代理拓扑，结束后恢复原设置；报告只包含统计、容量和采集状态，不包含凭据或完整业务配置。
 - **连接关联边界**：继续使用五元组、内核连接、核心回调和 NAT 证据，无法唯一证明时保留“无法唯一关联”，不按最近时间强行归属；本版只补齐展示质量状态，不改变实际分流。
+
+### v0.9.323 · WARP 隔离日志降噪与查询减频
+
+- WARP 仍使用独立网络命名空间和 `/run/dbus:ro` 临时文件系统隔离，`verifyWarp()` 继续拒绝命名空间内出现主机 `system_bus_socket`。管理服务在 WARP 模块安装或校验路径幂等维护 `warp-svc.service.d/90-log-info.conf`，只过滤已确认的 `network_info::linux::power_notifier` D-Bus 重试日志，并在写入后执行 `systemctl daemon-reload`；不把主机完整 D-Bus 暴露给 WARP，也不改变服务启停状态。
+- `warp()` 对 `warp-cli status` 和 `warp-cli tunnel stats` 分别使用 60 秒缓存，对 `warp-cli settings` 使用绑定 `MainPID` 的 5 分钟缓存。服务停止、进程代次变化、显式失效或断开时清空对应缓存；缓存只减少 IPC 建连频率，不声称三个命令已合并为单次 CLI 调用。
+- 本版本不新增应用内 30 分钟内存斜率判定、重连次数告警或自动处置。既有只读 PSS/RSS/cgroup/UDP 采样接口保持兼容，长期斜率与阈值判断交由外部监控完成，避免把长期告警策略绑定到管理服务进程。

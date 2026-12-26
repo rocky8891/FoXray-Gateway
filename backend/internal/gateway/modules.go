@@ -403,6 +403,16 @@ func (a *App) ensureModule(ctx context.Context, j *Job, name string, terms bool)
 		if e := a.ensureScout(ctx, j); e != nil {
 			return e
 		}
+		if e := ensureWarpJournalFilter(); e != nil {
+			return e
+		}
+		// The drop-in may be added while warp-svc is already installed. Reload
+		// systemd before returning through the existing-namespace path so the
+		// filter is active on the next service restart without changing the
+		// service state now.
+		if e := a.moduleRun(ctx, "systemctl", "daemon-reload"); e != nil {
+			return e
+		}
 		if presentFile("/run/netns/foxray-warp") {
 			return a.verifyWarp()
 		}
@@ -445,6 +455,56 @@ func (a *App) ensureModule(ctx context.Context, j *Job, name string, terms bool)
 		return errors.New("此模块只能手动部署")
 	}
 	return nil
+}
+
+// Keep the WARP namespace isolated from the host system bus. The consumer
+// client may still retry its optional power notifier every few seconds, so
+// filter only that known noisy journal pattern instead of exposing /run/dbus
+// or weakening the isolation check in verifyWarp.
+func ensureWarpJournalFilter() error {
+	return ensureWarpJournalFilterAt("/etc/systemd/system/warp-svc.service.d/90-log-info.conf")
+}
+
+func ensureWarpJournalFilterAt(logDropin string) error {
+	logPattern := "LogFilterPatterns=~network_info::linux::power_notifier.*dbus connection failed, trying again in"
+	if err := os.MkdirAll(filepath.Dir(logDropin), 0755); err != nil {
+		return err
+	}
+	raw, readErr := os.ReadFile(logDropin)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return readErr
+	}
+	if bytes.Contains(raw, []byte(logPattern)) {
+		return nil
+	}
+	if os.IsNotExist(readErr) || len(bytes.TrimSpace(raw)) == 0 {
+		return atomicFile(logDropin, []byte("[Service]\n"+logPattern+"\n"), 0644)
+	}
+	// Insert into an existing [Service] section rather than appending a second
+	// section after [Install] or another drop-in-specific section. This keeps
+	// user directives intact and makes repeated upgrades idempotent.
+	lines := strings.SplitAfter(string(raw), "\n")
+	serviceAt, insertAt := -1, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			if trimmed == "[Service]" && serviceAt < 0 {
+				serviceAt = i
+				insertAt = len(lines)
+			} else if serviceAt >= 0 && i > serviceAt && insertAt == len(lines) {
+				insertAt = i
+			}
+		}
+	}
+	if serviceAt < 0 {
+		updated := append(append([]byte{}, raw...), []byte("\n[Service]\n"+logPattern+"\n")...)
+		return atomicFile(logDropin, updated, 0644)
+	}
+	updatedLines := make([]string, 0, len(lines)+1)
+	updatedLines = append(updatedLines, lines[:insertAt]...)
+	updatedLines = append(updatedLines, logPattern+"\n")
+	updatedLines = append(updatedLines, lines[insertAt:]...)
+	return atomicFile(logDropin, []byte(strings.Join(updatedLines, "")), 0644)
 }
 func (a *App) installPackages(ctx context.Context, packages ...string) error {
 	if _, e := exec.LookPath("dnf"); e == nil {
