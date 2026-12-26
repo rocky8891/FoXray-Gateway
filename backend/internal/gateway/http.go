@@ -383,6 +383,22 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeResponse(w, http.StatusOK, M{"items": items})
+	case path == "/api/system/service-memory":
+		hours := 168.
+		if raw := strings.TrimSpace(q.Get("hours")); raw != "" {
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || v < 1 || v > 720 {
+				writeResponse(w, http.StatusBadRequest, M{"error": "时间范围无效（允许 1–720 小时）"})
+				return
+			}
+			hours = v
+		}
+		report, err := a.host.serviceMemoryReport(r.Context(), hours)
+		if err != nil {
+			writeResponse(w, http.StatusServiceUnavailable, M{"error": "服务内存统计暂不可用，请稍后重试"})
+			return
+		}
+		writeResponse(w, http.StatusOK, report)
 	case path == "/api/system/history":
 		writeHistoryResponse(w, r, a.host.historyContext(r.Context(), q))
 	case path == "/api/rulesets/resources":

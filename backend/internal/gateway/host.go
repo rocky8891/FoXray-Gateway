@@ -21,6 +21,8 @@ type HostMonitor struct {
 	current, previous, policy     M
 	window                        []M
 	lastFlush                     time.Time
+	lastServiceMemory             time.Time
+	serviceMemoryCollector        func(context.Context, []string) []serviceMemorySample
 	linkStates                    map[string]string
 	pendingLinks                  []M
 	writeFailures, droppedSamples atomic.Int64
@@ -38,6 +40,9 @@ func NewHostMonitor(a *App) (*HostMonitor, error) {
 		return nil, err
 	}
 	if err := installHostChartHistory(a.histdb); err != nil {
+		return nil, err
+	}
+	if err := installServiceMemoryHistory(a.histdb); err != nil {
 		return nil, err
 	}
 	policy := M{"enabled": true, "interval": 2, "storage_interval": 60, "retention_days": 30, "default_interface": "physical", "default_disk": "physical", "default_load": "load1", "default_cpu": "cpu_percent", "default_memory": "memory_percent", "default_partition": "/", "max_storage_mb": 256, "history_extra_interfaces": []any{}}
@@ -302,6 +307,7 @@ func (h *HostMonitor) flush() (err error) {
 		return err
 	}
 	h.app.historyChanged("host", num(sample["time"]))
+	h.maybeRecordServiceMemory(num(sample["time"]))
 	return nil
 }
 func (h *HostMonitor) start() {

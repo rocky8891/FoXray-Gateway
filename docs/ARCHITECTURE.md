@@ -1,6 +1,6 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.320。[部署与回退](DEPLOYMENT_v0.9.320.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.320_README.md)。
+适用版本 v0.9.321。[部署与回退](DEPLOYMENT_v0.9.321.md)覆盖管理端、独立 DNS 与网页，独立 Xray 补丁仍为候选。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.321_README.md)。
 
 ## 进程与数据路径
 
@@ -359,3 +359,9 @@ WarpScout 0.19.0 以独立用户串行运行，SOCKS 监听就绪只作握手线
 代理实时拓扑的域名证据按 HTTP Host、TLS SNI、QUIC SNI、核心目标域名的顺序取得；Webhook 没有可靠名称时，由管理进程在锁外批量调用独立 DNS worker，按同一客户端、目标 IP 和真实连接时间窗口寻找唯一映射。该回填只写入 `domain`、`domain_basis` 和 `domain_note` 展示字段，不改变规则、实际出站、传输出口或结果。多域名歧义、TTL 过期、无记录和未捕获握手继续显示目标 IP及原因。
 
 DNS 与代理观测仍使用各自的环形内存窗口和查询缓存，默认容量为 10000 条，允许 1～100000 条。拓扑节点与连线按来源和路径增量聚合，响应最多返回 200 个节点和 500 条连线，明细仍按分页读取。容量是内存保留上限，不等同于业务连接数或可承载能力。
+
+### v0.9.321 · WARP 内存治理、状态减频与分服务斜率监控
+
+- **受管内存片段与维护回收**：[warp_memory_v0.9.321.py](../warp_memory_v0.9.321.py)（[说明](../warp_memory_v0.9.321_README.md)）在既有进程级 `PR_SET_THP_DISABLE` 基础上，支持向 `/etc/systemd/system/warp-svc.service.d/95-foxray-memory.conf` 写入 `Environment=MALLOC_ARENA_MAX=2`（glibc 模式）或通过前置 Python `os.execve` 仅向 `warp-svc` 注入 `LD_PRELOAD=/usr/lib64/libjemalloc.so.2` 与 `MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,narenas:2`（jemalloc 模式），兼容由 `v0.9.291–v0.9.320` 旧片段平滑升级并在 `--rollback` 时精确还原前序片段；同时校验网络命名空间与 `/run/dbus/system_bus_socket` 隔离未破坏。维护窗口显式回收除原 `--reclaim`（256 个空队列 UDP 留存）外，新增 `--reclaim-memory EXPECTED_PID --min-pss-mib <N>`（下限 128 MiB、10 秒双采样确认、独占锁与重启后 PSS 下降校验），不启用自动强杀或低 `MemoryMax` OOM 强杀。
+- **WARP 状态与设置缓存分层**：[services.go](../backend/internal/gateway/services.go) 的 `warp()` 将状态缓存由 15 秒调整为 30 秒，并将低频变化的 `warp-cli --accept-tos settings` 拆出独立 5 分钟缓存（按 `warp-svc` `MainPID` 绑定）；显式启停/切换调用 `invalidateWarp()`、进程不活跃或 `MainPID` 变更时立刻失效重查，不引入私有 IPC 协议。
+- **分服务长周期内存斜率监控**：[service_memory.go](../backend/internal/gateway/service_memory.go) 与 [service_memory_linux.go](../backend/internal/gateway/service_memory_linux.go) 在 `latency-history.sqlite3` 新增 `service_memory_samples` 表（随 [history_usage.go](../backend/internal/gateway/history_usage.go) `pruneHostHistory` 按主机保留期清理），在 [HostMonitor.flush](../backend/internal/gateway/host.go) 中按 5 分钟节流只读采集 `warp-svc`、`foxray-engine`、`foxray`、`foxray-dns`、`dnsmasq` 的 `MainPID`、单调启动时间、`RSS`/`PSS`/`Pss_Anon`/`AnonHugePages`、`VmHWM`、cgroup `memory.current`/`memory.peak`、UDP 套接字数和 64 MiB 对齐匿名 arena 数量。只读接口 `GET /api/system/service-memory`（`hours` 允许 `1–720`）严格按同一 `(pid, started_us)` 进程代次计算斜率与 24h/72h/7d 净增，并以双门槛（`PSS >= 384 MiB` 或连续 72h 日均增速 `>= 40 MiB/天` 为 `elevated`；`PSS >= 512 MiB` 或 `cgroup_peak >= 768 MiB` 为 `high`）只读提示。配套独立脚本 [warp_memory_watch_v0.9.321.py](../warp_memory_watch_v0.9.321.py) 使用相同口径，便于离线与维护窗口抽检。

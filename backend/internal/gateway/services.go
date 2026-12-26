@@ -94,10 +94,15 @@ func (a *App) readServices(summary bool) M {
 
 var endpointPattern = regexp.MustCompile(`\[[0-9a-fA-F:]+\]:[0-9]+|(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+`)
 
+const (
+	warpStatusCacheTTL   = 30 * time.Second
+	warpSettingsCacheTTL = 5 * time.Minute
+)
+
 func (a *App) warp() M {
 	a.warpMu.Lock()
 	defer a.warpMu.Unlock()
-	if time.Since(a.warpAt) < 15*time.Second && a.warpCache != nil {
+	if time.Since(a.warpAt) < warpStatusCacheTTL && a.warpCache != nil {
 		return clone(a.warpCache)
 	}
 	m := M{"state": "inactive", "connected": false, "checked_at": now()}
@@ -108,6 +113,9 @@ func (a *App) warp() M {
 	}
 	service := a.service("warp-svc")
 	if str(service["state"]) != "active" {
+		a.warpSettingsCache = ""
+		a.warpSettingsAt = time.Time{}
+		a.warpSettingsPID = ""
 		a.noteWarpConnection(m)
 		a.warpCache = m
 		a.warpAt = time.Now()
@@ -120,9 +128,22 @@ func (a *App) warp() M {
 	} else if strings.Contains(strings.ToLower(status), "connecting") {
 		m["state"] = "connecting"
 	}
-	settings, settingsErr := a.command(4, "", "warp-cli", "--accept-tos", "settings")
-	if settingsErr != nil {
-		settings = ""
+	pid := str(service["pid"])
+	settings := ""
+	if a.warpSettingsCache != "" && !a.warpSettingsAt.IsZero() &&
+		time.Since(a.warpSettingsAt) < warpSettingsCacheTTL &&
+		a.warpSettingsPID == pid {
+		settings = a.warpSettingsCache
+	} else {
+		var settingsErr error
+		settings, settingsErr = a.command(4, "", "warp-cli", "--accept-tos", "settings")
+		if settingsErr != nil {
+			settings = ""
+		} else if strings.TrimSpace(settings) != "" {
+			a.warpSettingsCache = settings
+			a.warpSettingsAt = time.Now()
+			a.warpSettingsPID = pid
+		}
 	}
 	for _, line := range textLines(settings) {
 		if strings.Contains(line, "Override WARP endpoint") {
@@ -172,7 +193,14 @@ func (a *App) warp() M {
 	a.warpAt = time.Now()
 	return clone(m)
 }
-func (a *App) invalidateWarp() { a.warpMu.Lock(); a.warpAt = time.Time{}; a.warpMu.Unlock() }
+func (a *App) invalidateWarp() {
+	a.warpMu.Lock()
+	a.warpAt = time.Time{}
+	a.warpSettingsAt = time.Time{}
+	a.warpSettingsCache = ""
+	a.warpSettingsPID = ""
+	a.warpMu.Unlock()
+}
 func (a *App) verifyWarp() error {
 	ns, err := os.Stat("/run/netns/foxray-warp")
 	if err != nil {

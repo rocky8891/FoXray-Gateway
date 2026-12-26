@@ -1,3 +1,9 @@
+## v0.9.321
+
+- WARP 状态轮询减频：`warp()` 状态缓存由 15 秒调整为 30 秒，`warp-cli settings` 拆出独立 5 分钟缓存并绑定 `MainPID`，显式操作、进程停止或 PID 变化时立即失效重查。
+- 新增分服务长周期内存斜率采集（`service_memory_samples` 每 5 分钟记录 `warp-svc`、`foxray-engine`、`foxray`、`foxray-dns`、`dnsmasq`）与只读接口 `GET /api/system/service-memory`，按同进程代次计算日斜率与双门槛预警，不自动强杀。
+- 受管内存脚本 `warp_memory_v0.9.321.py` 新增 `MALLOC_ARENA_MAX=2` 与可选 `jemalloc`（5 秒脏页归还）双模式、平滑升级还原旧 THP 片段与显式 `--reclaim-memory` 回收，配套只读巡检脚本 `warp_memory_watch_v0.9.321.py`。
+
 ## v0.9.320
 
 - 实时拓扑选中连线不再加粗，DNS 与代理拓扑统一保持普通连线线宽。

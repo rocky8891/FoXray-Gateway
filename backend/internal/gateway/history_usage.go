@@ -77,6 +77,9 @@ func (a *App) pruneHostHistory(stamp float64) error {
 	if _, err := a.histdb.Exec(`DELETE FROM host_link_events WHERE (name,t) IN (SELECT name,t FROM host_link_events WHERE t<? ORDER BY t LIMIT 2000)`, cutoff); err != nil {
 		return err
 	}
+	if _, err := a.histdb.Exec(`DELETE FROM service_memory_samples WHERE (service,t) IN (SELECT service,t FROM service_memory_samples WHERE t<? ORDER BY t LIMIT 2000)`, cutoff); err != nil {
+		return err
+	}
 	bytes, rows, err := historyUsage(a.histdb, "host_samples", "host")
 	if err != nil {
 		return err

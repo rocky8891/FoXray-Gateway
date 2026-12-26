@@ -92,6 +92,9 @@ type App struct {
 	warpFeedMu                              sync.Mutex
 	warpCache                               M
 	warpAt                                  time.Time
+	warpSettingsCache                       string
+	warpSettingsAt                          time.Time
+	warpSettingsPID                         string
 	warpConnectedSince                      float64
 	warpConnectionKey                       string
 	probeMu                                 sync.Mutex
