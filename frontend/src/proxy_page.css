@@ -84,6 +84,13 @@
 #root .proxy-page .proxy-summary-value[data-tone=error] { color:var(--feedback-error); }
 #root .proxy-page .proxy-summary-value[data-tone=info] { color:var(--feedback-info); }
 #root .proxy-page .proxy-summary-value[data-tone=muted] { color:var(--muted); }
+.flow-decision-cell { display:inline-flex; align-items:center; gap:4px; min-width:0; }
+.flow-decision-status { display:inline-flex; align-items:center; min-width:0; font:inherit; line-height:inherit; }
+.flow-decision-status.fair, .flow-decision-button.fair { color:var(--metric-orange); }
+.flow-decision-status.poor, .flow-decision-button.poor { color:var(--feedback-error); }
+.flow-decision-status.muted, .flow-decision-button.muted { color:var(--muted); }
+.flow-decision-button { padding:0; border:0; background:none; font:inherit; line-height:inherit; text-align:start; }
+.flow-decision-button:hover { text-decoration:underline; }
 .proxy-search-count { flex:none; margin-inline-start:auto; color:var(--muted); font-size:12px; line-height:18px; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .adaptive-search-field:has(> .proxy-search-count) input { min-width:0; width:0; flex:1; }
 .adaptive-search-field:has(> .proxy-search-count) > svg { flex:none; }

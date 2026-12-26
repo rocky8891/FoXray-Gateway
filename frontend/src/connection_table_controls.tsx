@@ -4,6 +4,7 @@ import { type Dict } from "./api";
 import { AdaptiveSearch } from "./adaptive_search";
 import { FilterInput, ListFilter, ResetFilters, SortHeading } from "./list_controls";
 import { Button, Field, type Column } from "./ui";
+import { routingStatus } from "./flow_decision_status";
 
 export type Filter = { text?: string; min?: string; max?: string; rate?: boolean };
 export type HistoryTableView = { filters: Record<string, Filter>; sort: { key: string; direction: number } | null };
@@ -32,7 +33,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
   const value = (row: Dict, key: string): string | number | null => {
     if (key === "application_protocol") return String(row[key] || "未识别");
     if (key === "interface") return String(row.interface || "未识别");
-    if (key === "routing") return row.routing_classification === "proxy" ? "代理" : "未确认";
+    if (key === "routing") return routingStatus(row).label;
     if (key === "state") return ["近期有流量", "Active"].includes(String(row.state)) ? "Active" : String(row.state || "");
     if (numeric.has(key)) {
       const v = row[key === "age" ? "observed_seconds" : filters[key]?.rate ? key + "_bps" : key];
@@ -76,7 +77,7 @@ export function useConnectionTableControls(rows: Dict[], resetKey: string, table
           {["upload", "download"].includes(c.key) && <Field label="数值依据"><select aria-label={c.label + "数值依据"} value={f.rate ? "rate" : "bytes"} onChange={e => set({rate:e.target.value === "rate"})}><option value="bytes">累计字节</option><option value="rate">每秒速率（B/s）</option></select></Field>}
           <Field label={c.key === "destination_port" ? "最小端口" : c.key === "age" ? "最小时长（秒）" : f.rate ? "最小速率（B/s）" : "最小字节数"}><FilterInput type="number" min="0" aria-label={c.label + "最小值"} value={f.min || ""} onCommit={v => set({min:v})} /></Field>
           <Field label={c.key === "destination_port" ? "最大端口" : "最大值（相同单位）"}><FilterInput type="number" min="0" aria-label={c.label + "最大值"} value={f.max || ""} onCommit={v => set({max:v})} /></Field>
-        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(history ? (c.key === "protocol" ? ["TCP", "UDP", "ICMP", "ICMPv6", f.text] : c.key === "application_protocol" ? ["HTTP", "TLS", "QUIC", "BitTorrent", "未识别", f.text] : c.key === "state" ? ["Active", "ESTABLISHED", "Closed", "未知", f.text] : ["代理", "未确认", f.text]).filter(Boolean) as string[] : rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <FilterInput aria-label={c.label + "筛选值"} placeholder="包含关键词（回车或点完成）" value={f.text || ""} onCommit={v => set({text:v})} />}</Field>}
+        </> : <Field label={c.label}>{exact.has(c.key) ? <select aria-label={c.label + "筛选值"} value={f.text || ""} onChange={e => set({text:e.target.value})}><option value="">全部</option>{[...new Set(history ? (c.key === "protocol" ? ["TCP", "UDP", "ICMP", "ICMPv6", f.text] : c.key === "application_protocol" ? ["HTTP", "TLS", "QUIC", "BitTorrent", "未识别", f.text] : c.key === "state" ? ["Active", "ESTABLISHED", "Closed", "未知", f.text] : ["代理", "归属未确认", "系统检测", f.text]).filter(Boolean) as string[] : rows.map(r => String(value(r,c.key))))].sort(collator.compare).map(v => <option key={v} value={v}>{v}</option>)}</select> : <FilterInput aria-label={c.label + "筛选值"} placeholder="包含关键词（回车或点完成）" value={f.text || ""} onCommit={v => set({text:v})} />}</Field>}
         <Button onClick={() => setFilters(old => {const next={...old};delete next[c.key];return next})}>清除此列筛选</Button>
       </ListFilter>
     </span> };

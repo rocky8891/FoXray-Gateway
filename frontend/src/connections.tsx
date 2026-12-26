@@ -30,6 +30,7 @@ import {
   JsonDetails,
   useResource,
 } from "./ui";
+import { RoutingStatus } from "./flow_decision_status";
 export function ConnectionsPage({
   saveDetails,
   module,
@@ -516,7 +517,7 @@ export function ConnectionsPage({
                     <span title={String(v.state_note || "")}>{String(v.state)}</span>
                   ),
               },
-              ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><span title={String(v.routing_note || "旧记录未采集出站归属")}>{v.routing_classification === "proxy" ? "代理" : "未确认"}</span>}] : []),
+              ...(module === "xray" && scope !== "transport" ? [{key:"routing",label:"出站",render:(v: Dict)=><RoutingStatus row={v} />}] : []),
               {
                 key: "interface",
                 label: "接口",

@@ -10,6 +10,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
 import { observationColumns, observationQuery, type ObservationFilters, type ObservationSort } from "./observation_controls";
 import { RouteSimulation, type SimulationQuery } from "./route_simulation";
+import { displayRuleName, flowDecision, FlowDecisionStatus } from "./flow_decision_status";
 type RuleSnapshot={name:string;explanation?:string;position:number;action:string;outbound_tag:string;conditions:{field:string;label:string;values:string[];total:number}[];unshown_conditions:boolean};
 type ProxyRow = {id:string;flow_class?:string;time:number;source:string;destination:string;domain:string;domain_basis?:string;domain_note?:string;domain_status?:string;rule_status?:string;rule_note?:string;association_status?:string;association_note?:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
@@ -26,7 +27,7 @@ const targetTitle=(r:LaneRow)=>{
  if(r.domain)return ip+(r.domain_basis?" · "+r.domain_basis:"");
  return (r.domain_note||"未取得可靠域名")+" · "+ip;
 };
-const ruleLabel=(value:string)=>({"未采集":"规则未获取","多个候选，未确认":"无法唯一关联"}[value]||value);
+const ruleLabel=(value:string)=>displayRuleName(value);
 const proxyStages=[["source","来源"],["entry","接管入口"],["rule","分流决策"],["upstream","实际出站"],["exit","传输出口"]];
 const dnsStages=[["source","来源"],["entry","解析入口"],["rule","DNS 决策"],["upstream","应答上游"],["exit","传输出口"]];
 const resultName=(r:string)=>({REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答",selected:"已选择出站",observed:"已观测流量",blocked:"已阻断",NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败"}[r]||r);
@@ -37,8 +38,27 @@ function ProxyDetail({row,onClose,ruleOnly=false,value,warp,onDiagnose}:{row:Pro
  const data=r.error?null:r.data;
  const snapshot=data?.rule_snapshot;
  const missingRule=data?.rule==="不适用"?"不适用":"规则未获取";
- const ruleFields=data?[["规则名称",ruleLabel(data.rule)],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],...(snapshot?[["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"],["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"],["规则动作",snapshot.action],["规则指定出口",snapshot.outbound_tag],...[...snapshot.conditions,...[["domain","目标域名"],["ip","目标 IP"],["port","目标端口"],["network","传输协议"],["protocol","应用协议"]].filter(([field])=>!snapshot.conditions.some(c=>c.field===field)).map(([field,label])=>({field,label,values:["any（不限）"],total:1}))].map(c=>[c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]),["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]]:[["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]])]:[];
- const fields=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未识别"],["域名证据",data.domain_basis||"无可靠域名"],["域名状态",data.domain_status||"unidentified"],["域名说明",data.domain_note||"未取得可靠 Host/SNI 或唯一 DNS 映射"],["协议",data.protocol],["流量类型",data.flow_class||"待确认"],["接管入口",data.entry],["命中规则",ruleLabel(data.rule)],["规则状态",data.rule_status||"missing"],["规则说明",data.rule_note||""],["归属状态",data.association_status||"unconfirmed"],["归属说明",data.association_note||""],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],["实际选择出站",[data.outbound,data.outbound_tag].filter(Boolean).join(" · ")],["传输出口",data.exit+(data.exit_expected&&data.exit!=="未确认"?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
+ const decision=data?flowDecision(data):null;
+ const ruleFields: [string,string][]=[];
+ if(data){
+  ruleFields.push(["规则名称",decision?.label||ruleLabel(data.rule)]);
+  ruleFields.push(["规则顺序",decision?.ruleOrder?"第 "+decision.ruleOrder+" 条":"未确认"]);
+  ruleFields.push(["核心规则标识",data.rule_id||missingRule]);
+  ruleFields.push(["配置版本",data.policy_version||missingRule]);
+  if(snapshot){
+   ruleFields.push(["规则含义",snapshot.explanation||"满足以下各字段条件时选择本条出口。"]);
+   ruleFields.push(["匹配顺序","第 "+snapshot.position+" 条（事件时核心顺序）"]);
+   ruleFields.push(["规则动作",snapshot.action]);
+   ruleFields.push(["规则指定出口",snapshot.outbound_tag]);
+   const fieldsSeen=new Set(snapshot.conditions.map(c=>c.field));
+   const conditions=[...snapshot.conditions,...[["domain","目标域名"],["ip","目标 IP"],["port","目标端口"],["network","传输协议"],["protocol","应用协议"]].filter(([field])=>!fieldsSeen.has(field)).map(([field,label])=>({field,label,values:["any（不限）"],total:1}))];
+   for(const c of conditions) ruleFields.push([c.label,c.values.join("\n")+(c.total>c.values.length?"\n… 共 "+c.total+" 项，仅展示前 "+c.values.length+" 项":"")]);
+   ruleFields.push(["快照说明","按核心事件携带的规则 ID 与配置版本取得的规则快照；名称为条件与动作摘要。不同字段共同约束，不表示所列每一项均命中。"+(snapshot.unshown_conditions?"含未展示的其他条件，公开快照不是完整规则。":"")]);
+  } else {
+   ruleFields.push(["快照状态","未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"]);
+  }
+ }
+ const fields: [string,string][]=showRule?ruleFields:data?[["事件时间",stamp(data.time)],["来源",data.source],["目标",data.destination],["域名",data.domain||"未识别"],["域名证据",data.domain_basis||"无可靠域名"],["域名状态",data.domain_status||"unidentified"],["域名说明",data.domain_note||"未取得可靠 Host/SNI 或唯一 DNS 映射"],["协议",data.protocol],["流量类型",data.flow_class||"待确认"],["接管入口",data.entry],["命中规则",decision?.label||ruleLabel(data.rule)],["规则状态",data.rule_status||"missing"],["规则说明",data.rule_note||decision?.reason||""],["归属状态",data.association_status||"unconfirmed"],["归属说明",data.association_note||""],["核心规则标识",data.rule_id||missingRule],["配置版本",data.policy_version||missingRule],["实际选择出站",[data.outbound,data.outbound_tag].filter(Boolean).join(" · ")],["传输出口",data.exit+(data.exit_expected&&data.exit!=="未确认"?" · 推演／配置依据":"")],["结果",resultName(data.result)],["依据与限制",data.basis]]:[];
  const title=showRule?"命中规则详情":"连接观测详情";
  const text=fields.length?title+"\n"+fields.map(([k,v])=>k+"："+v).join("\n"):"";
  const port=String(data?.destination||"").match(/:(\d+)$/)?.[1]||"443";
@@ -130,7 +150,7 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  {key:"answers",label:"解析 IP",render:(r:LaneRow)=>{const a=formatDNSAnswers(r.answers,r.answer_ips);return <span title={a.full||undefined}>{a.display}</span>}},
  ]:[{key:"protocol",label:"协议",render:(r:LaneRow)=>r.protocol},{key:"flow_class",label:"流量类型",render:(r:LaneRow)=>r.flow_class||"待确认"}]),
  {key:"entry",label:"入口",render:r=>r.entry},
- {key:"rule",label:"命中规则",render:r=>r.rule_id&&r.rule_id!=="unknown"?<button type="button" className="link-button" title="查看事件时的命中规则" onClick={()=>{setRuleOnly(true);setDetail(r)}}>{ruleLabel(r.rule)}</button>:ruleLabel(r.rule)},
+ {key:"rule",label:"分流决策",render:r=><FlowDecisionStatus row={r} onClick={r.rule_id&&r.rule_id!=="unknown"?()=>{setRuleOnly(true);setDetail(r)}:undefined}/>},
  ...(isDNS?[
  {key:"upstream",label:"应答上游",render:(r:LaneRow)=>r.upstream||"未获有效应答"},
  {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},

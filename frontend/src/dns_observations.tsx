@@ -2,6 +2,7 @@ import "./dns_observations.css";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button, Empty, ErrorLine, Modal, Table, useResource } from "./ui";
 import { CopyButton } from "./resource_controls";
+import { flowDecision, displayRuleName } from "./flow_decision_status";
 
 export type RuleSnapshot = { name: string; explanation?: string; position: number; action: string; outbound_tag: string; conditions: { field: string; label: string; values: string[]; total: number }[]; unshown_conditions: boolean };
 export type DNSNode = { id: string; kind: string; label: string; count: number };
@@ -70,9 +71,11 @@ export function DNSObservationDetail({ row, onClose, ruleOnly = false }: { row:D
   const r=useResource<DNSDetail>("/api/network/dns/observations/"+encodeURIComponent(row.id),0);
   const d=r.error?null:r.data;
   const attempts=d?.attempts??[], answers=d?.answers??[], snapshot=d?.rule_snapshot;
+  const decision=d?flowDecision(d):null;
   const canViewRule = Boolean(d?.rule_id && d.rule_id !== "unknown");
   const ruleFields: [string, string][] = d ? [
-    ["规则名称", d.rule],
+    ["规则名称", decision?.label || displayRuleName(d.rule)],
+    ["规则顺序", decision?.ruleOrder ? "第 " + decision.ruleOrder + " 条" : "未确认"],
     ["规则标识", d.rule_id || "未采集"],
     ["策略版本", d.policy_version || "未采集"],
     ...(snapshot ? [
@@ -89,7 +92,7 @@ export function DNSObservationDetail({ row, onClose, ruleOnly = false }: { row:D
       ["快照状态", "未取得此事件对应版本的规则快照，仅保留已采集标识；不使用当前规则重算历史命中。"] as [string, string],
     ]),
   ] : [];
-  const fields: [string, string][]=showRule?ruleFields:d?[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],["命中规则",d.rule],["规则状态",d.rule_status||"missing"],["规则说明",d.rule_note||""],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]]:[];
+  const fields: [string, string][]=showRule?ruleFields:d?[["查询",d.domain+" · "+d.type],["来源",d.source+" · "+d.source_basis],["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],["命中规则",decision?.label||displayRuleName(d.rule)],["规则状态",d.rule_status||"missing"],["规则说明",d.rule_note||decision?.reason||""],["策略版本",d.policy_version||"未确认"],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]]:[];
   const title = showRule ? "命中规则详情" : "DNS 查询详情";
   const copyText=d?(showRule
     ? [title, ...fields.map(([k,v])=>k+"："+v)].join("\n")
