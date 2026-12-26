@@ -793,3 +793,11 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - **证据边界**：规则名称来自事件对应的不可变快照或规则标识，不使用当前配置重算历史记录。`P7 · 广告域名` 这类 DNS 阻断保留具体规则名并标为 danger；WARP 已确认出站但缺少规则证据显示 `WARP · 规则未获取` 并提示缺少的是规则证据。
 - **验证**：已补充 Go 回归覆盖具体 WARP/直连规则、默认 WARP/代理/直连、DNS `P7 · 广告域名` 阻断及 `WARP · 规则未获取`；`go test ./internal/gateway -run 'TestObservationQualityAndUnifiedStatuses|TestObservationRuleDecisionLabelsAndActionTones|TestProxyRuleSnapshotsAreExactImmutableAndPublic|TestProxyRuleSnapshotPriorityTagsAndLegacyInference|TestWarpAttributionTunnelInternalAndLateReply|TestWarpAttributionDirectTakeoverNFTAndConntrackFallback' -count=1`、前端 `npm run build` 与 `git diff --check` 通过。
 - **限制**：本轮只修改源码、设计规范和架构复核记录，未发布、未部署，未做线上浏览器验收。
+
+### 2026-12-26 · v0.9.324 环境 1 部署验收
+
+- 使用本轮最终构建包 `FoXray-Gateway-v0.9.324-linux-amd64.zip`，SHA256：`6f9ca2dd6213fa8ee1dac9cdf0920f03454c506031d7a7b026b227ceab94c29e`。环境 1（192.168.1.8）原先已运行另一份 v0.9.324 构建，本轮按二进制哈希核对后替换；环境 2 未操作。
+- 预演返回 `verified=true`，应用记录 `/opt/foxray/private/migration-v0.9.324-20261226-134707.json`，记录 `verified=true`、`previous_version=0.9.324`、`version=0.9.324`，`forwarding_semantics_unchanged=true`。
+- 管理健康返回 `ok=true`、`dns_ready=true`、`version=0.9.324`；`foxray.service`、`foxray-dns.service`、`foxray-engine.service`、`warp-svc.service`、`dnsmasq.service`、`komari.service` 均为 `active/enabled`。当前管理二进制 SHA256 为 `4b4d03da54135823a356b8e22ee5b2fb79ea87f787a6fca2b19f3601903dd673`。
+- DNS worker 返回 v0.9.324，53、1053、1057 的 UDP/TCP 查询均取得应答；管理 HTTPS 返回 200，Xray/WARP/dnsmasq/Komari 进程保持运行，未重启整机或替换 Xray 核心。
+- 全量 Go 回归在 Windows 工作区仍受既有 SQLite 文件同步超时影响，并有一处依赖返回顺序的旧测试不稳定；本轮定向 Go 测试、前端正式构建、Python 回归和打包校验均通过。

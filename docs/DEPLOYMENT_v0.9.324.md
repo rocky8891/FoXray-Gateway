@@ -35,3 +35,9 @@ python3 upgrade_v0.9.324.py --rollback /opt/foxray/private/migration-v0.9.324-<�
 - 分流决策和 DNS 广告阻断的规则展示统一为“优先级 · 规则名”。代理/WARP、直连、阻断、证据不足和中性状态分别使用蓝、绿、红、橙、灰语义色。
 - 规则顺序只在详情中显示为“核心匹配顺序”，不再与“规则顺序”重复，也不把“第 N 条”拼入列表名称。
 - 本次仍只部署环境 1（192.168.1.8），环境 2（172.20.18.96）不操作。
+
+## 2026-12-26 实际执行结果
+
+- 构建包 SHA256：`6f9ca2dd6213fa8ee1dac9cdf0920f03454c506031d7a7b026b227ceab94c29e`。
+- 环境 1 预演与应用均返回 `verified=true`，迁移记录为 `/opt/foxray/private/migration-v0.9.324-20261226-134707.json`；应用后管理健康为 `ok=true`、`dns_ready=true`、`version=0.9.324`。
+- 六个受管服务均为 `active/enabled`；DNS 53、1053、1057 的 UDP/TCP 查询通过，管理 HTTPS 返回 200，现有 Xray、WARP、dnsmasq、Komari 进程未被替换或停止。
