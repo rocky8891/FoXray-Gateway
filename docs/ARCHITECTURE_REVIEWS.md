@@ -709,6 +709,21 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 代理目标单元格已按“可靠域名优先、悬停显示 IP；无可靠域名显示 IP、悬停显示原因”交付。DNS 推断只写展示证据，不改分流规则、实际出站、传输出口或结果。
 - 实时拓扑默认容量为 10000、上限 100000；节点/连线响应限制为 200/500，明细仍分页。未覆盖生产高峰下 10 万条同时渲染和 DNS worker 长时间不可用时的浏览器体验，后续应以实测采样决定是否继续提高容量。
 
+### 2026-12-26 · v0.9.319 环境 1 `warp-svc` 内存占用高现场复核
+
+- 北京时间 2026-12-26 14:11–14:25 对环境 1（192.168.1.8，v0.9.319）及环境 2 做只读复核，未修改配置、未重启服务。环境 1 `warp-svc`（`cloudflare-warp 2026.8.2115.0-1.el10`，`MainPID=220322`）自 12-19 19:49:52 CST 起连续运行 6 天 18 小时、`NRestarts=0`，RSS 从 12-19 刚重启后的约 110.9 MiB 增至 `448.01 MiB`（`PSS=445.17 MiB`，`RssAnon=415.72 MiB`，cgroup `memory.current=491.5 MiB`，`VmHWM=545.14 MiB`，cgroup `memory.peak=588.8 MiB`）。整机总内存 3,648 MiB、当前可用 2,098 MiB，无 Swap、无 OOM。
+- **已排除的历史因素**：`95-foxray-memory.conf` 进程级 THP 禁用生效，`THP_enabled=0`、`AnonHugePages=0 kB`、`anon_thp=0`；进程仅持有 11 个 socket FD（其中 UDP 6 个、TCP 0 个，cgroup `sock=24 KiB`），已连续在线 3.1 天无断连重握手，本次不是 THP 膨胀或断网 UDP 套接字留存所致。
+- **内存构成分解**（`/proc/220322/smaps`）：
+  1. 6 个 64 MiB 对齐的 glibc `ptmalloc2` per-thread arena 合计 `325.96 MiB` RSS（其中 5 个接近占满：`63.99 / 63.87 / 62.92 / 60.40 / 56.06 MiB`，第 6 个 `18.72 MiB`，另保留 10 个空/微占 arena）；主 `[heap]` `33.25 MiB`；两项共 `359.21 MiB`（占总 RSS 80.2%，全为 `Private_Dirty`）。
+  2. 13 个 `3.91 MiB` 匿名块合计 `50.79 MiB` RSS，与 13 个 `tracing-appender` 非阻塞日志线程一一对应，属启动即常驻的固定通道缓冲区。
+  3. 可执行文件与共享库映射 `RssFile=32.29 MiB`（`/bin/warp-svc` 本体 `31.15 MiB`），34 个 2 MiB 虚拟线程栈实际 RSS 仅 `0.93 MiB`。
+- **关键实测发现（双环境互证）**：
+  - 20ms 轮询捕获到环境 1 每 2 分钟在 `:55` 秒（实测 `06:19:55`、`06:23:55` UTC）由 `tokio-rt-worker` 触发约 220 ms 100% 单核 CPU 尖峰，瞬时 `mmap` 约 `111–127 MiB`（两次各 ~55.5 MiB 波峰，RSS 瞬时 `+71~99 MiB`，观测期内将 `VmHWM` 从 `550,100 KiB` 推至 `558,220 KiB`），随即释放；尖峰结束 1 ms 后立刻打印 `upload_stats{context="timer"}: actor_statistics::handler: Skipped uploading aggregate stats because registration was none!`。二进制符号确认存在 `actors/actor-statistics/src/{handler,lib}.rs`、`StatsPayload::grow_one`、`indexmap`、statistics/histogram snapshot 及仅在切换注册时重置统计的文案。
+  - 环境 2（同版本 `2026.8.2115.0`，自 12-19 15:07 CST 运行 6 天 23 小时，**当前 WARP 断连、0 隧道流量**）RSS 已达 `548.11 MiB`（`VmHWM=647.76 MiB`，8 个 64 MiB arena 占 `349.39 MiB`），且在 20ms 监测中于 `06:23:17` UTC（`upload_stats` 定时跳过前 ~200 ms）复现完全相同的 `51.0 MiB × 2 = 102.0 MiB` 临时 `mmap` 尖峰（`+87.4 MiB` RSS）。结合环境 1 `host_chart_samples` 显示 12-22 全天仅 75.8 MiB 流量时整机内存仍同步上涨，反证高内存并非主要由环境 1 的 32.5 GB 业务流量导致。
+  - **高频后台事件与隔离关联**：[modules.go](../backend/internal/gateway/modules.go) 与 `foxray-isolation.conf` 的 `TemporaryFileSystem=/run/dbus:ro /run/NetworkManager:ro`（[services.go](../backend/internal/gateway/services.go) `verifyWarp` 校验）使 `power_notifier` 每 3 秒报一次 D-Bus 连接失败（约 28,800 次/天）；隔离口 `cfwarp_route_change_log.txt` 每天约 5,000 次 `NewNeighbour` 事件；FoXray 每分钟调用 3 次 `warp-cli` IPC 查询；`sysinfo-0.38.4` 持有 261 个 `/proc/*/stat` FD（其中 70 个为已退出 PID，12 分钟内总数 303 与 70 均未增长，暂非失控 FD 泄漏）。
+- **复验方法**：核对 `systemctl show warp-svc`、`/proc/PID/smaps` 按 64 MiB 对齐段与 3.91 MiB 块聚合、`/proc/PID/fd` 与网络命名空间 socket inode 交集；以 20–50 ms 轮询 `/proc/PID/status`（`VmRSS`/`VmHWM`/`VmSize`）并与 `cfwarp_service_log.txt` 的 `upload_stats` 时间戳对齐；只读查询 `/opt/foxray/latency-history.sqlite3` 的 `host_chart_samples` 与 `traffic_samples`。
+- **未确定项**：`warp-svc` 闭源且未读取进程原始内存，无法精确拆分 `359.21 MiB` 堆与 6 个 arena 中 `actor_statistics` 存活对象、其他模块对象与 glibc 碎片/未归还空闲页的各自占比；12-24 12:00Z 后整机增速放缓，长期是否封顶及后续 Cloudflare 版本是否修复待验证；`MALLOC_ARENA_MAX=2` 在多天运行下的实际压降幅度需单独授权与对照实测。
+
 ### 2026-12-26 · v0.9.320 连线高亮视觉修复
 
 - 影响范围：`frontend/src/dns_observations.css`、`frontend/src/interaction.css` 与 `docs/UI_DESIGN.md`。
