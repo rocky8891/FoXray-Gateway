@@ -69,3 +69,28 @@ func TestObservationTableRejectsInvalidNewParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestObservationBudgetAndDNSQuickStates(t *testing.T) {
+	if got := dnsDomainState(&dnsQueryObservation{Result: "BLOCKED", FinalAction: "block"}); got != "blocked" {
+		t.Fatal(got)
+	}
+	if got := dnsDomainState(&dnsQueryObservation{RuleStatus: "missing", FinalAction: "direct"}); got != "rule_missing" {
+		t.Fatal(got)
+	}
+	if got := dnsDomainState(&dnsQueryObservation{Rule: "default · 默认直连", FinalAction: "direct"}); got != "default_direct" {
+		t.Fatal(got)
+	}
+	budget := observationBudget([]M{{"id": "one"}}, 1, []*dnsTopologyNode{{ID: "source:one"}}, []*dnsTopologyEdge{}, 1)
+	if !yes(budget["within_response_budget"]) || num(budget["page_points"]) != 2 || num(budget["max_page_items"]) != maxObservationPageSize {
+		t.Fatal(budget)
+	}
+	a, _ := fixture(t)
+	at := time.Now()
+	for i := 0; i < maxObservationPageSize+20; i++ {
+		a.dnsObservations.add(&dnsQueryObservation{Time: now(), Domain: fmt.Sprintf("%d.example", i), Result: "NOERROR"}, at)
+	}
+	view := a.dnsObservations.view(url.Values{"page_size": {"10000"}})
+	if num(view["page_size"]) != maxObservationPageSize || len(view["items"].([]M)) != maxObservationPageSize {
+		t.Fatal("topology page budget not enforced", view["page_size"], len(view["items"].([]M)))
+	}
+}

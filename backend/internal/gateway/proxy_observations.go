@@ -642,11 +642,12 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	if size < 1 {
 		size = 20
 	}
-	size = min(size, 2000)
+	size = min(size, maxObservationPageSize)
 	page, _ := strconv.Atoi(q.Get("page"))
 	page = max(1, min(page, max(1, (len(matched)+size-1)/size)))
 	start := min((page-1)*size, len(matched))
-	return M{"items": matched[start:min(start+size, len(matched))], "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
+	items := matched[start:min(start+size, len(matched))]
+	return M{"items": items, "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "revision": strconv.FormatUint(result.revision, 36), "budget": observationBudget(items, len(items), nodeList, edgeList, len(matched)), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	s.mu.Lock()

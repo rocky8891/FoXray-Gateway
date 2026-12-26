@@ -8,6 +8,7 @@ import "./dns_observations.css";
 import { liveTopology } from "./live_topology";
 import { AdaptiveSearch } from "./adaptive_search";
 import { ResetFilters } from "./list_controls";
+import { ActionMenu } from "./action_menu";
 import { observationColumns, observationQuery, type ObservationFilters, type ObservationSort } from "./observation_controls";
 import { RouteSimulation, type SimulationQuery } from "./route_simulation";
 import { displayRuleName, flowDecision, FlowDecisionStatus } from "./flow_decision_status";
@@ -15,8 +16,9 @@ type RuleSnapshot={name:string;explanation?:string;position:number;action:string
 type ProxyRow = {id:string;flow_class?:string;time:number;source:string;destination:string;domain:string;domain_basis?:string;domain_note?:string;domain_status?:string;rule_status?:string;rule_note?:string;association_status?:string;association_note?:string;protocol:string;entry:string;rule:string;rule_id:string;policy_version:string;rule_snapshot?:RuleSnapshot;outbound:string;outbound_tag:string;exit:string;exit_expected:boolean;result:string;basis:string};
 type LaneRow = {id:string;time:number;source:string;domain:string;entry:string;rule:string;result:string} & Partial<DNSRow & ProxyRow>;
 type ObservationQuality = {total:number;eligible:number;domain_core:number;domain_dns:number;domain_unidentified:number;domain_disabled:number;domain_ambiguous:number;domain_identified_rate:number;rule_confirmed:number;rule_missing:number;rule_not_applicable:number;rule_confirmed_rate:number;association_confirmed:number;association_unconfirmed:number;association_not_applicable:number;association_confirmed_rate:number;success:number;failure:number;diagnostics:number;failover:number;fallback:number;capacity_evicted:number;collection_dropped:number};
-type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict;quality?:ObservationQuality;capacity?:number;retention_seconds?:number;refresh_seconds?:number};
+type ObservationView = Omit<DNSView,"items"> & {items:LaneRow[];collection?:Dict;quality?:ObservationQuality;capacity?:number;retention_seconds?:number;refresh_seconds?:number;budget?:Dict;revision?:string};
 const stamp=(t:number)=>t?new Date(t*1000).toLocaleString():"未更新";
+const bytes=(value:unknown)=>{const n=Number(value);if(!Number.isFinite(n)||n<0)return "—";if(n<1024)return n+" B";if(n<1024*1024)return (n/1024).toFixed(1)+" KiB";return (n/1024/1024).toFixed(2)+" MiB"};
 const targetLabel=(r:LaneRow)=>{
  if(!r.domain)return r.destination||"未采集";
  const port=String(r.destination||"").match(/:(\d+)$/)?.[1];
@@ -94,7 +96,7 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
    return ()=>clearTimeout(timer);
  },[search,typing]);
  const query=observationQuery(settled,filter,page,size,filters,sort);
- if(!isDNS&&domainState)query.set("domain_state",domainState);
+ if(domainState)query.set("domain_state",domainState);
  const path=(isDNS?"/api/network/dns/observations?":"/api/proxy/observations?")+query;
  const r=useResource<ObservationView>(path,interval,active&&!typing);
  const error=!typing&&r.errorPath===path?r.error:"";
@@ -123,6 +125,11 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  const change=()=>{setPage(1);setSelectedId(null)};
  const changeFilter=(id:string)=>{setFilter(id);change()};
  const changeFilters=(f:ObservationFilters|((old:ObservationFilters)=>ObservationFilters))=>{setFilters(f);change()};
+ const openDetail=(row:LaneRow,rule=false)=>{setRuleOnly(rule);setSelectedId(row.id);setDetail(row)};
+ const rowIP=(row:LaneRow)=>String(row.destination||"").replace(/^\[?([^\]:]+)\]?(?::\d+)?$/,"$1");
+ const rowPort=(row:LaneRow)=>String(String(row.destination||"").match(/:(\d+)$/)?.[1]||"443");
+ const rowSimulation=(row:LaneRow):SimulationQuery=>({domain:row.domain||"",ip:rowIP(row),network:row.protocol||"tcp",port:rowPort(row),resolver:"",dns_network:"udp",protocol:"",warp:row.outbound==="WARP"});
+ const copyObservation=(row:LaneRow)=>{void navigator.clipboard?.writeText(JSON.stringify(row,null,2))};
  const reset=()=>{setSettled("");setSearch("");setFilter("");setDomainState("");setFilters({});setSort({key:"time",direction:-1});change()};
  const collectionName=isDNS?(error?"读取失败":!data?"读取中":upstreams.error?"状态读取失败":!upstreams.data?"状态未确认":policy.ready?"采集运行中":"解析器未就绪"):
  ({disabled:"采集已关闭",waiting:"等待首次采集",unavailable:"采集不可用",ready:"采集运行中"}[String(collection?.state)]||"状态未确认");
@@ -160,7 +167,18 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  ]:[{key:"outbound",label:"实际出站",render:(r:LaneRow)=>r.outbound}]),
  {key:isDNS?"expected_exit":"exit",label:"传输出口",render:r=>(isDNS?r.expected_exit:r.exit)||"未确认"},
  {key:"result",label:"结果",render:r=>resultName(r.result)},
- {key:"actions",label:"操作",fixedWidth:96,inlineAction:true,render:r=><Button size="compact" onClick={()=>{setRuleOnly(false);setSelectedId(r.id);setDetail(r)}}>详情</Button>},
+ {key:"actions",label:"操作",fixedWidth:64,inlineAction:true,render:r=><ActionMenu label={name+"记录"} drillDown items={[
+   {label:"查看",items:[
+     {label:"详情",onClick:()=>openDetail(r)},
+     {label:"命中规则",disabled:!r.rule_id||r.rule_id==="unknown",onClick:()=>openDetail(r,true)},
+     {label:"域名识别依据",disabled:!r.domain&&!r.domain_basis&&!r.domain_note,onClick:()=>openDetail(r)},
+   ]},
+   {label:"工具",items:[
+     ...(!isDNS ? [{label:"分流模拟",onClick:()=>openDetail(r)}] : []),
+     ...(!isDNS ? [{label:"DNS 诊断",onClick:()=>onDiagnose(rowSimulation(r))}] : []),
+     {label:"复制连接信息",onClick:()=>copyObservation(r)},
+   ]},
+ ]}/>},
  ];
  const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{setSort(s);change()}, {
  flow_class:["客户端转发","访问本机","隧道入站","隧道出站","隧道自身","隧道转发","系统检测","本机接管","Xray 接管","待确认"].map(v=>[v,v]),
@@ -171,8 +189,8 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  const emptyText=error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
  <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={state.state.recovery_issue?"接管恢复失败："+state.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
- <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">每 {lane.refresh_seconds} 秒自动刷新 · {error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={error}/>
- {data?.quality&&<div className="proxy-quality-summary" aria-label="拓扑识别质量" title={`业务记录 ${data.quality.eligible} 条；域名核心 ${data.quality.domain_core} 条，DNS 推断 ${data.quality.domain_dns} 条，未识别 ${data.quality.domain_unidentified} 条；规则缺失 ${data.quality.rule_missing} 条；无法唯一关联 ${data.quality.association_unconfirmed} 条`}><span>域名识别 {data.quality.domain_identified_rate.toFixed(1)}%</span><span>规则确认 {data.quality.rule_confirmed_rate.toFixed(1)}%</span><span>归属确认 {data.quality.association_confirmed_rate.toFixed(1)}%</span><span>容量 {data.retained??0}/{data.capacity??0}</span><span>淘汰 {data.quality.capacity_evicted}</span><span>丢弃 {data.quality.collection_dropped}</span></div>}
+ <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<p className="small muted proxy-live-freshness" role="status">每 {lane.refresh_seconds} 秒自动刷新 · {error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")}{data?.budget?" · 响应 "+bytes(data.budget.estimated_response_bytes)+" / "+bytes(data.budget.max_response_bytes):""} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={error}/>
+ {data?.quality&&<div className="proxy-quality-summary" aria-label="拓扑识别质量" title={`业务记录 ${data.quality.eligible} 条；域名核心 ${data.quality.domain_core} 条，DNS 推断 ${data.quality.domain_dns} 条，未识别 ${data.quality.domain_unidentified} 条；规则缺失 ${data.quality.rule_missing} 条；无法唯一关联 ${data.quality.association_unconfirmed} 条；查询版本 ${data.revision||"—"}；当前页响应 ${bytes(data.budget?.estimated_response_bytes)}，上限 ${bytes(data.budget?.max_response_bytes)}`}><span>域名识别 {data.quality.domain_identified_rate.toFixed(1)}%</span><span>规则确认 {data.quality.rule_confirmed_rate.toFixed(1)}%</span><span>归属确认 {data.quality.association_confirmed_rate.toFixed(1)}%</span><span>容量 {data.retained??0}/{data.capacity??0}</span><span>点数 {String(data.budget?.total_points??"—")}</span><span>响应 {bytes(data.budget?.estimated_response_bytes)}</span><span>淘汰 {data.quality.capacity_evicted}</span><span>丢弃 {data.quality.collection_dropped}</span></div>}
  {(selected||filter)&&<div className="path-summary small">
    {selected&&<><span>{[selected.source,selected.entry,selected.rule,isDNS?selected.upstream:selected.outbound,isDNS?selected.expected_exit:selected.exit].map(x=>x||"未确认").join(" → ")}</span>
     <button type="button" className="link-button" onClick={()=>setSelectedId(null)}>清除高亮</button></>}
@@ -186,9 +204,9 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  <div className="management-toolbar"><div className="proxy-live-toolbar-inputs">
  <Button onClick={()=>{void r.refreshLatest();if(isDNS)void upstreams.refreshLatest();if(state.components.warp)void warpMode.refreshLatest()}}><RefreshCw/>{error?"重试":"刷新"}</Button>
  <AdaptiveSearch tableWidthKey={widthKey}><Search size={18}/><input aria-label={name+"记录搜索"} aria-describedby={kind+"-record-count"} placeholder={isDNS?"搜索客户端、域名或应答 IP":"搜索客户端、域名或目标 IP"} value={search} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing){setSettled(search);change()}}} onChange={e=>{setSearch(e.target.value);setSelectedId(null)}}/><span id={kind+"-record-count"} className="proxy-search-count" title={filter?"已筛选路径":"当前搜索与筛选结果"}>{error?"查询失败":!data?"查询中…":total+" 条符合条件"}{filter?" · 路径":""}</span></AdaptiveSearch>
- {!isDNS&&<select aria-label="连接快捷筛选" value={domainState} onChange={e=>{setDomainState(e.target.value);change()}}>
+ <select aria-label={name+"快捷筛选"} value={domainState} onChange={e=>{setDomainState(e.target.value);change()}}>
   <option value="">快捷筛选</option><option value="identified">已识别域名</option><option value="dns">DNS 推断</option><option value="unidentified">域名未识别</option><option value="rule_missing">规则未获取</option><option value="association_unconfirmed">无法唯一关联</option><option value="default_direct">默认直连</option><option value="blocked">阻断</option><option value="local">访问本机</option><option value="system">系统检测</option><option value="tunnel">隧道自身</option>
- </select>}
+ </select>
  <ResetFilters active={activeFilters} summary="搜索、排序、列筛选和路径选择" onClick={reset}/></div>
  </div>
  {error?null:!data&&<p className="muted proxy-empty" role="status">查询中…</p>}

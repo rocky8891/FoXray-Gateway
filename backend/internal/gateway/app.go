@@ -17,15 +17,16 @@ import (
 )
 
 type App struct {
-	feeds         feedTracker
-	latencyDone   chan struct{}
-	dnsControl    *dnsManager
-	dnsWorker     *dnsWorker
-	snapshotMu    sync.Mutex
-	display       displayCache
-	metricsWriter metricsWriter
-	revisions     historyRevisions
-	queryGate     chan struct{}
+	feeds             feedTracker
+	latencyDone       chan struct{}
+	dnsControl        *dnsManager
+	dnsWorker         *dnsWorker
+	snapshotMu        sync.Mutex
+	display           displayCache
+	metricsWriter     metricsWriter
+	revisions         historyRevisions
+	queryGate         chan struct{}
+	topologyQueryGate chan struct{}
 
 	historyCleanupTime                      monitorDuration
 	historyCleanupDone                      chan struct{}
@@ -126,6 +127,7 @@ func New(base, ui string, readonly bool) (*App, error) {
 	a.routes = newRouteObserver()
 	a.initDNSResolvers()
 	a.queryGate = make(chan struct{}, 2)
+	a.topologyQueryGate = make(chan struct{}, 2)
 	a.monitoringItems = defaultMonitorItems()
 	if err := readJSON(filepath.Join(base, "monitoring-items.json"), &a.monitoringItems); (err != nil && !os.IsNotExist(err)) || a.monitoringItems == nil {
 		// Do not collect details or live events if a saved opt-out cannot be read.

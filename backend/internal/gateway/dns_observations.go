@@ -441,8 +441,8 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	if size < 1 {
 		size = 20
 	}
-	if size > 2000 {
-		size = 2000
+	if size > maxObservationPageSize {
+		size = maxObservationPageSize
 	}
 	pages := max(1, (len(matched)+size-1)/size)
 	page = min(page, pages)
@@ -452,7 +452,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	for _, row := range matched[start:end] {
 		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "rule_status": row.RuleStatus, "rule_note": row.RuleNote, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 	}
-	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
+	return M{"items": items, "total": len(matched), "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "revision": strconv.FormatUint(result.revision, 36), "budget": observationBudget(items, len(items), nodeList, edgeList, len(matched)), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }
 func (s *dnsObservationStore) detail(id string) *dnsQueryObservation {
 	for _, row := range s.snapshot(time.Now()) {

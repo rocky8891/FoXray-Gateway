@@ -22,8 +22,15 @@ import (
 func writeResponse(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	raw, err := json.Marshal(data)
+	if err != nil {
+		status = http.StatusInternalServerError
+		raw = []byte(`{"error":"服务响应无法编码"}`)
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)+1))
+	w.Header().Set("X-Foxray-Response-Bytes", strconv.Itoa(len(raw)+1))
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+	_, _ = w.Write(append(raw, '\n'))
 }
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
@@ -210,6 +217,15 @@ func acceptsGzip(value string) bool {
 
 func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if (r.URL.Path == "/api/network/dns/observations" || r.URL.Path == "/api/proxy/observations") && a.topologyQueryGate != nil {
+		select {
+		case a.topologyQueryGate <- struct{}{}:
+			defer func() { <-a.topologyQueryGate }()
+		default:
+			writeResponse(w, http.StatusTooManyRequests, M{"error": "实时拓扑查询繁忙，请稍后重试", "retry_after_seconds": 1})
+			return
+		}
+	}
 	if heavyQuery(r.URL.Path, q.Get("scope")) && a.queryGate != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), historyQueryTimeout)
 		defer cancel()

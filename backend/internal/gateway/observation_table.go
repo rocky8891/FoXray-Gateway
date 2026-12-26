@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -9,6 +10,26 @@ import (
 	"strconv"
 	"strings"
 )
+
+const maxObservationPageSize = 500
+const maxObservationResponseBytes = 200 * 1024
+
+func observationBudget(items any, pageCount int, nodes []*dnsTopologyNode, edges []*dnsTopologyEdge, total int) M {
+	payload := M{"items": items, "nodes": nodes, "edges": edges, "total": total}
+	raw, _ := json.Marshal(payload)
+	return M{
+		"max_page_items":           maxObservationPageSize,
+		"max_nodes":                200,
+		"max_edges":                500,
+		"max_total_points":         1200,
+		"max_response_bytes":       maxObservationResponseBytes,
+		"page_points":              pageCount + len(nodes) + len(edges),
+		"total_points":             total + len(nodes) + len(edges),
+		"estimated_response_bytes": len(raw),
+		"within_response_budget":   len(raw) <= maxObservationResponseBytes,
+		"within_point_budget":      total+len(nodes)+len(edges) <= 1200,
+	}
+}
 
 var proxyObservationFields = strings.Fields("time source destination domain protocol flow_class entry rule outbound exit result domain_basis domain_status rule_status association_status")
 var dnsObservationFields = strings.Fields("time source domain type answers entry rule upstream final_action expected_exit result duration_ms failover fallback")
@@ -99,6 +120,9 @@ func observationMatch(q url.Values, row M) bool {
 	return true
 }
 func hasObservationFilters(q url.Values) bool {
+	if q.Get("domain_state") != "" {
+		return true
+	}
 	for k := range q {
 		if strings.HasPrefix(k, "f_") || strings.HasPrefix(k, "min_") || strings.HasPrefix(k, "max_") {
 			return true
@@ -266,5 +290,21 @@ func proxyDomainState(r proxyObservation) string {
 	}
 }
 func dnsObservationValues(r *dnsQueryObservation) M {
-	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "type": r.Type, "answers": dnsObservationAnswerText(r.Answers), "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}
+	return M{"id": r.ID, "time": r.Time, "source": r.Source, "domain": r.Domain, "domain_state": dnsDomainState(r), "type": r.Type, "answers": dnsObservationAnswerText(r.Answers), "entry": r.Entry, "rule": r.Rule, "upstream": r.Upstream, "final_action": r.FinalAction, "expected_exit": r.ExpectedExit, "result": r.Result, "duration_ms": r.DurationMS, "failover": r.Failover, "fallback": r.Fallback}
+}
+
+func dnsDomainState(r *dnsQueryObservation) string {
+	if r == nil {
+		return "unidentified"
+	}
+	if r.Result == "BLOCKED" || r.FinalAction == "block" {
+		return "blocked"
+	}
+	if r.RuleStatus == "missing" || r.Rule == "未采集" || r.Rule == "规则未获取" {
+		return "rule_missing"
+	}
+	if r.FinalAction == "direct" && (strings.Contains(strings.ToLower(r.Rule), "default") || r.Rule == "默认直连") {
+		return "default_direct"
+	}
+	return "identified"
 }
