@@ -107,6 +107,9 @@ func SetupCaptureTUN(base string, install bool) error {
 		if err = os.MkdirAll(dir, 0755); err != nil {
 			return err
 		}
+		if _, err = ensureTimeSyncDropIn("foxray-engine.service"); err != nil {
+			return err
+		}
 		// Order only already scheduled jobs. Do not pull in a disabled core.
 		managerDir := "/etc/systemd/system/foxray.service.d"
 		if err = installExistingDNSOrder(base); err != nil {

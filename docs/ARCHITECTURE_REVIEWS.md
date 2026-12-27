@@ -819,3 +819,21 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - **本地验证**：前端正式构建、定向 Go 回归、`git diff --check`、Linux amd64 包清单和升级预演均通过。未改变 DNS、代理、Xray、WARP、WireGuard 或监控数据。
 - **环境 1 验收**：v0.9.326 已部署到 192.168.1.8，迁移记录 `/opt/foxray/private/migration-v0.9.326-20261227-024625.json` 为 `verified=true`；管理健康 v0.9.326、`dns_ready=true`，六个受管服务 `active/enabled`，失败单元为 0，DNS 53/1053/1057 UDP/TCP 均有应答，Xray/WARP/dnsmasq/Komari PID 保持。环境 2 未操作。
 - **未确定项**：当前管理页面需要登录且 HTTPS 证书名称与 IP 不匹配，本轮未修改认证或证书配置，未完成带真实生产数据的浏览器像素级复核；仍需在已登录且证书受信的浏览器会话中检查摘要省略、悬停提示宽度和低于 320px 的窄屏。该限制不影响构建、静态包加载、服务状态和接口验收。
+
+### 2026-12-27 · 环境 1 重启后 WARP 未自动连接复核
+
+- **现场范围**：仅环境 1（192.168.1.8），未操作环境 2；FoXray 管理版本 v0.9.326，WARP `2026.9.3927.0`，本轮只读核对并完成时间恢复后的状态验证，未修改产品代码或 systemd 配置。
+- **已确认根因**：本次启动记录的系统时间为 `2026-05-19 00:00 UTC`，实际日期为 `2026-12-27`，相差约 7 个月。`warp-svc.service` 在 `00:00:15` 启动，而 `chronyd` 直到后续才取得 NTP 源；WARP 日志明确出现 `Failed to synchronize NTP time`、`InvalidCertificate(NotValidYetContext)`、DNS 超时及 `Happy eyeballs error AllChecksFailed/AllChecksTimedOut`。因此 WARP 的 TLS 证书被判断为尚未生效，自动连接和手动连接均会失败；不是注册丢失，也不是 `warp-svc` 未启用。
+- **启动链路现状**：`foxray-warp-network.service`、`warp-svc.service`、`foxray.service`、`foxray-dns.service`、`chronyd.service` 均 enabled/active，`systemctl --failed` 为空。现有 `warp-svc` 仅等待 `network-online.target` 和隔离网络，没有等待 `chrony` 完成时间同步的屏障。
+- **恢复证据**：北京时间约 `2026-12-27 12:35:06` 手动校正系统时间并重启 chronyd 后，`chronyd` 于 `12:35:39` 选中 NTP 源、`12:36:29` 完成校时；WARP 随后自动重试并恢复 Connected。`12:42:06–12:42:56` 连续 60 秒采样均为 `Connected/Network: healthy`，端点 `162.159.198.2`、Colo `LAX`，延迟 `234–247 ms`，丢包 `0.26–0.34%`。
+- **次要现象**：恢复后的延迟偏高，属于当前物理出口到 LAX 端点的网络质量表现；本轮未证实为启动失败根因，也未发现 WARP 命名空间、默认路由或注册信息丢失。
+- **建议的下一项变更**：为 `warp-svc.service` 增加 `After=chrony-wait.service` 和 `Wants=chrony-wait.service`，并启用发行版已有的 `chrony-wait.service`，让 WARP 在系统时间有效后再启动；同时检查虚拟化/主机 RTC 在下次重启前是否会回到错误日期。该变更尚未部署，需单独发版或现场授权后实施并用一次受控重启验收。
+
+### 2026-12-27 · v0.9.327 Xray 自启恢复与节点状态颜色实现
+
+- **复核范围**：`backend/internal/gateway/modules.go`、`capture_tun.go`、`startup_order.go`、`app.go`、`capture_maintenance.go`、`reconcile.go`，以及 `frontend/src/nodes.tsx`、`frontend/src/style.css` 和节点状态相关页面。
+- **调用链与根因**：系统重启时 `foxray-engine.service` 只依赖 `network-online.target`；本次现场系统时间落后约 7 个月，Xray/WARP 在 NTP 校时前启动，导致 WARP 证书和 Happy Eyeballs 失败，Xray 随后未能在启动窗口内完成已保存接管快照的核验。手动连接后核心正常，说明核心配置和节点本身可用。
+- **实现**：新增受管 `10-foxray-time-sync.conf` drop-in，给 `foxray-engine.service` 和 `warp-svc.service` 写入 `Wants=chrony-wait.service`、`After=chrony-wait.service`；新建 Xray 单元也包含相同依赖，TUN 安装路径和模块纳管路径幂等补齐，随后执行 `daemon-reload`。不使用 `Requires`，不强制全局启用 chrony-wait，不扩大 WARP D-Bus 暴露面。
+- **恢复边界**：保留 `control-state.json` 摘要、配置哈希、核心 PID 核验和 2/4/8/16/30 秒有限重试；该改动只能消除“错误时间先启动”这一已确认路径，主机 RTC/NTP 本身仍需在下次受控重启时复验。
+- **展示实现**：新增前端 `nodeStatusTone` 公共映射，节点卡片和节点管理表格统一区分当前出口/可用（绿色）、不可用/失败/故障（红色）、停用（灰色）、待检测/未确认（橙色）及未知（灰色），状态文字不被颜色替代。
+- **验证**：前端 `npm run build` 已通过；Go 测试和 Linux amd64 发行构建需在具备 Go 工具链的环境完成。环境 1 只在发布包生成后部署，环境 2 不操作；真正的开机自启效果需下一次用户安排的受控重启确认。

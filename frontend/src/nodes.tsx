@@ -164,6 +164,14 @@ export function filterNodes(state: State, filters: Filters) {
       );
     });
 }
+export function nodeStatusTone(node: Node): "accent" | "poor" | "muted" | "fair" {
+  if (node.active) return "accent";
+  if (!node.enabled) return "muted";
+  if (/不可用|失败|故障|异常|断开/.test(node.status)) return "poor";
+  if (node.status === "可用") return "accent";
+  if (/待检测|检测中|未确认|等待/.test(node.status)) return "fair";
+  return "muted";
+}
 export function FilterBar({
   state,
   value,
@@ -586,14 +594,7 @@ export function NodeCard({
               )}
               <span className="node-title-meta">
                 <span
-                  className={
-                    "node-title-status " +
-                    (!node.enabled
-                      ? "muted"
-                      : node.active || node.status === "可用"
-                        ? "accent"
-                        : "poor")
-                  }
+                  className={"node-title-status " + nodeStatusTone(node)}
                 >
                   {node.active
                     ? "当前出口"
@@ -1393,7 +1394,11 @@ export function NodeTable({
       width: "100px",
       label: "状态",
       heading: label("status", "状态"),
-      render: (n) => (n.active ? "当前出口" : n.status),
+      render: (n) => (
+        <span className={"node-status-value " + nodeStatusTone(n)}>
+          {n.active ? "当前出口" : !n.enabled ? "停用" : n.status}
+        </span>
+      ),
     },
     {
       key: "score",

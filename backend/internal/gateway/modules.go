@@ -305,12 +305,18 @@ func (a *App) ensureModule(ctx context.Context, j *Job, name string, terms bool)
 				}
 			}
 		}
+		if _, e := ensureTimeSyncDropIn("foxray-engine.service"); e != nil {
+			return e
+		}
 		if !presentFile(unit) {
-			body := "[Unit]\nDescription=FoXray Xray-core\nAfter=network-online.target\nConditionPathExists=" + a.base + "/engine.json\n[Service]\nUser=vpm-engine\nGroup=vpm-engine\nAmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\nExecStart=" + a.base + "/xray run -c " + a.base + "/engine.json\nExecStopPost=-/usr/sbin/nft delete table inet vpm\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n"
+			body := "[Unit]\nDescription=FoXray Xray-core\nWants=chrony-wait.service\nAfter=network-online.target chrony-wait.service\nConditionPathExists=" + a.base + "/engine.json\n[Service]\nUser=vpm-engine\nGroup=vpm-engine\nAmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE\nExecStart=" + a.base + "/xray run -c " + a.base + "/engine.json\nExecStopPost=-/usr/sbin/nft delete table inet vpm\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n"
 			if e := atomicFile(unit, []byte(body), 0644); e != nil {
 				return e
 			}
 			return a.moduleRun(ctx, "systemctl", "daemon-reload")
+		}
+		if e := a.moduleRun(ctx, "systemctl", "daemon-reload"); e != nil {
+			return e
 		}
 	case "wireguard":
 		if installedPath("wg") == "" || installedPath("wg-quick") == "" {
@@ -404,6 +410,9 @@ func (a *App) ensureModule(ctx context.Context, j *Job, name string, terms bool)
 			return e
 		}
 		if e := ensureWarpJournalFilter(); e != nil {
+			return e
+		}
+		if _, e := ensureTimeSyncDropIn("warp-svc.service"); e != nil {
 			return e
 		}
 		// The drop-in may be added while warp-svc is already installed. Reload
