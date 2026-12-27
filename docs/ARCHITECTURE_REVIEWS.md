@@ -837,3 +837,10 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - **恢复边界**：保留 `control-state.json` 摘要、配置哈希、核心 PID 核验和 2/4/8/16/30 秒有限重试；该改动只能消除“错误时间先启动”这一已确认路径，主机 RTC/NTP 本身仍需在下次受控重启时复验。
 - **展示实现**：新增前端 `nodeStatusTone` 公共映射，节点卡片和节点管理表格统一区分当前出口/可用（绿色）、不可用/失败/故障（红色）、停用（灰色）、待检测/未确认（橙色）及未知（灰色），状态文字不被颜色替代。
 - **验证**：前端 `npm run build` 已通过；Go 测试和 Linux amd64 发行构建需在具备 Go 工具链的环境完成。环境 1 只在发布包生成后部署，环境 2 不操作；真正的开机自启效果需下一次用户安排的受控重启确认。
+
+### 2026-12-27 · v0.9.327 环境 1 部署后复核
+
+- 发行包 `FoXray-Gateway-v0.9.327-linux-amd64.zip` SHA256 为 `f4349aad1745a7a4d248012bdb76415f37fe7804b58549bff493cfbda1081697`；升级预演和受保护应用均返回 `verified=true`，迁移记录为 `/opt/foxray/private/migration-v0.9.327-20261227-051250.json`，`forwarding_semantics_unchanged=true`。
+- 管理健康接口返回 v0.9.327、`ok=true`、`dns_ready=true`；`foxray.service`、`foxray-engine.service`、`foxray-dns.service`、`warp-svc.service` 均为 `active/running`，`systemctl --failed` 为空。Xray 核心保持原 PID，未替换外部核心或重启整机。
+- 部署后读回 `foxray-engine.service` 和 `warp-svc.service` 均包含 `Wants=chrony-wait.service`、`After=chrony-wait.service`。其中 WARP drop-in 由现有模块纳管命令幂等补齐并经 `systemctl daemon-reload` 生效；当前 chrony 已同步，服务日志最近 5 分钟无 warning。
+- 前端正式构建和后端定向 Go 回归通过；全量 Go 回归在 Windows 工作区出现既有长时间无输出，未作为通过证据。真正的开机行为仍待用户下一次受控重启验证，环境 2 未操作。
