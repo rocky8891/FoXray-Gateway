@@ -186,9 +186,34 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  });
  const activeFilters=!!search||!!filter||!!domainState||Object.values(filters).some(f=>f.text||f.min||f.max)||sort.key!=="time"||sort.direction!==-1;
  const emptyText=error?"观测读取失败，请在记录区重试":collection?.state==="disabled"?"采集已关闭":collection?.state==="unavailable"?"采集不可用":activeFilters?"没有符合条件的记录":isDNS?"当前保留窗口暂无 DNS 查询":"当前保留窗口暂无连接观测";
+ const topologyQuality=data?.quality;
+ const topologySummary=[
+  error?"查询失败":!data?"查询中…":data.updated?"采集中":"未更新",
+  data?.updated?"更新于 "+stamp(data.updated):null,
+  data?`${data.retained??"—"} 条${isDNS?"查询":"观测"}`:null,
+  topologyQuality?`域名识别 ${topologyQuality.domain_identified_rate.toFixed(1)}%`:null,
+  topologyQuality?`规则确认 ${topologyQuality.rule_confirmed_rate.toFixed(1)}%`:null,
+  topologyQuality?`归属确认 ${topologyQuality.association_confirmed_rate.toFixed(1)}%`:null,
+ ].filter(Boolean).join(" · ");
+ const topologyDetails=[
+  `自动刷新 ${lane.refresh_seconds} 秒`,
+  `保留 ${lane.retention_minutes} 分钟`,
+  `容量 ${lane.capacity} 条`,
+  "重启清空",
+  data?.budget?`容量 ${data.retained??0}/${data.capacity??lane.capacity} · 点数 ${String(data.budget.total_points??"—")}`:null,
+  data?.budget?`响应 ${bytes(data.budget.estimated_response_bytes)} / ${bytes(data.budget.max_response_bytes)}`:null,
+  topologyQuality?`业务记录 ${topologyQuality.eligible} 条；域名核心 ${topologyQuality.domain_core} 条；DNS 推断 ${topologyQuality.domain_dns} 条；未识别 ${topologyQuality.domain_unidentified} 条`:null,
+  topologyQuality?`规则缺失 ${topologyQuality.rule_missing} 条；无法唯一关联 ${topologyQuality.association_unconfirmed} 条；淘汰 ${topologyQuality.capacity_evicted} 条；丢弃 ${topologyQuality.collection_dropped} 条`:null,
+  `查询版本 ${data?.revision||"—"}`,
+ ].filter(Boolean).join(" · ");
+ const topologyAlerts=[
+  error?"查询失败":null,
+  topologyQuality?.collection_dropped?`丢弃 ${topologyQuality.collection_dropped}`:null,
+  topologyQuality?.capacity_evicted?`容量淘汰 ${topologyQuality.capacity_evicted}`:null,
+ ].filter(Boolean).join(" · ");
  return <div className="proxy-live-page" hidden={!active} aria-label={name+"分流"}>
  <Panel className="proxy-live-status"><PageHeader title={name+"实时状态"} actions={isDNS?<div className="proxy-dns-forwarder-inline" aria-label="DNS 本地转发状态">{forwarder.map(([label,value,tone])=><div key={label}><span>{label}：</span><strong className="proxy-summary-value" data-tone={tone}>{value}</strong></div>)}</div>:undefined} description={isDNS?"仅统计进入 FoXray 解析器的查询；客户端及外部解析器缓存、DoH/DoT 不在此范围。服务与策略就绪不代表已验证外部解析成功。":"当前默认出口来自已应用状态；每条连接实际出站以事件证据为准。"}/><div className="xray-runtime-summary">{cards.map(([label,value,tone])=><div key={label}><span>{label}</span><strong className="proxy-summary-value" data-tone={tone} title={value}>{value}</strong></div>)}</div><ErrorLine error={state.state.recovery_issue?"接管恢复失败："+state.state.recovery_issue+"；已保存的接管配置保留。":""}/></Panel>
- <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<div className="proxy-topology-meta" aria-label="拓扑状态信息"><p className="proxy-live-freshness" role="status">每 {lane.refresh_seconds} 秒自动刷新 · {error?"查询失败":!data?"查询中…":(data.updated?"更新于 "+stamp(data.updated):"未更新")+" · 当前保留 "+(data.retained??"—")+" 条"+(isDNS?" DNS 查询":"连接观测")}{data?.budget?" · 响应 "+bytes(data.budget.estimated_response_bytes)+" / "+bytes(data.budget.max_response_bytes):""} · 最近 {lane.retention_minutes} 分钟，最多 {lane.capacity} 条，重启清空</p>{data?.quality&&<div className="proxy-quality-summary" aria-label="拓扑识别质量" title={`业务记录 ${data.quality.eligible} 条；域名核心 ${data.quality.domain_core} 条，DNS 推断 ${data.quality.domain_dns} 条，未识别 ${data.quality.domain_unidentified} 条；规则缺失 ${data.quality.rule_missing} 条；无法唯一关联 ${data.quality.association_unconfirmed} 条；查询版本 ${data.revision||"—"}；当前页响应 ${bytes(data.budget?.estimated_response_bytes)}，上限 ${bytes(data.budget?.max_response_bytes)}`}><span>域名识别 {data.quality.domain_identified_rate.toFixed(1)}%</span><span>规则确认 {data.quality.rule_confirmed_rate.toFixed(1)}%</span><span>归属确认 {data.quality.association_confirmed_rate.toFixed(1)}%</span><span>容量 {data.retained??0}/{data.capacity??0}</span><span>点数 {String(data.budget?.total_points??"—")}</span><span>响应 {bytes(data.budget?.estimated_response_bytes)}</span><span>淘汰 {data.quality.capacity_evicted}</span><span>丢弃 {data.quality.collection_dropped}</span></div>}</div>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={error}/>
+ <Panel className="proxy-topology-panel"><PageHeader title={name+"实时分流拓扑"} titleExtra={<div className="path-summary path-legend small" aria-label="拓扑连线图例"><span><i className="observed-line"/>已观测</span><span><i className="expected-line"/>推演</span></div>} actions={<div className="proxy-topology-meta" aria-label="拓扑状态信息"><span className="proxy-topology-summary" role="status" title={topologyDetails} aria-label={topologyDetails}>{topologySummary}</span>{topologyAlerts&&<span className={error?"proxy-topology-alert is-error":"proxy-topology-alert"} role="status" title={topologyDetails}>{topologyAlerts}</span>}</div>} description={isDNS?"实线为已观测路径，虚线为推演路径。缺少依据的环节显示未确认。":"实线为已观测路径，虚线为推演或缺少证据的环节。WireGuard 按原始报文区分入站和出站。阻断和访问本机的连接都没有传输出口，统一显示「无」。回包不代表最终出口。可在连接记录按流量类型筛选，查看详情中的依据与限制。"}/><ErrorLine error={error}/>
  {(selected||filter)&&<div className="path-summary small">
    {selected&&<><span>{[selected.source,selected.entry,selected.rule,isDNS?selected.upstream:selected.outbound,isDNS?selected.expected_exit:selected.exit].map(x=>x||"未确认").join(" → ")}</span>
     <button type="button" className="link-button" onClick={()=>setSelectedId(null)}>清除高亮</button></>}

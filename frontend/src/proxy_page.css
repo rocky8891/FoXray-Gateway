@@ -53,10 +53,11 @@
 .proxy-live-page > .panel { margin:0; min-width:0; }
 .proxy-topology-content { margin-block:12px; }
 .proxy-live-page .proxy-topology-panel > .page-heading > .actions { align-items:flex-start; min-width:0; }
-.proxy-topology-meta { display:grid; justify-items:end; gap:4px; min-width:0; max-width:min(100%, 920px); color:var(--metric-blue); }
-.proxy-topology-meta .proxy-live-freshness { margin:0; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; max-width:100%; overflow-wrap:anywhere; }
-.proxy-topology-meta .proxy-quality-summary { justify-content:flex-end; gap:4px 16px; padding:0; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; }
-@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { width:100%; }.proxy-topology-meta { width:100%; justify-items:start; }.proxy-topology-meta .proxy-live-freshness,.proxy-topology-meta .proxy-quality-summary { text-align:left; justify-content:flex-start; }}
+.proxy-topology-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:4px 12px; min-width:0; max-width:min(100%, 920px); color:var(--metric-blue); }
+.proxy-topology-summary { min-width:0; max-width:100%; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.proxy-topology-alert { flex:none; color:var(--feedback-warning); font-size:12px; line-height:18px; white-space:nowrap; }
+.proxy-topology-alert.is-error { color:var(--feedback-error); }
+@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { width:100%; }.proxy-topology-meta { width:100%; justify-content:flex-start; }.proxy-topology-summary { text-align:left; white-space:normal; overflow-wrap:anywhere; }.proxy-topology-alert { white-space:normal; }}
 .proxy-records-layout { display:grid; gap:12px; min-width:0; }
 .proxy-records-layout > .management-toolbar { margin:0; }
 .proxy-records-table { min-width:0; }
@@ -72,6 +73,32 @@
 .proxy-page .xray-config-form:empty { display:none; }
 
 .proxy-live-toolbar-inputs { display:contents; }
+
+/* Connection records give the primary search field the flexible space and keep the
+   shortcut filter compact, instead of allowing the native select to dominate. */
+.proxy-records-panel .management-toolbar .proxy-live-toolbar-inputs > .adaptive-search:not(.is-collapsed) {
+  flex:1 1 360px;
+  min-width:280px;
+  width:auto;
+  max-width:none;
+}
+.proxy-records-panel .management-toolbar .proxy-live-toolbar-inputs > select[aria-label$="快捷筛选"] {
+  flex:0 0 148px;
+  width:148px;
+  min-width:132px;
+  max-width:180px;
+}
+@media(max-width:700px) {
+  .proxy-records-panel .management-toolbar .proxy-live-toolbar-inputs > .adaptive-search:not(.is-collapsed) {
+    flex-basis:100%;
+    min-width:0;
+  }
+  .proxy-records-panel .management-toolbar .proxy-live-toolbar-inputs > select[aria-label$="快捷筛选"] {
+    flex:1 1 148px;
+    width:auto;
+    max-width:none;
+  }
+}
 
 #root .proxy-page .proxy-records-layout .resource-pagination { margin:0; }
 #root .proxy-page .dns-live-detail dd { white-space:pre-line; }
