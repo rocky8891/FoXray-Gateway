@@ -1,6 +1,6 @@
 # FoXray 图标目录
 
-适用于 v0.9.231 及后续版本，与 [UI 设计规范](UI_DESIGN.md) 共同使用。预览由当前源码生成，包含全部命名自定义 SVG、四个产品变体和当前导入的 Lucide 图标。
+适用于 FoXray Gateway v1.0.0，与 [UI 设计规范](UI_DESIGN.md) 共同使用。预览由当前源码生成，包含全部命名自定义 SVG、四个产品变体和当前导入的 Lucide 图标。
 
 新增需求先按语义、场景和组件名称查本表，优先复用用户指定图标。未包含合适图标时提示用户提供 SVG，收到后同步更新本目录。组件源码是图形唯一来源，不复制到业务页面。普通图标使用 currentColor；品牌标识、主题色盘和已有双色指标保留其特定色彩。
 
@@ -90,7 +90,7 @@
 | ![Lucide-HardDrive](icons/Lucide-HardDrive.svg) | `Lucide-HardDrive` | 磁盘／分区 | [frontend/src/host.tsx:45](../frontend/src/host.tsx#L45) |
 | ![Lucide-Info](icons/Lucide-Info.svg) | `Lucide-Info` | 详情／查看规则详情；版本 | [frontend/src/ui.tsx:30](../frontend/src/ui.tsx#L30) |
 | ![Lucide-Layers](icons/Lucide-Layers.svg) | `Lucide-Layers` | 全部／全局；分组／订阅 | [frontend/src/network_hub.tsx:13](../frontend/src/network_hub.tsx#L13) |
-| ![Lucide-LayoutGrid](icons/Lucide-LayoutGrid.svg) | `Lucide-LayoutGrid` | 宫格；布局 | [frontend/src/monitor_sections.tsx:7](../frontend/src/monitor_sections.tsx#L7) |
+| ![Lucide-LayoutGrid](icons/Lucide-LayoutGrid.svg) | `Lucide-LayoutGrid` | 宫格；布局 | [frontend/src/host.tsx:46](../frontend/src/host.tsx#L46) |
 | ![Lucide-List](icons/Lucide-List.svg) | `Lucide-List` | 端点列表；列表 | [frontend/src/connections.tsx:9](../frontend/src/connections.tsx#L9) |
 | ![Lucide-ListChecks](icons/Lucide-ListChecks.svg) | `Lucide-ListChecks` | 策略路由列表 | [frontend/src/routing.tsx:5](../frontend/src/routing.tsx#L5) |
 | ![Lucide-ListFilter](icons/Lucide-ListFilter.svg) | `Lucide-ListFilter` | 筛选／协议／状态 | [frontend/src/ui_icons.tsx:61](../frontend/src/ui_icons.tsx#L61) |

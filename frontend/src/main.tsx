@@ -853,7 +853,7 @@ function App() {
                     <DataFreshness statusRefresh={statusRefresh} />
                   )}
                   <footer>
-                    {versionLabel(state?.version || "0.9.4")} · Go / React ·
+                    {versionLabel(state?.version)} · Go / React ·
                     网络变更采用预览、确认与回退
                   </footer>
                 </main>

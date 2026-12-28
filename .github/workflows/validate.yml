@@ -1,6 +1,7 @@
 name: Validate Go and React
 on:
   push:
+    branches: ['**']
   pull_request:
 jobs:
   validate:
@@ -20,20 +21,33 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Test backend root-only rollback validation
         working-directory: backend
-        run: sudo "$(command -v go)" test ./...
+        run: sudo "$(command -v go)" test -timeout 12m ./...
       - name: Build backend
         working-directory: backend
-        run: CGO_ENABLED=0 go build ./cmd/foxray
+        run: |
+          mkdir -p ../output
+          CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../output/foxray_v1.0.0 ./cmd/foxray
       - name: Validate SNAT and business counters in isolated network namespaces
         working-directory: backend
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y nftables iproute2
+          sudo apt-get install -y nftables iproute2 wireguard-tools
           sudo unshare --net env FOXRAY_DNS_WORKER_TEST=1 "$(command -v go)" test ./internal/gateway -run '^TestIsolatedDNSWorkerLifecycle$' -count=1
-          sudo env FOXRAY_KERNEL_TESTS=1 FOXRAY_TEST_BINARY="$PWD/foxray" "$(command -v go)" test ./internal/gateway -run '^TestKernel(SNATRulesLoadInIsolatedNamespace|BusinessMetersCountRealTCPUDPBothDirections|CustomVPNExclusionsLoadInIsolatedNamespace|ManagedInterfaceDeleteRestoresEmptyDevices|LANDNSRulesLoadInIsolatedNamespace|WGDirectionalSNATRulesLoad)$' -count=1
+          sudo env FOXRAY_KERNEL_TESTS=1 FOXRAY_TEST_BINARY="$PWD/../output/foxray_v1.0.0" "$(command -v go)" test ./internal/gateway -run '^TestKernel(SNATRulesLoadInIsolatedNamespace|BusinessMetersCountRealTCPUDPBothDirections|CustomVPNExclusionsLoadInIsolatedNamespace|ManagedInterfaceDeleteRestoresEmptyDevices|LANDNSRulesLoadInIsolatedNamespace|WGDirectionalSNATRulesLoad)$' -count=1
       - name: Validate management update archive and rollback
         run: python3 -m unittest discover -s tests -v
       - name: Build frontend
-        run: npm --prefix frontend ci && npm --prefix frontend run build
-      - name: Validate shell script
-        run: bash -n install_v0.9.289.sh && bash install_v0.9.289.sh --plan
+        run: |
+          npm --prefix frontend ci
+          node frontend/scripts/check_config_sync_v1.0.0.mjs
+          npm --prefix frontend run build
+      - name: Validate online installer
+        run: |
+          bash -n install_v1.0.0.sh
+          bash install_v1.0.0.sh --plan
+          if bash install_v1.0.0.sh --offline-dir /tmp --plan; then exit 1; fi
+      - name: Package and verify the runtime and corresponding source
+        run: |
+          python3 build_release_v1.0.0.py
+          cd output
+          sha256sum -c SHA256SUMS.txt

@@ -1,6 +1,12 @@
 # FoXray Gateway 产品架构
 
-适用版本 v0.9.326。[部署与回退](DEPLOYMENT_v0.9.326.md)覆盖管理端、独立 DNS 与网页，独立 Xray 核心仍不替换。历次检查的证据、适用范围和遗留问题见[架构检查记录](ARCHITECTURE_REVIEWS.md)。功能说明见[产品手册](../foxray_v0.9.326_README.md)。
+适用版本 **v1.0.0**。从[部署手册](../install_v1.0.0_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.0_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
+
+## 发布与运行边界
+
+- `build_release_v1.0.0.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
+- `install_v1.0.0.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
+- 管理网页通过 GitHub 最新正式发行的版本、资产名及 SHA256 校验更新包。脚本路径使用本地 ZIP 和摘要，配套 DNS 迁移模块与检查点。两条路径不应并行执行。
 
 ## 进程与数据路径
 
@@ -44,7 +50,7 @@ flowchart LR
 
 ### v0.9.290：DNS 代理故障隔离
 
-故障前后对照、回环测试、探测边界和现场回收数据见[断网保护与恢复实测](OUTAGE_GUARD_v0.9.290.md)。
+故障前后对照、回环测试、探测边界和现场回收数据见断网保护与恢复实测（历史文件 `OUTAGE_GUARD_v0.9.290.md`）。
 
 系统 DNS 1057 在 Xray 接管下复用智能 DNS 1053，两者共享[按出口的并发与熔断状态](../backend/internal/gateway/dns_proxy_guard.go)。策略投影只补充当前默认节点对应的本地探测端口 ProxyPort；无映射时省略，老策略可以原样读取。相同端口的默认代理和指定节点共享额度，拨号仍走原入口。直连、VPN 排除、私有上游及独立 WARP 路径维持原路由，直连允许回退到代理时仅代理段受限。
 
@@ -63,7 +69,7 @@ flowchart LR
 
 单出口 8、合计 32 个在途代理查询组，组内顺序执行，探测也占总额度。一次代理尝试 900 毫秒，整个查询 7 秒。合法的 DNS 错误应答和调用方取消不作为传输故障。探测使用独立事务 ID，轮换该出口已配置的上游，查询 example.com 的 A 记录，校验问题、返回码、截断标记及对应记录或别名链。业务不排队、不重放。策略更换或监听停止取消探测；同策略刷新保留退避。状态只在内存，独立 DNS 自检的 proxy_guard 报告 open、inflight 及进程内累计 trips、rejected、probes、recovered。
 
-可独立构建的 [Xray 26.11.9 补丁](../third_party/xray/build_v0.9.290_README.md)限制每个 Hysteria 客户端的 TCP/UDP 待拨号总数为 64，普通建立预算 10 秒，智能代理或节点探测入口的目标端口 53 为 850 毫秒。只在该 Linux 核心进程禁用透明大页。安装或更新官方核心不会自动应用补丁。WARP 由外部服务维护套接字，使用[回收验证脚本](../tests/warp_reclaim_v0.9.290_README.md)独立核验。
+可独立构建的 Xray 26.11.9 补丁（历史文件 `build_v0.9.290_README.md`）限制每个 Hysteria 客户端的 TCP/UDP 待拨号总数为 64，普通建立预算 10 秒，智能代理或节点探测入口的目标端口 53 为 850 毫秒。只在该 Linux 核心进程禁用透明大页。安装或更新官方核心不会自动应用补丁。WARP 由外部服务维护套接字，使用回收验证脚本（历史文件 `warp_reclaim_v0.9.290_README.md`）独立核验。
 
 ### v0.9.293：公网直连故障响应与进程资源
 
@@ -73,7 +79,7 @@ flowchart LR
 
 独立 DNS 自检新增 direct_guards（按监听端口），proxy_guard 保留总数并细分 rejected_exit、rejected_total、rejected_open，报告并发峰值、最近探测毫秒数与恢复 Unix 秒。计数只在进程内，不包含用户域名。无数据库迁移。
 
-[Xray 升级选项](../upgrade_v0.9.293_README.md)在接管检查点内对标准启动进程单独禁用 THP 后 exec 官方程序；单独重启核心会短时断开已有连接。保留系统 THP、核心版本、原超时和参数。WARP 仅通过[显式维护](../warp_memory_v0.9.293_README.md)复核残留后回收，不由监控自动重启服务。
+Xray 升级选项（历史文件 `upgrade_v0.9.293_README.md`）在接管检查点内对标准启动进程单独禁用 THP 后 exec 官方程序；单独重启核心会短时断开已有连接。保留系统 THP、核心版本、原超时和参数。WARP 仅通过显式维护（历史文件 `warp_memory_v0.9.293_README.md`）复核残留后回收，不由监控自动重启服务。
 
 ## 分流数据与本地策略
 
@@ -168,7 +174,7 @@ flowchart LR
   K --> L[流量均速与采样峰值]
 ```
 
-- [连接生命周期](../backend/internal/gateway/connection_lifecycle.go)通过系统 conntrack 命令读取内核连接跟踪项。缺少命令时主机连接采集会失败，见[双环境复核](DEPLOYMENT_v0.9.278.md)。按主机命名空间中的原方向五元组、区域和内核 ID 关联 Xray 业务连接。连续观测且策略版本一致时沿用有效出站，生命周期缓存最多 16384 项。关闭、失去连续观测、ID 缺失或冲突时停止继承。首次观测时间与真实建立时间可能不同，秒级事件无法消除所有快速复用歧义。
+- [连接生命周期](../backend/internal/gateway/connection_lifecycle.go)通过系统 conntrack 命令读取内核连接跟踪项。缺少命令时主机连接采集会失败，见双环境复核（历史文件 `DEPLOYMENT_v0.9.278.md`）。按主机命名空间中的原方向五元组、区域和内核 ID 关联 Xray 业务连接。连续观测且策略版本一致时沿用有效出站，生命周期缓存最多 16384 项。关闭、失去连续观测、ID 缺失或冲突时停止继承。首次观测时间与真实建立时间可能不同，秒级事件无法消除所有快速复用歧义。
 - [调度与检测标记](../backend/internal/gateway/monitor_probes.go)按计划时间推进周期。WARP 隔离探测程序通过 HTTP 连接跟踪返回实际套接字端点与时间，管理端取走临时字段，至多保留 256 个候选，匹配期限为结束后 65 秒。仅给完整元组和报文时间匹配的 WARP TCP 行附加 system_probe。连接明细请求 exclude_probes=1 在分页和求和前排除匹配记录。接口总量、流量趋势、活动连接统计均保留原始范围。Xray 独立探测入口及 WireGuard ICMP 不按目标地址推定为隧道业务检测。
 - [连接汇总](../backend/internal/gateway/connections_peaks.go)保留旧表结构，在同一事务中写 business_quality。均值按已观测轮次对应的采样周期加权，另存末次值、峰值时间和采样权重。模块总计另含出口待确认轮数和峰值、集合受限轮数及采集失败轮数。失败轮不作为零，正常空轮保留 0。旧版或混合数据无法复算时仅显示可用指标。清理关联扩展表，单独过期无有效采样的失败记录。
 - [流量](../backend/internal/gateway/traffic.go)按实际间隔算速率，重置时保留累计增量，rate_valid 为假，实时末点速率为空。历史以最后有效观测时刻落点。均速由各目标字节和有效秒数计算，合计峰值视图沿用单目标最高值。不同出口及隧道之间可能重复承载业务，不能相加计算整机流量。
@@ -188,7 +194,7 @@ flowchart LR
 每次深度检查先读本文和检查记录，对照当前工作副本与对应环境。新增结论附代码入口、证据、适用版本和验证边界。架构变化在同一改动中更新本文、受影响图表和版本手册，再追加检查记录。历史证据保留原时间与版本。
 
 ## v0.9.276 诊断联动
-代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载[探针](../frontend/src/dns_probe_v0.9.289.py)，从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
+代理页持有草稿，分流模拟通过 React 回调传递查询参数。诊断入口不提交草稿或自动发包。网关测试沿用诊断 API。客户端选择下载探针（历史文件 `dns_probe_v0.9.289.py`），从终端向指定服务器发出 UDP/TCP A 查询。[报告导入](../frontend/src/dns_client_probe.tsx)只在浏览器校验格式、域名与地址。网关不保存或认证此报告。
 
 ## v0.9.277 弹窗组件
 
@@ -202,7 +208,7 @@ flowchart LR
 
 ### 环境 1 的冷启动依赖（2026-12-18，v0.9.288）
 
-以下为[环境 1 的持久配置](DEPLOYMENT_v0.9.288.md)，不随 v0.9.288 安装包分发。图中实线为启动顺序，虚线为运行所需条件。
+以下为环境 1 的持久配置（历史文件 `DEPLOYMENT_v0.9.288.md`），不随 v0.9.288 安装包分发。图中实线为启动顺序，虚线为运行所需条件。
 
 ```mermaid
 flowchart LR
@@ -229,7 +235,7 @@ flowchart LR
 
 ## v0.9.292 管理进程内存与端点选择
 
-管理进程 Linux 启动时关闭本进程透明大页，未显式设置 GOMEMLIMIT 时使用 192 MiB Go 运行时软目标；不是进程 RSS 上限。每秒仍检查接管，/api/state 的完整快照改为请求触发、锁内二次检查，1 秒内共享结果，保留事件强制刷新。独立 DNS 和 Xray 不经过这段管理初始化。WARP 单独选择 [启动片段](../warp_memory_v0.9.292_README.md)，不改系统 THP。
+管理进程 Linux 启动时关闭本进程透明大页，未显式设置 GOMEMLIMIT 时使用 192 MiB Go 运行时软目标；不是进程 RSS 上限。每秒仍检查接管，/api/state 的完整快照改为请求触发、锁内二次检查，1 秒内共享结果，保留事件强制刷新。独立 DNS 和 Xray 不经过这段管理初始化。WARP 单独选择 启动片段（历史文件 `warp_memory_v0.9.292_README.md`），不改系统 THP。
 
 ~~~mermaid
 flowchart LR
@@ -362,9 +368,9 @@ DNS 与代理观测仍使用各自的环形内存窗口和查询缓存，默认�
 
 ### v0.9.321 · WARP 内存治理、状态减频与分服务斜率监控
 
-- **受管内存片段与维护回收**：[warp_memory_v0.9.321.py](../warp_memory_v0.9.321.py)（[说明](../warp_memory_v0.9.321_README.md)）在既有进程级 `PR_SET_THP_DISABLE` 基础上，支持向 `/etc/systemd/system/warp-svc.service.d/95-foxray-memory.conf` 写入 `Environment=MALLOC_ARENA_MAX=2`（glibc 模式）或通过前置 Python `os.execve` 仅向 `warp-svc` 注入 `LD_PRELOAD=/usr/lib64/libjemalloc.so.2` 与 `MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,narenas:2`（jemalloc 模式），兼容由 `v0.9.291–v0.9.320` 旧片段平滑升级并在 `--rollback` 时精确还原前序片段；同时校验网络命名空间与 `/run/dbus/system_bus_socket` 隔离未破坏。维护窗口显式回收除原 `--reclaim`（256 个空队列 UDP 留存）外，新增 `--reclaim-memory EXPECTED_PID --min-pss-mib <N>`（下限 128 MiB、10 秒双采样确认、独占锁与重启后 PSS 下降校验），不启用自动强杀或低 `MemoryMax` OOM 强杀。
+- **受管内存片段与维护回收**：warp_memory_v0.9.321.py（历史文件 `warp_memory_v0.9.321.py`）（说明（历史文件 `warp_memory_v0.9.321_README.md`））在既有进程级 `PR_SET_THP_DISABLE` 基础上，支持向 `/etc/systemd/system/warp-svc.service.d/95-foxray-memory.conf` 写入 `Environment=MALLOC_ARENA_MAX=2`（glibc 模式）或通过前置 Python `os.execve` 仅向 `warp-svc` 注入 `LD_PRELOAD=/usr/lib64/libjemalloc.so.2` 与 `MALLOC_CONF=dirty_decay_ms:5000,muzzy_decay_ms:5000,narenas:2`（jemalloc 模式），兼容由 `v0.9.291–v0.9.320` 旧片段平滑升级并在 `--rollback` 时精确还原前序片段；同时校验网络命名空间与 `/run/dbus/system_bus_socket` 隔离未破坏。维护窗口显式回收除原 `--reclaim`（256 个空队列 UDP 留存）外，新增 `--reclaim-memory EXPECTED_PID --min-pss-mib <N>`（下限 128 MiB、10 秒双采样确认、独占锁与重启后 PSS 下降校验），不启用自动强杀或低 `MemoryMax` OOM 强杀。
 - **WARP 状态与设置缓存分层**：[services.go](../backend/internal/gateway/services.go) 的 `warp()` 将状态缓存由 15 秒调整为 30 秒，并将低频变化的 `warp-cli --accept-tos settings` 拆出独立 5 分钟缓存（按 `warp-svc` `MainPID` 绑定）；显式启停/切换调用 `invalidateWarp()`、进程不活跃或 `MainPID` 变更时立刻失效重查，不引入私有 IPC 协议。
-- **分服务长周期内存斜率监控**：[service_memory.go](../backend/internal/gateway/service_memory.go) 与 [service_memory_linux.go](../backend/internal/gateway/service_memory_linux.go) 在 `latency-history.sqlite3` 新增 `service_memory_samples` 表（随 [history_usage.go](../backend/internal/gateway/history_usage.go) `pruneHostHistory` 按主机保留期清理），在 [HostMonitor.flush](../backend/internal/gateway/host.go) 中按 5 分钟节流只读采集 `warp-svc`、`foxray-engine`、`foxray`、`foxray-dns`、`dnsmasq` 的 `MainPID`、单调启动时间、`RSS`/`PSS`/`Pss_Anon`/`AnonHugePages`、`VmHWM`、cgroup `memory.current`/`memory.peak`、UDP 套接字数和 64 MiB 对齐匿名 arena 数量。只读接口 `GET /api/system/service-memory`（`hours` 允许 `1–720`）严格按同一 `(pid, started_us)` 进程代次计算斜率与 24h/72h/7d 净增，并以双门槛（`PSS >= 384 MiB` 或连续 72h 日均增速 `>= 40 MiB/天` 为 `elevated`；`PSS >= 512 MiB` 或 `cgroup_peak >= 768 MiB` 为 `high`）只读提示。配套独立脚本 [warp_memory_watch_v0.9.321.py](../warp_memory_watch_v0.9.321.py) 使用相同口径，便于离线与维护窗口抽检。
+- **分服务长周期内存斜率监控**：[service_memory.go](../backend/internal/gateway/service_memory.go) 与 [service_memory_linux.go](../backend/internal/gateway/service_memory_linux.go) 在 `latency-history.sqlite3` 新增 `service_memory_samples` 表（随 [history_usage.go](../backend/internal/gateway/history_usage.go) `pruneHostHistory` 按主机保留期清理），在 [HostMonitor.flush](../backend/internal/gateway/host.go) 中按 5 分钟节流只读采集 `warp-svc`、`foxray-engine`、`foxray`、`foxray-dns`、`dnsmasq` 的 `MainPID`、单调启动时间、`RSS`/`PSS`/`Pss_Anon`/`AnonHugePages`、`VmHWM`、cgroup `memory.current`/`memory.peak`、UDP 套接字数和 64 MiB 对齐匿名 arena 数量。只读接口 `GET /api/system/service-memory`（`hours` 允许 `1–720`）严格按同一 `(pid, started_us)` 进程代次计算斜率与 24h/72h/7d 净增，并以双门槛（`PSS >= 384 MiB` 或连续 72h 日均增速 `>= 40 MiB/天` 为 `elevated`；`PSS >= 512 MiB` 或 `cgroup_peak >= 768 MiB` 为 `high`）只读提示。配套独立脚本 warp_memory_watch_v0.9.321.py（历史文件 `warp_memory_watch_v0.9.321.py`） 使用相同口径，便于离线与维护窗口抽检。
 
 ### v0.9.322 · DNS 与代理实时拓扑专项收尾
 

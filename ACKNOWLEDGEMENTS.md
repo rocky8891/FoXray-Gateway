@@ -1,13 +1,13 @@
 # 来源与致谢
 
-FoXray Gateway v0.9.1 使用 Go 后端与 TypeScript / React 前端。以下列明独立组件、依赖、公共资源及设计参考；参考交互不代表包含上游的完整实现或能力。
+FoXray Gateway v1.0.0 使用 Go 后端与 TypeScript / React 前端。以下列明独立组件、依赖、公共资源及设计参考；参考交互不代表包含上游的完整实现或能力。
 
 ## 独立组件与设计参考
 
 - XTLS/Xray-core：代理协议、TUN 转发及本机 Metrics 接口；FoXray 通过独立二进制与公开接口使用，不嵌入其 Go 源码。https://github.com/XTLS/Xray-core
 - Cloudflare WARP：使用官方客户端提供的隧道和状态；与 Cloudflare 无隶属关系，遵守其条款。
 - WireGuard：依赖系统内核与 wg / wg-quick 工具；https://www.wireguard.com/
-- vernette/warpscout：使用 v0.16.1 独立 CLI 进行用户态隧道扫描；MIT 许可副本见 `third_party/warpscout-LICENSE.txt`。https://github.com/vernette/warpscout
+- vernette/warpscout：使用 v0.19.0 独立 CLI 进行用户态隧道扫描；MIT 许可副本见 `third_party/warpscout-LICENSE.txt`。https://github.com/vernette/warpscout
 - v2rayN：参考独立代理端口的真连接测量方式、公开检测 URL 和规则交互；没有复制 C# 源码。https://github.com/2dust/v2rayN
 - doona、daed、honk：参考节点、策略、探测证据及连接视图的组织方式；没有嵌入其源码。https://github.com/Zakkaus/doona · https://github.com/daeuniverse/daed · https://github.com/daeuniverse/honk
 - 1Panel、Cockpit、Komari：管理与监控交互参考；Komari 服务独立部署。
