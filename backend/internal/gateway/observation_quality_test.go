@@ -14,7 +14,7 @@ func TestObservationQualityAndUnifiedStatuses(t *testing.T) {
 	s.addLocked(proxyObservation{Time: now(), Source: "192.0.2.1:40002", Destination: "198.51.100.2:443", Domain: "example.net", DomainBasis: "DNS 推断", Entry: "Xray / tun", Rule: "未采集", Outbound: "WARP", Exit: "未确认", Result: "observed"}, time.Now())
 	s.addLocked(proxyObservation{Time: now(), Source: "192.0.2.1:40003", Destination: "192.0.2.1:18443", FlowClass: "访问本机", Rule: "不适用", Outbound: "本机服务", Exit: "无", Result: "observed"}, time.Now())
 	s.mu.Unlock()
-	v := s.view(url.Values{})
+	v := s.view(url.Values{"scope": {"all"}})
 	q := obj(v["quality"])
 	if q["total"] != 3 || q["eligible"] != 2 || q["domain_core"] != 1 || q["domain_dns"] != 1 || q["rule_confirmed"] != 1 || q["rule_not_applicable"] != 0 {
 		t.Fatalf("unexpected quality: %+v", q)

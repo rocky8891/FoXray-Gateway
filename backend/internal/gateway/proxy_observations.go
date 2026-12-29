@@ -556,7 +556,7 @@ func proxyDecision(r proxyObservation) (string, string) {
 	switch {
 	case r.FlowClass == "局域网转发":
 		return "局域网直连", "direct"
-	case systemFlow(r.FlowClass) || r.FlowClass == "访问本机":
+	case systemFlow(r.FlowClass):
 		return r.FlowClass, "neutral"
 	case r.Rule == "多个候选，未确认":
 		return "无法唯一关联", "warning"
@@ -580,26 +580,48 @@ func proxyDecision(r proxyObservation) (string, string) {
 	return ruleLabel, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
 }
 func proxyExit(r proxyObservation) string { return strings.TrimSuffix(r.Exit, "（配置绑定）") }
-func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
-	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
+
+// IDs must refer to the event-time snapshot, even when two rules share a label.
+func proxyRuleKey(r *proxyObservation) string {
+	if r.RuleID != "" && r.RuleID != "unknown" {
+		return r.PolicyVersion + "|" + r.RuleID
+	}
+	return r.PolicyVersion + "|" + r.Decision
+}
+func proxyNodeMatches(r *proxyObservation, kind, value string) bool {
+	switch kind {
+	case "source":
+		return topologySourceLabel(r.Source) == value
+	case "entry":
+		return r.Entry == value
+	case "rule":
+		return proxyRuleKey(r) == value
+	case "upstream":
+		return r.Outbound == value
+	case "exit":
+		return proxyExit(*r) == value
+	}
+	return false
+}
+func proxyObservationPath(r proxyObservation) [5]dnsTopologyNode {
 	if r.Decision == "" {
 		normalizeProxyObservationStatuses(&r)
 	}
-	labels := []string{topologySourceLabel(r.Source), r.Entry, r.Decision, r.Outbound, proxyExit(r)}
-	path := make([]dnsTopologyNode, 5)
-	for i, k := range kinds {
-		key := labels[i]
-		tone := ""
-		if k == "rule" {
-			key = r.PolicyVersion + "|" + r.Decision
-			if r.RuleID != "" && r.RuleID != "unknown" {
-				key = r.PolicyVersion + "|" + r.RuleID
-			}
-			tone = r.DecisionTone
+	src, exit := topologySourceLabel(r.Source), proxyExit(r)
+	action := ""
+	if snapshot := r.RuleSnapshot; snapshot != nil {
+		action = snapshot.Action
+		if snapshot.QUICBlock {
+			action = "阻断 · 屏蔽代理 QUIC"
 		}
-		path[i] = dnsTopologyNode{ID: k + ":" + key, Kind: k, Label: labels[i], Tone: tone}
 	}
-	return path
+	return [5]dnsTopologyNode{
+		{Kind: "source", ID: "source:" + src, Label: src},
+		{Kind: "entry", ID: "entry:" + r.Entry, Label: r.Entry},
+		{Kind: "rule", ID: "rule:" + proxyRuleKey(&r), Label: r.Decision, Tone: r.DecisionTone, Action: action},
+		{Kind: "upstream", ID: "upstream:" + r.Outbound, Label: r.Outbound},
+		{Kind: "exit", ID: "exit:" + exit, Label: exit},
+	}
 }
 func (s *proxyObservationStore) snapshot() []proxyObservation {
 	s.mu.Lock()
@@ -614,9 +636,15 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		scope := q.Get("scope")
 		matched := rows[:0]
 		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
-		filtered := hasObservationFilters(q)
+		filtered := hasObservationColumnFilters(q)
+		state, node := q.Get("domain_state"), q.Get("node")
+		kind, value, _ := strings.Cut(node, ":")
+		type edgeKey struct {
+			from, to *dnsTopologyNode
+			expected bool
+		}
 		nodes := map[string]*dnsTopologyNode{}
-		edges := map[string]*dnsTopologyEdge{}
+		edges := map[edgeKey]*dnsTopologyEdge{}
 		for _, row := range rows {
 			result.latest = max(result.latest, row.Time)
 			if scope != "all" && (scope == "system") != systemFlow(row.FlowClass) {
@@ -628,19 +656,24 @@ func (s *proxyObservationStore) view(q url.Values) M {
 			if result := q.Get("result"); result != "" && result != row.Result {
 				continue
 			}
+			// Resolve the selected node and quick filter before allocating
+			// column values, path nodes or edges for unrelated connections.
+			if node != "" && !proxyNodeMatches(&row, kind, value) {
+				continue
+			}
+			if state != "" && proxyDomainState(row) != state {
+				continue
+			}
 			if filtered && !observationMatch(q, proxyObservationValues(row)) {
 				continue
 			}
+			result.matchedLatest = max(result.matchedLatest, row.Time)
 			path := proxyObservationPath(row)
-			found := q.Get("node") == ""
-			for _, n := range path {
-				found = found || n.ID == q.Get("node")
-			}
-			if !found {
-				continue
-			}
 			// Rule details are fetched on demand, not repeated across every list row.
 			listed := row
+			if row.RuleSnapshot != nil && row.RuleSnapshot.QUICBlock {
+				listed.RuleNote = row.RuleSnapshot.Explanation
+			}
 			listed.RuleSnapshot = nil
 			listed.RuleNode = path[2].ID
 			listed.Exit = proxyExit(row)
@@ -648,30 +681,35 @@ func (s *proxyObservationStore) view(q url.Values) M {
 				listed.Rule = listed.Decision
 			}
 			matched = append(matched, listed)
+			ruleUnknown := !proxyNoRule(row.FlowClass) && (row.RuleStatus == "missing" || row.Rule == "未采集" || row.Rule == "规则未获取" || strings.HasPrefix(row.Rule, "未采集") || strings.HasPrefix(row.Rule, "WARP 规则 "))
+			var previous *dnsTopologyNode
 			for i, n := range path {
-				if nodes[n.ID] == nil {
+				cur := nodes[n.ID]
+				if cur == nil {
 					copy := n
-					nodes[n.ID] = &copy
+					cur = &copy
+					nodes[n.ID] = cur
 				}
-				nodes[n.ID].Count++
+				cur.Count++
 				if i == 4 && n.Label != "未确认" && n.Label != proxyNoExit {
 					if row.ExitExpected {
-						nodes[n.ID].Configured++
+						cur.Configured++
 					} else {
-						nodes[n.ID].Measured++
+						cur.Measured++
 					}
 				}
-				nodes[n.ID].Tone = mergeObservationTone(nodes[n.ID].Tone, n.Tone)
-				if i > 0 {
-					notApplicable := proxyNoRule(row.FlowClass)
-					ruleUnknown := !notApplicable && (row.RuleStatus == "missing" || row.Rule == "未采集" || row.Rule == "规则未获取" || strings.HasPrefix(row.Rule, "未采集") || strings.HasPrefix(row.Rule, "WARP 规则 "))
-					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && (row.ExitExpected || row.Outbound == "未确认")
-					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
-					if edges[key] == nil {
-						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: expected}
+				cur.Tone = mergeObservationTone(cur.Tone, n.Tone)
+				if previous != nil {
+					expected := i == 1 && row.Entry == "未确认" || (i == 2 || i == 3) && ruleUnknown || i == 4 && (row.ExitExpected || row.Outbound == "未确认")
+					key := edgeKey{previous, cur, expected}
+					edge := edges[key]
+					if edge == nil {
+						edge = &dnsTopologyEdge{From: previous.ID, To: cur.ID, Expected: expected}
+						edges[key] = edge
 					}
-					edges[key].Count++
+					edge.Count++
 				}
+				previous = cur
 			}
 		}
 		nodeList := []*dnsTopologyNode{}
@@ -700,7 +738,12 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		})
 		sortObservationRows(q, matched)
 		nodeList, edgeList, nodesLimited, edgesLimited := limitTopology(nodeList, edgeList)
-		clear(rows[len(matched):])
+		// Avoid pinning an entire large window for a sparse filtered result.
+		if len(matched)*4 < len(rows) {
+			matched = append([]proxyObservation{}, matched...)
+		} else {
+			clear(rows[len(matched):])
+		}
 		result.quality = proxyQuality(matched).view(result.evicted, result.dropped)
 		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
 		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
@@ -716,7 +759,7 @@ func (s *proxyObservationStore) view(q url.Values) M {
 	page = max(1, min(page, max(1, (len(matched)+size-1)/size)))
 	start := min((page-1)*size, len(matched))
 	items := matched[start:min(start+size, len(matched))]
-	return M{"items": items, "total": len(matched), "retained": result.retained, "latest": result.latest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "revision": strconv.FormatUint(result.revision, 36), "budget": observationBudget(items, len(items), nodeList, edgeList, len(matched)), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
+	return M{"items": items, "total": len(matched), "retained": result.retained, "latest": result.latest, "matched_latest": result.matchedLatest, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "revision": strconv.FormatUint(result.revision, 36), "budget": observationBudget(items, len(items), nodeList, edgeList, len(matched)), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "最近观测到的核心出站事件与隧道连接，非全机活动连接总数；DNS 另行统计。选择出站不代表访问成功。"}
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	s.mu.Lock()

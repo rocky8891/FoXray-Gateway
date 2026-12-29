@@ -173,7 +173,8 @@ function historyKind(path: string) {
     default: return "";
   }
 }
-export function useResource<T>(path: string, interval = 10000, enabled = true, keepPreviousData = false) {
+export function useResource<T>(path: string, interval = 10000, enabled = true, keepPreviousData = false,
+  firstPollDelay?: (value:T, interval:number) => number | undefined) {
   const chartRefresh = useChartRefresh();
   const liveRefresh = useContext(LiveRefreshContext);
   if (
@@ -187,6 +188,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     [loading, setLoading] = useState(true);
   const [dataPath, setDataPath] = useState("");
   const [errorPath, setErrorPath] = useState("");
+  const alignPoll = useRef<((value:T)=>void) | null>(null);
   const previousScope = useRef("");
   const lastRevision = useRef({ path: "", revision: "", at: 0 });
   const previousTraffic = useRef<{ path: string; result: Dict; refreshed: number } | null>(null);
@@ -234,6 +236,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
             throw new Error(String((next as Dict).error || "历史查询未完成，请重试"));
           }
           if (kind) lastRevision.current = { path, revision, at: Date.now() };
+          alignPoll.current?.(next);
           setData(next);
           setDataPath(path);
           setErrorPath("");
@@ -290,16 +293,38 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
     }
     previousScope.current = scope;
     setLoading(true);
-    void refresh();
+    const topology = path.startsWith("/api/proxy/observations?") || path.startsWith("/api/network/dns/observations?");
+    let timer:ReturnType<typeof setInterval> | undefined;
+    let first:ReturnType<typeof setTimeout> | undefined;
+    const tick = () => { if (!document.hidden) void refresh(); };
+    const start = () => {
+      clearInterval(timer);
+      clearTimeout(first);
+      if (interval > 0) timer = setInterval(tick, interval);
+      if (firstPollDelay && interval > 0) {
+        alignPoll.current = value => {
+          alignPoll.current = null;
+          const delay = firstPollDelay(value, interval);
+          if (!delay || delay >= interval) return;
+          clearInterval(timer);
+          first = setTimeout(() => {
+            tick();
+            timer = setInterval(tick, interval);
+          }, delay);
+        };
+      }
+      if (!topology || !document.hidden) void refresh();
+    };
+    start();
     const onHostChanged = () => void refresh(true);
-    const onVisible = () => { if (!document.hidden) void refresh(); };
-    if (interval > 0 && historyKind(path)) document.addEventListener("visibilitychange", onVisible);
+    const onVisible = () => { if (!document.hidden) topology ? start() : tick(); };
+    if (interval > 0 && (historyKind(path) || topology))
+      document.addEventListener("visibilitychange", onVisible);
     if (path === "/api/system") window.addEventListener(hostSnapshotChanged, onHostChanged);
-    const timer = interval > 0 ? setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, interval) : undefined;
     return () => {
       clearInterval(timer);
+      clearTimeout(first);
+      alignPoll.current = null;
       document.removeEventListener("visibilitychange", onVisible);
       if (path === "/api/system") window.removeEventListener(hostSnapshotChanged, onHostChanged);
       health.delete(path);
@@ -307,7 +332,7 @@ export function useResource<T>(path: string, interval = 10000, enabled = true, k
       pending.current?.abort();
       pending.current = null;
     };
-  }, [refresh, interval, enabled, keepPreviousData, path]);
+  }, [refresh, interval, enabled, keepPreviousData, path, firstPollDelay]);
   return {
     data,
     dataPath,
@@ -700,11 +725,14 @@ export function Confirm({
 export function SettingInfo({
   label,
   text,
+  children,
 }: {
   label: string;
   text: ReactNode;
+  children?: ReactNode;
 }) {
   const content = <InfoContent>{text}</InfoContent>;
+  const customTrigger = children != null;
   const trigger = useRef<HTMLSpanElement>(null),
     tooltip = useRef<HTMLDivElement>(null),
     hide = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -713,7 +741,7 @@ export function SettingInfo({
   const id = useId();
   useLayoutEffect(()=>{
     const element=trigger.current,parent=element?.parentElement;
-    if(!element||!parent)return;
+    if(customTrigger||!element||!parent)return;
     let frame=0,disposed=false;
     const align=()=>{
       element.style.setProperty("--info-leading-gap","0px");
@@ -739,7 +767,7 @@ export function SettingInfo({
     align();const observer=new ResizeObserver(schedule);observer.observe(parent);window.addEventListener("resize",schedule);
     void document.fonts.ready.then(()=>{if(!disposed&&element.isConnected)schedule();});
     return ()=>{disposed=true;cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener("resize",schedule);};
-  },[label,text]);
+  },[label,text,customTrigger]);
   const cancelHide = () => {
     if (hide.current) clearTimeout(hide.current);
     hide.current = null;
@@ -801,12 +829,12 @@ export function SettingInfo({
   }, [open, text]);
   return (
     <span
-      className="setting-info"
-      data-info-gap="8"
+      className={customTrigger ? "info-trigger" : "setting-info"}
+      data-info-gap={customTrigger ? undefined : "8"}
       ref={trigger}
       tabIndex={0}
       role="button"
-      aria-label={label + "说明"}
+      aria-label={customTrigger ? label : label + "说明"}
       aria-expanded={open}
       aria-describedby={open ? id : undefined}
       onMouseEnter={show}
@@ -832,7 +860,7 @@ export function SettingInfo({
         }
       }}
     >
-      <InfoIcon size={14} />
+      {children ?? <InfoIcon size={14} />}
       {open &&
         createPortal(
           <div

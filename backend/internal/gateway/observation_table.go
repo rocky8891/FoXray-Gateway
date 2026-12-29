@@ -123,9 +123,9 @@ func observationMatch(q url.Values, row M) bool {
 	return true
 }
 func hasObservationFilters(q url.Values) bool {
-	if q.Get("domain_state") != "" {
-		return true
-	}
+	return q.Get("domain_state") != "" || hasObservationColumnFilters(q)
+}
+func hasObservationColumnFilters(q url.Values) bool {
 	for k := range q {
 		if strings.HasPrefix(k, "f_") || strings.HasPrefix(k, "min_") || strings.HasPrefix(k, "max_") {
 			return true
@@ -264,7 +264,9 @@ func sortObservationRows[T *dnsQueryObservation | proxyObservation](q url.Values
 	}
 }
 func proxyObservationValues(r proxyObservation) M {
-	normalizeProxyObservationStatuses(&r)
+	if r.Decision == "" {
+		normalizeProxyObservationStatuses(&r)
+	}
 	return M{"id": r.ID, "time": r.Time, "source": r.Source, "destination": r.Destination, "domain": r.Domain, "domain_basis": r.DomainBasis, "domain_state": proxyDomainState(r), "domain_status": r.DomainStatus, "rule_status": r.RuleStatus, "association_status": r.AssociationStatus, "protocol": r.Protocol, "flow_class": r.FlowClass, "entry": r.Entry, "rule": r.Decision, "outbound": r.Outbound, "exit": proxyExit(r), "result": r.Result}
 }
 

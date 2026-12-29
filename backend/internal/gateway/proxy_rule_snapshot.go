@@ -13,6 +13,7 @@ type proxyRuleCondition struct {
 	Total  int      `json:"total"`
 }
 type proxyRuleSnapshot struct {
+	QUICBlock   bool                 `json:"quic_block,omitempty"`
 	Name        string               `json:"name"`
 	Explanation string               `json:"explanation"`
 	Position    int                  `json:"position"`
@@ -139,6 +140,8 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			parent := obj(engineRules[i+1])
 			parentTag := strings.TrimSuffix(strings.TrimSpace(str(parent["ruleTag"])), ".quic")
 			if parentTag == priorityTag {
+				protocols := stringSlice(rule["protocol"])
+				snapshot.QUICBlock = tag == "out-block" && str(rule["network"]) == "udp" && len(protocols) == 1 && protocols[0] == "quic"
 				switch parentOutbound := str(parent["outboundTag"]); parentOutbound {
 				case "out-warp":
 					nameAction = "WARP"
@@ -162,7 +165,9 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			snapshot.Name = baseName
 		}
 		snapshot.Explanation = "按核心顺序匹配，前面的规则未命中且满足本条所有条件时，选择" + action + "出口。"
-		if kind == "默认" {
+		if snapshot.QUICBlock {
+			snapshot.Explanation = "已启用「屏蔽代理 QUIC」。这是同一条代理规则自动生成的阻断分支，只阻断命中该规则且被识别为 QUIC 的 UDP 流量。其他匹配流量仍按原规则处理。"
+		} else if kind == "默认" {
 			snapshot.Explanation += "这是默认兜底规则：目标域名、目标 IP、目标端口、传输协议和应用协议均不限（any）；仍受列出的接管入口等条件约束。"
 		}
 		result[key] = snapshot

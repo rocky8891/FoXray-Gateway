@@ -1,6 +1,6 @@
-# 贡献指南 · FoXray Gateway v1.0.1
+# 贡献指南 · FoXray Gateway v1.0.2
 
-从 `main` 创建短期分支。提交前查看[产品架构](docs/ARCHITECTURE.md)、[界面规范](docs/UI_DESIGN.md)与[构建步骤](build_release_v1.0.1_README.md)。
+从 `main` 创建短期分支。提交前查看[产品架构](docs/ARCHITECTURE.md)、[界面规范](docs/UI_DESIGN.md)与[构建步骤](build_release_v1.0.2_README.md)。
 
 - 说明问题、触发条件和用户可见的变化。网络、DNS、更新相关改动需说明失败处理和回退方式；只在隔离环境测试真实网络变更。
 - 为影响行为的修复补充可复现的回归用例。运行 Go、Python、前端及相关内核检查。说明测试环境、实际结果与未覆盖范围。

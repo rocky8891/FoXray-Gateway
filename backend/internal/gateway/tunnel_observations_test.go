@@ -43,7 +43,7 @@ func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing
 	s := &a.proxyObservations
 	local := M{"id": "in", "module": "wireguard", "interface": "wg0", "protocol": "tcp", "source": "10.0.0.2:4132", "destination": "192.0.2.1:18443", "_tunnel_ingress": true}
 	rows := []M{local}
-	q := url.Values{"f_flow_class": {"访问本机"}}
+	q := url.Values{"scope": {"system"}, "f_flow_class": {"访问本机"}}
 	attr := &warpAttributionContext{hostLocalIPs: parseIPAddrJSON(`[{"ifname":"lan0","addr_info":[{"local":"192.0.2.1","broadcast":"192.0.2.255"}]}]`)}
 	collect := func() {
 		m.confirmWireGuardInputs(t.Context(), rows, attr)
@@ -264,7 +264,7 @@ func TestProxyScopeQualityAndExitEvidence(t *testing.T) {
 		s.addLocked(r, time.Now())
 	}
 	q := obj(s.view(url.Values{"page_size": {"1"}})["quality"])
-	if q["business"] != 4 || q["eligible"] != 2 || q["rule_confirmed"] != 1 || q["entry_confirmed"] != 4 || q["exit_eligible"] != 3 || q["exit_confirmed"] != 1 {
+	if q["business"] != 3 || q["eligible"] != 2 || q["rule_confirmed"] != 1 || q["entry_confirmed"] != 3 || q["exit_eligible"] != 3 || q["exit_confirmed"] != 1 {
 		t.Fatal(q)
 	}
 	v := s.view(url.Values{"scope": {"all"}, "node": {"exit:CloudflareWARP"}})
@@ -276,8 +276,17 @@ func TestProxyScopeQualityAndExitEvidence(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
-	if s.view(url.Values{"f_rule": {"局域网直连"}})["total"] != 1 || s.view(url.Values{"scope": {"system"}})["total"] != 1 || s.view(url.Values{})["total"] != 4 {
+	if s.view(url.Values{"f_rule": {"局域网直连"}})["total"] != 1 || s.view(url.Values{"scope": {"system"}})["total"] != 2 || s.view(url.Values{})["total"] != 3 {
 		t.Fatal("scope cache mismatch")
+	}
+	for _, test := range []struct {
+		scope string
+		want  int
+	}{{"business", 0}, {"system", 1}, {"all", 1}} {
+		local := s.view(url.Values{"scope": {test.scope}, "domain_state": {"local"}, "f_flow_class": {"访问本机"}})
+		if local["total"] != test.want || obj(local["quality"])["business"] != 0 || obj(local["quality"])["system"] != test.want {
+			t.Fatal("local scope mismatch", test.scope, local)
+		}
 	}
 	if validateObservationQuery(url.Values{"scope": {"invalid"}}, proxyObservationFields) == nil {
 		t.Fatal("scope not validated")

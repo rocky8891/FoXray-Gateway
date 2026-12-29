@@ -197,7 +197,7 @@ export function FlowDecisionStatus({ row, className = "", onClick }: { row: Flow
   const decision = flowDecision(row);
   const classes = ["flow-decision-status", toneClass[decision.tone], className].filter(Boolean).join(" ");
   const label = onClick
-    ? <button type="button" className={"link-button "+classes} title="查看事件时的命中规则" onClick={onClick}>{decision.label}</button>
+    ? <button type="button" className={"link-button "+classes} title={decision.reason ? decision.reason+" · 查看命中规则" : "查看事件时的命中规则"} onClick={onClick}>{decision.label}</button>
     : <span className={classes} title={decision.info ? decision.reason : undefined}>{decision.label}</span>;
   return <span className="flow-decision-cell">
     {label}

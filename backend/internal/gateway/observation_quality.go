@@ -209,13 +209,13 @@ func contextualRuleDecisionLabel(label, rawRule, status, action, result string) 
 
 func systemFlow(flow string) bool {
 	switch flow {
-	case "系统检测", "延迟检测", "速度检测", "域名解析", "时间同步", "后台通信", "隧道自身":
+	case "访问本机", "系统检测", "延迟检测", "速度检测", "域名解析", "时间同步", "后台通信", "隧道自身":
 		return true
 	}
 	return false
 }
 func proxyNoRule(flow string) bool {
-	return flow == "访问本机" || flow == "局域网转发" || systemFlow(flow)
+	return flow == "局域网转发" || systemFlow(flow)
 }
 func proxyKnown(value string) bool { return value != "" && value != "未确认" }
 func proxyMeasured(r proxyObservation) bool {
@@ -268,7 +268,7 @@ func normalizeProxyObservationStatuses(row *proxyObservation) {
 	}
 
 	switch {
-	case row.FlowClass == "访问本机" || systemFlow(row.FlowClass):
+	case systemFlow(row.FlowClass):
 		row.AssociationStatus, row.AssociationNote = "not_applicable", "无需关联业务出口"
 	case row.Rule == "多个候选，未确认" || strings.Contains(row.Basis, "无法唯一关联"):
 		row.AssociationStatus, row.AssociationNote = "unconfirmed", "存在多个候选连接，无法唯一关联"
@@ -294,7 +294,7 @@ func proxyQuality(rows []proxyObservation) observationQuality {
 			if proxyKnown(row.Entry) {
 				q.EntryConfirmed++
 			}
-			if row.FlowClass != "访问本机" && row.Result != "blocked" {
+			if row.Result != "blocked" {
 				q.ExitEligible++
 				if proxyMeasured(row) {
 					q.ExitConfirmed++

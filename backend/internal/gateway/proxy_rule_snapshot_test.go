@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -193,10 +194,10 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	if byPos[2] == nil || strings.HasPrefix(byPos[2].Name, "default") {
 		t.Fatalf("smartdns-proxy rule must not get default tag: %+v", byPos[2])
 	}
-	if byPos[3] == nil || byPos[3].Name != "P2 · 域名WARP" || byPos[3].Action != "阻断" {
+	if byPos[3] == nil || byPos[3].Name != "P2 · 域名WARP" || byPos[3].Action != "阻断" || !byPos[3].QUICBlock || !strings.Contains(byPos[3].Explanation, "屏蔽代理 QUIC") {
 		t.Fatalf("derived QUIC block must retain concrete rule name: %+v", byPos[3])
 	}
-	if byPos[4] == nil || byPos[4].Name != "P2 · 域名WARP" {
+	if byPos[4] == nil || byPos[4].Name != "P2 · 域名WARP" || byPos[4].QUICBlock {
 		t.Fatalf("unexpected P2 snapshot: %+v", byPos[4])
 	}
 	if byPos[6] == nil || byPos[6].Name != "P4 · 域名代理" {
@@ -204,6 +205,33 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	}
 	if len(byPos) != 9 || byPos[9] == nil || byPos[9].Name != "default · 默认直连" {
 		t.Fatalf("unexpected default snapshot: %+v", byPos[9])
+	}
+
+	// A single configured rule can yield two distinct actions. Filter by
+	// snapshot id, not by the shared label or the current configuration.
+	var store proxyObservationStore
+	for _, pos := range []int{5, 6} {
+		snap := byPos[pos]
+		row := proxyObservation{Time: now(), RuleSnapshot: snap, Rule: snap.Name, RuleID: fmt.Sprint(pos), PolicyVersion: "v1", OutboundTag: snap.OutboundTag, Outbound: snap.Action, Result: "selected"}
+		if pos == 5 {
+			row.Result = "blocked"
+		}
+		store.addLocked(row, time.Now())
+	}
+	for id, want := range map[string]string{"rule:v1|5": "阻断 · 屏蔽代理 QUIC", "rule:v1|6": "代理"} {
+		view := store.view(url.Values{"node": {id}})
+		if view["total"] != 1 {
+			t.Fatalf("filter %s returned %v", id, view["total"])
+		}
+		found := false
+		for _, n := range view["nodes"].([]*dnsTopologyNode) {
+			if n.ID == id {
+				found = n.Action == want && n.Label == "P4 · 域名代理"
+			}
+		}
+		if !found {
+			t.Fatalf("action not preserved for %s", id)
+		}
 	}
 
 	// Simulate pre-v0.9.268 legacy engine.json (no ruleTag field) -> must infer exact P2/P4/default when cfg matches 100%.

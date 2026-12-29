@@ -52,13 +52,21 @@
 .proxy-live-page[hidden] { display:none; }
 .proxy-live-page > .panel { margin:0; min-width:0; }
 .proxy-topology-content { margin-block:12px; }
-.proxy-live-page .proxy-topology-panel > .page-heading > .actions { align-items:flex-start; min-width:0; margin-inline-start:auto; }
+.proxy-live-page .proxy-topology-panel > .page-heading > .actions { align-items:center; min-width:0; max-width:100%; margin-inline-start:auto; }
 #root .proxy-topology-panel .proxy-flow-scope { width:auto; flex:none; height:32px; min-height:32px; padding-block:0; font-size:13px; }
-.proxy-topology-meta { display:flex; flex-direction:column; align-items:flex-end; gap:0; min-width:0; max-width:min(100%, 920px); color:var(--metric-blue); }
-.proxy-topology-summary { min-width:0; max-width:100%; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; white-space:normal; overflow-wrap:anywhere; }
-.proxy-topology-alert { flex:none; color:var(--feedback-warning); font-size:12px; line-height:18px; white-space:nowrap; }
-.proxy-topology-alert.is-error { color:var(--feedback-error); }
-@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { width:100%; }.proxy-topology-meta { width:100%; align-items:flex-start; }.proxy-topology-summary { text-align:left; white-space:normal; overflow-wrap:anywhere; }.proxy-topology-alert { white-space:normal; }}
+.proxy-topology-meta { display:flex; align-items:center; min-width:0; max-width:100%; }
+.proxy-topology-meta .info-trigger { display:inline-flex; align-items:center; white-space:nowrap; color:var(--metric-blue); cursor:help; font-size:12px; line-height:18px; font-variant-numeric:tabular-nums; outline-offset:3px; }
+.proxy-topology-meta .info-trigger:is(:hover,:focus-visible) { text-decoration:underline dotted; text-underline-offset:3px; }
+.proxy-topology-alert { color:var(--feedback-warning); }
+.setting-tooltip:has(.topology-details) { width:min(360px,calc(100vw - 24px)); }
+.topology-details { font-size:12px; line-height:18px; font-variant-numeric:tabular-nums; }
+.topology-details dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:3px 12px; margin:6px 0 0; }
+.topology-details dt { color:var(--muted); }
+.topology-details dd { text-align:right; margin:0; }
+.topology-details > strong { display:block; color:var(--text); }
+.topology-details > strong:not(:first-child) { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+.topology-details .muted { margin-top:6px; }
+@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { margin-inline-start:0; }}
 .proxy-records-layout { display:grid; gap:12px; min-width:0; }
 .proxy-records-layout > .management-toolbar { margin:0; }
 .proxy-records-table { min-width:0; }

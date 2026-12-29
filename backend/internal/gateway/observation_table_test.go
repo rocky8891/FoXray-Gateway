@@ -38,6 +38,10 @@ func TestObservationTableFullWindowSortFilterAndCounts(t *testing.T) {
 	if d["total"] != 20 || len(dnsRows) != 5 || num(dnsRows[0]["duration_ms"]) != 48 {
 		t.Fatalf("DNS full-window semantics: %+v", d)
 	}
+	latest := float64(at.Unix()) + 0.58
+	if p["matched_latest"] != latest || d["matched_latest"] != latest || p["latest"] == latest {
+		t.Fatal("the latest matching timestamp must ignore page order and unrelated traffic", p["matched_latest"], d["matched_latest"])
+	}
 	before := d["total"]
 	d = a.dnsObservations.view(url.Values{"f_result": {"TIMEOUT"}, "min_duration_ms": {"20"}, "sort": {"domain"}, "direction": {"asc"}, "page": {"999"}, "page_size": {"5"}})
 	if d["total"] != before || d["page"] != 4 {

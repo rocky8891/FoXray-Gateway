@@ -317,16 +317,51 @@ func BenchmarkTopologyViewCold(b *testing.B) {
 		b.Run("dns/"+field, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				dns.cached = nil
+				dns.invalidateLocked()
 				_ = dns.view(q)
 			}
 		})
 		b.Run("proxy/"+field, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				proxy.cached = nil
+				proxy.invalidateLocked()
 				_ = proxy.view(q)
 			}
 		})
+	}
+}
+
+// Match the default list page, a selected path, and the quick filter.
+// Invalidate all cached views between polls, as a new connection would.
+func BenchmarkProxyTopologyRefresh(b *testing.B) {
+	for _, count := range []int{250, 10000, 100000} {
+		var proxy proxyObservationStore
+		proxy.policy = topologyLane{true, 5, 10, count}
+		at := time.Now()
+		for i := range count {
+			rule, id := "P8 · 域名规则", "P8"
+			if i%25 == 0 {
+				rule, id = "未采集", ""
+			}
+			proxy.addLocked(proxyObservation{Source: fmt.Sprintf("192.0.2.%d:%d", i%17+1, i%32768+2048), Time: now() - float64(i%580), Entry: "Xray / tun", Rule: rule, RuleID: id, Destination: "198.51.100.1:443", Outbound: "直连", Exit: "ens16", Result: "selected"}, at)
+		}
+		for _, mode := range []string{"all", "path", "quick"} {
+			q := url.Values{"scope": {"business"}, "sort": {"time"}, "direction": {"desc"}, "page_size": {"20"}}
+			if mode == "path" {
+				q.Set("node", "rule:|直连 · 规则未获取")
+			}
+			if mode == "quick" {
+				q.Set("domain_state", "rule_missing")
+			}
+			b.Run(fmt.Sprintf("%d/%s", count, mode), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					proxy.invalidateLocked()
+					if proxy.view(q)["total"].(int) == 0 {
+						b.Fatal("unexpected empty view")
+					}
+				}
+			})
+		}
 	}
 }

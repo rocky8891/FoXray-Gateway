@@ -28,6 +28,7 @@ type observationResult[T any] struct {
 	rows                 []T
 	retained             int
 	latest               float64
+	matchedLatest        float64
 	nodes                []*dnsTopologyNode
 	edges                []*dnsTopologyEdge
 	topologyNodesLimited bool

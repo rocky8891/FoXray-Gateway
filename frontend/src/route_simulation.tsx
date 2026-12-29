@@ -13,14 +13,15 @@ export interface SimulationQuery {
 }
 export type OpenDNS = (query: SimulationQuery) => void;
 
-export function RouteSimulation({value,warp,initial,onDiagnose}:{
-  value: Dict; warp: boolean; initial?: Partial<SimulationQuery>; onDiagnose: OpenDNS;
+export function RouteSimulation({value,warp,initial,onDiagnose,onDismiss}:{
+  value: Dict; warp: boolean; initial?: Partial<SimulationQuery>; onDiagnose: OpenDNS; onDismiss?:()=>void;
 }) {
-  const [open,setOpen] = useState(false);
+  const [open,setOpen] = useState(!!onDismiss);
+  const close=()=>{setOpen(false);onDismiss?.()};
   const [busy,setBusy] = useState(false);
   const [result,setResult] = useState<Result>();
   const [error,setError] = useState("");
-  const [query,setQuery] = useState({domain:"",ip:"",network:"tcp",port:"443",protocol:"",resolver:"",dns_network:"udp",warp});
+  const [query,setQuery] = useState({domain:"",ip:"",network:"tcp",port:"443",protocol:"",resolver:"",dns_network:"udp",warp,...initial});
   function edit(change: Partial<typeof query>) {
     setQuery({...query,...change});
     setError("");
@@ -37,8 +38,8 @@ export function RouteSimulation({value,warp,initial,onDiagnose}:{
     finally { setBusy(false); }
   }
   return <>
-    <Button onClick={()=>{edit({warp,...initial});setOpen(true)}}>分流模拟</Button>
-    {open && <Modal title="分流模拟" onClose={()=>setOpen(false)}
+    {!onDismiss&&<Button onClick={()=>{edit({warp,...initial});setOpen(true)}}>分流模拟</Button>}
+    {open && <Modal title="分流模拟" onClose={close}
       intro="输入域名或目标 IP，按当前草稿检查规则和冲突。模拟不会连接目标或应用配置。">
       <div className="form-grid routing-simulation-fields">
         <Field label="接管方式"><select disabled={busy} value={query.warp?"warp":"xray"} onChange={e=>edit({warp:e.target.value==="warp"})}><option value="xray">Xray</option><option value="warp">仅 WARP</option></select></Field>
@@ -62,9 +63,9 @@ export function RouteSimulation({value,warp,initial,onDiagnose}:{
         {result.warnings.map((w,i)=><div key={i} className="hint">{w}</div>)}
       </div>}
       {!query.domain.trim() && query.ip.trim() && <p className="hint">要继续诊断 DNS，请补充目标域名。</p>}
-      <div className="modal-actions"><Button onClick={()=>setOpen(false)}>关闭</Button>
+      <div className="modal-actions"><Button onClick={close}>关闭</Button>
         <Button disabled={busy||!query.domain.trim()} onClick={()=>{
-          setOpen(false);
+          close();
           onDiagnose({...query,domain:query.domain.trim(),resolver:query.warp?(initial?.resolver??""):query.resolver.trim(),dns_network:query.warp?(initial?.dns_network??"udp"):query.dns_network});
         }}>带入 DNS 诊断</Button>
         <Button variant="primary" disabled={busy} onClick={()=>void run()}>{busy?"正在检查":"开始模拟"}</Button></div>
