@@ -194,13 +194,13 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	if byPos[2] == nil || strings.HasPrefix(byPos[2].Name, "default") {
 		t.Fatalf("smartdns-proxy rule must not get default tag: %+v", byPos[2])
 	}
-	if byPos[3] == nil || byPos[3].Name != "P2 · 域名WARP" || byPos[3].Action != "阻断" || !byPos[3].QUICBlock || !strings.Contains(byPos[3].Explanation, "屏蔽代理 QUIC") {
+	if byPos[3] == nil || byPos[3].Name != "P2 · youtube" || byPos[3].Action != "阻断" || !byPos[3].QUICBlock || !strings.Contains(byPos[3].Explanation, "屏蔽代理 QUIC") {
 		t.Fatalf("derived QUIC block must retain concrete rule name: %+v", byPos[3])
 	}
-	if byPos[4] == nil || byPos[4].Name != "P2 · 域名WARP" || byPos[4].QUICBlock {
+	if byPos[4] == nil || byPos[4].Name != "P2 · youtube" || byPos[4].QUICBlock {
 		t.Fatalf("unexpected P2 snapshot: %+v", byPos[4])
 	}
-	if byPos[6] == nil || byPos[6].Name != "P4 · 域名代理" {
+	if byPos[6] == nil || byPos[6].Name != "P4 · google" {
 		t.Fatalf("unexpected P4 snapshot: %+v", byPos[6])
 	}
 	if len(byPos) != 9 || byPos[9] == nil || byPos[9].Name != "default · 默认直连" {
@@ -218,7 +218,8 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 		}
 		store.addLocked(row, time.Now())
 	}
-	for id, want := range map[string]string{"rule:v1|5": "阻断 · 屏蔽代理 QUIC", "rule:v1|6": "代理"} {
+	for pos, want := range map[int]string{5: "阻断 · 屏蔽代理 QUIC", 6: "代理"} {
+		id := "rule:v1|" + fmt.Sprint(pos) + "|" + byPos[pos].nameKey
 		view := store.view(url.Values{"node": {id}})
 		if view["total"] != 1 {
 			t.Fatalf("filter %s returned %v", id, view["total"])
@@ -226,7 +227,7 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 		found := false
 		for _, n := range view["nodes"].([]*dnsTopologyNode) {
 			if n.ID == id {
-				found = n.Action == want && n.Label == "P4 · 域名代理"
+				found = n.Action == want && n.Label == "P4 · google"
 			}
 		}
 		if !found {
@@ -246,10 +247,10 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	for _, s := range legacySnaps {
 		legacyByPos[s.Position] = s
 	}
-	if legacyByPos[4] == nil || legacyByPos[4].Name != "P2 · 域名WARP" {
+	if legacyByPos[4] == nil || legacyByPos[4].Name != "P2 · youtube" {
 		t.Fatalf("legacy exact inference failed for P2: %+v", legacyByPos[4])
 	}
-	if legacyByPos[6] == nil || legacyByPos[6].Name != "P4 · 域名代理" {
+	if legacyByPos[6] == nil || legacyByPos[6].Name != "P4 · google" {
 		t.Fatalf("legacy exact inference failed for P4: %+v", legacyByPos[6])
 	}
 	if legacyByPos[9] == nil || legacyByPos[9].Name != "default · 默认直连" {
@@ -269,4 +270,92 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 	if driftedByPos[9] == nil || driftedByPos[9].Name != "default · 默认直连" {
 		t.Fatalf("default fallback should still be labeled default: %+v", driftedByPos[9])
 	}
+}
+
+func TestProxyNamedRulesRenameReorderAndLateCallbacks(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := a.cfg
+	a.active = "n1"
+	cfg["selected"], cfg["route_profile"], cfg["active_rule_set"] = "n1", "gfwlist", "test"
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	cfg["block_proxy_quic"] = true
+	raw := encodeGeoSiteDat(map[string][]string{"stream": {"a.example", "cdn.example"}})
+	hash := resourceHash(raw)
+	if err := atomicFile(a.geoPath(hash), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg["geo_library"] = M{"geosite": M{"sha256": hash}}
+	rows := []any{
+		M{"name": "alpha", "enabled": true, "action": "warp", "type": "geosite", "network": "tcp,udp", "targets": []any{"stream"}},
+		M{"name": "beta", "enabled": true, "action": "warp", "type": "domain", "network": "tcp,udp", "targets": []any{"b.example"}},
+	}
+	cfg["rule_sets"] = []any{M{"id": "test", "profile": "gfwlist", "explicit_rules": true, "manual_order": true, "private_domain_bypass": false, "rules": rows}}
+	build := func() M {
+		t.Helper()
+		engine, err := a.buildEngine(cfg, M{}, a.active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return engine
+	}
+	event := func(engine M, tag string) routeEvent {
+		t.Helper()
+		for _, v := range arr(obj(engine["routing"])["rules"]) {
+			r := obj(v)
+			if r["ruleTag"] != tag {
+				continue
+			}
+			url := str(obj(r["webhook"])["url"])
+			return routeEvent{Timestamp: time.Now().Unix(), receivedAt: time.Now().UnixNano(), Inbound: "tun", Outbound: str(r["outboundTag"]), Network: "udp", Source: "192.0.2.1:44321", Original: "198.51.100.2:443", PolicyVersion: routingEventVersion(engine), RuleID: url[len(url)-16:]}
+		}
+		t.Fatalf("missing rule %s", tag)
+		return routeEvent{}
+	}
+	path := filepath.Join(a.base, "engine.json")
+	engine := build()
+	if err := writeJSON(path, engine); err != nil {
+		t.Fatal(err)
+	}
+	check := func(e routeEvent, label, tone string) proxyObservation {
+		t.Helper()
+		s := &a.proxyObservations
+		a.observeProxyRoute(e)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		events := s.copyLocked(time.Now())
+		if len(events) == 0 {
+			t.Fatal("no event")
+		}
+		r := events[len(events)-1]
+		if r.Decision != label || r.DecisionTone != tone {
+			t.Fatalf("got %q / %s, want %q / %s", r.Decision, r.DecisionTone, label, tone)
+		}
+		return r
+	}
+	delayed := event(engine, "P2")
+	old := check(delayed, "P2 · alpha", "proxy")
+	check(event(engine, "P2.quic"), "P2 · alpha", "danger")
+	check(event(engine, "P3"), "P3 · beta", "proxy")
+	obj(rows[0])["name"] = "new · 第2条"
+	a.proxyObservations.invalidateNames()
+	if routingEventVersion(build()) != delayed.PolicyVersion {
+		t.Fatal("editor name changed the engine")
+	}
+	fresh := check(event(engine, "P2"), "P2 · new · 第2条", "proxy")
+	if a.proxyObservations.detail(old.ID).RuleSnapshot.Name != "P2 · alpha" || proxyRuleKey(&old) == proxyRuleKey(&fresh) {
+		t.Fatal("rename rewrote or merged prior evidence")
+	}
+	check(delayed, "WARP · 规则快照缺失", "warning")
+	rows[0], rows[1] = rows[1], rows[0]
+	a.proxyObservations.invalidateNames()
+	if stale := check(event(engine, "P2"), "P2 · 域名WARP", "proxy"); stale.RuleSnapshot.nameKey != "" {
+		t.Fatal("trusted a mismatched selector")
+	}
+	engine = build()
+	if err := writeJSON(path, engine); err != nil {
+		t.Fatal(err)
+	}
+	a.proxyObservations.invalidateNames()
+	check(event(engine, "P2"), "P2 · beta", "proxy")
+	check(event(engine, "P3.quic"), "P3 · new · 第2条", "danger")
 }

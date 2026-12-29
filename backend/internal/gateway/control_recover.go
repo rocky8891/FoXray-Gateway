@@ -56,6 +56,7 @@ func (a *App) recoverControl(data M, uiAction ...string) error {
 	}
 	a.mu.Lock()
 	a.cfg = candidate
+	a.proxyObservations.invalidateNames()
 	a.active = str(candidate["selected"])
 	a.applied = true
 	a.recoveryIssue = ""

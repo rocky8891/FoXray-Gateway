@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"maps"
 	"strings"
 )
 
@@ -13,6 +14,9 @@ type proxyRuleCondition struct {
 	Total  int      `json:"total"`
 }
 type proxyRuleSnapshot struct {
+	// A name-only change need not reload Xray. Preserve the original callback
+	// identity, but keep different display revisions separate in the topology.
+	nameKey     string
 	QUICBlock   bool                 `json:"quic_block,omitempty"`
 	Name        string               `json:"name"`
 	Explanation string               `json:"explanation"`
@@ -51,10 +55,7 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			break
 		}
 	}
-	var legacyRuleTags map[int]string
-	if !hasExplicitRuleTag {
-		legacyRuleTags = a.inferLegacyEngineRuleTags(engine)
-	}
+	identities := a.matchEngineRuleIdentities(engine, hasExplicitRuleTag)
 	for i, value := range engineRules {
 		rule := obj(value)
 		callback := str(obj(rule["webhook"])["url"])
@@ -68,7 +69,7 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			continue
 		}
 		// Verify the callback identifies this exact selector and priority.
-		selector := clone(rule)
+		selector := maps.Clone(rule)
 		delete(selector, "webhook")
 		if dnsPolicyFingerprint(M{"index": i + 1, "rule": selector}) != parts[1] {
 			continue
@@ -123,11 +124,10 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			kind = "组合条件"
 		}
 		rawPriorityTag := strings.TrimSpace(str(rule["ruleTag"]))
+		identity := identities[i]
+		rawPriorityTag = firstNonempty(rawPriorityTag, identity.tag)
 		derived := strings.HasSuffix(rawPriorityTag, ".quic")
 		priorityTag := rawPriorityTag
-		if priorityTag == "" && legacyRuleTags != nil {
-			priorityTag = legacyRuleTags[i]
-		}
 		priorityTag = strings.TrimSuffix(priorityTag, ".quic")
 		if strings.HasPrefix(priorityTag, "legacy.default.") {
 			priorityTag = "default"
@@ -138,7 +138,7 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		nameAction := action
 		if derived && i+1 < len(engineRules) {
 			parent := obj(engineRules[i+1])
-			parentTag := strings.TrimSuffix(strings.TrimSpace(str(parent["ruleTag"])), ".quic")
+			parentTag := firstNonempty(strings.TrimSpace(str(parent["ruleTag"])), identities[i+1].tag)
 			if parentTag == priorityTag {
 				protocols := stringSlice(rule["protocol"])
 				snapshot.QUICBlock = tag == "out-block" && str(rule["network"]) == "udp" && len(protocols) == 1 && protocols[0] == "quic"
@@ -155,10 +155,10 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			}
 		}
 		baseName := kind + nameAction
-		// A QUIC blocking rule is a derived execution of the same concrete
-		// rule. Keep the original rule name so the list identifies the rule
-		// that matched; the final blocked action is represented by the status
-		// color and snapshot action instead of duplicating the position/name.
+		if identity.name != "" && (!derived || snapshot.QUICBlock) {
+			baseName = identity.name
+			snapshot.nameKey = dnsPolicyFingerprint(M{"name": baseName})
+		}
 		if priorityTag != "" {
 			snapshot.Name = priorityTag + " · " + baseName
 		} else {
@@ -219,24 +219,21 @@ func isUnconditionalTunFallback(rule M) bool {
 }
 
 func stripRuleMetadata(rule M) M {
-	clean := clone(rule)
+	clean := maps.Clone(rule)
 	delete(clean, "webhook")
 	delete(clean, "ruleTag")
 	return clean
 }
 
-// For pre-v0.9.268 engine.json files that do not yet embed ruleTag, recover exact
-// UI priority tags if and only if the current config compiles to the exact same
-// sequence of tun routing rule selectors. Never guesses on drift.
-func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
+type proxyRuleIdentity struct {
+	tag, name string
+}
+
+// The core carries selectors and priority tags, not the editor's names.
+// Reconstruct the applied TUN projection once per snapshot. Only an exact
+// ordered match can supply names. For pre-v0.9.268 builds also recover tags.
+func (a *App) matchEngineRuleIdentities(engine M, tagged bool) map[int]proxyRuleIdentity {
 	if a == nil {
-		return nil
-	}
-	a.mu.RLock()
-	cfg := clone(a.cfg)
-	active := a.active
-	a.mu.RUnlock()
-	if len(cfg) == 0 {
 		return nil
 	}
 	type indexedRule struct {
@@ -253,13 +250,31 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 	if len(actualTun) == 0 {
 		return nil
 	}
-	resolved, err := a.resolveGeoRules(cfg, activeRules(cfg))
+	// Reuse the limited routing projection, never clone native outbounds.
+	a.mu.RLock()
+	cfg := dnsCompileConfig(a.cfg)
+	cfg["block_proxy_quic"] = a.cfg["block_proxy_quic"]
+	cfg["geo_strategy"] = configuredGeoStrategy(a.cfg)
+	active, selected := a.active, str(a.cfg["selected"])
+	a.mu.RUnlock()
+	plan := compileRoutingPlan(cfg)
+	resolved, err := a.resolveGeoRules(cfg, plan.rows)
 	if err != nil {
 		return nil
 	}
 	dnsServers, err := directDNSServers(cfg)
 	if err != nil {
 		return nil
+	}
+	names := map[string]string{}
+	if len(plan.private) > 0 {
+		names["P2"] = "私有域名直连"
+	}
+	for i, v := range plan.rows {
+		r := obj(v)
+		if yes(r["enabled"]) && r["network"] != "icmp" && r["layer"] != "fallback" {
+			names[rulePriority(r, i, plan.first)] = firstNonempty(strings.TrimSpace(str(r["name"])), strings.TrimSpace(str(r["remark"])))
+		}
 	}
 	candidates := []string{}
 	addCandidate := func(s string) {
@@ -275,7 +290,7 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 		candidates = append(candidates, s)
 	}
 	addCandidate(active)
-	addCandidate(str(cfg["selected"]))
+	addCandidate(selected)
 	for _, item := range actualTun {
 		tag := str(item.rule["outboundTag"])
 		if strings.HasPrefix(tag, "out-") && tag != "out-direct" && tag != "out-block" && tag != "out-warp" {
@@ -285,17 +300,17 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 	outs := arr(engine["outbounds"])
 	available := enabledRuleNodes(cfg)
 	for _, selected := range candidates {
-		expected, err := a.compileTunRules(compileRoutingPlan(cfg), cfg, resolved, dnsServers, selected, available, outs, nil)
+		expected, err := a.compileTunRules(plan, cfg, resolved, dnsServers, selected, available, outs, nil)
 		if err != nil {
 			return nil
 		}
 		if len(expected) == 0 {
 			continue
 		}
-		out := map[int]string{}
+		out := map[int]proxyRuleIdentity{}
 		matchLen := len(actualTun)
-		if len(actualTun) == len(expected)+1 && isUnconditionalTunFallback(actualTun[len(actualTun)-1].rule) {
-			out[actualTun[len(actualTun)-1].idx] = "default"
+		if !tagged && len(actualTun) == len(expected)+1 && isUnconditionalTunFallback(actualTun[len(actualTun)-1].rule) {
+			out[actualTun[len(actualTun)-1].idx] = proxyRuleIdentity{tag: "default"}
 			matchLen = len(expected)
 		}
 		if matchLen != len(expected) {
@@ -303,12 +318,14 @@ func (a *App) inferLegacyEngineRuleTags(engine M) map[int]string {
 		}
 		exact := true
 		for k := 0; k < matchLen; k++ {
-			if dnsPolicyFingerprint(stripRuleMetadata(actualTun[k].rule)) != dnsPolicyFingerprint(stripRuleMetadata(obj(expected[k]))) {
+			tag := str(obj(expected[k])["ruleTag"])
+			if (tagged && str(actualTun[k].rule["ruleTag"]) != tag) ||
+				dnsPolicyFingerprint(stripRuleMetadata(actualTun[k].rule)) != dnsPolicyFingerprint(stripRuleMetadata(obj(expected[k]))) {
 				exact = false
 				break
 			}
-			if tag := str(obj(expected[k])["ruleTag"]); tag != "" {
-				out[actualTun[k].idx] = tag
+			if tag != "" {
+				out[actualTun[k].idx] = proxyRuleIdentity{tag: tag, name: names[strings.TrimSuffix(tag, ".quic")]}
 			}
 		}
 		if exact {

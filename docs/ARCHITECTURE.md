@@ -1,14 +1,14 @@
 # FoXray Gateway 产品架构
 
-适用版本 **v1.0.3**。从[部署手册](../install_v1.0.3_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.3_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
+适用版本 **v1.0.4**。从[部署手册](../install_v1.0.4_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.4_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
 
 ## 发布与运行边界
 
-- `build_release_v1.0.3.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
-- `install_v1.0.3.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
+- `build_release_v1.0.4.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
+- `install_v1.0.4.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
 - 管理网页通过 GitHub 最新正式发行的版本、资产名及 SHA256 校验更新包。脚本路径使用本地 ZIP 和摘要，配套 DNS 迁移模块与检查点。两条路径不应并行执行。
 
-## 管理页首次加载（v1.0.3）
+## 管理页首次加载（v1.0.4）
 
 ```mermaid
 flowchart LR
@@ -115,7 +115,7 @@ v0.9.300 的 GFW [模板](../frontend/src/v2rayng_presets.json)显式指定两�
 
 1. [管理端](../backend/internal/gateway/xray_settings.go)串行处理变更，合并已有配置，检查节点、规则集和 Geo 标签。[规则集](../backend/internal/gateway/rule_sets.go)确定启用顺序、显示优先级和默认动作。[分流编译器](../backend/internal/gateway/routing_plan.go)统一规则顺序、排除、优先级与默认动作。DNS、Xray 与仅 WARP 模式按各自能力投影。
 2. [核心生成器](../backend/internal/gateway/proxy.go)插入探测及智能 DNS 入口，解析规则出口，在对应代理规则前插入更窄的 QUIC 阻断条件。主体使用 P 编号，派生标识加 `.quic`。旧版 IPv4 兜底用 `legacy.default.<序号>` 保留原范围。最终默认动作由生成器决定。IPIfNonMatch 要保留解析后二次匹配，解析失败时首出站与默认动作一致。
-3. [回调](../backend/internal/gateway/routing_webhook.go)仅附加观测信息。策略摘要和规则指纹标识当次配置下的事件。显示顺序变化后，历史归因使用决策当时的快照。预检检查标识和出站引用，再运行真实 Xray 配置测试。通过后准备 DNS 监听、旁路和核心。核心重启或 TUN 检查失败会尝试恢复旧文件和运行状态。
+3. [回调](../backend/internal/gateway/routing_webhook.go)仅附加观测信息。策略摘要和规则指纹标识当次配置下的事件。v1.0.4 的 [代理规则快照](../backend/internal/gateway/proxy_rule_snapshot.go)在核心或规则配置更新后核对完整 TUN 选择器序列、优先级及出站，核对成功才关联配置名称。派生 QUIC 沿用父名称，实际动作独立。仅改名不会改变核心回调，拓扑节点另用名称摘要隔离新旧记录；已记录事件不回查现有规则。预检检查标识和出站引用，再运行真实 Xray 配置测试。通过后准备 DNS 监听、旁路和核心。核心重启或 TUN 检查失败会尝试恢复旧文件和运行状态。
 4. 启用接管、保存配置并同步 DNS。已通过代理控制流程提交的配置无需外层再次提交。[DNS 控制器](../backend/internal/gateway/dns_manager.go)按策略摘要 prepare、commit 或 refresh，失败时尝试 abort，核验摘要与监听。各服务分别生效，排障需要检查实际核心、接管和 DNS 三者。
 
 ## DNS 选择与业务流量
@@ -169,7 +169,7 @@ flowchart LR
 - [实时窗口](../backend/internal/gateway/proxy_observations.go)按连接键及可用的 conntrack ID 区分连接，首次关联优先使用已知首次时间，缺失时取首轮最后报文时间。后续证据可原位补齐保留行，保持原标识和时间。唯一核心事件与隧道关联后合并重复观测，多个候选保留待确认。回调关联窗口为 15 秒。缺失跟踪 ID 时无法排除同一元组快速复用。
 - [顶栏用户菜单](../frontend/src/management_security.tsx)读取管理会话已有用户名，复用[操作菜单](../frontend/src/action_menu.tsx)与页面导航。外部主页和反馈链接固定指向公开项目，不携带会话或配置。关闭认证时隐藏菜单。
 
-### v1.0.3 实时拓扑归因
+### v1.0.4 实时拓扑归因
 
 - 代理查询支持 scope=business（默认）、system 和 all。先选范围，再按搜索、列条件、节点过滤，聚合路径与质量后分页。范围是视图缓存键的一部分。访问本机归入系统，局域网转发保留在业务；规则/域名另排除局域网转发。入口按业务记录，出口按排除阻断后的业务记录，仅实际观察计入分子。无样本展示“—”。连接统计与历史库不受此视图切换影响。
 - WireGuard IPv4 TCP/UDP：经原方向 FORWARD 的元组，在 POSTROUTING 排除 DNAT，追加实际 oifname 至独立 60 秒、4096 项动态集合。只补充已有字节记录；启用失败不改变字节计数。唯一出接口匹配网关 LAN 接口、目的属于配置网段和该接口当前前缀且无冲突，才确认局域网直连。用唯一 conntrack 反向元组恢复 SNAT。旧计数器没有 60 秒内活动时不在重启后重放。
@@ -180,13 +180,13 @@ flowchart LR
 - 已校验的核心规则快照以事件时的标识、条件及相邻父规则确认 QUIC 派生阻断。规则节点 `action` 按快照说明实际动作，详情 `quic_block` 标记派生阻断，不重编译或改写用户规则。
 - Xray 的路由事件由核心回调写入；WireGuard、WARP 随连接监控采样。代理页首个自动刷新在隧道采集可用且采集间隔为刷新间隔整数倍时，按同一响应的服务器时间差尽量对齐采样完成后约 300 ms，此后保持配置间隔。隐藏时停止自动查询，重新可见时立即读取。位置与连线不变时复用几何数据，尺寸变化仍重新测量。
 
-#### v1.0.3 系统服务与统一详情
+#### v1.0.4 系统服务与统一详情
 
 - `connections.go` → `confirmWireGuardInputs` → `classifyWireGuard`：复用当批主机接口地址快照；无 WARP 上下文时，仅需核对本机目标或定向广播时按批读取。限 WireGuard 原方向 UDP 入站。按入口接口和 IPv4 前缀（/1～/30）核对网段广播及源地址，或匹配受限广播 UDP 137/138；mDNS、LLMNR、SSDP 使用指定组播地址和端口。排除已知转发、方向冲突、地址转换冲突与实测出口。优先匹配本机单播；发现流量仅在有未经过 DNAT 的 INPUT 证据时标「无」出口。后续更强的转发证据可更新原事件，保留时间和 ID。
 - `systemFlow` → `proxyDomainState` → 质量与拓扑：系统流量「系统服务」以具体服务名分组，支持 `domain_state=service`；排除业务指标。不采集载荷，不推断应用进程，不影响转发、监听、连接计量和历史库。
 - DNS 与代理各自按记录 ID 获取一次详情，`ObservationDetails` 复用事件时快照、说明及可复制字段。行菜单只有一个查看入口，规则名直接定位「分流依据」。展开域名识别依据和规则条件不追加请求，不使用现行策略补算历史。无需业务规则时说明识别依据。
 
-### v1.0.3 监控数据流
+### v1.0.4 监控数据流
 
 ```mermaid
 flowchart LR

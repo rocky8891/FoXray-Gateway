@@ -62,9 +62,11 @@ type proxyObservationStore struct {
 	domainMu        sync.Mutex
 	domainEnriching bool
 	engine          proxyEngineSnapshot
+	namesChanged    time.Time
 }
 type proxyEngineSnapshot struct {
 	engineStamp   time.Time
+	namesChanged  time.Time
 	engineVersion string
 	outbounds     map[string]proxyOutboundSnapshot
 	rules         map[string]*proxyRuleSnapshot
@@ -117,6 +119,14 @@ func (s *proxyObservationStore) addLocked(row proxyObservation, at time.Time) {
 }
 func (r proxyObservation) observationTimestamp() float64 { return r.Time }
 
+// Called under App.mu when the active routing configuration changes. A
+// rename does not change engine.json, so its mtime alone is insufficient.
+func (s *proxyObservationStore) invalidateNames() {
+	s.mu.Lock()
+	s.namesChanged = time.Now()
+	s.mu.Unlock()
+}
+
 // Only engine metadata refreshes serialize here. Disk reads and compiling
 // immutable rule snapshots do not hold either the application or window lock.
 func (a *App) proxyEngineForEvent(generation uint64) proxyEngineSnapshot {
@@ -128,7 +138,7 @@ func (a *App) proxyEngineForEvent(generation uint64) proxyEngineSnapshot {
 		s.mu.Unlock()
 		return proxyEngineSnapshot{}
 	}
-	snapshot := s.engine
+	snapshot, namesChanged := s.engine, s.namesChanged
 	s.mu.Unlock()
 	enginePath := filepath.Join(a.base, "engine.json")
 	stat, statErr := os.Stat(enginePath)
@@ -138,7 +148,8 @@ func (a *App) proxyEngineForEvent(generation uint64) proxyEngineSnapshot {
 		snapshot.engineVersion = ""
 		snapshot.engineStamp = time.Time{}
 	}
-	if statErr == nil && !stat.ModTime().Equal(snapshot.engineStamp) {
+	if statErr == nil && (!stat.ModTime().Equal(snapshot.engineStamp) || snapshot.namesChanged != namesChanged) {
+		snapshot.namesChanged = namesChanged
 		snapshot.outbounds = nil
 		snapshot.rules = nil
 		snapshot.engineVersion = ""
@@ -169,7 +180,7 @@ func (a *App) proxyEngineForEvent(generation uint64) proxyEngineSnapshot {
 	}
 
 	s.mu.Lock()
-	if !s.disabled && generation == s.generation {
+	if !s.disabled && generation == s.generation && namesChanged == s.namesChanged {
 		s.engine = snapshot
 	}
 	s.mu.Unlock()
@@ -243,7 +254,9 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	if e.RuleID != "" && version != "" {
 		rule = "核心规则 " + e.RuleID
 		basis += "规则标识与配置版本来自核心事件的专属回调地址。"
-		if engine.engineStamp.Unix() <= e.Timestamp && version == engine.engineVersion {
+		if engine.engineStamp.Unix() <= e.Timestamp && version == engine.engineVersion &&
+			engine.namesChanged == s.namesChanged && e.Timestamp >= s.namesChanged.Unix() &&
+			(e.receivedAt == 0 || e.receivedAt >= s.namesChanged.UnixNano()) {
 			ruleSnapshot = engine.rules[version+"/"+e.RuleID]
 		}
 		if ruleSnapshot != nil {
@@ -578,6 +591,10 @@ func proxyDecision(r proxyObservation) (string, string) {
 	} else if strings.HasPrefix(r.OutboundTag, "out-") && r.Outbound != "未确认" {
 		action = "proxy"
 	}
+	// A verified editor name may itself include dots or text like 第 N 条.
+	if r.RuleSnapshot != nil && r.RuleSnapshot.nameKey != "" {
+		return r.RuleSnapshot.Name, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
+	}
 	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(r.Rule), r.Rule, r.RuleStatus, action, r.Result)
 	return ruleLabel, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
 }
@@ -586,7 +603,11 @@ func proxyExit(r proxyObservation) string { return strings.TrimSuffix(r.Exit, "�
 // IDs must refer to the event-time snapshot, even when two rules share a label.
 func proxyRuleKey(r *proxyObservation) string {
 	if r.RuleID != "" && r.RuleID != "unknown" {
-		return r.PolicyVersion + "|" + r.RuleID
+		key := r.PolicyVersion + "|" + r.RuleID
+		if r.RuleSnapshot != nil && r.RuleSnapshot.nameKey != "" {
+			key += "|" + r.RuleSnapshot.nameKey
+		}
+		return key
 	}
 	return r.PolicyVersion + "|" + r.Decision
 }

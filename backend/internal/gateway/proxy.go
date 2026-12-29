@@ -718,6 +718,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	a.mu.Lock()
 	c["fallback_active"] = false
 	a.cfg = c
+	a.proxyObservations.invalidateNames()
 	a.applied = yes(c["enabled"])
 	a.active = target
 	a.recoveryIssue = ""
@@ -745,6 +746,7 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 		}
 		a.mu.Lock()
 		a.cfg, a.active, a.lastSwitch = oldConfig, oldActive, oldSwitch
+		a.proxyObservations.invalidateNames()
 		a.applied, a.recoveryIssue = oldApplied, oldIssue
 		if rollbackErr != nil {
 			a.applied = false
