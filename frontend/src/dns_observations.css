@@ -52,7 +52,12 @@
 .dns-live-detail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 12px; }
 .dns-live-detail>div { min-width:0; }
 .dns-live-detail dt { font-size:12px; color:var(--muted); }
-.dns-live-detail dd { margin:4px 0 0; overflow-wrap:anywhere; }
+.dns-live-detail dd { margin:4px 0 0; overflow-wrap:anywhere; white-space:pre-wrap; font-size:13px; line-height:22px; }
+.observation-evidence { border-top:1px solid var(--line); padding-top:var(--group-gap); scroll-margin-block-start:120px; }
+.observation-evidence > summary { font-size:14px; font-weight:600; }
+@media(max-width:700px) { .observation-evidence { scroll-margin-block-start:220px; } }
+.observation-evidence > .dns-live-detail { margin:0; }
+.observation-evidence > .dns-live-detail > div:only-child { grid-column:1/-1; }
 .dns-live-answers { white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(max-width:1050px) { .dns-live-topology { gap:24px; } }
 @media(max-width:700px) { .dns-live-topology { grid-template-columns:minmax(0,1fr); gap:32px; } .dns-live-stage { gap:8px; } .dns-live-stage>.small { align-self:center; padding-inline:6px; background:var(--card); border-radius:var(--radius); } .dns-live-nodes { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; height:auto; padding-top:0; } #root .dns-live-node { width:min(100%,230px); flex:1 1 130px; } .dns-live-detail { grid-template-columns:minmax(0,1fr); } }

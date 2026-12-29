@@ -112,7 +112,7 @@ type App struct {
 	lastCandidate                           string
 	candidateStreak                         int
 	started                                 sync.Once
-	stateJSON                               atomic.Value
+	stateJSON                               atomic.Pointer[stateResponse]
 	snapshotAt                              atomic.Int64
 	scoutBudgetMu                           sync.Mutex
 	topologyDiagnosticMu                    sync.Mutex
@@ -675,7 +675,7 @@ func (a *App) buildSnapshot(force bool) {
 	}
 	b, e := json.Marshal(a.state())
 	if e == nil {
-		a.stateJSON.Store(b)
+		a.stateJSON.Store(&stateResponse{raw: b})
 		a.snapshotAt.Store(time.Now().UnixMilli())
 	}
 }

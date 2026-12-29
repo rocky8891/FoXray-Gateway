@@ -98,21 +98,24 @@ function StatusIcon({ status }: { status: string }) {
   );
 }
 export function Tasks({
+  ready,
   notice,
   onClear,
   onWarningChange,
 }: {
+  ready: boolean;
   notice: OperationNotice | null;
   onClear: () => void;
   onWarningChange?: (message: string) => void;
 }) {
-  const resource = useResource<{ tasks: Task[] }>("/api/tasks", 2000);
+  const [open, setOpen] = useState(false);
+  const enabled = ready || open || !!notice;
+  const resource = useResource<{ tasks: Task[] }>("/api/tasks", 2000, enabled);
   const tasks = (resource.data?.tasks || []).filter(visibleTask);
   useEffect(() => {
     completeConfigurationTasks(resource.data?.tasks || []);
   }, [resource.data]);
-  const [open, setOpen] = useState(false),
-    [tab, setTab] = useState<"current" | "history">("history"),
+  const [tab, setTab] = useState<"current" | "history">("history"),
     [page, setPage] = useState(0);
   const [linked,setLinked]=useState("");
   const [detail, setDetail] = useState<Detail | null>(null),
@@ -144,7 +147,7 @@ export function Tasks({
     [loading, setLoading] = useState(false),
     [failure, setFailure] = useState("");
   const [pageSize, setPageSize] = useState(() => (innerHeight < 650 ? 3 : 5));
-  const { isRead, markRead, saving } = useReadState();
+  const { isRead, markRead, saving } = useReadState(enabled);
   const [failuresOnly, setFailuresOnly] = useState(false);
   const taskRead = (t: Task) => isRead(taskReadKeys(t), t.read);
   const showFailures = () => {

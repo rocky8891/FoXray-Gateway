@@ -67,7 +67,7 @@ func validateObservationQuery(q url.Values, fields []string) error {
 			return fmt.Errorf("流量范围无效")
 		}
 		if key == "domain_state" {
-			if len(values) != 1 || !slices.Contains([]string{"identified", "dns", "unidentified", "rule_missing", "association_unconfirmed", "default_direct", "blocked", "local", "system", "tunnel", "lan"}, values[0]) {
+			if len(values) != 1 || !slices.Contains([]string{"identified", "dns", "unidentified", "rule_missing", "association_unconfirmed", "default_direct", "blocked", "local", "service", "system", "tunnel", "lan"}, values[0]) {
 				return fmt.Errorf("域名状态筛选值无效")
 			}
 		}
@@ -272,6 +272,8 @@ func proxyObservationValues(r proxyObservation) M {
 
 func proxyDomainState(r proxyObservation) string {
 	switch {
+	case r.FlowClass == systemService:
+		return "service"
 	case r.FlowClass == "访问本机":
 		return "local"
 	case r.FlowClass == "局域网转发":

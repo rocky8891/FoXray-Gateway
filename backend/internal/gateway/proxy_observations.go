@@ -520,7 +520,7 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 			}
 		}
 		if old != nil {
-			if (obs.evidence > old.evidence || (obs.evidence == proofDirection && obs.FlowClass == "客户端转发" && old.FlowClass == "隧道入站")) && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
+			if obs.evidence > old.evidence && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
 				normalizeProxyObservationStatuses(&obs)
 				obs.ID, obs.Time = old.ID, old.Time
 				*old = obs
@@ -556,6 +556,8 @@ func proxyDecision(r proxyObservation) (string, string) {
 	switch {
 	case r.FlowClass == "局域网转发":
 		return "局域网直连", "direct"
+	case r.FlowClass == systemService:
+		return r.Rule, "neutral"
 	case systemFlow(r.FlowClass):
 		return r.FlowClass, "neutral"
 	case r.Rule == "多个候选，未确认":

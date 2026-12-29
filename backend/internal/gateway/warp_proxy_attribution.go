@@ -26,6 +26,7 @@ type warpSNATRecord struct {
 
 type warpAttributionContext struct {
 	hostLocalIPs      map[string]bool
+	hostBroadcasts    interfaceBroadcasts
 	warpLocalIPs      map[string]bool
 	warpHostIPs       map[string]bool
 	xraySockets       map[string]bool
@@ -83,6 +84,12 @@ func extractAddrIP(addr string) string {
 }
 
 func parseIPAddrJSON(raw string, devices ...string) map[string]bool {
+	return parseLinkAddresses(raw, nil, devices...)
+}
+
+// Reuse the same ip -j addr snapshot for local addresses and directed broadcasts.
+// WireGuard links can have a prefix without an explicit "broadcast" field.
+func parseLinkAddresses(raw string, broadcasts interfaceBroadcasts, devices ...string) map[string]bool {
 	out := map[string]bool{}
 	if strings.TrimSpace(raw) == "" {
 		return out
@@ -96,8 +103,8 @@ func parseIPAddrJSON(raw string, devices ...string) map[string]bool {
 	var links []struct {
 		Ifname   string `json:"ifname"`
 		AddrInfo []struct {
-			Local string `json:"local"`
-			Scope string `json:"scope"`
+			Local     string `json:"local"`
+			PrefixLen int    `json:"prefixlen"`
 		} `json:"addr_info"`
 	}
 	if json.Unmarshal([]byte(raw), &links) != nil {
@@ -113,6 +120,15 @@ func parseIPAddrJSON(raw string, devices ...string) map[string]bool {
 				continue
 			}
 			out[ip.String()] = true
+			if broadcasts != nil && link.Ifname != "" && ip.To4() != nil && info.PrefixLen > 0 && info.PrefixLen <= 30 {
+				mask := net.CIDRMask(info.PrefixLen, 32)
+				network := ip.To4().Mask(mask)
+				var dst [4]byte
+				for i := range dst {
+					dst[i] = network[i] | ^mask[i]
+				}
+				broadcasts[broadcastKey{link.Ifname, net.IP(dst[:]).String()}] = &net.IPNet{IP: network, Mask: mask}
+			}
 		}
 	}
 	return out
@@ -449,7 +465,8 @@ func (m *ConnectionMonitor) collectWarpAttribution(ctx context.Context, xraySock
 	}
 	if raw, err := m.command(ctx, "ip", "-j", "addr", "show"); err == nil {
 		attr.warpHostIPs = parseIPAddrJSON(raw, "CloudflareWARP")
-		attr.hostLocalIPs = parseIPAddrJSON(raw)
+		attr.hostBroadcasts = make(interfaceBroadcasts)
+		attr.hostLocalIPs = parseLinkAddresses(raw, attr.hostBroadcasts)
 	}
 	if raw, err := m.command(ctx, "nft", "-j", "list", "table", "ip", warpHostTable); err == nil {
 		attr.warpHostActive = true

@@ -265,10 +265,8 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.migrationCheck())
 	case path == "/api/state":
 		a.buildSnapshot(false)
-		if b, ok := a.stateJSON.Load().([]byte); ok {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = w.Write(b)
+		if snapshot := a.stateJSON.Load(); snapshot != nil {
+			snapshot.write(w, r)
 		} else {
 			writeResponse(w, 200, a.state())
 		}

@@ -849,7 +849,7 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - 基准：v0.9.327 的源码树。复核 `backend/internal/gateway/manager_upgrade.go` 的 `trustedManagerAsset` 与 `verifyManagerArchive`、`updates.go` 的三段式版本匹配、安装器的服务联动、升级器的双链接和失败回退路径。管理端按 `FoXray-Gateway-v1.0.0-linux-amd64.zip` 取运行包，源码包不参与管理更新。
 - 删除独立依赖仓库构建与本地软件源安装分支。网络断联处理与备份还原仍各自独立。DNS 探针随前端构建内嵌，下载文件名与源码同版。WARP 辅助工具可精确识别上一系列受管片段，拒绝非受管修改。
-- 复验：执行[构建步骤](../build_release_v1.0.2_README.md)、安装预演、Python 归档与回退测试及独立 DNS 网络命名空间用例。WSL 缺少 NFT_SOCKET；真实防火墙检查使用 Linux CI。此次为发行整理，不代表已在生产机新装、升级或重启。
+- 复验：执行[构建步骤](../build_release_v1.0.3_README.md)、安装预演、Python 归档与回退测试及独立 DNS 网络命名空间用例。WSL 缺少 NFT_SOCKET；真实防火墙检查使用 Linux CI。此次为发行整理，不代表已在生产机新装、升级或重启。
 
 ## 2026-12-29 · v1.0.1 代理拓扑证据、归属与范围
 
@@ -870,3 +870,23 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - proxyObservationStore.view → proxy_live.tsx → DNSTopology：访问本机归系统，局域网转发仍归业务。先筛路径及快捷条件再构建节点和边；查询时间和最新匹配时间分离。切回可见页立即查询；隧道采样周期与刷新周期兼容时按服务器采样时间对齐首轮。未改变后台采集、历史记录及用户的刷新周期。
 - 复验：Go 全量测试通过。BenchmarkProxyTopologyRefresh（WSL，合成 10 万条，20 条分页，清除多视图缓存；选中路径、快捷筛选分别命中 4%）前后约 69.6 → 21.4 ms、157.0 → 28.1 ms，默认查询 315.2 → 171.9 ms；250 条默认查询 0.55 → 0.31 ms。为短时冷查询基准，非生产网络耗时或 P95。正式构建后用 FOXRAY_TOPOLOGY_ONLY=1 执行 tests/ui_regression_v1.0.2.cjs，验证 1440/768/390 px 摘要、悬浮分组、单级菜单、模拟参数、同名分支、可见性和采样对齐。六次相同拓扑手动刷新时，节点布局读取由 264 次降至 0，节点增减和容器变化仍需测量。原 5 秒自动刷新模拟距离下次采样 1 秒，第二次请求约 1.32 秒；实际采样抖动仍可能延后出图。
 - DNS 与代理共用 DNSTopology：取消高亮只修改当前记录选择；筛选节点按同一标识切换，节点缺失时保留解除入口。三档浏览器回归覆盖鼠标取消高亮，桌面另测同名节点解除筛选和 DNS 键盘取消。
+
+## 2026-12-29 · v1.0.2 开发修订：WireGuard 发现流量及拓扑详情（未部署）
+
+- 环境 1 11:58:06（北京时间）只读核对：截图目标是入口接口 /24 网段的实际广播地址。原先仅检查已分配的本机地址，广播未归入本机接收或其他已识别类别，落入隧道入站的缺规则分支。窗口 64 条，业务 45、系统 19；需规则的 15 条均已确认。截图事件已过期，未核实载荷、客户端进程或线上新逻辑。
+- connections.go → confirmWireGuardInputs → classifyWireGuard → proxyDecision / proxyQuality：从当批接口前缀和方向识别 UDP 广播、特定发现组播。系统服务不要求业务规则，普通单播、转发和证据冲突不得仅凭端口归类。仅观测入口时不虚构出口，转发证据可覆盖先前推断。复验 TestWireGuardSystemServiceScopeAndEvidence、TestWireGuardServiceBoundaries。
+- LiveLane 原先「域名识别依据」与「详情」调用相同函数，而规则视图替换了原详情。现由 ProxyDetail / DNSObservationDetail 共享 ObservationDetails，读事件快照，不重复请求。三档浏览器实测菜单、规则直达及焦点、复制、系统分类与筛选；DNS 另验缺快照提示、上游尝试和应答。
+- WSL Go 全量无缓存测试与 vet、正式前端构建、FOXRAY_TOPOLOGY_ONLY=1 的 UI 回归通过。浏览器使用合成数据，未改变生产服务。后续部署后需等待真实广播再次出现核对。
+
+## 2026-12-29 · v1.0.2 环境 1 普通刷新代理拓扑等待（只读定位）
+
+- 北京时间 12:15–12:22。环境 1 /api/health 版本 1.0.2，路由套接字 /status 窗口 284 条（业务 243、系统 41），7 次聚合读取 0.66～1.46 ms。此接口不等于拓扑 HTTP 请求。Edge 已登录页普通刷新：背景 /backgrounds/gradient.webp 约 3.3 MB，5.82 s；约 25.6 kB 的 /api/proxy/observations 5.71 s，plans、read-state、host-mode 同期 5.71～5.74 s。再次刷新时 session 44 ms、state 104 ms，背景已下载 1.3 MB 时上述四个请求均挂起且页面显示「正在读取」。正常后观测到拓扑轮询约 24～51 ms。仅查看请求列表的体积和时间，不导出登录态或报文。
+- main.tsx → applyPageBackground → afterFirstPaint：页面 load 后两帧及 idle 即开始取大图，低优先级不保证晚于管理会话和 state 之后才挂载的 ProxyLive → useResource。可见页挂载即发请求，tunnelRefreshDelay 只调整后续轮询。http.go 仅对 /assets/ 设长期缓存；HEAD 证实背景 3347650 B（3840×2160）的响应为 no-store，普通刷新也重下。
+- 对照：同机同一 HTTP/2 连接，流窗口 6 MiB、连接窗口 15 MiB，预览图 824 B 时健康检查 8～12 ms，完整图 5132 ms、其后 85 ms 发起的健康检查及未登录会话均 5046 ms；默认窗口并未出现相同幅度的排队。说明当前链路大响应可阻滞后续小响应，不能由此锁定物理限速原因或推广到所有客户端。
+- 正式包 web/ + Playwright 隔离复验：模拟登录、state、20 行拓扑；以同一 HTTP/2 连接公开健康检查响应作为拓扑返回前的等待条件，背景取现场公开静态文件。仅预览 → 原图 → 仅预览，首个加载提示至连线 DOM 出现为 70 → 4355 → 43 ms。原图从 125 到 4556 ms，小请求从 326 到 4559 ms。不是生产优化后的实测速率。建议先压缩并版本化缓存内置背景、首屏业务数据就绪后再加载，保留 API 与 HTML 的 no-store；验收普通刷新和空缓存。未修改运行代码或部署。
+
+## 2026-12-29 · v1.0.3 管理页首屏与状态快照
+
+- 版本化入口见 ARCHITECTURE.md。Vite 从 src/backgrounds 导入并内联预览，原 3840×2160 渐变、网格经 WebP 重编码，由 3,347,650 / 3,590,116 B 降至 54,682 / 62,962 B，尺寸不变。静态路径沿用 assets 缓存；不无限缓存固定名称。会话 → 全局 state → 当前 LiveLane 通过 first_content.ts 接续；不等待隐藏视图。保留网络确认的及时性。
+- app.go / http.go / state_response.go：按现有状态 JSON 快照复用 gzip，协商失败和小响应回原文，浏览器不存储动态状态。TestStateSnapshotNegotiatesEncodingAndInvalidates 与 TestHashedBackgroundCache 覆盖原文等价、更新失效、协商与缓存。
+- 复验：正式前端构建后执行 FOXRAY_TOPOLOGY_ONLY=1 的 tests/ui_regression_v1.0.3.cjs。阻塞两类模拟响应，验证接口未返回时没有高清请求、连线或错误先出现；另测停用、登录、日志页与 1440/768/390 px 详情。生产浏览器的首轮、普通刷新与状态传输需部署后单独复核，模拟结果不外推。

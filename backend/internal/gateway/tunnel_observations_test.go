@@ -89,6 +89,107 @@ func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing
 	}
 }
 
+func TestWireGuardSystemServiceScopeAndEvidence(t *testing.T) {
+	a, _ := fixture(t)
+	m := &ConnectionMonitor{app: a}
+	s := &a.proxyObservations
+	attr := &warpAttributionContext{hostBroadcasts: make(interfaceBroadcasts)}
+	attr.hostLocalIPs = parseLinkAddresses(`[{"ifname":"wg-home","addr_info":[{"local":"10.24.255.1","prefixlen":24}]}]`, attr.hostBroadcasts)
+	row := M{"id": "nbns", "module": "wireguard", "interface": "wg-home", "source": "10.24.255.2:137", "destination": "10.24.255.255:137", "protocol": "udp", "_tunnel_ingress": true}
+	collect := func() {
+		rows := []M{row}
+		m.confirmWireGuardInputs(t.Context(), rows, attr)
+		a.observeProxyConnections(rows, nil)
+	}
+	collect()
+	first := s.snapshot()[0]
+	if first.FlowClass != systemService || first.Exit != "未确认" || first.RuleStatus != "not_applicable" {
+		t.Fatal(first)
+	}
+	row["_tunnel_input"] = true
+	collect()
+	q := url.Values{"scope": {"system"}, "domain_state": {"service"}}
+	if err := validateObservationQuery(q, proxyObservationFields); err != nil {
+		t.Fatal(err)
+	}
+	view := s.view(q)
+	items := view["items"].([]proxyObservation)
+	if len(items) != 1 || items[0].ID != first.ID || items[0].Time != first.Time {
+		t.Fatal(items)
+	}
+	d := s.detail(first.ID)
+	if d.Rule != "NBNS 名称服务" || d.Decision != d.Rule || d.DecisionTone != "neutral" || d.Outbound != "局域网广播" || d.Exit != "无" || d.RuleID != "" || !strings.Contains(d.Basis, "推断") {
+		t.Fatal(d)
+	}
+	if s.view(nil)["total"] != 0 || s.view(url.Values{"scope": {"all"}, "domain_state": {"rule_missing"}})["total"] != 0 {
+		t.Fatal("system traffic leaked into business or missing filters")
+	}
+	quality := proxyQuality(s.snapshot())
+	if quality.Total != 1 || quality.Business != 0 || quality.RuleMissing != 0 || quality.Eligible != 0 || quality.ExitEligible != 0 {
+		t.Fatal(quality)
+	}
+	if v := s.view(url.Values{"scope": {"all"}, "node": {items[0].RuleNode}}); v["total"] != 1 || items[0].RuleNode != "rule:|NBNS 名称服务" {
+		t.Fatal(v)
+	}
+
+	// A later FORWARD observation outranks even a local multicast copy.
+	row["_tunnel_forwarded"] = true
+	collect()
+	if updated := s.detail(first.ID); updated.FlowClass != "客户端转发" || updated.RuleStatus != "missing" || s.view(q)["total"] != 0 || s.view(nil)["total"] != 1 {
+		t.Fatal(updated)
+	}
+}
+
+func TestWireGuardServiceBoundaries(t *testing.T) {
+	m := &ConnectionMonitor{}
+	attr := &warpAttributionContext{hostBroadcasts: make(interfaceBroadcasts)}
+	attr.hostLocalIPs = parseLinkAddresses(`[{"ifname":"wg0","addr_info":[{"local":"10.0.0.1","prefixlen":25}]},{"ifname":"wg1","addr_info":[{"local":"10.0.0.1","prefixlen":23}]},{"ifname":"wg2","addr_info":[{"local":"10.0.0.2","prefixlen":31}]}]`, attr.hostBroadcasts)
+	row := M{"module": "wireguard", "interface": "wg0", "source": "10.0.1.2:137", "destination": "10.0.0.127:137", "protocol": "udp", "_tunnel_ingress": true}
+	m.confirmWireGuardInputs(t.Context(), []M{row}, attr)
+	if yes(row["_wg_broadcast"]) {
+		t.Fatal("source outside ingress subnet")
+	}
+	row["source"] = "10.0.0.2:137"
+	m.confirmWireGuardInputs(t.Context(), []M{row}, attr)
+	if !yes(row["_wg_broadcast"]) {
+		t.Fatal("expected directed broadcast")
+	}
+	m.confirmWireGuardInputs(t.Context(), []M{row}, &warpAttributionContext{})
+	if yes(row["_wg_broadcast"]) {
+		t.Fatal("reused a previous address snapshot")
+	}
+	for _, tc := range []struct{ dev, dst, proto, flag, want string }{
+		{"wg0", "10.0.0.127:137", "udp", "", "NBNS 名称服务"},
+		{"wg0", "10.0.0.127:138", "udp", "", "NetBIOS 数据报"},
+		{"wg0", "255.255.255.255:137", "udp", "", "NBNS 名称服务"},
+		{"wg0", "224.0.0.251:5353", "udp", "", "mDNS 名称解析"},
+		{"wg0", "[ff02::1:3]:5355", "udp", "", "LLMNR 名称解析"},
+		{"wg0", "239.255.255.250:1900", "udp", "", "SSDP 设备发现"},
+		{"wg0", "10.0.0.127:137", "tcp", "", ""},
+		{"wg0", "10.0.0.127:443", "udp", "", ""},
+		{"wg0", "10.0.0.126:137", "udp", "", ""},
+		{"wg1", "10.0.0.127:137", "udp", "", ""},
+		{"wg1", "10.0.0.255:137", "udp", "", ""},
+		{"wg2", "10.0.0.3:137", "udp", "", ""},
+		{"wg0", "10.0.0.127:137", "udp", "_tunnel_forwarded", ""},
+		{"wg0", "10.0.0.127:137", "udp", "_tunnel_egress", ""},
+		{"wg0", "10.0.0.127:137", "udp", "_wg_conflict", ""},
+		{"wg0", "192.0.2.1:5353", "udp", "", ""},
+	} {
+		r := M{"module": "wireguard", "interface": tc.dev, "source": "10.0.0.2:137", "destination": tc.dst, "protocol": tc.proto, "_tunnel_ingress": true}
+		if tc.flag != "" {
+			r[tc.flag] = true
+		}
+		m.confirmWireGuardInputs(t.Context(), []M{r}, attr)
+		obs := proxyObservation{Protocol: tc.proto, Destination: tc.dst, Rule: "未采集"}
+		classifyWireGuard(&obs, r, tc.dev)
+		normalizeProxyObservationStatuses(&obs)
+		if (tc.want != "") != (obs.FlowClass == systemService) || (tc.want != "" && obs.Decision != tc.want) || (tc.want == "" && obs.RuleStatus != "missing") {
+			t.Fatalf("%+v: %+v", tc, obs)
+		}
+	}
+}
+
 func TestWarpDelayedProofAndReuse(t *testing.T) {
 	a, _ := fixture(t)
 	s := &a.proxyObservations

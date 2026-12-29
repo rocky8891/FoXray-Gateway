@@ -1,6 +1,6 @@
-# FoXray Gateway v1.0.2 帮助中心
+# FoXray Gateway v1.0.3 帮助中心
 
-[安装与首次登录](../install_v1.0.2_README.md) · [使用手册](USER_GUIDE.md) · [健康检查](OPERATIONS.md) · [升级与回退](../upgrade_v1.0.2_README.md)
+[安装与首次登录](../install_v1.0.3_README.md) · [使用手册](USER_GUIDE.md) · [健康检查](OPERATIONS.md) · [升级与回退](../upgrade_v1.0.3_README.md)
 
 ## 管理网页打不开
 

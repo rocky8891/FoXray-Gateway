@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +52,64 @@ func TestPastedChineseFullStopRedirectsToRoot(t *testing.T) {
 	app.ServeHTTP(w, r)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/" {
 		t.Fatal("pasted punctuation not normalized", w.Code)
+	}
+}
+
+func TestStateSnapshotNegotiatesEncodingAndInvalidates(t *testing.T) {
+	app := &App{}
+	for _, content := range []string{"small", strings.Repeat("a", 30000), strings.Repeat("b", 30000)} {
+		raw := "{\"value\":\"" + content + "\"}"
+		app.stateJSON.Store(&stateResponse{raw: []byte(raw)})
+		for _, encoding := range []string{"br, gzip;q=0.8", "gzip;q=0", "", "gzip"} {
+			app.snapshotAt.Store(time.Now().UnixMilli())
+			r := httptest.NewRequest("GET", "/api/state", nil)
+			r.Header.Set("Accept-Encoding", encoding)
+			w := httptest.NewRecorder()
+			app.getAPI(w, r)
+			h := w.Header()
+			if w.Code != 200 || h.Get("Cache-Control") != "no-store" || h.Get("Vary") != "Accept-Encoding" || h.Get("Content-Length") != strconv.Itoa(w.Body.Len()) {
+				t.Fatal(w.Code, h)
+			}
+			compressed := h.Get("Content-Encoding") == "gzip"
+			if compressed != (content != "small" && (encoding == "gzip" || encoding == "br, gzip;q=0.8")) {
+				t.Fatal("unexpected encoding", encoding, h)
+			}
+			var reader io.Reader = w.Body
+			if compressed {
+				if w.Body.Len() >= len(raw) {
+					t.Fatal("compression increased payload size")
+				}
+				z, err := gzip.NewReader(reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer z.Close()
+				reader = z
+			}
+			data, err := io.ReadAll(reader)
+			if err != nil || string(data) != raw {
+				t.Fatal("unexpected snapshot content", err)
+			}
+		}
+	}
+}
+
+func TestHashedBackgroundCache(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{ui: dir}
+	for name, body := range map[string]string{"gradient-old123.webp": "old", "gradient-new456.webp": "new"} {
+		if err := os.WriteFile(filepath.Join(dir, "assets", name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/assets/"+name, nil)
+		r.RemoteAddr = "192.168.1.10:5500"
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Body.String() != body {
+			t.Fatal(name, w.Code, w.Header())
+		}
 	}
 }

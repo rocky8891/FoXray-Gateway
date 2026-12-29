@@ -1,3 +1,8 @@
+import { firstContent } from "./first_content";
+import gradient from "./backgrounds/gradient.webp";
+import gradientPreview from "./backgrounds/gradient-preview.webp";
+import grid from "./backgrounds/grid.webp";
+import gridPreview from "./backgrounds/grid-preview.webp";
 import { useEffect, useState } from "react";
 import { ErrorLine, Field, PageHeader, Panel } from "./ui";
 import { SaveCard } from "./settings_save";
@@ -10,7 +15,8 @@ const presets = {
 };
 type Preset = keyof typeof presets;
 type Mode = Preset | "custom";
-const presetUrl = (name: Preset, preview = false) => `/backgrounds/${name}${preview ? "-preview" : ""}.webp`;
+const images = { gradient: [gradient, gradientPreview], grid: [grid, gridPreview] };
+const presetUrl = (name: Preset, preview = false) => images[name][preview ? 1 : 0];
 const isLegacy = (value: string) => /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
 
 function loadChoice(): { mode: Mode; legacy?: string } {
@@ -51,8 +57,17 @@ function afterFirstPaint(load: () => void) {
     if ("requestIdleCallback" in window) window.requestIdleCallback(load, { timeout: 1500 });
     else setTimeout(load, 0);
   }));
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
+  if (generation > 1) { schedule(); return; } // Explicit appearance change.
+  // Give both the state and the first topology query their normal timeout.
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    clearTimeout(fallback);
+    schedule();
+  };
+  const fallback = window.setTimeout(start, 26000);
+  void firstContent.then(start);
 }
 
 export function applyPageBackground(choice = loadChoice(), uploaded?: BackgroundFiles) {

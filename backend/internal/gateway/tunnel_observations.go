@@ -12,10 +12,40 @@ import (
 const (
 	proofAddress = iota + 1
 	proofDirection
+	proofDiscovery
+	proofDiscoveryInput
+	proofForward
 	proofSocket
 	proofDirect
 	proofFinal
 )
+
+type broadcastKey struct{ iface, destination string }
+type interfaceBroadcasts map[broadcastKey]*net.IPNet
+
+const systemService = "系统服务"
+
+// Only identify link-local discovery on the original WireGuard ingress.
+// A port number alone is not evidence of a broadcast or a service.
+func discoveryService(dst string, directed bool) (string, string) {
+	switch dst {
+	case "224.0.0.251:5353", "[ff02::fb]:5353":
+		return "mDNS 名称解析", "链路组播"
+	case "224.0.0.252:5355", "[ff02::1:3]:5355":
+		return "LLMNR 名称解析", "链路组播"
+	case "239.255.255.250:1900", "[ff02::c]:1900":
+		return "SSDP 设备发现", "局域网组播"
+	}
+	if directed || strings.HasPrefix(dst, "255.255.255.255:") {
+		switch {
+		case strings.HasSuffix(dst, ":137"):
+			return "NBNS 名称服务", "局域网广播"
+		case strings.HasSuffix(dst, ":138"):
+			return "NetBIOS 数据报", "局域网广播"
+		}
+	}
+	return "", ""
+}
 
 // INPUT also sees broadcasts and transparently intercepted packets. Match
 // the original destination against assigned addresses once per batch.
@@ -26,7 +56,13 @@ func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M
 	var topo Topology
 	checked := false
 	for _, r := range rows {
-		if r["module"] != "wireguard" || yes(r["_deferred"]) || !yes(r["_tunnel_forwarded"]) || str(r["_wg_exit"]) == "" {
+		if r["module"] != "wireguard" || yes(r["_deferred"]) {
+			continue
+		}
+		delete(r, "_wg_broadcast")
+		delete(r, "_local_destination")
+		delete(r, "_wg_lan")
+		if !yes(r["_tunnel_forwarded"]) || str(r["_wg_exit"]) == "" {
 			continue
 		}
 		if !checked {
@@ -39,14 +75,22 @@ func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M
 		r["_wg_lan"] = wireGuardLAN(r, topo, networks)
 	}
 	var addresses map[string]bool
+	var broadcasts interfaceBroadcasts
 	if warp != nil {
-		addresses = warp.hostLocalIPs
+		addresses, broadcasts = warp.hostLocalIPs, warp.hostBroadcasts
 		if addresses == nil {
 			return
 		}
 	}
 	for _, r := range rows {
-		if r["module"] != "wireguard" || yes(r["_deferred"]) || !yes(r["_tunnel_input"]) {
+		if r["module"] != "wireguard" || yes(r["_deferred"]) {
+			continue
+		}
+		dst := str(r["destination"])
+		checkBroadcast := yes(r["_tunnel_ingress"]) && str(r["protocol"]) == "udp" &&
+			!yes(r["_tunnel_forwarded"]) && !yes(r["_tunnel_egress"]) && !strings.HasPrefix(dst, "255.255.255.255:") &&
+			(strings.HasSuffix(dst, ":137") || strings.HasSuffix(dst, ":138"))
+		if !yes(r["_tunnel_input"]) && !checkBroadcast {
 			continue
 		}
 		if addresses == nil {
@@ -54,9 +98,15 @@ func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M
 			if err != nil {
 				return
 			}
-			addresses = parseIPAddrJSON(raw)
+			broadcasts = make(interfaceBroadcasts)
+			addresses = parseLinkAddresses(raw, broadcasts)
 		}
-		r["_local_destination"] = addresses[extractAddrIP(str(r["destination"]))]
+		ip := extractAddrIP(dst)
+		r["_local_destination"] = addresses[ip]
+		if subnet := broadcasts[broadcastKey{str(r["interface"]), ip}]; subnet != nil && !addresses[ip] {
+			src := net.ParseIP(extractAddrIP(str(r["source"])))
+			r["_wg_broadcast"] = src.IsGlobalUnicast() && subnet.Contains(src) && !src.Equal(subnet.IP) && src.String() != ip
+		}
 	}
 }
 
@@ -99,7 +149,7 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 	obs.Entry, obs.FlowClass = "WireGuard / "+iface, "隧道入站"
 	obs.Basis = "原始方向报文从 " + iface + " 进入。回包不作为实际出口。"
 	if forwarded {
-		obs.FlowClass = "客户端转发"
+		obs.FlowClass, obs.evidence = "客户端转发", proofForward
 		if yes(r["_wg_lan"]) && !input && str(r["_wg_exit"]) != "" {
 			obs.FlowClass, obs.Rule, obs.Outbound, obs.Exit, obs.ExitExpected = "局域网转发", "局域网直连", "直连", str(r["_wg_exit"]), false
 			obs.TranslatedSource = str(r["_wg_snat"])
@@ -115,6 +165,15 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 		obs.FlowClass, obs.Exit, obs.ExitExpected = "访问本机", proxyNoExit, false
 		obs.Rule, obs.Outbound, obs.evidence = "不适用", "本机服务", proofFinal
 		obs.Basis = "原始报文从 " + iface + " 进入本机 INPUT 链，目标为网关本机地址，未发生目标地址转换。仅确认本机接收路径，服务是否响应需另行核实。"
+	} else if obs.Protocol == "udp" && !yes(r["_wg_conflict"]) && str(r["_wg_exit"]) == "" {
+		if service, target := discoveryService(obs.Destination, yes(r["_wg_broadcast"])); service != "" {
+			obs.FlowClass, obs.Rule, obs.Outbound, obs.evidence = systemService, service, target, proofDiscovery
+			obs.Basis += "依据 UDP 目标地址、端口和广播或组播范围推断为" + service + "，未检查报文内容或客户端进程。"
+			if input {
+				obs.Exit, obs.ExitExpected, obs.evidence = proxyNoExit, false, proofDiscoveryInput
+				obs.Basis += "已观测无 DNAT 的本机 INPUT 路径，无外部传输出口。"
+			}
+		}
 	}
 }
 

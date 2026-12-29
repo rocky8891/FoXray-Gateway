@@ -1,10 +1,11 @@
+import { useFirstContentPending } from "./first_content";
 import { useDraftGuard } from "./drafts";
 import { HomeHeaderToggleIcon } from "./home_header";
 import { isConfigurationWrite, refreshConfiguration } from "./config_sync";
 import type { DDNSItem } from "./management_ddns";
 import { createPortal } from "react-dom";
 import { ActionMenu } from "./action_menu";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { BookOpen, Globe, Eye, EyeOff, LockKeyhole, LogOut, Shield, UserCircle, Users } from "lucide-react";
 import { HomeMonitorScreen } from "./home_monitor_screen";
 import { Button, ErrorLine, Field, Modal, PageHeader, Panel, SettingsSection, useResource } from "./ui";
@@ -19,11 +20,14 @@ export async function managementRequest<T>(path: string, data: Record<string, st
   return result as T;
 }
 
+const SessionContext = createContext<Session | undefined>(undefined);
+
 export function ManagementGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
+  useFirstContentPending(checking);
   const [showLogin, setShowLogin] = useState(false);
   async function check() {
     setChecking(true);
@@ -43,7 +47,7 @@ export function ManagementGate({ children }: { children: ReactNode }) {
     window.addEventListener("pageshow", restored);
     return () => { window.removeEventListener("foxray:auth-expired", expired); window.removeEventListener("pageshow", restored); };
   }, []);
-  if (session?.authenticated && !session.initial) return children;
+  if (session?.authenticated && !session.initial) return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
   if (session?.home_monitor && !session.initial && !showLogin && sessionStorage.getItem("foxray.home-monitor-page") === "yes") {
     return <HomeMonitorScreen onLogin={() => setShowLogin(true)} />;
   }
@@ -174,11 +178,17 @@ export function ManagementUserSettings() {
 const projectURL = "https://github.com/rocky8891/FoXray-Gateway";
 
 export function ManagementUserMenu({ go }: { go: (page: "settings" | "logs") => void }) {
-  const session = useResource<Session>("/api/management/session", 15000);
+  const initial = useContext(SessionContext);
+  const [poll, setPoll] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPoll(true), 15000);
+    return () => clearTimeout(timer);
+  }, []);
+  const session = useResource<Session>("/api/management/session", 15000, poll).data ?? initial;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const username = session.data?.username ?? "";
+  const username = session?.username ?? "";
   const signedOut = () => window.dispatchEvent(new Event("foxray:auth-expired"));
   async function change(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -190,12 +200,12 @@ export function ManagementUserMenu({ go }: { go: (page: "settings" | "logs") => 
     catch (failure) { setError(failure instanceof Error ? failure.message : "修改密码失败"); }
     finally { setBusy(false); }
   }
-  if (!session.data?.authenticated || session.data.mode === "off") return null;
+  if (!session?.authenticated || session.mode === "off") return null;
   return <div className="management-user-menu">
     <ActionMenu label="" triggerLabel="用户菜单" triggerIcon={<UserCircle size={20} />}
       heading={<div className="account-menu-heading" role="presentation">
         <strong dir="auto" title={username}>{username || "管理账户"}</strong>
-        <span>{session.data.mode === "password" ? "仅密码登录" : "管理员账户"}</span>
+        <span>{session.mode === "password" ? "仅密码登录" : "管理员账户"}</span>
       </div>}
       items={[
       {label: "全局设置", icon: <Users size={16} />, onClick: () => go("settings")},

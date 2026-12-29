@@ -1,3 +1,4 @@
+import { useFirstContentPending, useSecondaryRequests } from "./first_content";
 import { remember, restoreRoute, tabKeys } from "./navigation";
 import { allowLeave, useLeavePrompt } from "./drafts";
 import { LogReadFeedback } from "./read_state";
@@ -184,6 +185,8 @@ function App() {
     error,
     refresh,
   } = useResource<State>("/api/state", statusRefresh);
+  useFirstContentPending(!state && !error);
+  const secondary = useSecondaryRequests();
   useEffect(() => {
     sessionStorage.setItem("foxray.home-monitor-page", page === "overview" ? "yes" : "no");
     if (page !== "overview") return;
@@ -322,7 +325,7 @@ function App() {
       activity.forEach(event => window.removeEventListener(event, reset, true));
     };
   }, [headerAutoHide, page, headerExpanded, homeIdleSeconds]);
-  const updates = useResource<Dict>("/api/updates", 60000);
+  const updates = useResource<Dict>("/api/updates", 60000, secondary || page === "settings");
   const [updateData, setUpdateData] = useState<Dict>({});
   useEffect(() => {
     if (updates.data) setUpdateData(updates.data);
@@ -750,6 +753,7 @@ function App() {
                 {available.map(([id,label])=><option key={id} value={id}>{label}</option>)}
               </select>}
               <Tasks
+                ready={secondary}
                 notice={notice}
                 onClear={() => setNotice(null)}
                 onWarningChange={setTaskWarning}
@@ -841,7 +845,7 @@ function App() {
                       <ErrorLine error={error} />
                     </Panel>
                   ) : (
-                    <><ErrorLine error={syncWarning} /><LogReadFeedback /><RouteContent key={routeRevision}>{content}</RouteContent></>
+                    <><ErrorLine error={syncWarning} />{secondary && <LogReadFeedback />}<RouteContent key={routeRevision}>{content}</RouteContent></>
                   )}
                   {state && page === "overview" && (
                     <OverviewFooter

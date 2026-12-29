@@ -209,7 +209,7 @@ func contextualRuleDecisionLabel(label, rawRule, status, action, result string) 
 
 func systemFlow(flow string) bool {
 	switch flow {
-	case "访问本机", "系统检测", "延迟检测", "速度检测", "域名解析", "时间同步", "后台通信", "隧道自身":
+	case systemService, "访问本机", "系统检测", "延迟检测", "速度检测", "域名解析", "时间同步", "后台通信", "隧道自身":
 		return true
 	}
 	return false

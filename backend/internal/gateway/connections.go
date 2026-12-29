@@ -359,8 +359,12 @@ func (m *ConnectionMonitor) collect() {
 		}
 		state := track.state
 		r["_ct"] = track.id
-		if r["module"] == "wireguard" && str(r["_wg_exit"]) != "" {
-			r["_wg_snat"], r["_wg_conflict"] = track.snat, track.conflict
+		if r["module"] == "wireguard" {
+			if track.conflict {
+				r["_wg_conflict"] = true
+			} else if str(r["_wg_exit"]) != "" {
+				r["_wg_snat"] = track.snat
+			}
 		}
 		active := state != "CLOSE" && state != "TIME_WAIT" && state != "LAST_ACK" && now()-num(r["last_packet"]) <= 60
 		r["active"] = active

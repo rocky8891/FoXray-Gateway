@@ -118,21 +118,23 @@ export const switchReadKeys = (row: { id?: unknown; time?: unknown; target?: unk
 export const taskReadKeys = (task: Pick<Task, "id" | "log_id">) =>
   task.log_id ? ["log:" + task.log_id] : ["task:" + task.id];
 export const logReadKeys = (row: Pick<Operation, "id">) => ["log:" + row.id];
-export function useReadState() {
+export function useReadState(enabled = true) {
   const [read, setRead] = useState(loadReadState);
   const [cutoffs, setCutoffs] = useState(loadReadCutoffs);
   const [status, setStatus] = useState({ readError: failure, saving });
   useEffect(() => {
+    if (!enabled) return;
     const sync = () => {
       setRead(loadReadState());
       setCutoffs(loadReadCutoffs());
       setStatus({ readError: failure, saving });
     };
+    sync();
     void syncServerReadState().catch(error => { failure = "日志已读状态同步失败：" + errorMessage(error); notify(); });
     window.addEventListener(readEventName, sync);
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener(readEventName, sync); window.removeEventListener("storage", sync); };
-  }, []);
+  }, [enabled]);
   const markRead = useCallback((keys: string[]) => {
     if (!keys.length) return;
     saveReadState(keys);
