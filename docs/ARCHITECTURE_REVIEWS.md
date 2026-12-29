@@ -849,4 +849,10 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - 基准：v0.9.327 的源码树。复核 `backend/internal/gateway/manager_upgrade.go` 的 `trustedManagerAsset` 与 `verifyManagerArchive`、`updates.go` 的三段式版本匹配、安装器的服务联动、升级器的双链接和失败回退路径。管理端按 `FoXray-Gateway-v1.0.0-linux-amd64.zip` 取运行包，源码包不参与管理更新。
 - 删除独立依赖仓库构建与本地软件源安装分支。网络断联处理与备份还原仍各自独立。DNS 探针随前端构建内嵌，下载文件名与源码同版。WARP 辅助工具可精确识别上一系列受管片段，拒绝非受管修改。
-- 复验：执行[构建步骤](../build_release_v1.0.0_README.md)、安装预演、Python 归档与回退测试及独立 DNS 网络命名空间用例。WSL 缺少 NFT_SOCKET；真实防火墙检查使用 Linux CI。此次为发行整理，不代表已在生产机新装、升级或重启。
+- 复验：执行[构建步骤](../build_release_v1.0.1_README.md)、安装预演、Python 归档与回退测试及独立 DNS 网络命名空间用例。WSL 缺少 NFT_SOCKET；真实防火墙检查使用 Linux CI。此次为发行整理，不代表已在生产机新装、升级或重启。
+
+## 2026-12-29 · v1.0.1 代理拓扑证据、归属与范围
+
+- connections_business.go → confirmWireGuardInputs → classifyWireGuard：独立网络空间以模拟入口、直连出口和 masquerade 发送 UDP。真实内核的动态集合返回原四元组与 lan5，conntrack 回复目的为 SNAT 后的地址。该试验不使用生产流量；仅覆盖 IPv4，动态集合不支持或多出口冲突时保留未确认。单测另覆盖 DNAT、重复映射、无方向和延后补充。
+- RunWarpProbe → traceProbe / warpDialer → probeEvidence → classifyWarpLocked：按协议、端点和时间匹配，DNS 用途来自检测解析器；同目的的其他端口和复用时间窗外的包不标为检测。NTP 仅为用途推断。Xray 核心与隧道唯一关联时合并，保留中转和配置依据；短连接缺套接字或并发歧义时不能保证一条观测等于一次业务。
+- proxyObservationStore.view → proxy_live.tsx → DNSTopology：复验范围切换、聚合和列表过滤、出口证据、无样本及来源端口高亮。正式构建在 1440、768、390 px 以合成数据验证；现场按本地 /status 的脱敏分类、采集集合和实际业务交叉复验。

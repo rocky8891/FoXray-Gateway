@@ -359,6 +359,9 @@ func (m *ConnectionMonitor) collect() {
 		}
 		state := track.state
 		r["_ct"] = track.id
+		if r["module"] == "wireguard" && str(r["_wg_exit"]) != "" {
+			r["_wg_snat"], r["_wg_conflict"] = track.snat, track.conflict
+		}
 		active := state != "CLOSE" && state != "TIME_WAIT" && state != "LAST_ACK" && now()-num(r["last_packet"]) <= 60
 		r["active"] = active
 
@@ -472,6 +475,7 @@ func (m *ConnectionMonitor) collect() {
 				num(r["last_packet"]) <= num(old["last_packet"])+1 &&
 				num(r["upload"]) == num(old["_raw_upload"]) && num(r["download"]) == num(old["_raw_download"]) {
 				r["system_probe"] = true
+				r["probe_kind"] = old["probe_kind"]
 			}
 			updateBusinessRates(r, old, stamp)
 			if r["module"] == "xray" && a.routes != nil {

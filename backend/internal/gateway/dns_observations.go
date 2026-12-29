@@ -323,11 +323,13 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 }
 
 type dnsTopologyNode struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Label string `json:"label"`
-	Count int    `json:"count"`
-	Tone  string `json:"tone,omitempty"`
+	Configured int    `json:"configured,omitempty"`
+	Measured   int    `json:"measured,omitempty"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Label      string `json:"label"`
+	Count      int    `json:"count"`
+	Tone       string `json:"tone,omitempty"`
 }
 type dnsTopologyEdge struct {
 	From     string `json:"from"`

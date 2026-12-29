@@ -1,5 +1,9 @@
 # 变更记录
 
+## [v1.0.1](release-notes/v1.0.1.md) · 2026-12-29
+
+代理实时拓扑区分业务和系统流量，补充 WireGuard 局域网出口及 WARP 检测证据，区分配置绑定与实际出口。
+
 ## [v1.0.0](release-notes/v1.0.0.md) · 2026-12-28
 
 首个 1.0 正式版沿用现有网关功能，统一在线安装、源码交付、升级校验和文档。当前维护版本以 [GitHub Releases](https://github.com/rocky8891/FoXray-Gateway/releases/latest) 为准。历史设计依据见[架构检查记录](docs/ARCHITECTURE_REVIEWS.md)。

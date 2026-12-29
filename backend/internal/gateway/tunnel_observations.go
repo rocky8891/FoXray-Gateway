@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"net"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +20,24 @@ const (
 // INPUT also sees broadcasts and transparently intercepted packets. Match
 // the original destination against assigned addresses once per batch.
 func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M, warp *warpAttributionContext) {
+	// A live interface prefix corroborates the observed exit. A route lookup
+	// or an RFC1918 target alone does not establish where a packet went.
+	var networks []net.Addr
+	var topo Topology
+	checked := false
+	for _, r := range rows {
+		if r["module"] != "wireguard" || yes(r["_deferred"]) || !yes(r["_tunnel_forwarded"]) || str(r["_wg_exit"]) == "" {
+			continue
+		}
+		if !checked {
+			checked = true
+			topo = currentTopology()
+			if dev, err := net.InterfaceByName(topo.Interface); err == nil {
+				networks, _ = dev.Addrs()
+			}
+		}
+		r["_wg_lan"] = wireGuardLAN(r, topo, networks)
+	}
 	var addresses map[string]bool
 	if warp != nil {
 		addresses = warp.hostLocalIPs
@@ -38,6 +58,25 @@ func (m *ConnectionMonitor) confirmWireGuardInputs(ctx context.Context, rows []M
 		}
 		r["_local_destination"] = addresses[extractAddrIP(str(r["destination"]))]
 	}
+}
+
+func wireGuardLAN(r M, topology Topology, networks []net.Addr) bool {
+	dev := str(r["_wg_exit"])
+	ip := net.ParseIP(extractAddrIP(str(r["destination"])))
+	_, lan, err := net.ParseCIDR(topology.LAN)
+	if err != nil || dev == "" || dev != topology.Interface || dev == str(r["interface"]) || !ip.IsGlobalUnicast() || !lan.Contains(ip) || yes(r["_wg_conflict"]) || yes(r["_tunnel_input"]) || yes(r["_tunnel_egress"]) || !yes(r["_tunnel_forwarded"]) {
+		return false
+	}
+	connected := false
+	for _, addr := range networks {
+		if subnet, ok := addr.(*net.IPNet); ok && subnet.Contains(ip) {
+			if subnet.IP.Equal(ip) {
+				return false
+			}
+			connected = true
+		}
+	}
+	return connected
 }
 
 func classifyWireGuard(obs *proxyObservation, r M, iface string) {
@@ -61,7 +100,16 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 	obs.Basis = "原始方向报文从 " + iface + " 进入。回包不作为实际出口。"
 	if forwarded {
 		obs.FlowClass = "客户端转发"
-		obs.evidence = proofFinal
+		if yes(r["_wg_lan"]) && !input && str(r["_wg_exit"]) != "" {
+			obs.FlowClass, obs.Rule, obs.Outbound, obs.Exit, obs.ExitExpected = "局域网转发", "局域网直连", "直连", str(r["_wg_exit"]), false
+			obs.TranslatedSource = str(r["_wg_snat"])
+			obs.Basis += "原始方向经 FORWARD 和 POSTROUTING，实际出口 " + obs.Exit + "，目标属于该接口直连的 LAN 网段，已排除 DNAT。"
+			obs.evidence = proofDirect
+			if obs.TranslatedSource != "" {
+				obs.evidence = proofFinal
+			}
+			return
+		}
 		obs.Basis += "已通过内核转发链，最终出口和分流规则仍需独立证据。"
 	} else if input && yes(r["_local_destination"]) {
 		obs.FlowClass, obs.Exit, obs.ExitExpected = "访问本机", proxyNoExit, false
@@ -75,7 +123,8 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 	src, dst, proto, iface := obs.Source, obs.Destination, obs.Protocol, obs.Exit
 	if yes(r["system_probe"]) {
 		obs.FlowClass, obs.Entry, obs.Rule, obs.evidence = "系统检测", "FoXray / 检测", "不适用", proofFinal
-		obs.Basis = "已匹配 WARP 检测的套接字和时间窗口。"
+		obs.FlowClass = firstNonempty(str(r["probe_kind"]), "系统检测")
+		obs.Basis = "已匹配 FoXray 在 WARP 网络空间内的检测套接字、协议和时间窗口。"
 		return false
 	}
 	local, forwarded := yes(r["_tunnel_local"]), yes(r["_tunnel_forwarded"])
@@ -84,14 +133,21 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 		return false
 	}
 	if local {
-		obs.FlowClass, obs.Entry, obs.Rule, obs.evidence = "隧道自身", "WARP / 隧道自身", "不适用", proofDirection
+		obs.FlowClass, obs.Entry, obs.Rule, obs.evidence = "后台通信", "WARP / 本地", "不适用", proofDirection
 		obs.Basis = "原始方向报文由 WARP 网络空间本地发出，不据此推断具体进程。"
+		if proto == "udp" && strings.HasSuffix(dst, ":123") {
+			obs.FlowClass = "时间同步"
+			obs.Basis += "根据本地发起方向与 UDP 123 推断为时间同步，未验证应用载荷。"
+		}
 		return false
 	}
 	flowKey := socketMetadataKey(proto, normalizeAddrHostPort(src), normalizeAddrHostPort(dst))
 	if attr != nil && attr.warpHostActive {
 		if snatRec, ok := attr.warpHostSNAT[flowKey]; ok {
 			obs.Source = snatRec.origSrc
+			if src != obs.Source {
+				obs.TranslatedSource = src
+			}
 			obs.OutboundTag = "out-warp"
 			if snatRec.entryCode == warpEntryLANCode {
 				if snatRec.lanIface != "" {

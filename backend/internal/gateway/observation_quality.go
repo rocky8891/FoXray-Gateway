@@ -9,24 +9,25 @@ import (
 // observationQuality is deliberately derived from retained observations. It is
 // a diagnostic view only and never participates in routing or DNS decisions.
 type observationQuality struct {
-	Total                    int
-	Eligible                 int
-	DomainCore               int
-	DomainDNS                int
-	DomainUnidentified       int
-	DomainDisabled           int
-	DomainAmbiguous          int
-	RuleConfirmed            int
-	RuleMissing              int
-	RuleNotApplicable        int
-	AssociationConfirmed     int
-	AssociationUnconfirmed   int
-	AssociationNotApplicable int
-	Success                  int
-	Failure                  int
-	Diagnostics              int
-	Failover                 int
-	Fallback                 int
+	Total                                                 int
+	Business, EntryConfirmed, ExitEligible, ExitConfirmed int
+	Eligible                                              int
+	DomainCore                                            int
+	DomainDNS                                             int
+	DomainUnidentified                                    int
+	DomainDisabled                                        int
+	DomainAmbiguous                                       int
+	RuleConfirmed                                         int
+	RuleMissing                                           int
+	RuleNotApplicable                                     int
+	AssociationConfirmed                                  int
+	AssociationUnconfirmed                                int
+	AssociationNotApplicable                              int
+	Success                                               int
+	Failure                                               int
+	Diagnostics                                           int
+	Failover                                              int
+	Fallback                                              int
 }
 
 func percent(part, total int) float64 {
@@ -38,7 +39,10 @@ func percent(part, total int) float64 {
 
 func (q observationQuality) view(evicted, dropped uint64) M {
 	return M{
-		"total":                      q.Total,
+		"total":    q.Total,
+		"business": q.Business, "system": q.Total - q.Business,
+		"entry_confirmed": q.EntryConfirmed, "exit_eligible": q.ExitEligible, "exit_confirmed": q.ExitConfirmed,
+		"entry_confirmed_rate": percent(q.EntryConfirmed, q.Business), "exit_confirmed_rate": percent(q.ExitConfirmed, q.ExitEligible),
 		"eligible":                   q.Eligible,
 		"domain_core":                q.DomainCore,
 		"domain_dns":                 q.DomainDNS,
@@ -203,6 +207,20 @@ func contextualRuleDecisionLabel(label, rawRule, status, action, result string) 
 	return label
 }
 
+func systemFlow(flow string) bool {
+	switch flow {
+	case "系统检测", "延迟检测", "速度检测", "域名解析", "时间同步", "后台通信", "隧道自身":
+		return true
+	}
+	return false
+}
+func proxyNoRule(flow string) bool {
+	return flow == "访问本机" || flow == "局域网转发" || systemFlow(flow)
+}
+func proxyKnown(value string) bool { return value != "" && value != "未确认" }
+func proxyMeasured(r proxyObservation) bool {
+	return proxyKnown(r.Exit) && r.Exit != proxyNoExit && !r.ExitExpected && !strings.HasSuffix(r.Exit, "（配置绑定）")
+}
 func normalizeProxyObservationStatuses(row *proxyObservation) {
 	if row == nil {
 		return
@@ -220,15 +238,20 @@ func normalizeProxyObservationStatuses(row *proxyObservation) {
 		row.DomainStatus = "unidentified"
 	}
 
-	if row.FlowClass == "访问本机" || row.FlowClass == "系统检测" || row.FlowClass == "隧道自身" || row.Rule == "不适用" {
+	if proxyNoRule(row.FlowClass) || row.Rule == "不适用" {
 		row.RuleStatus = "not_applicable"
 		row.RuleNote = "该流量无需业务分流规则"
+	} else if strings.HasPrefix(row.Rule, "核心规则 ") || strings.HasPrefix(row.Rule, "WARP 规则 ") {
+		row.RuleStatus = "missing"
+		row.RuleNote = "仅取得事件时的规则标识，缺少同版本规则快照。"
 	} else if row.RuleSnapshot != nil || (row.RuleID != "" && row.RuleID != "unknown" && row.Rule != "" && row.Rule != "未采集" && row.Rule != "规则未获取") {
 		row.RuleStatus = "confirmed"
 		row.RuleNote = "已取得事件时规则标识或不可变规则快照"
 	} else {
 		row.RuleStatus = "missing"
-		if row.Outbound == "WARP" || row.OutboundTag == "out-warp" {
+		if (row.Outbound == "WARP" || row.OutboundTag == "out-warp") && !proxyMeasured(*row) {
+			row.RuleNote = "核心选择 WARP，缺少事件时规则和实际出口证据"
+		} else if row.Outbound == "WARP" || row.OutboundTag == "out-warp" {
 			switch {
 			case strings.Contains(row.Basis, "foxray_warp_host 表尚未启用"):
 				row.RuleNote = "已确认实际走 WARP，但 foxray_warp_host 尚未提供逐连接规则记录"
@@ -244,27 +267,41 @@ func normalizeProxyObservationStatuses(row *proxyObservation) {
 		}
 	}
 
-	if row.FlowClass == "访问本机" || row.FlowClass == "系统检测" || row.FlowClass == "隧道自身" {
-		row.AssociationStatus = "not_applicable"
-		row.AssociationNote = "该流量不需要关联业务出口"
-	} else if row.Rule == "多个候选，未确认" || strings.Contains(row.Basis, "无法唯一关联") || (row.Entry == "未确认" && row.Outbound == "WARP") {
-		row.AssociationStatus = "unconfirmed"
-		row.AssociationNote = "存在多个候选或缺少唯一套接字证据"
-	} else if row.evidence >= proofSocket || row.RuleSnapshot != nil || row.Entry != "未确认" {
-		row.AssociationStatus = "confirmed"
-		row.AssociationNote = "已有套接字、核心回调或原始方向证据"
-	} else {
-		row.AssociationStatus = "unconfirmed"
-		row.AssociationNote = "尚未取得足够的连接归属证据"
+	switch {
+	case row.FlowClass == "访问本机" || systemFlow(row.FlowClass):
+		row.AssociationStatus, row.AssociationNote = "not_applicable", "无需关联业务出口"
+	case row.Rule == "多个候选，未确认" || strings.Contains(row.Basis, "无法唯一关联"):
+		row.AssociationStatus, row.AssociationNote = "unconfirmed", "存在多个候选连接，无法唯一关联"
+	case !proxyKnown(row.Entry):
+		row.AssociationStatus, row.AssociationNote = "unconfirmed", "接管入口未确认"
+	case row.Result != "blocked" && !proxyMeasured(*row):
+		row.AssociationStatus, row.AssociationNote = "unconfirmed", "已知入口，尚未取得实际传输出口证据"
+	default:
+		row.AssociationStatus, row.AssociationNote = "confirmed", "已观测入口和实际出口，或已确认阻断"
 	}
+	row.Decision, row.DecisionTone = proxyDecision(*row)
 }
 
 func proxyQuality(rows []proxyObservation) observationQuality {
 	var q observationQuality
 	for _, row := range rows {
 		q.Total++
-		normalizeProxyObservationStatuses(&row)
-		eligible := row.FlowClass != "访问本机" && row.FlowClass != "系统检测" && row.FlowClass != "隧道自身"
+		if row.RuleStatus == "" {
+			normalizeProxyObservationStatuses(&row)
+		}
+		if !systemFlow(row.FlowClass) {
+			q.Business++
+			if proxyKnown(row.Entry) {
+				q.EntryConfirmed++
+			}
+			if row.FlowClass != "访问本机" && row.Result != "blocked" {
+				q.ExitEligible++
+				if proxyMeasured(row) {
+					q.ExitConfirmed++
+				}
+			}
+		}
+		eligible := !proxyNoRule(row.FlowClass)
 		if eligible {
 			q.Eligible++
 			switch row.DomainStatus {
@@ -329,6 +366,7 @@ func dnsQuality(rows []*dnsQueryObservation) observationQuality {
 			continue
 		}
 		q.Total++
+		q.Business++
 		q.Eligible++
 		normalizeDNSObservationStatuses(row)
 		if row.RuleStatus == "confirmed" {
@@ -351,30 +389,9 @@ func dnsQuality(rows []*dnsQueryObservation) observationQuality {
 	return q
 }
 
-// Quality is independent of pagination and row filters. Keep one bounded
+// DNS quality is independent of pagination and row filters. Keep one bounded
 // snapshot per lane revision so changing pages or a quick filter does not
 // rescan the full retained window.
-func (s *proxyObservationStore) qualitySnapshot(rows []proxyObservation, evicted, dropped uint64) M {
-	s.mu.Lock()
-	if s.qualityReady && s.qualityRevision == s.revision {
-		out := clone(s.quality)
-		s.mu.Unlock()
-		return out
-	}
-	if rows == nil {
-		rows = s.copyLocked(time.Now())
-	}
-	revision := s.revision
-	s.mu.Unlock()
-	value := proxyQuality(rows).view(evicted, dropped)
-	s.mu.Lock()
-	if revision == s.revision {
-		s.quality, s.qualityRevision, s.qualityReady = clone(value), revision, true
-	}
-	s.mu.Unlock()
-	return value
-}
-
 func (s *dnsObservationStore) qualitySnapshot(rows []*dnsQueryObservation, evicted, dropped uint64) M {
 	s.mu.Lock()
 	if s.qualityReady && s.qualityRevision == s.revision {

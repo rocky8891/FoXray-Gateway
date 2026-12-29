@@ -2,6 +2,8 @@ import { SettingInfo } from "./ui";
 
 export type FlowDecisionRow = {
   rule?: unknown;
+  decision?: string;
+  decision_tone?: string;
   rule_status?: unknown;
   rule_note?: unknown;
   association_status?: unknown;
@@ -129,6 +131,11 @@ function notApplicableLabel(row: FlowDecisionRow): string | undefined {
 
 export function flowDecision(row: FlowDecisionRow): FlowDecision {
   const rawRule = text(row.rule);
+  if (row.decision && row.decision_tone) {
+    const tone = row.decision_tone === "confirmed" ? "normal" : row.decision_tone as FlowDecisionTone;
+    const reason = row.decision === "无法唯一关联" ? text(row.association_note) : text(row.rule_note);
+    return {label: row.decision, tone, reason, info: tone === "warning", ruleOrder: ruleOrder(rawRule,row.rule_snapshot)};
+  }
   const flowLabel = notApplicableLabel(row);
   if (flowLabel) {
     return { label: flowLabel, tone: "neutral", reason: "该流量属于网关本机、系统检测或隧道自身，不参与业务分流规则判断。", info: false };

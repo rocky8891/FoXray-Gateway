@@ -1,4 +1,4 @@
-# 运维手册 · FoXray Gateway v1.0.0
+# 运维手册 · FoXray Gateway v1.0.1
 
 ## 健康检查
 
@@ -16,7 +16,7 @@ df -i /opt/foxray
 
 | 检查对象 | 正常信号 | 异常时优先检查 |
 | --- | --- | --- |
-| 管理进程 `foxray.service` | 健康接口返回 `ok: true`、`version: "1.0.0"` | 监听地址、端口、协议和符号链接 |
+| 管理进程 `foxray.service` | 健康接口返回 `ok: true`、`version: "1.0.1"` | 监听地址、端口、协议和符号链接 |
 | 独立 DNS `foxray-dns.service` | `dns_ready: true`，工作进程版本一致，PID 与 systemd 一致 | LAN 地址、端口冲突、已保存的策略和上游 |
 | dnsmasq | 服务活动，客户端 UDP/TCP 均可解析 | 53 端口、监听范围、转发路径和防火墙 |
 | Xray、WARP、WireGuard | 按已启用的组件检查真实访问、握手、连接和计数 | 系统时间、默认路由、接管状态、排除范围和出口健康 |
@@ -48,7 +48,7 @@ done
 printf '备份目录：%s\n' "$dest"
 ```
 
-3. 将备份转存到受控位置，在隔离环境演练恢复。配置恢复、数据库恢复和[程序回退](../upgrade_v1.0.0_README.md)是三类不同的操作。
+3. 将备份转存到受控位置，在隔离环境演练恢复。配置恢复、数据库恢复和[程序回退](../upgrade_v1.0.1_README.md)是三类不同的操作。
 4. 验收新版本后再清理已失效的临时文件。不要删除当前符号链接指向的目录、回退所需目录、正在使用的 SQLite WAL、密钥或 `private/`。
 
 ## 验收一次变更

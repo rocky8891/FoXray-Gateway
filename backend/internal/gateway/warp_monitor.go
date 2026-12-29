@@ -107,7 +107,7 @@ func (a *App) saveWarpMonitorLocked(input M) error {
 // RunWarpProbe is a short-lived helper executed inside the WARP network namespace.
 // It never initializes the manager, core, services or routing.
 func RunWarpProbe(kind string, p M) M {
-	ctx, finish := traceProbe(context.Background())
+	ctx, finish := traceProbe(context.Background(), kind)
 	if kind == "speed" {
 		if value, exists := p["speed_enabled"]; exists && !yes(value) {
 			return M{"ok": false, "error": "WARP 速度检测已关闭"}

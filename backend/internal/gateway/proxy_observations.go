@@ -16,6 +16,10 @@ const proxyNoExit = "无"
 
 // Only public metadata is retained. No outbound configuration or credentials enter the store.
 type proxyObservation struct {
+	Decision          string             `json:"decision"`
+	DecisionTone      string             `json:"decision_tone"`
+	RuleNode          string             `json:"rule_node,omitempty"`
+	TranslatedSource  string             `json:"translated_source,omitempty"`
 	ID                string             `json:"id"`
 	Time              float64            `json:"time"`
 	Source            string             `json:"source"`
@@ -54,9 +58,6 @@ type proxyObservationStore struct {
 	observationWindow[proxyObservation]
 	kernelSeen      map[string]kernelVisit
 	warpDNSFlows    map[string]float64
-	quality         M
-	qualityRevision uint64
-	qualityReady    bool
 	engineMu        sync.Mutex
 	domainMu        sync.Mutex
 	domainEnriching bool
@@ -91,6 +92,17 @@ func (a *App) proxyObservationStatus() M {
 		classes[r.FlowClass]++
 	}
 	status["flow_classes"] = classes
+	status["quality"] = proxyQuality(rows).view(0, 0)
+	linked, translated := 0, 0
+	for _, r := range rows {
+		if r.linkedKernelKey != "" {
+			linked++
+		}
+		if r.FlowClass == "局域网转发" && r.TranslatedSource != "" {
+			translated++
+		}
+	}
+	status["warp_linked"], status["lan_snat"] = linked, translated
 	return status
 }
 
@@ -242,10 +254,9 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	}
 	target := eventTarget(e)
 	row := proxyObservation{FlowClass: "Xray 接管", Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, DomainBasis: domainBasis, DomainNote: domainNote, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
-	if e.Outbound == "out-warp" && s.upgradePendingXrayWarpLocked(row, time.Now()) {
-		return
+	if e.Outbound != "out-warp" || !s.upgradePendingXrayWarpLocked(row, time.Now()) {
+		s.addLocked(row, time.Now())
 	}
-	s.addLocked(row, time.Now())
 	if domainsEnabled && domain == "" {
 		go a.scheduleProxyDomainEnrichment()
 	}
@@ -319,30 +330,24 @@ func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservati
 	tunnelKey := existing.pendingXrayKey
 	tunnelSrc := existing.Source
 	tunnelExit := existing.Exit
-	existing.FlowClass = core.FlowClass
-	existing.Time = core.Time
-	if existing.Time < s.earliest {
-		s.earliest = existing.Time
+	core.ID = existing.ID
+	core.TranslatedSource = tunnelSrc
+	core.Exit, core.ExitExpected = tunnelExit, tunnelExit == "未确认"
+	core.Result = "observed"
+	core.linkedKernelKey = tunnelKey
+	core.Basis = warpLinkedBasis(core.Basis)
+	normalizeProxyObservationStatuses(&core)
+	*existing = core
+	if core.Time < s.earliest {
+		s.earliest = core.Time
 	}
-	existing.Source = core.Source
-	existing.Domain = core.Domain
-	existing.Entry = core.Entry
-	existing.Rule = core.Rule
-	existing.RuleID = core.RuleID
-	existing.PolicyVersion = core.PolicyVersion
-	existing.RuleSnapshot = core.RuleSnapshot
-	existing.Outbound = core.Outbound
-	existing.OutboundTag = core.OutboundTag
-	existing.Exit = tunnelExit
-	existing.ExitExpected = tunnelExit == "未确认"
-	existing.Result = "observed"
-	existing.Basis = core.Basis + "已关联 WARP 隧道实测连接（" + tunnelSrc + " → " + core.Destination + "，出口 " + tunnelExit + "）。"
-	existing.linkedKernelKey = tunnelKey
-	existing.pendingXrayKey = ""
 	s.invalidateLocked()
 	return true
 }
 
+func warpLinkedBasis(basis string) string {
+	return strings.ReplaceAll(basis, "传输出口为事件时配置绑定，未获得逐报文接口证据。", "") + "已通过 Xray 套接字、协议、目标和时间窗口唯一关联 WARP 隧道实测连接。"
+}
 func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, iface string, firstSeen, lastPacket float64, at time.Time) (upgraded bool, matched *proxyObservation, conflict bool) {
 	s.pruneLocked(at)
 	lo, hi := firstSeen-15, firstSeen+15
@@ -372,7 +377,9 @@ func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, if
 		row.ExitExpected = iface == "未确认"
 		row.Result = "observed"
 		row.linkedKernelKey = key
-		row.Basis += "已关联 WARP 隧道实测连接（" + src + " → " + dst + "，出口 " + iface + "）。"
+		row.TranslatedSource = src
+		row.Basis = warpLinkedBasis(row.Basis)
+		normalizeProxyObservationStatuses(row)
 		s.invalidateLocked()
 		return true, nil, false
 	}
@@ -398,10 +405,11 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 	s.pruneLocked(at)
 	// The ring can move on eviction or expiry. Re-index once per batch and
 	// verify slot identity before replacing a retained observation.
-	slots := make(map[string]*proxyObservation, s.count)
+	slotHead := s.head
+	slots := make(map[string]int, s.count)
 	for i := 0; i < s.count; i++ {
 		row := &s.rows[(s.head+i)%len(s.rows)]
-		slots[row.ID] = row
+		slots[row.ID] = i
 	}
 	remove := map[string]bool{}
 	// Multiple Xray sockets to the same destination cannot be assigned
@@ -440,6 +448,11 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 			known = false
 		}
 		if !known {
+			// Direction sets expire before byte counters. Never replay an idle
+			// pre-restart tuple as a new observation without its direction.
+			if last := num(r["last_packet"]); last > 0 && stamp-last > 60 {
+				continue
+			}
 			visit = kernelVisit{first: num(r["first_seen"])}
 			if visit.first <= 0 {
 				visit.first = num(r["last_packet"])
@@ -454,7 +467,10 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 		seen[key] = visit
 		var old *proxyObservation
 		if known {
-			old = slots[visit.id]
+			// Ring growth can relocate all rows between two iterations.
+			if pos, ok := slots[visit.id]; ok && len(s.rows) > 0 {
+				old = &s.rows[(slotHead+pos)%len(s.rows)]
+			}
 			if old == nil || old.ID != visit.id || old.linkedKernelKey != "" || old.evidence >= proofFinal {
 				continue
 			}
@@ -486,7 +502,14 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 				}
 				continue
 			}
-			if old != nil && old.evidence == proofSocket && !yes(r["system_probe"]) {
+			if old != nil && old.evidence == proofSocket && !yes(r["system_probe"]) && (attr == nil || !attr.warpHostActive || attr.warpHostSNAT[flowKey(r)].origSrc == "") {
+				if old.pendingXrayKey != "" && candidates[proto+"|"+dst] > 1 {
+					old.pendingXrayKey = ""
+					old.Rule = "多个候选，未确认"
+					old.Basis = "同一时间窗内有多个候选套接字，无法唯一关联。"
+					normalizeProxyObservationStatuses(old)
+					s.invalidateLocked()
+				}
 				continue
 			}
 			if s.classifyWarpLocked(&obs, r, attr, key, visit.first, at, candidates[proto+"|"+dst] > 1) {
@@ -497,7 +520,7 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 			}
 		}
 		if old != nil {
-			if obs.evidence > old.evidence && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
+			if (obs.evidence > old.evidence || (obs.evidence == proofDirection && obs.FlowClass == "客户端转发" && old.FlowClass == "隧道入站")) && (old.evidence != proofDirect || (old.Source == obs.Source && old.Entry == obs.Entry)) {
 				normalizeProxyObservationStatuses(&obs)
 				obs.ID, obs.Time = old.ID, old.Time
 				*old = obs
@@ -529,32 +552,50 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 	}
 	s.kernelSeen = seen
 }
-func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
-	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
-	// Topology aggregates a source by IP; the original source port remains in
-	// the record and detail view. This avoids one node per ephemeral SNAT port.
+func proxyDecision(r proxyObservation) (string, string) {
+	switch {
+	case r.FlowClass == "局域网转发":
+		return "局域网直连", "direct"
+	case systemFlow(r.FlowClass) || r.FlowClass == "访问本机":
+		return r.FlowClass, "neutral"
+	case r.Rule == "多个候选，未确认":
+		return "无法唯一关联", "warning"
+	case r.Rule == "未确认" || r.Rule == "不适用":
+		return "归属未确认", "warning"
+	}
 	action := ""
-	if r.OutboundTag == "out-warp" || r.Outbound == "WARP" {
+	if r.Result == "blocked" || r.Outbound == "阻断" {
+		if r.RuleID == "" && r.RuleSnapshot == nil {
+			return "已确认阻断", "danger"
+		}
+		action = "block"
+	} else if r.OutboundTag == "out-warp" || r.Outbound == "WARP" {
 		action = "warp"
 	} else if r.Outbound == "直连" {
 		action = "direct"
-	} else if r.Outbound == "阻断" || r.Result == "blocked" {
-		action = "block"
 	} else if strings.HasPrefix(r.OutboundTag, "out-") && r.Outbound != "未确认" {
 		action = "proxy"
 	}
 	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(r.Rule), r.Rule, r.RuleStatus, action, r.Result)
-	labels := []string{topologySourceLabel(r.Source), r.Entry, ruleLabel, r.Outbound, r.Exit}
+	return ruleLabel, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
+}
+func proxyExit(r proxyObservation) string { return strings.TrimSuffix(r.Exit, "（配置绑定）") }
+func proxyObservationPath(r proxyObservation) []dnsTopologyNode {
+	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
+	if r.Decision == "" {
+		normalizeProxyObservationStatuses(&r)
+	}
+	labels := []string{topologySourceLabel(r.Source), r.Entry, r.Decision, r.Outbound, proxyExit(r)}
 	path := make([]dnsTopologyNode, 5)
 	for i, k := range kinds {
 		key := labels[i]
 		tone := ""
 		if k == "rule" {
-			key = r.PolicyVersion + "|" + r.Rule
-			if r.RuleID != "" {
+			key = r.PolicyVersion + "|" + r.Decision
+			if r.RuleID != "" && r.RuleID != "unknown" {
 				key = r.PolicyVersion + "|" + r.RuleID
 			}
-			tone = observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
+			tone = r.DecisionTone
 		}
 		path[i] = dnsTopologyNode{ID: k + ":" + key, Kind: k, Label: labels[i], Tone: tone}
 	}
@@ -570,7 +611,7 @@ func (s *proxyObservationStore) snapshot() []proxyObservation {
 func (s *proxyObservationStore) view(q url.Values) M {
 	policy, result, rows := s.prepare(q)
 	if rows != nil {
-		result.quality = s.qualitySnapshot(rows, result.evicted, result.dropped)
+		scope := q.Get("scope")
 		matched := rows[:0]
 		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 		filtered := hasObservationFilters(q)
@@ -578,6 +619,9 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		edges := map[string]*dnsTopologyEdge{}
 		for _, row := range rows {
 			result.latest = max(result.latest, row.Time)
+			if scope != "all" && (scope == "system") != systemFlow(row.FlowClass) {
+				continue
+			}
 			if search != "" && !strings.Contains(strings.ToLower(row.Source+" "+row.Destination+" "+row.Domain+" "+row.Outbound), search) {
 				continue
 			}
@@ -598,6 +642,11 @@ func (s *proxyObservationStore) view(q url.Values) M {
 			// Rule details are fetched on demand, not repeated across every list row.
 			listed := row
 			listed.RuleSnapshot = nil
+			listed.RuleNode = path[2].ID
+			listed.Exit = proxyExit(row)
+			if listed.Rule == "不适用" {
+				listed.Rule = listed.Decision
+			}
 			matched = append(matched, listed)
 			for i, n := range path {
 				if nodes[n.ID] == nil {
@@ -605,9 +654,16 @@ func (s *proxyObservationStore) view(q url.Values) M {
 					nodes[n.ID] = &copy
 				}
 				nodes[n.ID].Count++
+				if i == 4 && n.Label != "未确认" && n.Label != proxyNoExit {
+					if row.ExitExpected {
+						nodes[n.ID].Configured++
+					} else {
+						nodes[n.ID].Measured++
+					}
+				}
 				nodes[n.ID].Tone = mergeObservationTone(nodes[n.ID].Tone, n.Tone)
 				if i > 0 {
-					notApplicable := row.FlowClass == "访问本机" || row.FlowClass == "系统检测" || row.FlowClass == "隧道自身" || row.Rule == "不适用"
+					notApplicable := proxyNoRule(row.FlowClass)
 					ruleUnknown := !notApplicable && (row.RuleStatus == "missing" || row.Rule == "未采集" || row.Rule == "规则未获取" || strings.HasPrefix(row.Rule, "未采集") || strings.HasPrefix(row.Rule, "WARP 规则 "))
 					expected := i == 1 && row.Entry == "未确认" || i == 2 && ruleUnknown || i == 3 && ruleUnknown || i == 4 && (row.ExitExpected || row.Outbound == "未确认")
 					key := path[i-1].ID + "|" + n.ID + strconv.FormatBool(expected)
@@ -645,12 +701,10 @@ func (s *proxyObservationStore) view(q url.Values) M {
 		sortObservationRows(q, matched)
 		nodeList, edgeList, nodesLimited, edgesLimited := limitTopology(nodeList, edgeList)
 		clear(rows[len(matched):])
+		result.quality = proxyQuality(matched).view(result.evicted, result.dropped)
 		result.rows, result.nodes, result.edges = matched, nodeList, edgeList
 		result.topologyNodesLimited, result.topologyEdgesLimited = nodesLimited, edgesLimited
 		s.remember(result)
-	}
-	if result.quality == nil {
-		result.quality = s.qualitySnapshot(nil, result.evicted, result.dropped)
 	}
 	matched, nodeList, edgeList := result.rows, result.nodes, result.edges
 	size, _ := strconv.Atoi(q.Get("page_size"))
@@ -671,6 +725,10 @@ func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	for i := 0; i < s.count; i++ {
 		r := s.rows[(s.head+i)%len(s.rows)]
 		if r.ID == id {
+			if r.Rule == "不适用" {
+				r.Rule = r.Decision
+			}
+			r.Exit = proxyExit(r)
 			return &r
 		}
 	}

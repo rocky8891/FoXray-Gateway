@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"net"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,7 +73,7 @@ func TestWireGuardLocalInputRequiresAssignedAddressAndUpdatesTopology(t *testing
 		t.Fatal(items)
 	}
 	got := s.detail(initial.ID)
-	if got.FlowClass != "访问本机" || got.Exit != "无" || got.ExitExpected || got.Outbound != "本机服务" || got.Entry != "WireGuard / wg0" || got.Rule != "不适用" {
+	if got.FlowClass != "访问本机" || got.Exit != "无" || got.ExitExpected || got.Outbound != "本机服务" || got.Entry != "WireGuard / wg0" || got.Rule != "访问本机" {
 		t.Fatal(got)
 	}
 	edges := view["edges"].([]*dnsTopologyEdge)
@@ -100,7 +102,7 @@ func TestWarpDelayedProofAndReuse(t *testing.T) {
 	}
 	row["_tunnel_local"] = true
 	collect()
-	if s.view(q)["total"] != 0 || s.detail(before.ID).FlowClass != "隧道自身" {
+	if s.view(q)["total"] != 0 || s.detail(before.ID).FlowClass != "后台通信" {
 		t.Fatal("stale cache")
 	}
 	row["system_probe"] = true
@@ -157,5 +159,141 @@ func TestWarpLateSocketMergesExistingCoreOnce(t *testing.T) {
 		} else if len(got) != 1 || got[0].Exit != "CloudflareWARP" || got[0].RuleID != "test" {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestWireGuardMeasuredLANAndSNAT(t *testing.T) {
+	target := businessTarget{"wireguard", "", "wg0"}
+	targets := []businessTarget{target}
+	exit := func(dev string) M {
+		v := meterFixture(target, "ip", "tcp", "lanexit", 0)
+		tuple := obj(obj(obj(arr(obj(v["set"])["elem"])[0])["elem"])["val"])
+		tuple["concat"] = append(arr(tuple["concat"]), dev)
+		return v
+	}
+	items := []M{meterFixture(target, "ip", "tcp", "down", 80), meterFixture(target, "ip", "tcp", "forwarded", 0)}
+	rows, err := parseBusinessMeterItems(append(items, exit("lan5")), targets, now())
+	if err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	r := rows[0]
+	topo := Topology{Interface: "lan5", LAN: "198.51.100.0/24"}
+	nets := []net.Addr{&net.IPNet{IP: net.ParseIP("198.51.100.1"), Mask: net.CIDRMask(24, 32)}}
+	ct := "tcp ESTABLISHED src=192.0.2.2 dst=198.51.100.5 sport=12345 dport=443 src=198.51.100.5 dst=198.51.100.1 sport=443 dport=4242 id=45"
+	track := businessStates(ct)[flowKey(r)]
+	if track.conflict || track.snat != "198.51.100.1:4242" {
+		t.Fatal(track)
+	}
+	if !businessStates(strings.Replace(ct, "src=198.51.100.5", "src=198.51.100.4", 1))[flowKey(r)].conflict || !businessStates(ct + "\n" + ct)[flowKey(r)].conflict {
+		t.Fatal("DNAT/zone conflict accepted")
+	}
+	a, _ := fixture(t)
+	a.observeProxyConnections(rows, nil)
+	before := a.proxyObservations.snapshot()[0]
+	r["_wg_lan"] = wireGuardLAN(r, topo, nets)
+	r["_wg_snat"] = track.snat
+	a.observeProxyConnections(rows, nil)
+	got := a.proxyObservations.snapshot()
+	if len(got) != 1 || got[0].ID != before.ID || got[0].Exit != "lan5" || got[0].Outbound != "直连" || got[0].TranslatedSource != track.snat || got[0].Decision != "局域网直连" || got[0].DecisionTone != "direct" || got[0].ExitExpected {
+		t.Fatal(got)
+	}
+	for k, v := range (M{"_wg_exit": "ppp0", "_wg_conflict": true, "_tunnel_input": true, "_tunnel_egress": true, "destination": "203.0.113.1:443", "_tunnel_forwarded": false}) {
+		alt := clone(r)
+		alt[k] = v
+		if wireGuardLAN(alt, topo, nets) {
+			t.Fatal(k)
+		}
+	}
+	rows, err = parseBusinessMeterItems(append(items, exit("lan5"), exit("lan6")), targets, now())
+	if err != nil || wireGuardLAN(rows[0], topo, nets) || num(rows[0]["download"]) != 80 {
+		t.Fatal("ambiguous exit damaged counters", rows, err)
+	}
+}
+func TestProbeDNSUsesSocketTimeAndProtocol(t *testing.T) {
+	a, _ := fixture(t)
+	stamp := now()
+	r := M{"module": "warp", "interface": "CloudflareWARP", "protocol": "udp", "source": "172.16.0.2:43500", "destination": "1.1.1.1:53", "last_packet": stamp, "_tunnel_local": true, "id": "dns"}
+	evidence := clone(r)
+	evidence["at"], evidence["kind"] = stamp-0.5, "域名解析"
+	a.probeFlows.take(M{"_probe_flows": []any{evidence}}, stamp)
+	other, wrong, ntp := clone(r), clone(r), clone(r)
+	other["source"], other["id"] = "172.16.0.2:43501", "other"
+	wrong["protocol"], wrong["id"] = "tcp", "tcp"
+	ntp["destination"], ntp["id"] = "198.51.100.1:123", "ntp"
+	rows := []M{r, other, wrong, ntp}
+	a.probeFlows.annotate(rows, stamp)
+	a.observeProxyConnections(rows, nil)
+	if !yes(r["system_probe"]) || yes(other["system_probe"]) || yes(wrong["system_probe"]) {
+		t.Fatal(rows)
+	}
+	s := &a.proxyObservations
+	if s.view(url.Values{})["total"] != 0 {
+		t.Fatal("system flows leaked")
+	}
+	v := s.view(url.Values{"scope": {"system"}})
+	if v["total"] != 4 || obj(v["quality"])["eligible"] != 0 {
+		t.Fatal(v)
+	}
+	labels := map[string]int{}
+	for _, n := range v["nodes"].([]*dnsTopologyNode) {
+		if n.Kind == "rule" {
+			labels[n.Label] = n.Count
+		}
+	}
+	if labels["域名解析"] != 1 || labels["时间同步"] != 1 || labels["后台通信"] != 2 {
+		t.Fatal(labels)
+	}
+	reused := clone(r)
+	delete(reused, "system_probe")
+	reused["last_packet"] = stamp + 3
+	a.probeFlows.annotate([]M{reused}, stamp+3)
+	if yes(reused["system_probe"]) {
+		t.Fatal("stale marker reused")
+	}
+}
+func TestProxyScopeQualityAndExitEvidence(t *testing.T) {
+	s := &proxyObservationStore{}
+	for _, r := range []proxyObservation{
+		{FlowClass: "访问本机", Rule: "不适用", Entry: "WireGuard", Exit: "无"},
+		{FlowClass: "局域网转发", Entry: "WireGuard", Exit: "lan0", Outbound: "直连"},
+		{FlowClass: "客户端转发", Entry: "WireGuard", Exit: "未确认", Outbound: "未确认", Rule: "未采集"},
+		{FlowClass: "Xray 接管", Entry: "Xray / tun", Exit: "CloudflareWARP（配置绑定）", ExitExpected: true, Outbound: "WARP", Rule: "P5 · 测试 · 第 3 条", RuleID: "P5"},
+		{FlowClass: "延迟检测", Entry: "FoXray / 检测", Exit: "CloudflareWARP", Outbound: "WARP", Rule: "不适用"},
+	} {
+		r.Time = now()
+		s.addLocked(r, time.Now())
+	}
+	q := obj(s.view(url.Values{"page_size": {"1"}})["quality"])
+	if q["business"] != 4 || q["eligible"] != 2 || q["rule_confirmed"] != 1 || q["entry_confirmed"] != 4 || q["exit_eligible"] != 3 || q["exit_confirmed"] != 1 {
+		t.Fatal(q)
+	}
+	v := s.view(url.Values{"scope": {"all"}, "node": {"exit:CloudflareWARP"}})
+	if v["total"] != 2 || obj(v["quality"])["system"] != 1 {
+		t.Fatal(v)
+	}
+	for _, n := range v["nodes"].([]*dnsTopologyNode) {
+		if n.Kind == "exit" && (n.Measured != 1 || n.Configured != 1) {
+			t.Fatal(n)
+		}
+	}
+	if s.view(url.Values{"f_rule": {"局域网直连"}})["total"] != 1 || s.view(url.Values{"scope": {"system"}})["total"] != 1 || s.view(url.Values{})["total"] != 4 {
+		t.Fatal("scope cache mismatch")
+	}
+	if validateObservationQuery(url.Values{"scope": {"invalid"}}, proxyObservationFields) == nil {
+		t.Fatal("scope not validated")
+	}
+}
+
+func TestTopologyIgnoresIdlePreRestartMeters(t *testing.T) {
+	a, _ := fixture(t)
+	r := M{"id": "old", "module": "wireguard", "last_packet": now() - 80}
+	a.observeProxyConnections([]M{r}, nil)
+	if len(a.proxyObservations.snapshot()) != 0 {
+		t.Fatal("idle meter replayed")
+	}
+	r["last_packet"], r["_tunnel_forwarded"] = now(), true
+	a.observeProxyConnections([]M{r}, nil)
+	if got := a.proxyObservations.snapshot(); len(got) != 1 || got[0].FlowClass != "客户端转发" {
+		t.Fatal(got)
 	}
 }

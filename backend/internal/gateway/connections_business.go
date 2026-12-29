@@ -74,6 +74,28 @@ func tunnelRules(targets []businessTarget, existing map[string]bool) string {
 	return s.String()
 }
 
+// Keep the postrouting observation optional and independent of the counters.
+// Only tuples seen on this WireGuard interface in FORWARD are eligible.
+func wireGuardExitRules(targets []businessTarget, existing map[string]bool) string {
+	var s strings.Builder
+	for _, t := range targets {
+		if t.module != "wireguard" {
+			continue
+		}
+		for _, proto := range []string{"tcp", "udp"} {
+			prefix := t.prefix() + "_ip_" + proto
+			name := prefix + "_lanexit"
+			if existing[name] {
+				continue
+			}
+			tuple := "ct original ip saddr . ct original proto-src . ct original ip daddr . ct original proto-dst"
+			fmt.Fprintf(&s, "add set inet %s %s { type ipv4_addr . inet_service . ipv4_addr . inet_service . ifname; flags dynamic,timeout; timeout 60s; size 4096; }\n", businessTable, name)
+			fmt.Fprintf(&s, "add rule inet %s postrouting meta nfproto ipv4 meta l4proto %s ct direction original ct status & dnat == 0 %s @%s_forwarded update @%s { %s . meta oifname }\n", businessTable, proto, tuple, prefix, name, tuple)
+		}
+	}
+	return s.String()
+}
+
 func businessRules(targets []businessTarget, existing map[string]bool, create bool) string {
 	var s strings.Builder
 	if create {
@@ -125,6 +147,9 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 		for _, family := range []string{"ip", "ip6"} {
 			for _, proto := range []string{"tcp", "udp"} {
 				dirs := []string{"up", "down"}
+				if t.module == "wireguard" && family == "ip" {
+					dirs = append(dirs, "lanexit")
+				}
 				for _, h := range t.hooks() {
 					dirs = append(dirs, h.role)
 				}
@@ -139,6 +164,7 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 	}
 	flows := map[string]M{}
 	evidence := map[string][]string{}
+	exits := map[string]string{}
 	for _, item := range items {
 		set := obj(item["set"])
 		meta, ok := sets[str(set["name"])]
@@ -148,18 +174,39 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 		for _, value := range arr(set["elem"]) {
 			e := obj(obj(value)["elem"])
 			tuple := arr(obj(e["val"])["concat"])
+			exit := ""
+			if meta.direction == "lanexit" {
+				if len(tuple) != 5 || iface(str(tuple[4])) != nil {
+					continue
+				}
+				exit = str(tuple[4])
+				tuple = tuple[:4]
+				if net.ParseIP(str(tuple[0])) == nil || net.ParseIP(str(tuple[2])) == nil {
+					continue
+				}
+			}
 			if len(tuple) != 4 || net.ParseIP(str(tuple[0])) == nil || net.ParseIP(str(tuple[2])) == nil {
 				return nil, fmt.Errorf("业务连接计数元组无效，已停止展示错误数据")
 			}
 			port := func(v any) (string, bool) { n, err := integer(v, 0, 65535); return strconv.Itoa(n), err == nil }
 			sp, a := port(tuple[1])
 			dp, b := port(tuple[3])
+			if (!a || !b) && exit != "" {
+				continue
+			}
 			if !a || !b {
 				return nil, fmt.Errorf("业务连接端口无效")
 			}
 			src, dst := net.JoinHostPort(str(tuple[0]), sp), net.JoinHostPort(str(tuple[2]), dp)
 			t := meta.target
 			id := fingerprint("business|" + t.module + "|" + t.device + "|" + meta.proto + "|" + src + "|" + dst)
+			if exit != "" {
+				if prior, seen := exits[id]; seen && prior != exit {
+					exit = ""
+				}
+				exits[id] = exit
+				continue
+			}
 			if meta.direction != "up" && meta.direction != "down" {
 				evidence[id] = append(evidence[id], "_tunnel_"+meta.direction)
 				continue
@@ -193,6 +240,9 @@ func parseBusinessMeterItems(items []M, targets []businessTarget, stamp float64)
 	}
 	rows := []M{}
 	for id, r := range flows {
+		if dev := exits[id]; dev != "" {
+			r["_wg_exit"] = dev
+		}
 		for _, role := range evidence[id] {
 			r[role] = true
 		}
@@ -271,6 +321,10 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 					_, hookErr := m.app.runner.Run(ctx, t.args("nft", "-f", "-"), extra)
 					directionIssue = hookErr != nil
 				}
+				if extra := wireGuardExitRules(group, existing); extra != "" && !directionIssue {
+					_, hookErr := m.app.runner.Run(ctx, t.args("nft", "-f", "-"), extra)
+					directionIssue = hookErr != nil
+				}
 			}
 			if err == nil && script != "" {
 				raw, err = m.command(ctx, t.args("nft", "-j", "list", "table", "inet", businessTable)...)
@@ -308,7 +362,10 @@ func (m *ConnectionMonitor) businessCollect(ctx context.Context, targets []busin
 	return rows, summaries
 }
 
-type trackedState struct{ state, id string }
+type trackedState struct {
+	state, id, snat string
+	conflict        bool
+}
 
 func businessStates(raw string) map[string]trackedState {
 	out := map[string]trackedState{}
@@ -335,11 +392,18 @@ func businessStates(raw string) map[string]trackedState {
 		if len(fields["id"]) == 1 && fields["id"][0] != "" {
 			id = strings.Join(fields["zone"], ",") + "/" + fields["id"][0]
 		}
+		track := trackedState{state: state, id: id}
 		if _, dup := out[key]; dup {
-			id = ""
-			state = "近期有流量"
+			track = trackedState{state: "近期有流量", conflict: true}
+		} else if len(fields["src"]) == 2 && len(fields["dst"]) == 2 && len(fields["sport"]) == 2 && len(fields["dport"]) == 2 {
+			replySrc := net.JoinHostPort(fields["src"][1], fields["sport"][1])
+			replyDst := net.JoinHostPort(fields["dst"][1], fields["dport"][1])
+			track.conflict = replySrc != dst
+			if !track.conflict && replyDst != src && net.ParseIP(fields["dst"][1]) != nil {
+				track.snat = replyDst
+			}
 		}
-		out[key] = trackedState{state, id}
+		out[key] = track
 	}
 	return out
 }

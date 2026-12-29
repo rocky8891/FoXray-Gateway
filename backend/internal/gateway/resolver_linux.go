@@ -72,7 +72,11 @@ func warpDialer() *net.Dialer {
 	}
 	d := makeDial()
 	d.Resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-		return makeDial().DialContext(ctx, "udp", "1.1.1.1:53")
+		conn, err := makeDial().DialContext(ctx, "udp", "1.1.1.1:53")
+		if record, ok := ctx.Value(probeTraceKey{}).(func(net.Conn)); err == nil && ok {
+			record(conn)
+		}
+		return conn, err
 	}}
 	return d
 }

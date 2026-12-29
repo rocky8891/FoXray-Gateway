@@ -5,7 +5,7 @@ import { CopyButton } from "./resource_controls";
 import { FlowDecisionStatus, flowDecision, displayRuleName } from "./flow_decision_status";
 
 export type RuleSnapshot = { name: string; explanation?: string; position: number; action: string; outbound_tag: string; conditions: { field: string; label: string; values: string[]; total: number }[]; unshown_conditions: boolean };
-export type DNSNode = { id: string; kind: string; label: string; count: number; tone?: string };
+export type DNSNode = { id: string; kind: string; label: string; count: number; tone?: string; configured?: number; measured?: number };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
 export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; rule_status?: string; rule_note?: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
 export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; rule_snapshot?: RuleSnapshot; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
@@ -28,7 +28,10 @@ function pathIDs(row: DNSRow) {
   return ["source:"+row.source,"entry:"+row.entry,"rule:"+row.policy_version+"|"+row.rule_id+"|"+row.rule,"upstream:"+(row.initial_action==="block"?"不查询上游":row.upstream||"未获有效上游应答"),"exit:"+row.expected_exit];
 }
 
-export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stages, selectedPath, label="实时 DNS 分流拓扑" }: { data: Pick<DNSView,"nodes"|"edges"|"total">; filter: string; selected: DNSRow | null; onFilter: (id: string) => void; stageLabels?:string[][]; selectedPath?:string[]; label?:string }) {
+function nodeTitle(node:DNSNode){
+  return node.configured||node.measured ? node.label+" · 实测 "+(node.measured||0)+" 条 · 配置绑定 "+(node.configured||0)+" 条" : node.label;
+}
+export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stages, selectedPath, selectedExpected, label="实时 DNS 分流拓扑" }: { data: Pick<DNSView,"nodes"|"edges"|"total">; filter: string; selected: DNSRow | null; onFilter: (id: string) => void; stageLabels?:string[][]; selectedPath?:string[]; selectedExpected?:boolean; label?:string }) {
   const root = useRef<HTMLDivElement>(null);
   const [focusedNode,setFocusedNode]=useState('');
   const [geometry, setGeometry] = useState<{ width:number; height:number; paths:{edge:DNSEdge; d:string; x:number; y:number}[] }>({width:0,height:0,paths:[]});
@@ -48,21 +51,25 @@ export function DNSTopology({ data, filter, selected, onFilter, stageLabels=stag
       const bounds=host.getBoundingClientRect(),scale=host.offsetWidth?bounds.width/host.offsetWidth:1;
       const boxes=new Map(Array.from(host.querySelectorAll<HTMLElement>("[data-dns-node]")).map(el=>[el.dataset.dnsNode!,el.getBoundingClientRect()]));
       const vertical=getComputedStyle(host).gridTemplateColumns.split(" ").length===1;
+      const pairs=new Map<string,number>();
+      const edgeKey=(edge:DNSEdge)=>JSON.stringify([edge.from,edge.to]);
+      for(const edge of data.edges)pairs.set(edgeKey(edge),(pairs.get(edgeKey(edge))||0)+1);
       const paths=data.edges.flatMap(edge=>{
         const a=boxes.get(edge.from),b=boxes.get(edge.to);if(!a||!b)return [];
         const x1=((vertical?a.left+a.width/2:a.right)-bounds.left)/scale,y1=((vertical?a.bottom:a.top+a.height/2)-bounds.top)/scale;
         const x2=((vertical?b.left+b.width/2:b.left)-bounds.left)/scale,y2=((vertical?b.top:b.top+b.height/2)-bounds.top)/scale;
+        const offset=pairs.get(edgeKey(edge))===2?(edge.expected?5:-5):0;
         const x=(x1+x2)/2,y=(y1+y2)/2;
-        return [{edge,d:vertical?('M'+x1+','+y1+' C'+x1+','+y+' '+x2+','+y+' '+x2+','+y2):('M'+x1+','+y1+' C'+x+','+y1+' '+x+','+y2+' '+x2+','+y2),x,y}];
+        return [{edge,d:vertical?('M'+x1+','+y1+' C'+(x1+offset)+','+y+' '+(x2+offset)+','+y+' '+x2+','+y2):('M'+x1+','+y1+' C'+x+','+(y1+offset)+' '+x+','+(y2+offset)+' '+x2+','+y2),x,y}];
       });setGeometry({width:host.offsetWidth,height:host.offsetHeight,paths});
     };measure();const observer=new ResizeObserver(measure);observer.observe(host);return ()=>observer.disconnect();
   },[data,selected,filter,selectedPath]);
   if (!data.total) return <Empty>当前窗口暂无符合条件的观测记录</Empty>;
   return <><div className="dns-live-topology" style={{"--topology-slots":slots} as React.CSSProperties} ref={root} aria-label={label}>
     {geometry.width>0&&<svg className={"dns-live-links"+(path.size?" has-path":"")} width={geometry.width} height={geometry.height} aria-hidden="true">
-      {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to+String(edge.expected)} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)?"selected":"")}><path d={d}/></g>)}
+      {geometry.paths.map(({edge,d})=><g key={edge.from+edge.to+String(edge.expected)} className={(edge.expected?"expected ":"")+(path.has(edge.from)&&path.has(edge.to)&&(!edge.to.startsWith("exit:")||selectedExpected===undefined||edge.expected===selectedExpected)?"selected":"")}><path d={d}/></g>)}
     </svg>}
-    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes" style={{"--topology-offset":maxAnchor-anchor(group.shown.length)} as React.CSSProperties}>{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} onFocus={()=>setFocusedNode(node.label)} onBlur={()=>setFocusedNode("")} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")+(node.kind==="rule"&&node.tone?" rule-tone-"+node.tone:"")} aria-pressed={filter===node.id} title={node.label} aria-label={node.label+" · "+node.count+" 条"} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
+    {groups.map(group=><div className="dns-live-stage" key={group.kind}><span className="small muted">{group.label}</span><div className="dns-live-nodes" style={{"--topology-offset":maxAnchor-anchor(group.shown.length)} as React.CSSProperties}>{group.shown.map(node=><button type="button" key={node.id} data-dns-node={node.id} onFocus={()=>setFocusedNode(nodeTitle(node))} onBlur={()=>setFocusedNode("")} className={"dns-live-node"+(path.has(node.id)?" path-selected":"")+(node.kind==="rule"&&node.tone?" rule-tone-"+node.tone:"")} aria-pressed={filter===node.id} title={nodeTitle(node)} aria-label={nodeTitle(node)+" · "+node.count+" 条"} onClick={()=>onFilter(filter===node.id?"":node.id)}><span>{node.label}</span><strong>{node.count}</strong></button>)}</div>{group.other.length>0&&<select aria-label={group.label+"更多"} value="" onChange={e=>onFilter(e.target.value)}><option value="">其他 {group.other.length} 项</option>{group.other.map(node=><option key={node.id} value={node.id}>{node.label} · {node.count}</option>)}</select>}</div>)}
   </div>{focusedNode && <p className="topology-node-label small" role="status">节点 · {focusedNode}</p>}</>;
 }
 

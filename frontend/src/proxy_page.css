@@ -52,12 +52,13 @@
 .proxy-live-page[hidden] { display:none; }
 .proxy-live-page > .panel { margin:0; min-width:0; }
 .proxy-topology-content { margin-block:12px; }
-.proxy-live-page .proxy-topology-panel > .page-heading > .actions { align-items:flex-start; min-width:0; }
-.proxy-topology-meta { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:4px 12px; min-width:0; max-width:min(100%, 920px); color:var(--metric-blue); }
-.proxy-topology-summary { min-width:0; max-width:100%; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.proxy-live-page .proxy-topology-panel > .page-heading > .actions { align-items:flex-start; min-width:0; margin-inline-start:auto; }
+#root .proxy-topology-panel .proxy-flow-scope { width:auto; flex:none; height:32px; min-height:32px; padding-block:0; font-size:13px; }
+.proxy-topology-meta { display:flex; flex-direction:column; align-items:flex-end; gap:0; min-width:0; max-width:min(100%, 920px); color:var(--metric-blue); }
+.proxy-topology-summary { min-width:0; max-width:100%; color:var(--metric-blue); font-size:12px; line-height:18px; text-align:right; white-space:normal; overflow-wrap:anywhere; }
 .proxy-topology-alert { flex:none; color:var(--feedback-warning); font-size:12px; line-height:18px; white-space:nowrap; }
 .proxy-topology-alert.is-error { color:var(--feedback-error); }
-@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { width:100%; }.proxy-topology-meta { width:100%; justify-content:flex-start; }.proxy-topology-summary { text-align:left; white-space:normal; overflow-wrap:anywhere; }.proxy-topology-alert { white-space:normal; }}
+@media(max-width:700px){.proxy-live-page .proxy-topology-panel > .page-heading > .actions { width:100%; }.proxy-topology-meta { width:100%; align-items:flex-start; }.proxy-topology-summary { text-align:left; white-space:normal; overflow-wrap:anywhere; }.proxy-topology-alert { white-space:normal; }}
 .proxy-records-layout { display:grid; gap:12px; min-width:0; }
 .proxy-records-layout > .management-toolbar { margin:0; }
 .proxy-records-table { min-width:0; }
