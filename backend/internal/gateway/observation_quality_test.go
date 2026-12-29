@@ -20,7 +20,15 @@ func TestObservationQualityAndUnifiedStatuses(t *testing.T) {
 		t.Fatalf("unexpected quality: %+v", q)
 	}
 	rows := v["items"].([]proxyObservation)
-	if rows[0].RuleStatus == "" || rows[1].DomainStatus != "dns_inferred" || rows[2].AssociationStatus != "not_applicable" {
+	// Millisecond timestamps may tie or cross a tick. Status belongs to the
+	// observed connection, independent of how the table orders those rows.
+	bySource := make(map[string]proxyObservation, len(rows))
+	for _, row := range rows {
+		bySource[row.Source] = row
+	}
+	if len(rows) != 3 || bySource["192.0.2.1:40001"].RuleStatus != "confirmed" ||
+		bySource["192.0.2.1:40002"].DomainStatus != "dns_inferred" ||
+		bySource["192.0.2.1:40003"].AssociationStatus != "not_applicable" {
 		t.Fatalf("unified status missing: %+v", rows)
 	}
 	nodes := v["nodes"].([]*dnsTopologyNode)
