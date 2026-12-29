@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { FlowDecisionStatus, type FlowDecisionRow } from "./flow_decision_status";
 
 export type RuleSnapshot = {
-  name: string; explanation?: string; position: number; action: string; outbound_tag: string;
+  name: string; explanation?: string; quic_block?: boolean; position: number; action: string; outbound_tag: string;
   conditions: { field: string; label: string; values: string[]; total: number }[];
   unshown_conditions: boolean;
 };

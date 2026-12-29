@@ -592,10 +592,15 @@ func proxyDecision(r proxyObservation) (string, string) {
 		action = "proxy"
 	}
 	// A verified editor name may itself include dots or text like 第 N 条.
+	var ruleLabel string
 	if r.RuleSnapshot != nil && r.RuleSnapshot.nameKey != "" {
-		return r.RuleSnapshot.Name, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
+		ruleLabel = r.RuleSnapshot.Name
+	} else {
+		ruleLabel = contextualRuleDecisionLabel(displayRuleDecisionLabel(r.Rule), r.Rule, r.RuleStatus, action, r.Result)
 	}
-	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(r.Rule), r.Rule, r.RuleStatus, action, r.Result)
+	if r.RuleSnapshot != nil && r.RuleSnapshot.QUICBlock {
+		ruleLabel = quicBlockLabel(ruleLabel)
+	}
 	return ruleLabel, observationRuleTone(r.Rule, r.RuleStatus, r.FlowClass, r.Result, action)
 }
 func proxyExit(r proxyObservation) string { return strings.TrimSuffix(r.Exit, "（配置绑定）") }
@@ -631,17 +636,17 @@ func proxyObservationPath(r proxyObservation) [5]dnsTopologyNode {
 		normalizeProxyObservationStatuses(&r)
 	}
 	src, exit := topologySourceLabel(r.Source), proxyExit(r)
-	action := ""
+	action, note := "", ""
 	if snapshot := r.RuleSnapshot; snapshot != nil {
 		action = snapshot.Action
 		if snapshot.QUICBlock {
-			action = "阻断 · 屏蔽代理 QUIC"
+			note = snapshot.Explanation
 		}
 	}
 	return [5]dnsTopologyNode{
 		{Kind: "source", ID: "source:" + src, Label: src},
 		{Kind: "entry", ID: "entry:" + r.Entry, Label: r.Entry},
-		{Kind: "rule", ID: "rule:" + proxyRuleKey(&r), Label: r.Decision, Tone: r.DecisionTone, Action: action},
+		{Kind: "rule", ID: "rule:" + proxyRuleKey(&r), Label: r.Decision, Tone: r.DecisionTone, Action: action, Note: note},
 		{Kind: "upstream", ID: "upstream:" + r.Outbound, Label: r.Outbound},
 		{Kind: "exit", ID: "exit:" + exit, Label: exit},
 	}

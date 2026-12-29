@@ -139,18 +139,14 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		if derived && i+1 < len(engineRules) {
 			parent := obj(engineRules[i+1])
 			parentTag := firstNonempty(strings.TrimSpace(str(parent["ruleTag"])), identities[i+1].tag)
-			if parentTag == priorityTag {
+			if parentTag == strings.TrimSuffix(rawPriorityTag, ".quic") && outbounds[str(parent["outboundTag"])].class == "proxy" {
 				protocols := stringSlice(rule["protocol"])
-				snapshot.QUICBlock = tag == "out-block" && str(rule["network"]) == "udp" && len(protocols) == 1 && protocols[0] == "quic"
-				switch parentOutbound := str(parent["outboundTag"]); parentOutbound {
-				case "out-warp":
-					nameAction = "WARP"
-				case "out-direct":
-					nameAction = "直连"
-				case "out-block":
-					nameAction = "阻断"
-				default:
+				snapshot.QUICBlock = tag == "out-block" && action == "阻断" && str(rule["network"]) == "udp" && len(protocols) == 1 && protocols[0] == "quic"
+				if snapshot.QUICBlock {
 					nameAction = "代理"
+					if parent["outboundTag"] == "out-warp" {
+						nameAction = "WARP"
+					}
 				}
 			}
 		}
@@ -159,14 +155,10 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 			baseName = identity.name
 			snapshot.nameKey = dnsPolicyFingerprint(M{"name": baseName})
 		}
-		if priorityTag != "" {
-			snapshot.Name = priorityTag + " · " + baseName
-		} else {
-			snapshot.Name = baseName
-		}
+		snapshot.Name = priorityRuleLabel(priorityTag, baseName)
 		snapshot.Explanation = "按核心顺序匹配，前面的规则未命中且满足本条所有条件时，选择" + action + "出口。"
 		if snapshot.QUICBlock {
-			snapshot.Explanation = "已启用「屏蔽代理 QUIC」。这是同一条代理规则自动生成的阻断分支，只阻断命中该规则且被识别为 QUIC 的 UDP 流量。其他匹配流量仍按原规则处理。"
+			snapshot.Explanation = quicBlockExplanation
 		} else if kind == "默认" {
 			snapshot.Explanation += "这是默认兜底规则：目标域名、目标 IP、目标端口、传输协议和应用协议均不限（any）；仍受列出的接管入口等条件约束。"
 		}
@@ -266,16 +258,7 @@ func (a *App) matchEngineRuleIdentities(engine M, tagged bool) map[int]proxyRule
 	if err != nil {
 		return nil
 	}
-	names := map[string]string{}
-	if len(plan.private) > 0 {
-		names["P2"] = "私有域名直连"
-	}
-	for i, v := range plan.rows {
-		r := obj(v)
-		if yes(r["enabled"]) && r["network"] != "icmp" && r["layer"] != "fallback" {
-			names[rulePriority(r, i, plan.first)] = firstNonempty(strings.TrimSpace(str(r["name"])), strings.TrimSpace(str(r["remark"])))
-		}
-	}
+	names := plan.ruleNames()
 	candidates := []string{}
 	addCandidate := func(s string) {
 		s = strings.TrimSpace(s)

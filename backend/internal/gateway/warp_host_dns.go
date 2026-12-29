@@ -147,6 +147,13 @@ func warpPrivateName(config M, name string) bool {
 	return !strings.Contains(name, ".") || matchConfiguredPrivateDomain(name, effectivePrivateDomains(config)) || privateDomainMatches(name) || strings.HasSuffix(name, ".home.arpa") || strings.HasSuffix(name, ".in-addr.arpa") || strings.HasSuffix(name, ".ip6.arpa")
 }
 
+func warpPrivateDecision(c M, name string) (string, string) {
+	if privateDomainBypass(c) && matchConfiguredPrivateDomain(strings.TrimSuffix(strings.ToLower(name), "."), effectivePrivateDomains(c)) {
+		return "dns-warp-private-rule", "P2 · 私有域名直连"
+	}
+	return "dns-warp-private-domain", "WARP 本地域名直连"
+}
+
 func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
 	d.mu.Lock()
 	generation := d.policyGeneration
@@ -189,7 +196,8 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 	dialer := warpDialer()
 	action := "warp"
 	if private {
-		dnsObserveDecisionWithMeta(ctx, c, "dns-warp-private-domain", "P2 · WARP 本地域名直连", "private", false, "WARP 本地域名 · 系统路由")
+		id, label := warpPrivateDecision(c, name)
+		dnsObserveDecisionWithMeta(ctx, c, id, label, "private", false, "WARP 本地域名 · 系统路由")
 		if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && d.warpLANMode == "" {
 			original = dnsOriginalConntrack(peer, 1054)
 		}
@@ -222,9 +230,8 @@ func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, ori
 				prio = p.priorities[ruleIdx]
 			}
 			prio = dnsPriorityPrefix(rule, prio)
-			pos := dnsPriorityNumber(prio, ruleIdx+1)
 			ruleID := dnsRuleSnapshotID(rule, "warp-dns-rule-", ruleIdx+1)
-			dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(rule, action, prio, pos, ""), action, false, "WARP 活动分流规则")
+			dnsObserveRule(ctx, c, rule, ruleID, prio, action, "WARP 活动分流规则")
 		} else if action == "direct" {
 			dnsObserveDecisionWithMeta(ctx, c, "warp-dns-default-direct", "default · 默认直连", action, false, "WARP 活动分流规则")
 		} else {

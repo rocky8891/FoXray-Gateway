@@ -1,5 +1,6 @@
 import {ResourcePicker} from "./rule_resources";
 import { groupLabel, RuleSubscriptions } from "./rule_subscriptions";
+import { directExceptionName, ruleDisplayName, ruleEditorName } from "./rule_names";
 import type { OperationNotice } from "./task_center";
 import ngPresets from "./v2rayng_presets.json";
 import { GeoLibraryDialog, GeoTagPicker, GeoTagTargetsModal } from "./geo_library";
@@ -49,7 +50,6 @@ function defaultAction(set: Dict) {
 function withDefaultAction(set: Dict, action: string): Dict {
   return { ...set, explicit_rules: true, default_action: action, rules: list(set.rules).filter(rule => rule.layer !== "fallback") };
 }
-const directExceptionName = "GFWList 直连例外";
 const applicationProtocols = { http: "HTTP", tls: "TLS", quic: "QUIC", bittorrent: "BitTorrent" } as const;
 const applicationProtocolLabel = (value: unknown) => Object.hasOwn(applicationProtocols, String(value)) ? applicationProtocols[String(value) as keyof typeof applicationProtocols] : "any";
 const normalizeRulePort = (value: unknown) => {
@@ -62,14 +62,6 @@ const ipTogglePolicy = (policy: unknown, enabled: boolean) => {
   return { mode: enabled ? (custom ? "custom" : "default") : "off", ...(custom ? { cidrs } : {}) };
 };
 const ruleTypeLabel = (type: unknown) => type === "subscription" ? "订阅引用" : type === "any" ? "any" : type === "geoip" ? "GeoIP 标签" : type === "geosite" ? "GeoSite 标签" : type === "ip" ? "IP / CIDR" : "域名";
-const ruleDisplayName = (row: Dict) => {
-  if (row.layer === "direct_exception" && (row.name === directExceptionName || row.source_kind === "gfwlist_exceptions")) return "直连域名列表";
-  if (row.layer === "public_list" && row.type === "domain" && row.name === "公共域名列表") {
-    if (row.action === "direct") return "直连域名列表";
-    if (row.action === "proxy") return "代理域名列表";
-  }
-  return String(row.name || "未命名规则");
-};
 const ruleSourceLabel = (set: Dict) => set.profile === "gfwlist" ? "代理规则源" : set.profile === "bypass_cn" && set.source_format === "domain-list" ? "直连规则源" : "规则源";
 const exceptionSource = (set: Dict) => String(set.direct_exceptions_source || directExceptionSource);
 
@@ -182,7 +174,7 @@ export function CustomRulesEditor({
   const priorities = new Map(displayRows.map((row, index) => [row, index + 1]));
   const editableIndexes = new Map(value.map((row, index) => [row, index]));
   const priorityOf = (row: Dict) => priorities.get(row) ?? 0;
-  const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number; template?: string } | null>(
+  const [editing, setEditing] = useState<{ index: number; row: Dict; priority: number; template?: string; nameDraft?: string } | null>(
       null,
     ),
     [deleting, setDeleting] = useState<number | null>(null),
@@ -715,7 +707,7 @@ export function CustomRulesEditor({
               <select aria-label="可选模板" value={editing.template ?? ""} onChange={e => {
                 const template = e.target.value;
                 const option = extraTemplates.find(r => r.name === template);
-                setEditing({ ...editing, template, row: { ...freshRule(), ...option } });
+                setEditing({ ...editing, template, nameDraft: undefined, row: { ...freshRule(), ...option } });
               }}>
                 <option value="">空白规则</option>
                 {extraTemplates.filter(r => !warpOnly || !r.protocol).map(r =>
@@ -723,8 +715,8 @@ export function CustomRulesEditor({
               </select>
             </Field>}
             <Field label="名称">
-              <input value={String(editing.row.name || "")}
-                onChange={event => setEditing({ ...editing, row: { ...editing.row, name: event.target.value } })} />
+              <input value={editing.nameDraft ?? ruleEditorName(editing.row)}
+                onChange={event => setEditing({ ...editing, nameDraft: event.target.value })} />
             </Field>
             <Field label="优先级" info={`可选位置 ${offset+1}～${maxPriority}，数字越小越先匹配。`}>
               <NumberInput min={offset+1} max={maxPriority} value={editing.priority}
@@ -787,6 +779,7 @@ export function CustomRulesEditor({
                 const { targets_text, ...draft } = cleanBinding(editing.row);
                 const row = {
                   ...draft,
+                  ...(editing.nameDraft !== undefined && editing.nameDraft !== ruleEditorName(draft) ? { name: editing.nameDraft } : {}),
                   ...(draft.action !== "direct" && ruleLayer(draft) === "direct_exception" ? { layer: "", source: "", source_kind: "" } : {}),
                   port: normalizeRulePort(draft.port),
                   node_id: draft.action === "proxy" ? draft.node_id || "" : "",
@@ -820,7 +813,7 @@ export function CustomRulesEditor({
       {deleting !== null && (
         <Confirm
           title="删除规则"
-          message={String(value[deleting]?.name || "未命名规则")}
+          message={ruleDisplayName(value[deleting] || {})}
           onClose={() => setDeleting(null)}
           onConfirm={() => {
             onChange(value.filter((_, i) => i !== deleting));

@@ -218,16 +218,24 @@ func TestProxyRuleSnapshotPriorityTagsAndLegacyInference(t *testing.T) {
 		}
 		store.addLocked(row, time.Now())
 	}
-	for pos, want := range map[int]string{5: "阻断 · 屏蔽代理 QUIC", 6: "代理"} {
+	for pos, want := range map[int]string{5: "阻断", 6: "代理"} {
 		id := "rule:v1|" + fmt.Sprint(pos) + "|" + byPos[pos].nameKey
 		view := store.view(url.Values{"node": {id}})
 		if view["total"] != 1 {
 			t.Fatalf("filter %s returned %v", id, view["total"])
 		}
+		label, note := "P4 · google", ""
+		if pos == 5 {
+			label, note = "P4 · google（QUIC）", quicBlockExplanation
+		}
+		listed := view["items"].([]proxyObservation)[0]
+		if listed.Decision != label || (pos == 5 && listed.RuleNote != note) || listed.RuleSnapshot != nil {
+			t.Fatalf("unexpected list decision: %+v", listed)
+		}
 		found := false
 		for _, n := range view["nodes"].([]*dnsTopologyNode) {
 			if n.ID == id {
-				found = n.Action == want && n.Label == "P4 · google"
+				found = n.Action == want && n.Label == label && n.Note == note
 			}
 		}
 		if !found {
@@ -334,7 +342,7 @@ func TestProxyNamedRulesRenameReorderAndLateCallbacks(t *testing.T) {
 	}
 	delayed := event(engine, "P2")
 	old := check(delayed, "P2 · alpha", "proxy")
-	check(event(engine, "P2.quic"), "P2 · alpha", "danger")
+	check(event(engine, "P2.quic"), "P2 · alpha（QUIC）", "danger")
 	check(event(engine, "P3"), "P3 · beta", "proxy")
 	obj(rows[0])["name"] = "new · 第2条"
 	a.proxyObservations.invalidateNames()
@@ -357,5 +365,16 @@ func TestProxyNamedRulesRenameReorderAndLateCallbacks(t *testing.T) {
 	}
 	a.proxyObservations.invalidateNames()
 	check(event(engine, "P2"), "P2 · beta", "proxy")
-	check(event(engine, "P3.quic"), "P3 · new · 第2条", "danger")
+	check(event(engine, "P3.quic"), "P3 · new · 第2条（QUIC）", "danger")
+	// An explicit block of QUIC on UDP 443 is not a generated branch.
+	rule := obj(rows[0])
+	rule["action"], rule["network"], rule["protocol"], rule["port"] = "block", "udp", "quic", "443"
+	engine = build()
+	if err := writeJSON(path, engine); err != nil {
+		t.Fatal(err)
+	}
+	a.proxyObservations.invalidateNames()
+	if r := check(event(engine, "P2"), "P2 · beta", "danger"); r.RuleSnapshot.QUICBlock {
+		t.Fatal("manual QUIC block mistaken for automatic guard")
+	}
 }

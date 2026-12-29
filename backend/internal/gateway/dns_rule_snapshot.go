@@ -65,22 +65,16 @@ func dnsRuleSnapshotID(r M, prefix string, pos int) string {
 	return prefix + strconv.Itoa(pos)
 }
 
-func dnsRuleDisplayName(r M, action, priority string, pos int, suffix string) string {
-	label := firstNonempty(str(r["name"]), str(r["remark"]))
-	if label == "" {
-		kind := dnsRuleTypeKind(r)
-		if priority == "default" || str(r["layer"]) == "fallback" {
-			kind = "默认"
-		}
-		label = kind + dnsActionLabel(action)
+func dnsRuleDisplayName(r M, action, priority string) (string, bool) {
+	label := routingRuleName(r)
+	if label != "" {
+		return priorityRuleLabel(priority, label), true
 	}
-	if priority != "" {
-		label = priority + " · " + label
+	kind := dnsRuleTypeKind(r)
+	if priority == "default" || str(r["layer"]) == "fallback" {
+		kind = "默认"
 	}
-	if suffix != "" {
-		label += " · " + suffix
-	}
-	return label
+	return priorityRuleLabel(priority, kind+dnsActionLabel(action)), false
 }
 
 func dnsConfiguredUpstreams(c M, action string) []string {
@@ -183,7 +177,7 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 	proxyServers := dnsConfiguredUpstreams(c, "proxy")
 
 	snaps["dns-private-domain"] = &proxyRuleSnapshot{
-		Name:        "P2 · 本地域名直连",
+		Name:        "P2 · 私有域名直连",
 		Explanation: "命中「私有域名直连」列表时，优先走直连 DNS 上游，不走代理分流。",
 		Position:    2,
 		Action:      dnsActionLabel("direct"),
@@ -194,9 +188,8 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 		},
 	}
 	snaps["dns-warp-private-domain"] = &proxyRuleSnapshot{
-		Name:        "P2 · WARP 本地域名直连",
+		Name:        "WARP 本地域名直连",
 		Explanation: "单标签主机名、私有域名列表、.home.arpa/.arpa 或系统搜索域命中本地域名条件时，按系统路由直查本地上游。",
-		Position:    2,
 		Action:      dnsActionLabel("private"),
 		OutboundTag: "private",
 		Conditions: []proxyRuleCondition{
@@ -226,6 +219,12 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 
 	// 3. 规则集明细（WARP 或 Xray/LAN）
 	if warp {
+		// WARP also handles single-label names and system search suffixes.
+		// Only a verified private-domain list hit is an editor P2 decision.
+		private := *snaps["dns-warp-private-domain"]
+		private.Name, private.Position = "P2 · 私有域名直连", 2
+		private.Explanation = "命中私有域名直连列表，按系统路由查询本地上游。"
+		snaps["dns-warp-private-rule"] = &private
 		if p, ok := c["_warp_policy"].(*warpRoutingPolicy); ok && p != nil {
 			for i, v := range p.rules {
 				r := obj(v)
@@ -250,7 +249,7 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 				}
 				pos := dnsPriorityNumber(prio, i+1)
 				id := dnsRuleSnapshotID(r, "warp-dns-rule-", i+1)
-				name := dnsRuleDisplayName(r, action, prio, pos, "")
+				name, _ := dnsRuleDisplayName(r, action, prio)
 				expl := "按活动规则集顺序匹配，前面的 DNS 规则未命中且满足本条条件时，按「" + dnsActionLabel(action) + "」方式解析。"
 				if prio == "default" || str(r["layer"]) == "fallback" {
 					expl = "这是默认兜底规则：前面所有域名与例外规则均未命中时，按「" + dnsActionLabel(action) + "」方式解析。"
@@ -306,18 +305,18 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 		id := dnsRuleSnapshotID(r, "dns-rule-", i+1)
 		geoTags := dnsOnlyStrings(r["_geo_tags"])
 		action := str(r["action"])
-		suffix := ""
+		nodeUnavailable := false
 		if node := str(r["node_id"]); action == "proxy" && node != "" {
 			if port := int(num(obj(c["_dns_node_ports"])[node])); port >= 16100 && port <= 65535 {
 				action = "proxy-node:" + strconv.Itoa(port)
 			} else {
 				action = "block"
-				suffix = "指定节点不可用"
+				nodeUnavailable = true
 			}
 		}
-		name := dnsRuleDisplayName(r, action, prio, pos, suffix)
+		name, _ := dnsRuleDisplayName(r, action, prio)
 		expl := "按活动规则集顺序匹配，前面的 DNS 规则未命中且满足本条条件时，按「" + dnsActionLabel(action) + "」方式解析。"
-		if suffix != "" {
+		if nodeUnavailable {
 			expl = "命中本条指定节点规则，但对应节点端口当前不可用，DNS 解析已按阻断处理以避免泄漏。"
 		} else if prio == "default" || str(r["layer"]) == "fallback" {
 			expl = "这是默认兜底规则：前面所有域名与例外规则均未命中时，按「" + dnsActionLabel(action) + "」方式解析。"

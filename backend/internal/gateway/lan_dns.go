@@ -533,7 +533,7 @@ func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, 
 		return dnsObserveDecisionWithMeta(ctx, c, "dns-private-upstream:"+suffix, "DNS例外 · 域名指定上游", "private", false, "域名指定上游")
 	}
 	if privateDomainBypass(c) && matchConfiguredPrivateDomain(domain, effectivePrivateDomains(c)) {
-		return dnsObserveDecisionWithMeta(ctx, c, "dns-private-domain", "P2 · 本地域名直连", "direct", false, "本地域名直连")
+		return dnsObserveDecisionWithMeta(ctx, c, "dns-private-domain", "P2 · 私有域名直连", "direct", false, "私有域名直连")
 	}
 	for _, target := range arr(c["_vpn_domains"]) {
 		if dnsDomainMatches(domain, str(target)) {
@@ -559,20 +559,19 @@ func (a *App) lanDNSDecisionContext(ctx context.Context, c M, domain, original, 
 		if matched {
 			reason := fmt.Sprintf("分流规则 %d", index+1)
 			prio := dnsPriorityPrefix(r, "")
-			pos := dnsPriorityNumber(prio, index+1)
 			ruleID := dnsRuleSnapshotID(r, "dns-rule-", index+1)
 			if node := str(r["node_id"]); r["action"] == "proxy" && node != "" {
 				if port := int(num(obj(c["_dns_node_ports"])[node])); port >= 16100 && port <= 65535 {
 					act := "proxy-node:" + strconv.Itoa(port)
-					return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, act, prio, pos, ""), act, false, reason)
+					return dnsObserveRule(ctx, c, r, ruleID, prio, act, reason)
 				}
-				return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, "block", prio, pos, "指定节点不可用"), "block", false, reason+" · 指定节点不可用")
+				return dnsObserveRule(ctx, c, r, ruleID, prio, "block", reason+" · 指定节点不可用")
 			}
 			if r["action"] == "warp" {
-				return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, "warp", prio, pos, ""), "warp", false, reason)
+				return dnsObserveRule(ctx, c, r, ruleID, prio, "warp", reason)
 			}
 			act := str(r["action"])
-			return dnsObserveDecisionWithMeta(ctx, c, ruleID, dnsRuleDisplayName(r, act, prio, pos, ""), act, false, reason)
+			return dnsObserveRule(ctx, c, r, ruleID, prio, act, reason)
 		}
 	}
 	if yes(c["dns_force_proxy"]) {

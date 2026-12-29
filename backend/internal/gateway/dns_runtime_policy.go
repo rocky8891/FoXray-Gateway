@@ -78,7 +78,7 @@ func dnsWireRules(rows []any, warp bool, priorities []string, geoTags [][]string
 		if len(tags) == 0 && i < len(geoTags) {
 			tags = dnsOnlyStrings(geoTags[i])
 		}
-		out[i] = dnsRuleWire{ID: str(r["id"]), Name: firstNonempty(str(r["name"]), str(r["remark"])), Priority: prio, GeoTags: tags, Type: str(r["type"]), Action: str(r["action"]), Network: str(r["network"]), Protocol: str(r["protocol"]), Port: str(r["port"]), Layer: str(r["layer"]), Node: str(r["node_id"]), Enabled: yes(r["enabled"])}
+		out[i] = dnsRuleWire{ID: str(r["id"]), Name: configuredRuleName(r), Priority: prio, GeoTags: tags, Type: str(r["type"]), Action: str(r["action"]), Network: str(r["network"]), Protocol: str(r["protocol"]), Port: str(r["port"]), Layer: str(r["layer"]), Node: str(r["node_id"]), Enabled: yes(r["enabled"])}
 		// Keep WARP row indexes stable, including non-DNS selectors.
 		if !warp || r["type"] == "domain" {
 			out[i].Targets = dnsOnlyStrings(r["targets"])

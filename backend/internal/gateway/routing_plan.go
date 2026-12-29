@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // Preserve source positions even when a target cannot consume a selector.
@@ -37,6 +38,62 @@ func rulePriority(r M, i, first int) string {
 		return ""
 	}
 	return "P" + strconv.Itoa(first+i)
+}
+
+func configuredRuleName(r M) string {
+	return firstNonempty(strings.TrimSpace(str(r["name"])), strings.TrimSpace(str(r["remark"])))
+}
+
+// Use the editor's visible name at match time. Only translate legacy defaults
+// in their own subscription layer; a source kind alone cannot identify a name.
+func routingRuleName(r M) string {
+	name := configuredRuleName(r)
+	switch {
+	case r["layer"] == "direct_exception" && name == "GFWList 直连例外":
+		return "直连域名列表"
+	case r["layer"] == "public_list" && r["type"] == "domain" && name == "公共域名列表":
+		switch r["action"] {
+		case "direct":
+			return "直连域名列表"
+		case "proxy":
+			return "代理域名列表"
+		}
+	}
+	return name
+}
+
+func (p routingPlan) ruleNames() map[string]string {
+	names := map[string]string{}
+	if len(p.private) > 0 {
+		names["P2"] = "私有域名直连"
+	}
+	if len(p.excluded) > 0 {
+		names["vpn.excluded"] = "VPN 排除域名直连"
+	}
+	for i, v := range p.rows {
+		r := obj(v)
+		if yes(r["enabled"]) && r["layer"] != "fallback" {
+			names[rulePriority(r, i, p.first)] = routingRuleName(r)
+		}
+	}
+	return names
+}
+
+func priorityRuleLabel(tag, name string) string {
+	if tag == "" || tag == "vpn.excluded" {
+		return name
+	}
+	return tag + " · " + name
+}
+
+const quicBlockExplanation = "已启用「屏蔽代理 QUIC」，仅阻断该规则匹配的 QUIC 流量，其他流量仍按原规则处理。"
+
+// Decorate the decision, never the editor name, selector or callback ID.
+func quicBlockLabel(label string) string {
+	if strings.HasSuffix(label, "（QUIC）") {
+		return label
+	}
+	return label + "（QUIC）"
 }
 
 func (p routingPlan) engineRules(resolved []any, selected string, available map[string]bool) []any {

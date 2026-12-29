@@ -67,6 +67,22 @@ func (a *App) simulateRoute(d M) (M, error) {
 		cfg["route_profile"] = r["profile"]
 	}
 	plan := compileRoutingPlan(cfg)
+	names := plan.ruleNames()
+	// Keep the original tag for evidence and conflict checks. The operator
+	// sees the editor's priority and name, including on derived QUIC blocks.
+	labelFor := func(tag string) string {
+		priority := strings.TrimSuffix(tag, ".quic")
+		label := priority
+		if name := names[priority]; name != "" {
+			label = priorityRuleLabel(priority, name)
+		} else if priority == "default" || strings.HasPrefix(priority, "legacy.default.") {
+			label = "默认规则"
+		}
+		if tag != priority {
+			return quicBlockLabel(label)
+		}
+		return label
+	}
 	available := enabledRuleNodes(cfg)
 	resolved, err := a.resolveGeoRules(cfg, plan.rows)
 	if err != nil {
@@ -86,12 +102,20 @@ func (a *App) simulateRoute(d M) (M, error) {
 		if e != nil {
 			return nil, e
 		}
+		warpLabel := func(idx int, fallback string) string {
+			r, tag := obj(p.rules[idx]), p.priorities[idx]
+			if display := routingRuleName(r); display != "" {
+				return priorityRuleLabel(tag, display)
+			}
+			return firstNonempty(labelFor(tag), fallback)
+		}
 		cache := M{}
 		if name != "" {
 			if _, servers := dnsPrivateMatch(cfg, name); len(servers) > 0 {
 				result["dns"] = "域名指定上游"
 			} else if warpPrivateName(cfg, name) {
-				result["dns"] = "WARP 本地域名 · 系统路由"
+				_, label := warpPrivateDecision(cfg, name)
+				result["dns"] = label + " · 系统路由"
 			} else {
 				act, _, idx, e := warpDNSDecisionIndexed(M{"_warp_policy": p}, name)
 				if e != nil {
@@ -99,8 +123,9 @@ func (a *App) simulateRoute(d M) (M, error) {
 				}
 				label := "默认规则"
 				if idx >= 0 {
-					label = firstNonempty(p.priorities[idx], "域名规则")
-					result["dns_source"] = a.explainSelector(cfg, plan, resolved, label, name, ip)
+					tag := p.priorities[idx]
+					label = warpLabel(idx, "域名规则")
+					result["dns_source"] = a.explainSelector(cfg, plan, resolved, tag, name, ip)
 				}
 				result["dns"] = label + " · " + dnsActionLabel(act)
 			}
@@ -120,6 +145,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 				result["rule"] = "默认规则"
 				if idx >= 0 {
 					result["rule"] = firstNonempty(p.priorities[idx], "内置或排除规则")
+					result["rule_label"] = warpLabel(idx, "内置或排除规则")
 					result["source"] = a.explainSelector(cfg, plan, resolved, str(result["rule"]), name, ip)
 				}
 			}
@@ -173,13 +199,17 @@ func (a *App) simulateRoute(d M) (M, error) {
 			if result["action"] == nil {
 				chosen = act
 				result["rule"] = tag
+				result["rule_label"] = labelFor(tag)
+				if act == "block" && strings.HasSuffix(tag, ".quic") {
+					result["rule_note"] = quicBlockExplanation
+				}
 				result["source"] = a.explainSelector(cfg, plan, resolved, tag, name, ip)
 				result["action"] = routeActionLabel(act)
 				if act != "direct" && act != "block" && act != "warp" && act != "current" {
 					result["action"] = "代理 · " + act
 				}
 			} else if tag != "default" && !strings.HasPrefix(tag, "default.") && !strings.HasSuffix(str(result["rule"]), ".quic") && act != chosen {
-				warnings = append(warnings, fmt.Sprintf("本次输入还命中 %s，优先使用 %s。", tag, result["rule"]))
+				warnings = append(warnings, fmt.Sprintf("本次输入还命中 %s，优先使用 %s。", labelFor(tag), result["rule_label"]))
 				break
 			}
 		}

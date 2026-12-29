@@ -421,15 +421,18 @@ func warpPolicyRuleSnapshots(p *warpRoutingPolicy) map[string]*proxyRuleSnapshot
 			}
 			conds = append(conds, proxyRuleCondition{Field: "network", Label: "传输协议", Values: []string{netName}, Total: 1})
 		}
-		name := kind + "WARP"
-		if customName := strings.TrimSpace(str(r["name"])); customName != "" {
-			name = customName
+		name, nameKey := routingRuleName(r), ""
+		if name == "" {
+			name = kind + "WARP"
+		} else {
+			nameKey = dnsPolicyFingerprint(M{"name": name})
 		}
-		if i < len(p.priorities) && p.priorities[i] != "" {
-			name = p.priorities[i] + " · " + name
+		if i < len(p.priorities) {
+			name = priorityRuleLabel(p.priorities[i], name)
 		}
 		ruleID := "rule-" + strconv.Itoa(i+1)
 		out[p.version+"/"+ruleID] = &proxyRuleSnapshot{
+			nameKey:     nameKey,
 			Name:        name,
 			Explanation: "按 foxray_warp_host 规则顺序匹配，前面的规则未命中且满足本条所有条件时，标记 0x40000000 走 WARP 出口。",
 			Position:    i + 1,

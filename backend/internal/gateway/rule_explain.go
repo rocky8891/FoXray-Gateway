@@ -157,7 +157,7 @@ func (a *App) explainSelector(c M, p routingPlan, resolved []any, priority, doma
 				}
 			}
 		} else {
-			label := firstNonempty(str(r["name"]), tag)
+			label := firstNonempty(routingRuleName(row), tag)
 			if r["layer"] == "public_list" {
 				label = "主订阅 · " + label
 			}

@@ -64,23 +64,121 @@ func TestSimulateRouteDraft(t *testing.T) {
 	a.cfg["endpoints"] = []any{M{"id": "node1", "enabled": true}}
 	before := fingerprint(a.cfg)
 	rules := []any{M{"enabled": true, "type": "domain", "targets": []any{"example.org"}, "network": "tcp,udp", "action": "proxy"}, M{"enabled": true, "type": "domain", "targets": []any{"domain:example.org"}, "network": "tcp,udp", "action": "direct"}}
-	draft := M{"block_proxy_quic": true, "rule_sets": []any{M{"name": "test", "id": "s", "profile": "gfwlist", "explicit_rules": true, "default_action": "direct", "rules": rules}}, "active_rule_set": "s"}
+	obj(rules[0])["name"] = "公共域名列表"
+	obj(rules[0])["layer"] = "public_list"
+	draft := M{"block_proxy_quic": true, "rule_sets": []any{M{"name": "test", "id": "s", "profile": "gfwlist", "explicit_rules": true, "manual_order": true, "default_action": "direct", "rules": rules}}, "active_rule_set": "s"}
 	d := M{"domain": "www.example.org", "ip": "8.8.8.8", "network": "udp", "protocol": "quic", "port": 443, "draft": draft}
 	r, e := a.simulateRoute(d)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if r["action"] != "阻断" || r["rule"] != "P3.quic" || len(r["warnings"].([]string)) == 0 || fingerprint(a.cfg) != before {
+	if r["action"] != "阻断" || r["rule"] != "P3.quic" || r["rule_label"] != "P3 · 代理域名列表（QUIC）" || r["rule_note"] != quicBlockExplanation || len(r["warnings"].([]string)) == 0 || fingerprint(a.cfg) != before {
 		t.Fatal(r)
 	}
+	d["protocol"] = ""
+	r, e = a.simulateRoute(d)
+	if e != nil || r["rule"] != "P3" || r["rule_label"] != "P3 · 代理域名列表" || r["rule_note"] != nil {
+		t.Fatal("unidentified UDP 443 is not QUIC", r, e)
+	}
+	d["protocol"] = "quic"
 	d["warp"] = true
 	r, e = a.simulateRoute(d)
-	if e != nil || r["action"] != "WARP" || r["rule"] != "P3" {
+	if e != nil || r["action"] != "WARP" || r["rule"] != "P3" || r["rule_label"] != "P3 · 代理域名列表" || r["dns"] != "P3 · 代理域名列表 · WARP" || !strings.Contains(str(r["source"]), "代理域名列表") {
 		t.Fatal(r, e)
 	}
 	d["port"] = 0
 	if _, e = a.simulateRoute(d); e == nil {
 		t.Fatal("accepted port 0")
+	}
+}
+
+func TestSubscriptionNamesAcrossRoutingDecisions(t *testing.T) {
+	a, _ := fixture(t)
+	cfg := a.cfg
+	a.active = "n1"
+	cfg["selected"], cfg["route_profile"], cfg["active_rule_set"] = "n1", "gfwlist", "test"
+	cfg["endpoints"] = []any{M{"id": "n1", "kind": "socks", "port": 1080, "enabled": true}}
+	rows := []any{
+		M{"name": "GFWList 直连例外", "type": "domain", "targets": []any{"own.example.org"}, "action": "direct", "network": "tcp,udp", "enabled": true},
+		M{"name": "专用 · 第2条", "layer": "direct_exception", "source_kind": "gfwlist_exceptions", "type": "domain", "targets": []any{"custom.example.org"}, "action": "direct", "network": "tcp,udp", "enabled": true},
+		M{"name": "GFWList 直连例外", "layer": "direct_exception", "type": "domain", "targets": []any{"list.example.org"}, "action": "direct", "network": "tcp,udp", "enabled": true},
+		M{"name": "公共域名列表", "layer": "public_list", "type": "domain", "targets": []any{"proxy.example.org"}, "action": "proxy", "network": "tcp,udp", "enabled": true},
+	}
+	cfg["rule_sets"] = []any{M{"id": "test", "name": "test", "profile": "gfwlist", "explicit_rules": true, "manual_order": true, "rules": rows}}
+	before := fingerprint(rows)
+	engine, err := a.buildEngine(cfg, M{}, a.active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := a.proxyRuleSnapshots(engine, map[string]proxyOutboundSnapshot{"out-direct": {class: "direct"}})
+	wire, err := a.dnsWireSnapshot(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := wire.compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan := a.lanDNS.policySnapshot()
+	for i, want := range []string{"P3 · GFWList 直连例外", "P4 · 专用 · 第2条", "P5 · 直连域名列表", "P6 · 代理域名列表"} {
+		domain := str(arr(obj(rows[i])["targets"])[0])
+		found := false
+		for _, snap := range snaps {
+			found = found || snap.Name == want
+		}
+		if !found {
+			t.Fatalf("missing Xray name %q", want)
+		}
+		for _, c := range []M{lan, worker.lan} {
+			row := &dnsQueryObservation{}
+			ctx := context.WithValue(context.Background(), dnsObservationContextKey{}, row)
+			a.lanDNSDecisionContext(ctx, c, domain, "", "udp")
+			normalizeDNSObservationStatuses(row)
+			snap := buildDNSRuleSnapshots(c, false)[row.RuleID]
+			if snap == nil || snap.Name != want || row.Rule != want || dnsObservationPath(row)[2].Label != want {
+				t.Fatalf("DNS mismatch: want %q, got %q, snapshot %+v", want, row.Rule, snap)
+			}
+		}
+	}
+	p := worker.warp["_warp_policy"].(*warpRoutingPolicy)
+	warp, dns := warpPolicyRuleSnapshots(p), buildDNSRuleSnapshots(worker.warp, true)
+	for _, pair := range []struct{ domain, want string }{{"list.example.org", "P5 · 直连域名列表"}, {"proxy.example.org", "P6 · 代理域名列表"}} {
+		act, rule, idx, err := warpDNSDecisionIndexed(worker.warp, pair.domain)
+		if err != nil || idx < 0 {
+			t.Fatalf("WARP DNS failed: %v, %d", err, idx)
+		}
+		snap := dns[dnsRuleSnapshotID(rule, "warp-dns-rule-", idx+1)]
+		if snap == nil || snap.Name != pair.want {
+			t.Fatalf("WARP DNS snapshot %+v", snap)
+		}
+		if act == "warp" {
+			key := p.version + "/" + dnsRuleSnapshotID(nil, "rule-", idx+1)
+			if warp[key] == nil || warp[key].Name != pair.want {
+				t.Fatalf("WARP packet snapshot %+v", warp[key])
+			}
+		}
+	}
+	if fingerprint(rows) != before {
+		t.Fatal("display aliases modified persisted rule definitions")
+	}
+}
+
+func TestPrivateDomainDecisionRequiresEnabledListHit(t *testing.T) {
+	c := M{"route_profile": "gfwlist", "_private_domain_targets": []string{"domain:office.example.org"}}
+	snaps := buildDNSRuleSnapshots(c, true)
+	for _, test := range []struct {
+		domain, label string
+		enabled       bool
+	}{
+		{"vpn.office.example.org", "P2 · 私有域名直连", true},
+		{"vpn.office.example.org", "WARP 本地域名直连", false},
+		{"printer", "WARP 本地域名直连", true},
+	} {
+		c["_private_domain_bypass"] = test.enabled
+		id, label := warpPrivateDecision(c, test.domain)
+		if label != test.label || snaps[id] == nil || snaps[id].Name != test.label {
+			t.Fatalf("%s: wrong private rule %q / %s", test.domain, label, id)
+		}
 	}
 }
 

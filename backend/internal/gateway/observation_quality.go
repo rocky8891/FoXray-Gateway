@@ -147,10 +147,10 @@ func observationRuleTone(rule, status, flowClass, result, finalAction string) st
 	// WARP are blue, direct is green. This applies to both concrete rules and
 	// default policies; the label itself still decides whether a rule name is
 	// shown.
-	switch action {
-	case "warp", "proxy":
+	switch {
+	case action == "warp", action == "proxy", strings.HasPrefix(action, "proxy-node:"):
 		return "proxy"
-	case "direct":
+	case action == "direct":
 		return "direct"
 	}
 	if status == "confirmed" || strings.Contains(rule, " · ") || rule != "未确认" {

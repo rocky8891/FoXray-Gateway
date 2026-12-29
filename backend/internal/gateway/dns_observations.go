@@ -42,6 +42,7 @@ type dnsQueryObservation struct {
 	Entry         string             `json:"entry"`
 	RuleID        string             `json:"rule_id"`
 	Rule          string             `json:"rule"`
+	RuleNamed     bool               `json:"rule_named,omitempty"`
 	PolicyVersion string             `json:"policy_version"`
 	RuleStatus    string             `json:"rule_status,omitempty"`
 	RuleNote      string             `json:"rule_note,omitempty"`
@@ -104,8 +105,15 @@ func dnsPolicyFingerprint(c M) string {
 }
 func dnsObserveDecision(ctx context.Context, c M, rule M, action string, fallback bool, reason string) (string, bool) {
 	ruleID := firstNonempty(str(rule["id"]), reason)
-	ruleName := firstNonempty(str(rule["name"]), str(rule["remark"]), reason)
+	ruleName := firstNonempty(routingRuleName(rule), reason)
 	return dnsObserveDecisionWithMeta(ctx, c, ruleID, ruleName, action, fallback, reason)
+}
+func dnsObserveRule(ctx context.Context, c, r M, id, priority, action, reason string) (string, bool) {
+	label, named := dnsRuleDisplayName(r, action, priority)
+	if row := dnsQueryObservationFrom(ctx); row != nil {
+		row.RuleNamed = named
+	}
+	return dnsObserveDecisionWithMeta(ctx, c, id, label, action, false, reason)
 }
 func dnsObserveDecisionWithMeta(ctx context.Context, c M, ruleID, ruleName, action string, fallback bool, reason string) (string, bool) {
 	if row := dnsQueryObservationFrom(ctx); row != nil {
@@ -324,6 +332,7 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 
 type dnsTopologyNode struct {
 	Action     string `json:"action,omitempty"`
+	Note       string `json:"note,omitempty"`
 	Configured int    `json:"configured,omitempty"`
 	Measured   int    `json:"measured,omitempty"`
 	ID         string `json:"id"`
@@ -348,7 +357,10 @@ func dnsObservationPath(row *dnsQueryObservation) []dnsTopologyNode {
 		upstream = "不查询上游"
 	}
 	kinds := []string{"source", "entry", "rule", "upstream", "exit"}
-	ruleLabel := contextualRuleDecisionLabel(displayRuleDecisionLabel(row.Rule), row.Rule, row.RuleStatus, row.FinalAction, row.Result)
+	ruleLabel := row.Rule
+	if !row.RuleNamed {
+		ruleLabel = contextualRuleDecisionLabel(displayRuleDecisionLabel(row.Rule), row.Rule, row.RuleStatus, row.FinalAction, row.Result)
+	}
 	labels := []string{row.Source, row.Entry, ruleLabel, upstream, row.ExpectedExit}
 	path := make([]dnsTopologyNode, 0, 5)
 	for i, kind := range kinds {
@@ -460,6 +472,9 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	items := make([]M, 0, end-start)
 	for _, row := range matched[start:end] {
 		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "rule_status": row.RuleStatus, "rule_note": row.RuleNote, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
+		if row.RuleNamed {
+			items[len(items)-1]["rule_named"] = true
+		}
 	}
 	return M{"items": items, "total": len(matched), "matched_latest": result.matchedLatest, "retained": result.retained, "page": page, "page_size": size, "nodes": nodeList, "edges": edgeList, "topology_nodes_limited": result.topologyNodesLimited, "topology_edges_limited": result.topologyEdgesLimited, "quality": result.quality, "updated": now(), "revision": strconv.FormatUint(result.revision, 36), "budget": observationBudget(items, len(items), nodeList, edgeList, len(matched)), "enabled": policy.enabled, "refresh_seconds": policy.refresh, "retention_seconds": policy.minutes * 60, "capacity": policy.capacity, "coverage": "仅统计进入 FoXray 解析器的查询；不含 dnsmasq 或客户端缓存、DoH/DoT 与外部绕过路径。转发入口无法还原的原始客户端、实际接口和代理节点不作实测展示。"}
 }

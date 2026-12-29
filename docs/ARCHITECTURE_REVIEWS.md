@@ -896,3 +896,14 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 旧版 proxyRuleSnapshots 使用匹配类型和动作拼接名称，即使活动规则已命名也显示泛称。代理的 TUN 规则携带优先级，但 GeoSite 和订阅展开后不含用户名称。DNS 和 WARP 独立接管的快照本已读取规则名称。
 - matchEngineRuleIdentities 在快照构建时复用活动策略的有限投影，按实际优先级和完整 TUN 条件、出站、顺序核对，验证回调版本与选择器指纹后才使用名称。兼容旧版无标签规则。私有域名保留系统名称；缺证据时不按 P 编号回查。应用、回退和重新认领使名称缓存失效，保留原引擎身份，规则名摘要仅用于拓扑分组与筛选。回调跨越换代且有时间证据时不套用新快照。
 - TestProxyRuleSnapshotPriorityTagsAndLegacyInference、TestProxyNamedRulesRenameReorderAndLateCallbacks 覆盖停用行保位、模拟 GeoSite、同出口不同名、QUIC 红色与 WARP 蓝色、仅改名、调序、过期回调和旧记录。Playwright 拓扑专项在 1440/768/390 宽度通过。现场可在命中对应规则后检查拓扑、连接记录和详情；不要求重存规则或重启核心。
+
+## 2026-12-29 · v1.0.4 基线后续开发：规则明细与决策同名
+
+- 北京时间 13:22 环境 1 只读核验：活动规则集为手动排序，直连例外启用。核心第 6 条标签 P5，出站 out-direct，31 个域名条件与保存的订阅规则逐项相同。13:35 再核对 P5 仍匹配，管理与 DNS 运行 v1.0.4。未提取访问明细。截图中的 7 是窗口过滤后、分页前经过节点的记录数，单张截图不能确定是哪 7 条或属于哪张图。
+- 旧版 custom_rules.tsx 对订阅行做别名转换，后端则用保存的名称。现由 rule_names.ts 与 routingRuleName 按分层和默认名匹配，代理核验事件标识后取名，LAN/独立 DNS 与 WARP 事件、快照及模拟使用相同显示名。DNS 的 rule_named 避免旧格式清洗截断自定义名；模拟的 rule_label 与核心 rule 分离。私有域名列表和 WARP 自身本地解析分开判断。未改变策略顺序与转发动作。
+- 复验：Go TestSubscriptionNamesAcrossRoutingDecisions、TestPrivateDomainDecisionRequiresEnabledListHit、TestSimulateRouteDraft 及相关 DNS、代理、WARP、观测和订阅专项通过；gateway 包 go vet、前端正式构建、Playwright 的 FOXRAY_TOPOLOGY_ONLY 和 FOXRAY_SIMULATION_ONLY 通过。浏览器为合成数据，未部署或验证线上新版展示。
+
+## 2026-12-29 · v1.0.5 自动派生 QUIC 阻断决策
+
+- blockProxiedQUIC 在代理或 WARP 规则前生成带 .quic 标识的窄规则。proxyRuleSnapshots 核实回调、阻断动作、协议及相邻父规则的代理出站，proxyDecision 在显示名末尾加（QUIC）；保留配置名、原始标签与独立的筛选 ID。分流模拟复用同一显示逻辑；规则卡片、列表和详情展示同一解释。未修改核心分流条件、策略顺序或监听范围。
+- 复核 TestProxyRuleSnapshotPriorityTagsAndLegacyInference、TestProxyNamedRulesRenameReorderAndLateCallbacks 和 TestSimulateRouteDraft：派生阻断带标识，手写阻断和普通 UDP 443 无标识。正式前端构建、拓扑及模拟专项通过；使用合成事件验证标题、分支筛选和悬停说明，不代表生产流量样本。

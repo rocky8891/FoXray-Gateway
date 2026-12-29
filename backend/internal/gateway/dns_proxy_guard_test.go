@@ -292,7 +292,7 @@ func TestProxyDNSGlobalLimit(t *testing.T) {
 	}
 }
 
-// TestProxyDNSLoopback is driven by third_party/xray/loopback_v1.0.4.py.
+// TestProxyDNSLoopback is driven by third_party/xray/loopback_v1.0.5.py.
 // It needs a dedicated test core, never a management or production listener.
 func TestProxyDNSLoopback(t *testing.T) {
 	value := os.Getenv("FOXRAY_TEST_LOOPBACK_PROXY_PORT")

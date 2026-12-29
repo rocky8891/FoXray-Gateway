@@ -26,28 +26,28 @@ jobs:
         working-directory: backend
         run: |
           mkdir -p ../output
-          CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../output/foxray_v1.0.4 ./cmd/foxray
+          CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../output/foxray_v1.0.5 ./cmd/foxray
       - name: Validate SNAT and business counters in isolated network namespaces
         working-directory: backend
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y nftables iproute2 wireguard-tools
           sudo unshare --net env FOXRAY_DNS_WORKER_TEST=1 "$(command -v go)" test ./internal/gateway -run '^TestIsolatedDNSWorkerLifecycle$' -count=1
-          sudo env FOXRAY_KERNEL_TESTS=1 FOXRAY_TEST_BINARY="$PWD/../output/foxray_v1.0.4" "$(command -v go)" test ./internal/gateway -run '^TestKernel(SNATRulesLoadInIsolatedNamespace|BusinessMetersCountRealTCPUDPBothDirections|CustomVPNExclusionsLoadInIsolatedNamespace|ManagedInterfaceDeleteRestoresEmptyDevices|LANDNSRulesLoadInIsolatedNamespace|WGDirectionalSNATRulesLoad)$' -count=1
+          sudo env FOXRAY_KERNEL_TESTS=1 FOXRAY_TEST_BINARY="$PWD/../output/foxray_v1.0.5" "$(command -v go)" test ./internal/gateway -run '^TestKernel(SNATRulesLoadInIsolatedNamespace|BusinessMetersCountRealTCPUDPBothDirections|CustomVPNExclusionsLoadInIsolatedNamespace|ManagedInterfaceDeleteRestoresEmptyDevices|LANDNSRulesLoadInIsolatedNamespace|WGDirectionalSNATRulesLoad)$' -count=1
       - name: Validate management update archive and rollback
         run: python3 -m unittest discover -s tests -v
       - name: Build frontend
         run: |
           npm --prefix frontend ci
-          node frontend/scripts/check_config_sync_v1.0.4.mjs
+          node frontend/scripts/check_config_sync_v1.0.5.mjs
           npm --prefix frontend run build
       - name: Validate online installer
         run: |
-          bash -n install_v1.0.4.sh
-          bash install_v1.0.4.sh --plan
-          if bash install_v1.0.4.sh --offline-dir /tmp --plan; then exit 1; fi
+          bash -n install_v1.0.5.sh
+          bash install_v1.0.5.sh --plan
+          if bash install_v1.0.5.sh --offline-dir /tmp --plan; then exit 1; fi
       - name: Package and verify the runtime and corresponding source
         run: |
-          python3 build_release_v1.0.4.py
+          python3 build_release_v1.0.5.py
           cd output
           sha256sum -c SHA256SUMS.txt

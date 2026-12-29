@@ -4,6 +4,7 @@ import { list, record, timestamp, type Dict } from "./api";
 import { Button, ErrorLine, Modal, Table, useResource } from "./ui";
 import { ActionMenu } from "./action_menu";
 import { GeoLibraryDialog } from "./geo_library";
+import { ruleDisplayName } from "./rule_names";
 
 type Geo = "geoip" | "geosite";
 type Entry = {
@@ -40,7 +41,7 @@ export function RuleSubscriptions({ sets, readOnly, pending, error, message, con
   for (const set of sets) {
     const rules = list(set.rules);
     const add = (slot:string, name:string, matched:Dict[], source:unknown, hours:unknown, updated:unknown) =>
-      rows.push({key:set.id+":"+slot, name, set, slot, refs:[String(set.name), ...new Set(matched.map(r=>String(r.name || "未命名规则")))],
+      rows.push({key:set.id+":"+slot, name, set, slot, refs:[String(set.name), ...new Set(matched.map(ruleDisplayName))],
         hours:Number(hours || 0), updated:Number(updated || 0), source:!!source,
         count:matched.reduce((n,r)=>n+count(r),0), rollback:!!record(set.feed_previous)[slot]});
     const name = set.source_format === "ip-list" ? "IP 列表" : set.source_format === "json" ? "JSON 规则集" :

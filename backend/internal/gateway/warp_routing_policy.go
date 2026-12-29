@@ -26,13 +26,16 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 	priorities := []string{}
 	geoTags := [][]string{}
 	plan := compileRoutingPlan(c)
+	var excludedRow, privateRow M
 	if domains := plan.excluded; len(domains) > 0 {
-		rows = append(rows, M{"enabled": true, "type": "domain", "targets": domains, "network": "all", "action": "direct"})
+		excludedRow = M{"enabled": true, "type": "domain", "targets": domains, "network": "all", "action": "direct"}
+		rows = append(rows, excludedRow)
 		priorities = append(priorities, "")
 		geoTags = append(geoTags, nil)
 	}
 	if len(plan.private) > 0 {
-		rows = append(rows, M{"enabled": true, "type": "domain", "targets": plan.private, "network": "all", "action": "direct"})
+		privateRow = M{"enabled": true, "type": "domain", "targets": plan.private, "network": "all", "action": "direct"}
+		rows = append(rows, privateRow)
 		priorities = append(priorities, "P2")
 		geoTags = append(geoTags, nil)
 	}
@@ -79,6 +82,14 @@ func (a *App) compileWarpRoutingPolicy(c M) (*warpRoutingPolicy, error) {
 	}
 	p := &warpRoutingPolicy{rules: resolved, priorities: priorities, geoTags: geoTags, fallback: fallback}
 	p.version = fingerprint(M{"rules": resolved, "fallback": fallback, "exclusions": c["capture_exclusions"], "bypass": c["bypass_ips"]})[:16]
+	// These two synthetic rows are local to this compilation. Add their UI
+	// names after computing the deployed nftables identity, never to user rows.
+	if excludedRow != nil {
+		excludedRow["name"] = "VPN 排除域名直连"
+	}
+	if privateRow != nil {
+		privateRow["name"] = "私有域名直连"
+	}
 	p.indexes = buildSelectors(p.rules, map[string]*selectorIndex{})
 	return p, nil
 }
