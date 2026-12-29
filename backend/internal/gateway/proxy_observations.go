@@ -225,7 +225,7 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	if meta.class == "blocked" {
 		exit, result = proxyNoExit, "blocked"
 	} else if meta.iface != "" {
-		exit = meta.iface + "（配置绑定）"
+		exit = meta.iface
 		basis += "传输出口为事件时配置绑定，未获得逐报文接口证据。"
 	}
 	domain, domainBasis, domainNote := "", "", ""
@@ -728,7 +728,6 @@ func (s *proxyObservationStore) detail(id string) *proxyObservation {
 			if r.Rule == "不适用" {
 				r.Rule = r.Decision
 			}
-			r.Exit = proxyExit(r)
 			return &r
 		}
 	}
