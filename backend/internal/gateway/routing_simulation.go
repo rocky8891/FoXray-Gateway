@@ -43,7 +43,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 	a.mu.RUnlock()
 	cfg["rule_sets"] = clone(old["rule_sets"])
 	draft := obj(d["draft"])
-	for _, k := range []string{"rule_sets", "custom_rules", "active_rule_set", "route_profile", "dns_private_upstreams", "dns_force_proxy", "dns_direct_fallback", "dns_direct_servers", "dns_proxy_servers", "vpn_exclusions", "bypass_ips", "capture_exclusions", "block_proxy_quic", "geo_strategy"} {
+	for _, k := range []string{"rule_sets", "custom_rules", "active_rule_set", "route_profile", "dns_rewrites", "dns_private_upstreams", "dns_force_proxy", "dns_direct_fallback", "dns_direct_servers", "dns_proxy_servers", "vpn_exclusions", "bypass_ips", "capture_exclusions", "block_proxy_quic", "geo_strategy"} {
 		if v, ok := draft[k]; ok {
 			cfg[k] = v
 		}
@@ -90,6 +90,32 @@ func (a *App) simulateRoute(d M) (M, error) {
 	}
 	warnings := append(plan.conflicts(available), plan.coverage(resolved)...)
 	result := M{"warnings": warnings, "dns": "未提供域名", "rule": "—", "fallback": false}
+	rewrites, err := normalizeDNSRewrites(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := installDNSRewrites(cfg, rewrites); err != nil {
+		return nil, err
+	}
+	rewritten := false
+	if name != "" {
+		if rec, hit := dnsRewriteMatch(cfg, name); hit {
+			rewritten = true
+			result["dns"] = "DNS 改写 · 本地应答 · " + strings.Join(rec.addresses(), "、")
+			if strings.HasPrefix(rec.Domain, "*.") {
+				result["dns_source"] = "通配符匹配 " + rec.Domain + "（多级子域名，不含裸域），TTL 60 秒，未配置的类型返回空应答，不请求上游"
+			} else {
+				result["dns_source"] = "精确匹配，TTL 60 秒，未配置的类型返回空应答，不请求上游"
+			}
+			if suffix, _ := dnsPrivateMatch(cfg, name); suffix != "" {
+				if strings.HasPrefix(rec.Domain, "*.") {
+					warnings = append(warnings, "通配符改写 "+rec.Domain+" 优先于域名指定上游 "+suffix+"。")
+				} else {
+					warnings = append(warnings, "改写优先于域名指定上游 "+suffix+"，仅限该精确域名。")
+				}
+			}
+		}
+	}
 	if name != "" && ip == "" {
 		warnings = append(warnings, "未提供目标 IP，无法判断仅按 IP 或网段匹配的规则。")
 	}
@@ -110,7 +136,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 			return firstNonempty(labelFor(tag), fallback)
 		}
 		cache := M{}
-		if name != "" {
+		if name != "" && !rewritten {
 			if _, servers := dnsPrivateMatch(cfg, name); len(servers) > 0 {
 				result["dns"] = "域名指定上游"
 			} else if warpPrivateName(cfg, name) {
@@ -129,9 +155,10 @@ func (a *App) simulateRoute(d M) (M, error) {
 				}
 				result["dns"] = label + " · " + dnsActionLabel(act)
 			}
-			if ip != "" {
-				cache[name] = M{ip: now() + 60}
-			}
+		}
+		// Packet routing still uses the supplied mapping after a local reply.
+		if name != "" && ip != "" {
+			cache[name] = M{ip: now() + 60}
 		}
 		if result["action"] == nil {
 			if ip == "" {
@@ -154,7 +181,7 @@ func (a *App) simulateRoute(d M) (M, error) {
 		result["warnings"] = warnings
 		return result, nil
 	}
-	if name != "" {
+	if name != "" && !rewritten {
 		tmp := &App{cfg: cfg, base: a.base}
 		c := newLANResolver(tmp).policySnapshot()
 		if yes(c["geo_error"]) {

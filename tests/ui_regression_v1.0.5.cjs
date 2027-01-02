@@ -123,6 +123,198 @@ return route.fulfill({contentType:mime[path.extname(f)]||'application/octet-stre
 await page.goto('http://foxray.test/');await page.waitForTimeout(350);
 return {c,page,errors,calls,wallpapers,tab:n=>page.getByRole('tab',{name:n,exact:true}),button:n=>page.getByRole('button',{name:n,exact:true}),nav:n=>page.locator('nav[aria-label="功能模块"]').getByRole('button',{name:n,exact:true})};
 };
+if(process.env.FOXRAY_DNS_REWRITE_ONLY){
+ try {
+  for (const width of [1440,390]) {
+   let posted,simulated;
+   const rule={domain:"files.example.test",ipv4:"10.0.0.5",ipv6:"fd00::5",remark:"文件服务",enabled:true};
+   const originalUpstreams=[{suffix:"example.test",servers:["127.0.0.1"],enabled:true,remark:"内网DNS"}];
+   const config={...state.config,dns_rewrites:[rule],dns_private_upstreams:originalUpstreams};
+   const {page,c,errors,button}=await open("proxy","dns-config",width,900,(u,r)=>{
+     if(u.pathname==="/api/state")return {...state,config};
+     if(u.pathname==="/api/network/dns/rewrite-check")return {conflicts:{"files.example.test":["/etc/hosts","dnsmasq local"]},incomplete:false};
+     if(u.pathname==="/api/rulesets/simulate"){simulated=r.postDataJSON();return {dns:"DNS 改写 · 本地应答 · 10.0.0.5",rule:"默认规则",action:"直连",warnings:[]}}
+     if(u.pathname==="/api/config"){posted=r.postDataJSON();Object.assign(config,posted);return {ok:true}}
+   });
+   const dnsTab=page.getByRole('tab',{name:'DNS配置',exact:true});
+   const routeTab=page.getByRole('tab',{name:'分流配置',exact:true});
+   if(width===1440){
+     const [a,b]=await Promise.all([dnsTab.boundingBox(),routeTab.boundingBox()]);
+     assert(a&&b&&a.x<b.x,'DNS配置 should be left of 分流配置');
+   }
+   assert.equal(await dnsTab.locator('[data-icon="DNSConfigIcon"]').count(),1);
+   const panel=page.getByRole('region',{name:'DNS 改写',exact:true});
+   await panel.waitFor();
+   assert.equal(await panel.locator('[data-icon="DNSConfigIcon"]').count(),1);
+   assert.equal(await page.getByLabel('域名指定上游').count(),0);
+   const add=panel.getByRole('button',{name:'新增 DNS 规则'});
+   const draft=button("加入草稿");
+   const field=label=>page.getByLabel("改写"+label,{exact:true});
+   const act=name=>panel.getByRole('button',{name:name+"操作",exact:true});
+   await panel.scrollIntoViewIfNeeded();
+   assert.equal(await panel.locator('.dns-rewrite-warnings, .hint').count(),0);
+   const infoBtn=panel.getByRole('button',{name:'DNS 改写说明',exact:true});
+   await infoBtn.click();
+   await page.locator('.setting-tooltip').getByText(/原配置保持不变/).waitFor();
+   await infoBtn.click();
+
+   const menu=label=>page.getByRole("menuitem",{name:label,exact:true});
+   const trigger=panel.getByRole('button',{name:'DNS 规则批量操作'});
+   assert.equal(await panel.locator('tbody tr').count(),2);
+   // Cancelling a destructive action or discarding the draft must not persist changes.
+   await act(rule.domain).click();await menu("停用").click();
+   await panel.getByText("已停用").waitFor();
+   await button("放弃保存").click();
+   assert.equal(await panel.getByText("已启用").count(),2);
+   await add.click();
+   await field("域名").fill("*.example");
+   await field("IPv4 地址").fill("192.0.2.8");
+   assert(await draft.isDisabled());
+   await field("域名").fill("999.2.3.4");
+   await page.getByText(/请输入精确域名或/).waitFor();
+   await field("域名").fill("Files.Example.test.");
+   await page.getByText(/此域名已有本地应答记录/).waitFor();
+   assert(await draft.isDisabled());
+   await field("域名").fill("*.Relay.Example.test.\nnas.relay.example.test");
+   await field("IPv4 地址").fill("300.1.1.1");
+   await page.getByText("IPv4 地址无效").waitFor();
+   await field("IPv4 地址").fill("192.0.2.10");
+   await field("IPv6 地址").fill("fe80::1%en0");
+   await page.getByText("IPv6 地址无效").waitFor();
+   await field("IPv6 地址").fill("");
+   await page.getByLabel("规则备注",{exact:true}).fill("WildcardRelay");
+   await draft.click();
+   const name="*.relay.example.test";
+   await panel.getByText("nas.relay.example.test",{exact:true}).waitFor();
+   await act(name).click();await menu("编辑").click();
+   await field("IPv6 地址").fill("fd00::3");await draft.click();
+   await panel.getByText(/192\.0\.2\.10 \/ fd00::3/).waitFor();
+   await act(name).click();await menu("停用").click();
+   await panel.getByText("已停用").waitFor();
+   // Add a multi-suffix private upstream rule via the unified editor.
+   await add.click();
+   await page.getByLabel("规则动作类型",{exact:true}).selectOption("upstream");
+   await page.getByLabel("指定上游域名后缀",{exact:true}).fill("corp.internal, dev.internal");
+   await page.getByLabel("指定上游 DNS 服务器",{exact:true}).fill("10.0.0.53, 10.0.0.54");
+   await page.getByLabel("规则备注",{exact:true}).fill("内网解析");
+   await draft.click();
+   await panel.getByText("corp.internal",{exact:true}).waitFor();
+   await panel.getByText("dev.internal",{exact:true}).waitFor();
+   const search=page.getByLabel("搜索 DNS 规则",{exact:true});
+   if(!await search.isVisible())await panel.getByRole("button",{name:"展开搜索"}).click();
+   await search.fill("文件服务");
+   assert.equal(await panel.locator('tbody tr').count(),1);
+   await search.fill("");await search.press("Escape");
+   await button("DNS 规则筛选").click();
+   await page.getByRole("listbox",{name:"规则动作筛选"}).getByRole("option",{name:"指定上游",exact:true}).click();
+   const done=page.locator('.list-filter-popup .filter-done');
+   if(await done.isVisible())await done.click();
+   assert.equal(await panel.locator('tbody tr').count(),2);
+   await panel.getByRole("button",{name:"重置所有筛选"}).click();
+   await button("DNS 规则筛选").click();
+   await page.getByRole("combobox",{name:"规则状态筛选"}).click();
+   await page.getByRole("listbox",{name:"规则状态筛选"}).getByRole("option",{name:"已停用",exact:true}).click();
+   if(await done.isVisible())await done.click();
+   assert.equal(await panel.locator('tbody tr').count(),1);
+   assert(await act(name).isVisible());
+   await panel.getByRole("button",{name:"重置所有筛选"}).click();
+   await panel.locator('thead input[type=checkbox]').check();
+   await trigger.click();await menu('删除').click();
+   await page.locator("dialog").getByText(/4 条规则/).waitFor();
+   await page.locator("dialog").getByRole('button',{name:"取消"}).click();
+   assert.equal(await panel.locator('tbody tr').count(),4);
+   await trigger.click();await menu('启用').click();
+   assert.equal(await panel.getByText("已启用").count(),4);
+   await act(name).click();await menu("解析测试").click();
+   await button('开始模拟').click();
+   await page.locator("dialog").getByText(/DNS 改写 · 本地应答/).waitFor();
+   assert.equal(simulated.domain,"test.relay.example.test");assert.equal(simulated.draft.dns_rewrites.length,2);
+   await page.keyboard.press('Escape');
+   await act(rule.domain).click();await menu("删除").click();
+   await page.locator("dialog").getByRole("button",{name:"删除",exact:true}).click();
+   assert.equal(await panel.locator('tbody tr').count(),3);
+   assert.equal(posted,undefined);
+   await button('全部保存并应用').click();await Promise.all([page.waitForRequest(r=>new URL(r.url()).pathname==='/api/config'&&r.method()==='POST'),button('确认执行').click()]);
+   assert.deepEqual(posted.dns_rewrites,[{domain:name,domains:[name,"nas.relay.example.test"],ipv4:"192.0.2.10",ipv6:"fd00::3",enabled:true,remark:"WildcardRelay"}]);
+   assert.deepEqual(posted.dns_private_upstreams,[
+     {suffix:"example.test",servers:["127.0.0.1"],enabled:true,remark:"内网DNS"},
+     {suffix:"corp.internal",suffixes:["corp.internal","dev.internal"],servers:["10.0.0.53","10.0.0.54"],enabled:true,remark:"内网解析"},
+   ]);
+   await act(name).click();await menu("解析测试").click();
+   await button("带入 DNS 诊断").click();
+   const query=page.locator('input[aria-label=DNS诊断域名]');
+   await query.waitFor();
+   assert.equal(await query.inputValue(),"test.relay.example.test");
+   assert.deepEqual(errors,[]);
+   console.log('PASS DNS rewrites & unified upstreams',width);
+   await c.close();
+  }
+  {
+   const data=laneData(true,1);
+   Object.assign(data.items[0],{rule:'DNS 改写',rule_id:'dns-rewrite:client-0.example.org',initial_action:'rewrite',
+    final_action:'rewrite',upstream:'未请求上游',expected_exit:'本地应答',rcode:0,answer_ips:[],answers:[],attempts:[]});
+   const {page,c,errors}=await open('proxy','dns-live',1440,900,u=>{
+    if(u.pathname.includes('/dns/observations'))return u.pathname.endsWith('/observations')?data:data.items[0];
+   });
+   const row=page.locator('.proxy-records-table tbody tr').first();
+   await row.locator('.more-actions-trigger').click();
+   await page.getByRole('menuitem',{name:'详情'}).click();
+   const dialog=page.getByRole('dialog',{name:'DNS 查询详情'});
+   await dialog.getByText(/本地改写，未请求上游/).waitFor();
+   await dialog.getByText(/NODATA/).waitFor();
+   assert.equal(await dialog.getByText('上游尝试',{exact:true}).count(),0);
+   assert.deepEqual(errors,[]);await c.close();
+   console.log('PASS DNS rewrite local NODATA details');
+  }
+  for(const width of [320,360,390,430,768,1440]){
+   const rows=Array.from({length:101},(_,i)=>({domain:'node'+i+'.example.test',enabled:true,ipv4:'192.0.2.10',ipv6:'',remark:''}));
+   const {page,c,errors,calls}=await open("proxy","dns-config",width,900,u=>{
+    if(u.pathname==='/api/state')return {...state,read_only:true,config:{...state.config,dns_rewrites:rows}};
+    if(u.pathname==='/api/network/dns/rewrite-check')return {httpStatus:503,error:'unavailable'};
+   });
+   const panel=page.getByRole('region',{name:'DNS 改写',exact:true});
+   assert.equal(await panel.locator('.dns-rewrite-warnings, .hint').count(),0);
+   const infoBtn=panel.getByRole('button',{name:'DNS 改写说明',exact:true});
+   await infoBtn.click();
+   await page.locator('.setting-tooltip').getByText(/本机配置未能完整核对/).waitFor();
+   await infoBtn.click();
+   assert(await panel.getByRole('button',{name:'新增 DNS 规则'}).isDisabled());
+   await panel.getByLabel('每页条数').selectOption('10');
+   assert.equal(await panel.locator('tbody tr').count(),10);
+   await panel.getByRole('button',{name:'下一页'}).click();
+   await panel.getByText('node10.example.test',{exact:true}).waitFor();
+   const jump=panel.getByLabel('跳转页码');
+   if(await jump.isVisible()){await jump.fill('6');await jump.press('Enter')}
+   else await panel.getByRole('button',{name:'第 4 页',exact:true}).click();
+   await panel.getByText(await jump.isVisible()?'node50.example.test':'node30.example.test',{exact:true}).waitFor();
+   await panel.getByRole('button',{name:/^node\d+\.example\.test操作$/}).first().click();
+   for(const name of ["编辑","停用","删除"])assert(await page.getByRole('menuitem',{name,exact:true}).isDisabled());
+   await page.keyboard.press('Escape');
+   const layout=await panel.evaluate(el=>{
+    const rect=s=>el.querySelector(s).getBoundingClientRect();
+    const pager=el.querySelector('.resource-pagination');
+    return {gap:rect('.table-wrap').top-rect('.management-toolbar').bottom,
+     space:rect('td[data-column=target] span').left-rect('td[data-column=kind] span').right,
+     overflow:Math.max(el.scrollWidth-el.clientWidth,pager.scrollWidth-pager.clientWidth)};
+   });
+   assert(Math.abs(layout.gap-12)<1&&layout.space>=7&&layout.overflow<=1,width+' '+JSON.stringify(layout));
+   assert(!calls.some(([method,path])=>path==='/api/config'&&method==='POST'));
+   assert.deepEqual(errors,[]);await c.close();
+   console.log('PASS DNS rewrite read-only, pagination and spacing',width);
+  }
+  {
+   const {page,c,calls}=await open('proxy','dns-config',390,900,u=>{
+    if(u.pathname==='/api/state')return {...state,config:{...state.config,dns_rewrites:[],dns_private_upstreams:[]}};
+   });
+   const panel=page.getByRole('region',{name:'DNS 改写',exact:true});
+   await panel.getByRole('button',{name:'新增 DNS 规则'}).waitFor();
+   assert.equal(await panel.locator('td[data-column=domain]').count(),0);
+   assert(!calls.some(([,path])=>path.includes('rewrite-check')));
+   await c.close();
+  }
+ } finally { await browser.close(); }
+ return;
+}
 if(process.env.FOXRAY_TOPOLOGY_ONLY){
  for(const mode of ['proxy','dns','failure','disabled','login','other']){
   let release;
@@ -450,7 +642,7 @@ await ruleChecks();
 
 for(const width of [1440,390]){
  let data;
- const {page,c,errors,button,calls}=await open('proxy','config',width,900,(u,r)=>{
+ const {page,c,errors,button,calls}=await open('proxy','dns-config',width,900,(u,r)=>{
  if(u.pathname==='/api/rulesets/simulate'){
    data=r.postDataJSON();
    if(data.protocol==="quic")return {rule:"P8.quic",rule_label:"P8 · YouTube（QUIC）",rule_note:"已启用「屏蔽代理 QUIC」，仅阻断该规则匹配的 QUIC 流量，其他流量仍按原规则处理。",action:"阻断",dns:"P8 · YouTube · 代理",fallback:false,warnings:[]};
@@ -535,7 +727,7 @@ for(const width of [1440,390]){
  assert(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
  await domain.fill('new.example');
  assert.equal(await report.inputValue(),'');
- await page.getByRole('tab',{name:'分流配置',exact:true}).click();
+ await page.getByRole('tab',{name:'DNS配置',exact:true}).click();
  assert(!await toggle.isChecked());
  await footer.getByText('放弃保存').click();
  assert(await toggle.isChecked());
@@ -657,7 +849,7 @@ for(const width of [1440,390]){
    });
    assert(gap>=-1&&overflow<=1,'pending layout '+[gap,overflow]);
  }
- for(const name of ['DNS分流','代理分流','DNS诊断','转发路径诊断','自动切换','分流配置','高级设置']){
+ for(const name of ['DNS分流','代理分流','DNS配置','分流配置','高级设置','自动切换','DNS诊断','转发路径诊断']){
    await tab(name).click(); await check();
    if(name==='DNS分流'){await wait(2130);await check();assert(await countdown()<start);assert(calls.filter(c=>c[1]==='/api/network/plans').length>before)}
  }
@@ -671,7 +863,7 @@ for(const width of [1440,390]){
  assert(await banner.getByRole('button',{name:'立即回退'}).isEnabled());
  plans=[];await banner.waitFor({state:'detached',timeout:3200});
  assert.deepEqual(errors,[]);
- console.log('PASS plans',width,'7 proxy tabs, log, home, expiry, removal');
+ console.log('PASS plans',width,'8 proxy tabs, log, home, expiry, removal');
  await c.close();
 }
 
@@ -750,7 +942,7 @@ for(const kind of ['dns','proxy']){
     return value;
  });
  const lane=page.locator('.proxy-live-page:visible'),search=lane.locator('input[aria-label$=记录搜索]'),count=lane.locator('.proxy-search-count');
- const nodes=lane.locator('[data-dns-node^="source:"]'),rows=lane.locator('.proxy-records-table tbody tr');
+ const nodes=lane.locator('[data-dns-node^="source:"]'),rows=lane.locator('.proxy-records-table tbody tr:not(.table-empty-row)');
  assert.equal(await nodes.count(),7);
  assert((await lane.locator('.dns-live-stage select').first().innerText()).includes('其他 5 项'));
  await lane.locator('.dns-live-stage select').first().selectOption({index:1});await wait(170);
@@ -763,13 +955,15 @@ for(const kind of ['dns','proxy']){
  assert.equal(await rows.count(),1);assert((await rows.first().innerText()).includes('new.example.org'));
  await search.fill('fail');await lane.locator('.proxy-records-layout [role=alert]').first().waitFor();
  assert((await count.innerText()).includes('失败'));assert.equal(await rows.count(),0);assert.equal(await nodes.count(),0);
- assert(await button('暂停显示').isDisabled());
+ assert.equal(await button('暂停显示').count(),0);
+ assert(await button('重试').isEnabled());
  await shot(page,kind+'-error');
  fail=false;await button('重试').click();await wait(140);assert.equal(await rows.count(),1);assert((await rows.first().innerText()).includes('fail.example.org'));
- await button('暂停显示').click();assert.equal(await rows.count(),1);await button('恢复显示').click();
+ await lane.getByRole('button',{name:'刷新',exact:true}).click();
+ await rows.first().waitFor();assert.equal(await rows.count(),1);
  await search.fill('empty');await wait(470);assert.equal(await count.innerText(),'0 条符合条件');
  await search.fill('');await wait(470);assert.equal(await rows.count(),12);
- assert.deepEqual(errors,[]);console.log('PASS',kind,'7+5, selected path, slow, out of order, 503, retry, pause/resume, empty');
+ assert.deepEqual(errors,[]);console.log('PASS',kind,'7+5, selected path, slow, out of order, 503, retry, refresh, empty');
  await c.close();
 }
 for(const kind of ['dns','proxy']){
@@ -782,12 +976,13 @@ for(const kind of ['dns','proxy']){
  const search=page.locator('input[aria-label$=记录搜索]:visible');
  await search.fill('mobile');
  await lane.locator('.proxy-records-layout [role=alert]').first().waitFor();
- assert.equal(await lane.locator('.proxy-records-table tbody tr').count(),0);
+ assert.equal(await lane.locator('.proxy-records-table tbody tr:not(.table-empty-row)').count(),0);
  assert(await lane.locator('.proxy-records-layout [role=alert]').first().evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.search-popover:not([hidden])').getBoundingClientRect().top));
  await shot(page,'mobile-'+kind+'-error');
  fail=false;await button('重试').click();
- await lane.locator('.proxy-records-table tbody tr').first().waitFor();
- assert.equal(await lane.locator('.proxy-records-table tbody tr').count(),1);
+ const recovered=lane.locator('.proxy-records-table tbody tr:not(.table-empty-row)');
+ await recovered.first().waitFor();
+ assert.equal(await recovered.count(),1);
  assert.deepEqual(errors,[]);console.log('PASS',kind,'390 mobile retry');await c.close();
 }
 {
@@ -843,10 +1038,11 @@ for(const w of [360,390,430,768]){
  await check();
  assert(await page.locator('header .header-tools').evaluate(el=>new Set([...el.children].map(c=>Math.round(c.getBoundingClientRect().top))).size===1));
  if(w===390){
-   const box=page.locator('.wg-probe-target-table input[aria-label="全选"]');await box.check();
-   let selected=page.locator('.selection-info');assert((await selected.innerText()).includes('24 项'));
-   await button("只选本页").click();await wait(100);assert(!(await selected.innerText()).includes('24 项'));
-   await shot(page,"peer-selection");await button("清空选择").click();
+   const box=page.locator('.wg-probe-target-table thead input[aria-label="全选本页记录"]');
+   assert.equal(await page.locator('.selection-info').count(),0);
+   await box.check();
+   assert.equal(await page.locator('.selection-info').count(),0);
+   await shot(page,"peer-selection");
  }
  await nav('WireGuard').click();await tab('设置').click();await wait(180);await check();
  await nav("代理").click();await tab("转发路径诊断").click();await wait(180);await check();
@@ -1017,19 +1213,24 @@ for(const counts of [[1,0],[0,1],[1,1],[0,0]]){
 for (const kind of ['dns','proxy']) {
  const {page,c,button,calls,errors}=await open('proxy',kind+'-live',390,848);
  const lane=page.locator('.proxy-live-page:visible');
- assert((await button('暂停显示').boundingBox()).y<700);
+ assert.equal(await button('暂停显示').count(),0);
+ assert.equal(await button('查看记录').count(),0);
  const query=()=>calls.filter(x=>/observations\?/.test(x[1]));
- await button("查看记录").click();await lane.getByRole('button',{name:'展开搜索'}).click();
+ await lane.getByRole('button',{name:'展开搜索'}).click();
  const input=page.locator('input[aria-label$=记录搜索]:visible');
  const before=query().length;
  await input.fill('a');await input.fill('abc');await input.fill('abc.example');await wait(480);
  assert.equal(query().length,before+1);assert(query().at(-1)[1].includes('abc.example'));
- await button("暂停显示").click();const after=query().length;
- await lane.locator('.proxy-records-table tbody tr').first().getByRole('button',{name:'详情'}).click();
+ await input.press('Escape');
+ await lane.locator('.proxy-records-table tbody tr').first().locator('.more-actions-trigger').click();
+ await page.getByRole('menuitem',{name:'详情',exact:true}).click();
  await page.locator('dialog').waitFor();await page.keyboard.press('Escape');
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});
+ const after=query().length;
  await wait(5250);assert.equal(query().length,after,JSON.stringify(query()));
- await button("恢复显示").click();await wait(300);assert(query().length>after);assert(query().at(-1)[1].includes("abc.example"));
- assert.deepEqual(errors,[]);console.log('PASS',kind,'debounce, pause > refresh, details, resume');await c.close();
+ await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+ await wait(300);assert(query().length>after);assert(query().at(-1)[1].includes("abc.example"));
+ assert.deepEqual(errors,[]);console.log('PASS',kind,'debounce, details, hidden/visible refresh');await c.close();
 }
 {
  const {page,c,calls,errors,tab}=await open('monitoring','xray',1440,900,u=>{
@@ -1135,15 +1336,17 @@ for (const width of [1440,390]) {
  });
  const lane=page.locator('.proxy-live-page:visible');
  const row=lane.locator('.proxy-records-table tbody tr').first();
- await row.getByText('客户端转发',{exact:true}).waitFor();
+ const flowClass=row.locator('td[data-column=flow_class]');
+ await flowClass.getByText('客户端转发',{exact:true}).waitFor();
  await lane.locator('select[aria-label="流量范围"]').selectOption('all',{force:true});
  await lane.getByRole('button',{name:'流量类型筛选',exact:true}).click();
  await page.locator('select[aria-label="流量类型筛选值"]').selectOption('隧道自身',{force:true});
- await row.getByText('隧道自身',{exact:true}).waitFor();
+ await flowClass.getByText('隧道自身',{exact:true}).waitFor();
  assert(calls.some(x=>new URL(x[1],'http://foxray.test').searchParams.get('f_flow_class')==='隧道自身'));
  await page.keyboard.press('Escape');
- await row.getByRole('button',{name:'详情'}).click();
- await page.locator('dialog').getByText('隧道自身',{exact:true}).waitFor();
+ await row.locator('.more-actions-trigger').click();
+ await page.getByRole('menuitem',{name:'详情',exact:true}).click();
+ await page.locator('dialog dt:text-is("流量类型") + dd',{hasText:/^隧道自身$/}).waitFor();
  await shot(page,'flow-class-'+width);
  assert.deepEqual(errors,[]);await c.close();
 }

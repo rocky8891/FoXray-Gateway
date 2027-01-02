@@ -44,7 +44,8 @@ func localDNSBypassRules() string {
 
 // The cache entry in dnsmasq always points at this local policy adapter. Its
 // upstream configuration is the same saved configuration used for LAN DNS.
-func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, network string) (response []byte) {
+func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, question dnsQuestion, network string) (response []byte) {
+	name := question.name
 	d.mu.Lock()
 	d.queries++
 	d.mu.Unlock()
@@ -71,6 +72,9 @@ func (d *LANResolver) resolveSystemDNS(ctx context.Context, raw []byte, name, ne
 		return d.app.lanDNS.resolve(ctx, raw, upstream, network)
 	}
 	c := d.requestPolicy(ctx)
+	if reply := dnsRewriteReply(ctx, c, raw, question); reply != nil {
+		return reply
+	}
 	privateSuffix, servers := dnsPrivateMatch(c, name)
 	action, ruleID, ruleName, reason := "private", "dns-private-upstream:"+privateSuffix, "DNS例外 · 域名指定上游", "域名指定上游"
 	if len(servers) == 0 {

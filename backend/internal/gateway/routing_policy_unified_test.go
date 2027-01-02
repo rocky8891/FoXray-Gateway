@@ -42,8 +42,8 @@ func TestWarpNoRuleReuseAcrossSockets(t *testing.T) {
 	s := &proxyObservationStore{}
 	at := time.Now()
 	s.addLocked(proxyObservation{Entry: "Xray / tun", Protocol: "tcp", Destination: "203.0.113.9:443", Time: now(), Rule: "P4", OutboundTag: "out-warp", linkedKernelKey: "warp|first"}, at)
-	ok, row, _ := s.correlateXrayWarpLocked("warp|second", "tcp", "10.0.0.1:4000", "203.0.113.9:443", "warp", now(), now(), at)
-	if ok || row != nil {
+	s.addLocked(proxyObservation{Time: now(), Protocol: "tcp", Source: "10.0.0.1:4000", Destination: "203.0.113.9:443", evidence: proofSocket, warpSample: &warpSample{"warp|second", now()}}, at)
+	if rows := s.snapshot(); len(rows) != 2 {
 		t.Fatal("a previously linked core event was reused for a different socket")
 	}
 }

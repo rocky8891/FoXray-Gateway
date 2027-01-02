@@ -313,6 +313,13 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 		}
 	}
 	switch {
+	case row.FinalAction == "rewrite":
+		row.Upstream = "未请求上游"
+		row.ExpectedExit = "本地应答"
+		row.ExitBasis = "精确命中 DNS 改写，未发起上游查询"
+		if row.Result == "SERVFAIL" {
+			row.ExpectedExit = "本地处理失败"
+		}
 	case row.FinalAction == "block":
 		row.ExpectedExit = "本地阻断"
 		row.ExitBasis = "解析器已拒绝查询"
@@ -417,7 +424,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 				if i > 0 {
 					key := path[i-1].ID + "\x00" + n.ID
 					if edges[key] == nil {
-						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && row.FinalAction != "block"}
+						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && row.FinalAction != "block" && row.FinalAction != "rewrite"}
 					}
 					edges[key].Count++
 				}

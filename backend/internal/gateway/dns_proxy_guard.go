@@ -40,6 +40,8 @@ func (d *LANResolver) clearProxyLocked() {
 	}
 	// In-flight callers release the shared budget themselves.
 	d.proxy.exits = nil
+	d.proxyCache.entries = nil
+	d.proxyCache.flights = nil
 }
 
 func (d *LANResolver) admitProxy(ctx context.Context, policy M, generation uint64, action string) (*dnsProxyExit, string) {

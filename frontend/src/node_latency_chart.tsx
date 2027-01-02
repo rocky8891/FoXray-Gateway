@@ -104,7 +104,7 @@ function NodeTip({node, color, focus, metric, label, step, end}: {
   const phase = record(row?.[metric]);
   const s = node.summary;
   const title = metric === "compare" ? "全部请求" : metric === "first" ? "首访" : "复用";
-  const missing = !row ? "缺测" : !row.first && metric !== "compare" ? "旧记录未分项"
+  const missing = !row ? "缺测" : !row.first && metric !== "compare" ? "未区分首访与复用"
     : Number(metric === "compare" ? row.attempts : phase.attempts) ? "全部失败"
     : metric === "reuse" ? "无复用样本" : "未检测";
   const until = step > 0 ? Math.min(end, (Math.floor(focus.time/step)+1)*step) : focus.time;
@@ -198,7 +198,7 @@ export function NodeLatencyChart({all, metric, domain, step, label, selection, o
           </PointerLayer>
         </LineChart>
       </ResponsiveContainer> : <Empty>{points.length && metric!=="compare"
-        ? "所选节点没有有效的"+(metric==="reuse"?"连接复用":"首次访问")+"样本，可切换至「全部请求」查看旧记录。"
+        ? "所选节点没有有效的"+(metric==="reuse"?"连接复用":"首次访问")+"样本，可切换至「全部请求」查看整体延迟。"
         : "所选时间范围暂无检测记录"}</Empty>}
     </div>
     <div className="node-readout" ref={setReadout} role="status">{!canPlot && tip}</div>

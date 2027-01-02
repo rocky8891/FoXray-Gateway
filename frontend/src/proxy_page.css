@@ -10,9 +10,9 @@
 .proxy-page .dns-panel > .field { margin-top:12px; }
 .proxy-page .dns-panel .dns-server-grid { margin-top:12px; }
 .proxy-page .dns-panel .save-card-footer { margin-top:12px; }
-#root .proxy-page .dns-policy-section { display:grid; gap:12px; margin:12px 0 0; padding:0; border:0; background:none; }
+#root .proxy-page .dns-policy-section { display:grid; gap:12px; margin:0; padding:0; border:0; background:none; }
 #root .proxy-page .dns-policy-section > .xray-observation-policy { margin:0; padding:0; border:0; background:none; }
-#root .proxy-page .dns-policy-section > :is(.dns-server-grid,.dns-private-upstream),
+#root .proxy-page .dns-policy-section > .dns-server-grid,
 #root .proxy-page .dns-policy-section .field { margin:0; }
 .proxy-page .proxy-dns-status-grid .proxy-status-label { display:flex; align-items:center; gap:8px; }
 .proxy-page .proxy-dns-status-grid .proxy-status-label > .setting-info { margin:0; }
@@ -37,8 +37,6 @@
 
 .proxy-page .proxy-status-value { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; min-width:0; }
 .proxy-page .proxy-status-value small { font-size:12px; line-height:18px; }
-.proxy-page .dns-private-upstream { margin-top:12px; }
-.proxy-page .dns-private-upstream > .field { margin:0; padding:0; border:0; background:none; }
 :is(#root,body) .dnsmasq-rules-panel .table-wrap > table :is(th,td)[data-column="selected"] { text-align:center!important; padding-inline:8px!important; }
 .dnsmasq-rules-panel .table-wrap .dnsmasq-match-column small { color:var(--muted); }
 .dns-diagnostic-panel > .form-grid { margin-block:12px; }

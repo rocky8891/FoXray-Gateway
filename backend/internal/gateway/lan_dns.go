@@ -40,6 +40,7 @@ type LANResolver struct {
 	policyGeneration             uint64
 	cooldown                     map[string]time.Time
 	proxy                        dnsProxyGuard
+	proxyCache                   proxyAnswerCache
 	direct                       dnsDirectGuard
 	connectionDNS                dnsConnectionCache
 	exchange                     func(context.Context, string, string, []byte) ([]byte, error)
@@ -74,6 +75,10 @@ func (d *LANResolver) policySnapshot() M {
 	d.app.mu.RUnlock()
 	plan := compileRoutingPlan(fullConfig)
 	c := M{"dns_private_upstreams": fullConfig["dns_private_upstreams"], "dns_direct_servers": fullConfig["dns_direct_servers"], "dns_upstream_transport": dnsUpstreamTransport(fullConfig), "dns_proxy_servers": fullConfig["dns_proxy_servers"], "dns_force_proxy": fullConfig["dns_force_proxy"], "dns_direct_fallback": fullConfig["dns_direct_fallback"] != false, "_explicit_rules": plan.explicit, "_default_action": plan.fallback, "_vpn_domains": plan.excluded}
+	rewrites, rewriteErr := normalizeDNSRewrites(fullConfig)
+	if rewriteErr != nil || installDNSRewrites(c, rewrites) != nil {
+		c["_dns_rewrite_error"] = true
+	}
 	c["route_profile"] = fullConfig["route_profile"]
 	c["_dns_active_set"] = fullConfig["active_rule_set"]
 	c["_private_domain_bypass"] = privateDomainBypass(fullConfig)
@@ -124,6 +129,9 @@ func (d *LANResolver) policySnapshot() M {
 	if d.warpHost {
 		if v := str(c["_warp_policy_version"]); v != "" {
 			c["_dns_policy_version"] = v
+			if len(rewrites) > 0 {
+				c["_dns_policy_version"] = dnsPolicyFingerprint(M{"warp": v, "rewrites": rewrites})
+			}
 		} else {
 			c["_dns_policy_version"] = dnsPolicyFingerprint(c)
 		}
@@ -156,6 +164,7 @@ func (d *LANResolver) status() M {
 			}
 		}
 		s["proxy_guard"] = M{"open": open, "inflight": d.proxy.inflight, "trips": d.proxy.trips, "rejected": d.proxy.rejected, "probes": d.proxy.probes, "recovered": d.proxy.recovered,
+			"cache_entries": len(d.proxyCache.entries), "cache_hits": d.proxyCache.hits, "stale_hits": d.proxyCache.stale, "merged": d.proxyCache.merged,
 			"rejected_exit": d.proxy.limitedExit, "rejected_total": d.proxy.limitedTotal, "rejected_open": d.proxy.paused,
 			"peak_inflight": d.proxy.peak, "peak_exit": d.proxy.peakExit, "last_probe_ms": d.proxy.lastProbeMS, "last_recovery_unix": d.proxy.lastRecovery}
 	}
@@ -344,11 +353,11 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	}
 	if d.systemDNS {
 		dnsTraceStage(ctx, "FoXray 系统 DNS 入口 :1057")
-		return d.resolveSystemDNS(ctx, raw, question.name, network)
+		return d.resolveSystemDNS(ctx, raw, question, network)
 	}
 	if d.warpHost {
 		dnsTraceStage(ctx, "FoXray WARP DNS 解析器")
-		return d.resolveWarpHost(ctx, raw, question.name, original)
+		return d.resolveWarpHost(ctx, raw, question, original)
 	}
 	dnsTraceStage(ctx, "FoXray 智能 DNS 解析器 :1053")
 	d.mu.Lock()
@@ -357,6 +366,15 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	c := d.requestPolicy(ctx)
 	if !d.captureEnabled(ctx) {
 		return dnsErrorReply(raw, 5, false)
+	}
+	if reply := dnsRewriteReply(ctx, c, raw, question); reply != nil {
+		d.mu.Lock()
+		d.queries++
+		if reply[3]&15 == 0 {
+			d.answers++
+		}
+		d.mu.Unlock()
+		return reply
 	}
 	if peer, ok := ctx.Value(dnsOriginalPeerKey{}).(string); ok && dnsNeedsOriginalIP(c) {
 		resolved := dnsOriginalConntrack(peer, lanDNSPort)
@@ -445,13 +463,24 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 	}
 	d.mu.Unlock()
 	var exit *dnsProxyExit
-	var replied, transportFailure bool
+	var replied, transportFailure, refused bool
 	for i, candidate := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
 		act := str(candidate["action"])
 		if exit == nil && proxyDNSAction(act) {
+			// Only after routing and any mandatory direct attempts. Followers
+			// wait outside both the exit budget and the failure counters.
+			flight, answer := d.beginProxyQuery(ctx, generation, act, proxyServers, raw, question)
+			if answer != nil {
+				return answer
+			}
+			if flight != nil {
+				defer func() {
+					response = d.endProxyQuery(request, generation, flight, raw, response, refused)
+				}()
+			}
 			e, key := d.admitProxy(ctx, c, generation, act)
 			if e == nil {
 				dnsTraceStage(ctx, key)
@@ -493,6 +522,7 @@ func (d *LANResolver) resolve(ctx context.Context, raw []byte, original, network
 			// A long list can exhaust the request deadline. Count only failures
 			// completed before it; a short client deadline alone is not a fault.
 			replied = replied || valid
+			refused = refused || (valid && response[3]&15 == 5)
 			transportFailure = transportFailure || (!valid && ctx.Err() == nil)
 		}
 		if !valid || response[3]&15 == 2 || response[3]&15 == 5 {

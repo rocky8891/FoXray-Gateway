@@ -851,6 +851,33 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 删除独立依赖仓库构建与本地软件源安装分支。网络断联处理与备份还原仍各自独立。DNS 探针随前端构建内嵌，下载文件名与源码同版。WARP 辅助工具可精确识别上一系列受管片段，拒绝非受管修改。
 - 复验：执行[构建步骤](../build_release_v1.0.3_README.md)、安装预演、Python 归档与回退测试及独立 DNS 网络命名空间用例。WSL 缺少 NFT_SOCKET；真实防火墙检查使用 Linux CI。此次为发行整理，不代表已在生产机新装、升级或重启。
 
+## 2026-12-28 · v1.0.0 前端组件选型评估（8be9f2b）
+
+- 现状：frontend/package.json、vite.config.ts 使用 React 19、TypeScript、Vite、Lucide 和 Recharts，无 Tailwind。main.tsx 全局挂载 ThemedSelects；ui.tsx 的 Modal 使用原生 dialog，Table 接入 table_selection.tsx 和 table_column_sizing.tsx，保留本页/跨页选择及列宽行为。action_menu.tsx 已支持多级菜单和方向键。style.css 中 --muted 指辅助文字，明暗切换使用 data-theme。
+- 对照 [shadcn/ui](https://github.com/shadcn-ui/ui/tree/42c55c5e1be513ae0229df1a328816b6bd116e62)、[Zeron](https://github.com/Carlosfengv/zeron-ui/tree/01ac99270651a45d313f9f4ce97788e3f9122bb8)。两者默认主题均区分 muted 背景与辅助文字，不宜覆盖全局变量。建议参考 shadcn 的多选组合框，用无样式 Base UI 与现有 CSS 做局部验证；Zeron 的 infinite-log-controller 区分顶部合并与离开顶部后暂存，适合借鉴阅读位置保护，新增条数与 read_state.tsx 的持久化未读数应分开。
+- 复验范围：从 custom_rules.tsx 到 rule_resources.tsx 的 ResourcePicker，保留同类型限制、去重、未知引用及原有 ID 编码；核验中文输入、键盘、内嵌弹窗的焦点与层级、窄屏和明暗主题，比较构建体积。这里只做源码与规范评估，未接入、未渲染对照或测量性能变化。
+
+## 2026-12-29 · 环境 1 独立 Komari 内存与时钟跳变（只读）
+
+- 运行环境为 FoXray v0.9.327、Komari 1.6.1、net-forecast 26.1021.6。本地 v1.0.0（8be9f2b）的 `komari_bridge.go` 提供 HTTPS 转发，`service_memory.go` 的五个采样对象不含 Komari，现场 service_memory_samples 也无 Komari。Xray/WARP 已有 chrony-wait 依赖，Komari 没有。以下均为北京时间。
+- 12 月 27 日启动时内核 RTC 取值落在 2025 年，Komari 启动时系统显示 2026-05-19。12:35:06 系统前跳约 222 天，12:36:29 chronyd 再校正约 50 秒。按 journal 单调时钟还原，旧时钟下 08:40 的任务应在开机后 2401.72 秒触发，首条慢查询在 2401.99 秒出现。12:43:33–39 记录 20,000 条慢查询（clients 14,406、ping_tasks 5,594），另有 38,193 条服务消息被限流，内容未知。host_samples 可用内存从 12:43 的 2,587 降至 12:45 的 1,732 MiB；12:42 和 12:47 另五项服务 RSS 总量基本不变。
+- 高可信推断：插件 `script.js` 以 `*/10 * * * *` 注册 server.cron，fetchCoreClients 调用 admin:listClients 和 common:getNodesLatestStatus，与慢查询来源 client.go:175 和 ping.go:91 一致。[插件调度](https://github.com/komari-monitor/komari/blob/1.6.1/internal/plugin/cron.go) 进入 [调度器](https://github.com/komari-monitor/komari/blob/1.6.1/internal/scheduler/scheduler.go)，按上次计划时刻推算下次，逾期等待归零并异步触发。模型估算约 31,993 个到期时段，非实测调用次数。1.7.0 对应逻辑仍在。
+- 12 月 29 日 09:35–09:42 进程 RSS 约 655→645 MiB，峰值 926.6 MiB；末次 PSS 645.3，其中匿名 621.4（含匿名透明大页 592）、文件 23.9 MiB。服务组 696.5 MiB，不能与 PSS 相加。主机 24 小时 1,440 条可用内存均值采样最低 1,724 MiB。未采集 Go 堆剖析，不能认定全部大页可释放或存在持续泄漏。
+- 复验：对齐 journalctl -b 的实时与单调时间、chronyd 校时记录、只读历史库和 /proc/<pid>/smaps_rollup、cgroup memory.stat。建议核对虚拟机 RTC 和启动校时，隔离验证插件用 `@every 10m`，对照重启前后的堆、PSS 和大页。未改生产配置、重启或部署。
+
+## 2026-12-29 · WireGuard 客户端转发到局域网的出口归属
+
+- 环境 1 运行 v0.9.327；对照 4ef01f2 与 v1.0.0 的相关采集、分类及质量代码，行为相同。北京时间 09:51:11–18 只读核验同一客户端至同一 LAN 服务的 TCP：路由查找指向直连 LAN 接口，连接跟踪有 42 项源地址转换映射（1 ESTABLISHED、41 TIME_WAIT），短时采样有 3 条按映射匹配到两接口完整往返。截图中较早的每一条历史观测未逐一复原。
+- `wgnetwork.go` 为服务端配置 LAN 出接口上的 masquerade，现场有对应规则。`connections_business.go` 的原方向 forwarded 集合只记隧道入接口与原始连接端点；egress 只匹配从隧道发出的原方向报文。现场同目标 ingress、forwarded 各 23 项，隧道 egress 0 项，与 LAN 转发相符。
+- `proxy_observations.go` 初始化规则为未采集；`tunnel_observations.go:classifyWireGuard` 的 forwarded 分支确认为客户端转发并置 proofFinal，未填充非隧道出接口；`observation_quality.go` 据此可同时给出归属已确认和规则缺失。该路径不能据此判为代理默认直连，也不同于网关本机 INPUT。
+- 复验：按原始五元组核对 nft 方向集合、带 iif 的路由查询、conntrack 及双接口包头，区分实际转发和路由推演。建议在原方向转发后记录真实出接口，核对事件时直连网段及代理接管冲突后再标注局域网转发。未修改应用及现场。
+
+## 2026-12-29 · WARP 拓扑“不适用”聚合和出口证据
+
+- 环境 1 v0.9.327，对照 v1.0.0 的相关分类与展示代码。09:50 截图的 62 条由隧道自身 30、系统检测 10、访问本机 22 构成。`tunnel_observations.go` 用同一规则占位值，`proxyObservationPath` 以规则或规则 ID 和版本聚合，不按流量类型拆分；表格 `flow_decision_status.tsx` 则优先使用流量类型。质量统计排除这三类，标题在路径筛选前生成。
+- 09:59:42 只读汇总 WARP 空间内 600 秒的 nft 原向上行集合：隧道本地 IPv4 来源 DNS 20、HTTPS 10、NTP 10。延迟检测周期 60 秒，10 轮 DNS 每轮两条并与 HTTPS 活动相邻，后续通过进程套接字确认一轮两条 DNS 来自 FoXray。`RunWarpProbe` → `warpDialer` 解析检测目标，但 `monitor_probes.go` 只标记 TCP；`classifyWarpLocked` 将未匹配探测且有本地发包证据的流量归为隧道自身，不能据此断言发起进程是 warp-svc。
+- `observeProxyRoute` 的“配置绑定”只说明核心已选出站、尚未关联隧道观测；`correlateXrayWarpLocked` 和 `upgradePendingXrayWarpLocked` 尝试唯一匹配。未合并的隧道侧记录与核心事件可能描述同一业务，不能把相同数量的缺规则记录与配置绑定记录逐条配对。复验可对比筛选快照、命名空间地址、被动集合的协议/端口/过期时间和进程套接字。未逐条复原截图时段，未确认 NTP 进程。未改应用或部署。
+
 ## 2026-12-29 · v1.0.1 代理拓扑证据、归属与范围
 
 - connections_business.go → confirmWireGuardInputs → classifyWireGuard：独立网络空间以模拟入口、直连出口和 masquerade 发送 UDP。真实内核的动态集合返回原四元组与 lan5，conntrack 回复目的为 SNAT 后的地址。该试验不使用生产流量；仅覆盖 IPv4，动态集合不支持或多出口冲突时保留未确认。单测另覆盖 DNAT、重复映射、无方向和延后补充。
@@ -897,6 +924,33 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - matchEngineRuleIdentities 在快照构建时复用活动策略的有限投影，按实际优先级和完整 TUN 条件、出站、顺序核对，验证回调版本与选择器指纹后才使用名称。兼容旧版无标签规则。私有域名保留系统名称；缺证据时不按 P 编号回查。应用、回退和重新认领使名称缓存失效，保留原引擎身份，规则名摘要仅用于拓扑分组与筛选。回调跨越换代且有时间证据时不套用新快照。
 - TestProxyRuleSnapshotPriorityTagsAndLegacyInference、TestProxyNamedRulesRenameReorderAndLateCallbacks 覆盖停用行保位、模拟 GeoSite、同出口不同名、QUIC 红色与 WARP 蓝色、仅改名、调序、过期回调和旧记录。Playwright 拓扑专项在 1440/768/390 宽度通过。现场可在命中对应规则后检查拓扑、连接记录和详情；不要求重存规则或重启核心。
 
+## 2026-12-29 · v1.0.3 环境 1 升级与 Edge 实测（北京时间）
+
+- 12:46:28～12:46:48 从 v1.0.2 升级，verified=true、rolled_back=false。运行包清单 502 文件，线上程序与 176 份 Web 文件匹配，原核心配置及监控设置一致。管理及独立 DNS 运行新版，Xray、WARP、dnsmasq PID 不变。53/1053/1057 上 UDP/TCP 双域名共 12 次应答，HTTP 与 HTTPS 健康检查通过。
+- 12:50～12:53 在原登录 Edge 的代理分流页面按时间顺序观察网络面板，未勾选禁用缓存、无限制。每次取导航后首个业务范围 observations，不将后续轮询计入。结果均为 HTTP 200，高清渐变请求均排在首次拓扑请求之后。单位 ms，DOMContentLoaded 只指文档解析，不是连线可见时间；各请求会并行，不相加。
+
+| 刷新 | 主 JS | 主 CSS | DOMContentLoaded | state | observations | 渐变图 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 普通 1 | 12750 | 6780 | 12900 | 895 | 354 | 838 |
+| 普通 2 | 3280 | 4000 | 4160 | 188 | 225 | 646 |
+| 绕过缓存 | 262 | 191 | 380 | 46 | 23 | 38 |
+| 普通 3 | 0（内存） | 0（内存） | 107 | 58 | 25 | 29 |
+
+- 对照升级前普通刷新同一首请求 5710 ms、背景 5820 ms。新渐变传输 54.8 kB、state 38.7 kB。网络面板显示前两轮 JS/CSS 传输 533/165 kB，最后一轮各 0 B；静态响应启用 gzip 和长期缓存。观察到后续个别轮询亦有秒级波动。可确认旧大图阻塞已解除；不能凭这些样本将每轮差异归于特定物理网络、证书或浏览器，也不能以最快接口响应代替整页耗时。
+- main.tsx → Tasks：延后的是 /api/tasks、/api/logs/read-state、/api/updates。task_center.tsx 的历史页签默认选中，单独的 /api/tasks/history（现场 51.6 kB）仍与 state 并发，用于历史任务未读数。若继续减负，可测量延迟历史首批或只读摘要的效果，需保留未读告警和主动操作的及时性。
+- 12:49:46 路由 /status 七次 0.56～1.35 ms，窗口 151 条中业务 124、系统 27，rule_missing 10，不能把这些记录直接判作系统服务。12:54:15～12:54:26 Edge 系统流量 47 条，快捷筛选系统服务 0 条，已还原业务流量及空筛选。NBNS 等有自动化正反例，尚未捕获新版真实广播样本。复核可在下次匹配时筛选系统服务，查看详情中的识别依据和方向。
+
+## 2026-12-29 · v1.0.3 代理分流命中名称核对（只读）
+
+- 12:58 环境 1：配置与引擎文件均匹配已应用记录，核心 PID 一致。活动规则集 P8 有非空自定义名，GeoSite 规则解析为 178 项域名条件；第 10 条 P8.quic 为派生阻断，第 11 条 P8 为 WARP，两者均无配置名称字段。只核对当前版本，截图无历史事件 ID，未对历史记录重算。
+- compileRoutingPlan → resolveGeoRules → renderEngineRulesWithPriority：保留优先级、条件和出站，未把用户命名带到观测快照。proxyRuleSnapshots 校验回调后固定以 kind + nameAction 合成名称；proxy_observations.go → proxyDecision → flow_decision_status.tsx 直接展示，故「域名WARP」不是配置中保存的名称。dnsRuleDisplayName 则优先取 name/remark。UI_DESIGN.md 的 P8 示例只适用于原名确实如此的情形。
+- 修复方向：应用时保留版本、规则 ID 与原始名称的对应关系，派生 QUIC 复用父规则名并保留实际动作。用两条同动作不同名称、仅重命名、调序、缺快照及派生阻断做回归。此次只定位，未改运行逻辑。
+
+## 2026-12-29 · v1.0.4 环境 1 规则名称上线验收
+
+- 北京时间 13:12:16～13:12:36 环境 1 从 v1.0.3 升级，核心配置与升级前逐字节一致。通过实际 HTTPS 204 连通性请求验证：本机路由套接字 /status 报告接收事件从 7 至 8，关联快照从 7 至 8，缺失 0；实际顺序 11 对应 P8 的 WARP 分支，last_name 与「P8 · 配置原名」逐字一致，和旧拼接名称不同。仅输出比对结果，未写入真实业务明细。
+- 正式包、实际可执行文件与 176 个网页文件验证通过。真实请求只验证了 WARP 分支；派生 QUIC 阻断、改名、换序和迟到回调通过 Go 回归，UI 使用正式构建及模拟事件验证。未改动线上规则制造测试条件。
+
 ## 2026-12-29 · v1.0.4 基线后续开发：规则明细与决策同名
 
 - 北京时间 13:22 环境 1 只读核验：活动规则集为手动排序，直连例外启用。核心第 6 条标签 P5，出站 out-direct，31 个域名条件与保存的订阅规则逐项相同。13:35 再核对 P5 仍匹配，管理与 DNS 运行 v1.0.4。未提取访问明细。截图中的 7 是窗口过滤后、分页前经过节点的记录数，单张截图不能确定是哪 7 条或属于哪张图。
@@ -907,3 +961,48 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 
 - blockProxiedQUIC 在代理或 WARP 规则前生成带 .quic 标识的窄规则。proxyRuleSnapshots 核实回调、阻断动作、协议及相邻父规则的代理出站，proxyDecision 在显示名末尾加（QUIC）；保留配置名、原始标签与独立的筛选 ID。分流模拟复用同一显示逻辑；规则卡片、列表和详情展示同一解释。未修改核心分流条件、策略顺序或监听范围。
 - 复核 TestProxyRuleSnapshotPriorityTagsAndLegacyInference、TestProxyNamedRulesRenameReorderAndLateCallbacks 和 TestSimulateRouteDraft：派生阻断带标识，手写阻断和普通 UDP 443 无标识。正式前端构建、拓扑及模拟专项通过；使用合成事件验证标题、分支筛选和悬停说明，不代表生产流量样本。
+
+## 2026-12-29 · v1.0.5 环境 1 验收
+
+- 北京时间 13:59:56–14:00:16 由 v1.0.4 升级至 v1.0.5，核心、监控及规则配置与备份逐字节一致，未迁移核心观测，Xray、WARP、dnsmasq PID 不变。管理和独立 DNS 版本一致，线上 176 个 Web 文件与包一致。
+- 14:00:40 公开测试请求对应的代理快照由 38 增至 39，第 6 条名称精确等于「P5 · 直连域名列表」（目标根路径 HTTP 404，只验证命中）。14:01:19 起以系统 OpenSSL 向同一公开测试目标发起 QUIC，再用 curl TCP HTTPS。受限路由套接字 /status 接收和附加快照均为 46 → 47 → 48，缺失 0。第 10 条回调 ID 与 P8.quic 一致，UDP/QUIC、out-block，QUIC 超时；第 11 条 P8 对应 out-warp，HTTPS 204。两个分支的其他选择条件一致。显示后缀由决策层添加，快照原名保持不变。页面交互以本地正式构建合成事件验证，未读取生产会话。
+
+## 2026-12-29 · v1.0.5 WARP 隧道观测与原始决策未合并
+
+- 环境 1 运行程序与本地 v1.0.5 包内管理程序 SHA256 一致，工作线 main 68a5736。按三个目标在代理分流页独立搜索，16:12:14–15（北京时间）的 Xray / tun 事件分别为 6、4、3 条，命中相同规则且选择 WARP。16:12:22 隧道侧另记 13 条。复核主机及隔离网络空间的 nft 双向计数，三组数量吻合；16:14:40 的 ss、两侧 conntrack 仅余各一条 Xray 长连接，另外十条最后一批包早于该轮采样。两模块配置采集间隔均为 10 秒。16:15:34 路由套接字 /status 报告业务 102、规则确认 89、缺规则证据 13，持有规则 ID 却缺快照为 0。以上为窗口内观测数，不等于独立业务总量。
+- [采集](../backend/internal/gateway/connections.go) → [隧道计数](../backend/internal/gateway/connections_business.go) → [出口归因](../backend/internal/gateway/tunnel_observations.go) → [核心关联](../backend/internal/gateway/proxy_observations.go)。计数器比短连接的进程套接字留存更久。缺套接字及接管映射、有转发证据时仅标记隧道转发；已确定 Xray 套接字时，同批同目的多套接字或首次观测前后 15 秒内多个可用核心候选均拒绝配对，即使规则相同。核心回调带客户端元组，不带拨号后的本地端口。
+- 复验：在窗口内对同目标、端口及协议比较核心决策、内核转发与套接字；同时查看规则快照缺失与规则未确认两个计数。不能根据同目的、时间顺序或流量大小硬配原始连接。候选规则一致性可独立展示，需与逐连接确认区分。未修改代码、服务、采集或策略。
+
+## 2026-12-29 · v1.0.5 同版补丁：WARP 会话关联与拓扑去重
+
+- [核心只读会话流](../backend/internal/gateway/warp_session_linux.go) → [入口与拨号端点](../backend/internal/gateway/warp_session.go) → [观测窗口](../backend/internal/gateway/proxy_observations.go) → [去重及分组投影](../backend/internal/gateway/warp_projection.go)。沿用官方 Xray 26.11.9，增加受管启动覆盖。核心 access 仍关闭，info 仅进自持读端的匿名管道；服务端只取必要元数据，原文不入库。管理停止时可能丢事件。启用路由嗅探 routeOnly 后，分流处目标可为域名，即使入口和拨号处均为同一 IP。规则行允许同协议、同端口的有效域名，不将域名作为匹配键，仍要求入口 IP 与拨号目标一致。
+- 复验：[用例](../backend/internal/gateway/warp_projection_test.go)覆盖同规则 6+4+3、反向到达、混合规则、缺套接字、版本和改名、过期、端口冲突、DNS、独立接管、检测及关闭重开。隔离 Linux root 回归中预设测试缺少的 JSON 补齐后通过；最终版 WARP、代理、真实核心和观测相关回归及前端正式构建通过。首次启用前用现场核心核对合并配置仅日志项不同并做独立回环测试。
+- 环境 1 北京时间 16:53:23 初次部署，6 个公开测试请求折叠 6 条重复观测，按组确认；实测发现 routeOnly 的规则目标格式差异，16:59:19 修正并部署。16:59:40–17:00:26 并发 6、4、3 次 HTTPS，13 次均为 204。经现有采集轮次，受限路由套接字 /status 中 warp_dials、warp_exact、warp_duplicates 依次从 0 到 6、10、13，warp_group、warp_unresolved 均为 0。17:00:44 复核未变。核心文件、engine.json、业务和监控配置摘要保持一致，管理及 DNS 健康，176 个网页文件内容一致，入口及脚本 HTTPS 200。
+- 仅代表此次 TCP 短连接样本。持续高并发下事件丢失率、UDP 与长时资源开销未量化，未取得完整证据时保留不确定状态。分组结果不计为逐连接实测。
+
+## 2027-01-01 · v1.0.5 开发工作区精确 DNS 改写
+
+- [DNS 改写表格](../frontend/src/dns_rewrites.tsx) → 共享草稿 → `/api/config` → [策略保存](../backend/internal/gateway/xray_settings.go) → [独立进程策略投影](../backend/internal/gateway/dns_runtime_policy.go) → [本地应答](../backend/internal/gateway/dns_rewrite.go)。精确命中优先于后缀、强制代理和阻断，业务连接仍按原规则分流。已核对改写单独保存、旧策略快照、同步失败后的配置恢复与重试标记。
+- [九组定向测试](../backend/internal/gateway/dns_rewrite_test.go)覆盖配置及报文校验、五个解析入口的 TCP/UDP 逻辑、未配置类型不向上游查询、只读冲突检查、WARP 地址集、诊断和观测。隔离 Linux 环境下 `go test ./... -count=1` 及 `go test -race ./internal/gateway -run '^TestDNSRewrite' -count=1` 均通过。
+- [工作进程生命周期](../backend/internal/gateway/dns_worker_linux_test.go)在隔离用户、PID 和网络命名空间运行。真实 1053、1057 监听的 UDP/TCP 已验证覆盖原阻断、进程重启恢复、删除后重新阻断，诊断 IPC 取得本地改写证据。复验时在 backend 目录使用已配置 Go 工具链的 Linux 环境，命令为 `unshare -Urpf --mount-proc sh -c 'export FOXRAY_DNS_WORKER_TEST=1; unshare -n go test ./internal/gateway -run ^TestIsolatedDNSWorkerLifecycle$ -count=1 -v; exit $?'`。保留用例内的网络隔离检查。
+- 正式前端构建及[界面回归](../tests/ui_regression_v1.0.5_README.md)的完整脚本与改写、模拟、拓扑专项均通过。回归脚本按现有控件区分占位行与数据行，按实际列名和行菜单查找详情，按页面可见性验证实时刷新。六种宽度检查管理表格、分页、只读和错误提示，1440 与 390 像素复验草稿及统一保存。Kettu 浏览器使用本机合成数据核对入口和冲突提示。
+- 未部署、未检查生产负载或客户端路径，未迁移旧规则。hosts、dnsmasq 缓存或本地规则可能先行应答。需按入口分别验证，不能只凭返回的地址确认由 FoXray 命中。
+
+## 2027-01-01 · v1.0.5 DNS 改写同版部署复核
+
+- 环境一使用开发工作区 `68a5736` 及本轮改动的隔离快照构建。比对 873 个源文件、504 个运行包成员和 176 个已部署网页文件。升级脚本预演后执行默认同版升级。管理、独立解析进程的 `/proc/<pid>/exe` 摘要均等于新程序，未重复安装 WARP 会话覆盖。
+- [升级脚本](../upgrade_v1.0.5.py) 切换版本链接并重启独立解析和管理服务。复验时，先按[运维手册](OPERATIONS.md)只读核对健康接口、工作进程状态和 TCP、UDP 端口归属。现场 1053 和 1057 由同一工作进程持有。确认升级记录已通过校验且无回退，受保护基线一致。额外备份的 24 个文件中，仅 [TUN 辅助程序](../backend/internal/gateway/capture_tun.go) 的 systemd 启动后命令替换了版本路径。Xray、WARP 和 dnsmasq 的 PID 均未变化。
+- 复验时使用相同客户端和域名，对照 53、1053、1057 三个入口的双协议应答，并分别核对 hosts、dnsmasq 和指定上游。现场原有记录解析保持一致。通过证书主机名定向验证管理端 HTTPS 的首页、脚本、样式和 gzip 内容。未登录访问改写冲突检查接口返回 401。生产改写列表仍为空，未在生产验证新增规则命中。新增、删除和重启验证使用上一节隔离测试。VPN 服务已核对，未实测远端 VPN 客户端回程。
+
+## 2027-01-01 · v1.0.5 环境一精确 DNS 改写迁移复核
+
+- 单独替换配置文件后，[启动校验](../backend/internal/gateway/capture_maintenance.go)无法匹配原接管记录，管理健康检查通过时策略仍可能未启用 LAN，1053 不可用。两次受保护尝试均回退，原配置和工作进程策略摘要均恢复。应通过界面保存，或按[预置规则维护](../backend/internal/gateway/preset_migration.go)的进程顺序在管理单元停止期间使用同版应用保存逻辑。
+- 本次从部署快照构建一次性维护程序，先核对原配置、接管状态和策略编译，再调用 `New`、`ConnectDNSWorker`、[saveXraySettings](../backend/internal/gateway/xray_settings.go) 和 [maintainControlState](../backend/internal/gateway/reconcile.go)。重新启动管理服务后，校验核心进程、规则、持久接管状态与监听。配置仅改变 `dns_private_upstreams`、`dns_rewrites`，独立工作进程策略仅改变 `Private` 和 `Rewrites`。独立 DNS、Xray 和 WARP 进程保持原 PID。
+- 隔离回环端口上的 dnsmasq 2.90 复现 `stop-dns-rebind` 拦截内网应答，放行对应域名后得到正确地址。实际 53 入口保留全局防护、域名例外、子域本地限制和独立反向记录。通配子域限制会让[来源检查](../backend/internal/gateway/dns_rewrite_conflicts.go)标记未能完整核对。界面改写只维护正向应答，改地址时另行复核 PTR。
+- 复验 53、1053、1057 的 TCP 和 UDP。独立解析入口的 A 应答 TTL 为 60 秒，53 可读到递减的缓存 TTL。AAAA 和 HTTPS 记录查询均为空应答，反向记录、公共域名解析、默认客户端及指定 DNS 服务器查询、缓存更新后访问均通过。已验证实际中继端口的 TLS 和 HTTP，应区分 HTTPS 记录查询与 HTTPS 业务访问。未在已登录的生产管理页中复核显示。
+
+## 2027-01-01 · v1.0.5 代理 DNS 缓存及策略切换
+
+- [工作进程](../backend/internal/gateway/dns_worker.go)的 workerReconcile 先发布新策略，再使各监听失效。原先只检查监听代次和请求上下文，切换默认代理的短暂间隙可命中旧答案。[缓存键](../backend/internal/gateway/dns_proxy_cache.go)加入策略快照，同时隔离正应答、过期应答与在途请求。TestProxyCachePolicyPublication 在两步之间发起同名请求，修复前只访问一次上游，修复后分别取得两个出口的应答。
+- [智能监听](../backend/internal/gateway/lan_dns.go)在代理准入前匹配缓存，先记录实际出口失败，再决定能否沿用短期过期答案。复验运行 TestProxyCache 系列和 TestProxyDNS 系列，覆盖多个并发事务、过期刷新、失败与拒绝、取消、切换及熔断。独立用户、PID、网络命名空间内运行 TestIsolatedDNSWorkerLifecycle，验证 1057 转交与 1053 直入的 TCP、UDP 四次查询仅建立一次 CONNECT。代理故障用合成上游模拟，未在运行中的网关主动断网。
+- 接管规则将经过网关的 LAN 目标端口 53 重定向至 1053。同一二层网段中的其他解析器可能不经过网关。验收需核对实际转发路径、应答和按域名验证的 TLS 握手，仅检查 DNS 返回码无法识别指向错误地址的成功应答。

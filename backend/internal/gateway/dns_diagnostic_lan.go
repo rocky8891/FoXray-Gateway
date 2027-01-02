@@ -171,9 +171,14 @@ func (a *App) testLANDNSDiagnostic(ctx context.Context, p, result M) (M, error) 
 	}
 	if yes(decision["captured"]) && decision["module"] == "Xray" {
 		policy := a.lanDNS.policySnapshot()
-		action := a.lanDNSAction(policy, str(p["domain"]), str(p["server"]), str(p["transport"]))
-		if len(dnsPrivateServers(policy, str(p["domain"]))) > 0 {
-			action = "private"
+		name := strings.TrimSuffix(strings.ToLower(str(p["domain"])), ".")
+		action := "rewrite"
+		if _, match := dnsRewriteMatch(policy, name); !match {
+			if len(dnsPrivateServers(policy, name)) > 0 {
+				action = "private"
+			} else {
+				action = a.lanDNSAction(policy, name, str(p["server"]), str(p["transport"]))
+			}
 		}
 		decision["dns_policy_action"] = action
 	}

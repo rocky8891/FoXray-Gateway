@@ -255,7 +255,7 @@ func TestIsolatedDNSWorkerLifecycle(t *testing.T) {
 	}
 	a := manager()
 	defer func() { a.cancel() }()
-	check := func(port int, tcp bool, want byte) error {
+	check := func(port int, tcp bool, want byte, address ...string) error {
 		transport := "udp4"
 		if tcp {
 			transport = "tcp4"
@@ -293,6 +293,9 @@ func TestIsolatedDNSWorkerLifecycle(t *testing.T) {
 		}
 		if !validDNSReply(q, b[:n]) || b[3]&15 != want {
 			return errors.New("unexpected DNS reply code " + strconv.Itoa(int(b[3]&15)))
+		}
+		if len(address) > 0 && (n != len(q)+16 || b[7] != 1 || net.IP(b[n-4:n]).String() != address[0]) {
+			return errors.New("unexpected DNS rewrite address")
 		}
 		return nil
 	}
@@ -407,13 +410,54 @@ func TestIsolatedDNSWorkerLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	both(1057, 0)
-	wait(func() bool { return len(handled) == 2 })
+	both(1053, 0)
+	// The first proxy query uses CONNECT. Both transports and both
+	// listeners then reuse the same policy-scoped positive reply.
+	wait(func() bool { return len(handled) > 0 })
+	status, err := CheckDNSWorker(base)
+	if err != nil || len(handled) != 1 || num(obj(status["proxy_guard"])["cache_hits"]) != 3 {
+		t.Fatal("expected one CONNECT and three cache hits", len(handled), status["proxy_guard"], err)
+	}
 	a.mu.Lock()
 	obj(arr(a.cfg["custom_rules"])[0])["action"] = "block"
 	a.mu.Unlock()
 	if e := a.syncDNSPolicy(); e != nil {
 		t.Fatal(e)
 	}
+	both(1053, 5)
+	both(1057, 5)
+	// A local answer overrides the existing block, survives a cold worker
+	// start and disappears immediately when its rule is removed.
+	rewrite := func(rows []any) {
+		t.Helper()
+		a.mu.Lock()
+		a.cfg["dns_rewrites"] = rows
+		a.mu.Unlock()
+		if e := a.syncDNSPolicy(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	verifyRewrite := func() {
+		t.Helper()
+		for _, port := range []int{1053, 1057} {
+			for _, tcp := range []bool{true, false} {
+				if err := check(port, tcp, 0, "10.0.0.8"); err != nil {
+					t.Fatal(port, tcp, err)
+				}
+			}
+		}
+	}
+	rewrite([]any{M{"domain": "fixture.example.org", "ipv4": "10.0.0.8", "enabled": true}})
+	verifyRewrite()
+	local, err := a.measureResolverDNS(a.ctx, "127.0.0.1", 1053, "fixture.example.org", false, a.lanDNS)
+	a.enrichDNSDiagnosticPath(a.ctx, M{"mode": "policy"}, local, time.Now())
+	if err != nil || local["dns_forward_action"] != "rewrite" || local["dns_actual_upstream"] != nil || local["upstream_attempts"] != 0 {
+		t.Fatal("worker rewrite trace", local, err)
+	}
+	stop()
+	start()
+	verifyRewrite()
+	rewrite([]any{})
 	both(1053, 5)
 	both(1057, 5)
 	stop()

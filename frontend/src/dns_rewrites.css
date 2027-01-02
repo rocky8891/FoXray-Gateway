@@ -1,0 +1,58 @@
+.dns-policy-section { grid-template-columns: minmax(0, 1fr); }
+.dns-rewrites-panel > .dns-rewrites {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--group-gap);
+}
+#root .dns-rewrites > .management-toolbar:has(+ .table-wrap),
+#root .dns-rewrites > :is(.table-wrap, .resource-pagination) {
+  margin-block: 0;
+}
+.dns-rewrites .adaptive-cell-content > .dns-rewrite-cell,
+.dns-rewrites .dns-rewrite-domain-list > .dns-rewrite-cell {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dns-rewrites .dns-rewrite-domain-list {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 20px;
+}
+.dns-rewrites .dns-rewrite-domain-list > small {
+  font-size: 12px;
+  line-height: 16px;
+}
+.dns-rewrite-check:empty { display: none; }
+.dns-rewrite-check, .dns-rewrite-warnings {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+#root .dns-rewrites .resource-pagination,
+#root .dns-rewrites .resource-pagination nav {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.dns-rewrites .resource-count { white-space: normal; }
+@media (max-width: 720px) {
+  .dns-rewrites td:has(.dns-rewrite-cell) .adaptive-cell-content {
+    margin-inline: 4px;
+  }
+  #root .dns-rewrites .management-toolbar,
+  #root .dns-rewrites .management-query-tools {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #root .dns-rewrites .management-query-tools { flex: 1 1 260px; }
+  #root .dns-rewrites .adaptive-search:not(.is-collapsed) { flex: 1 1 110px; min-width: 0; }
+  .dns-rewrite-addresses { grid-template-columns: minmax(0, 1fr); }
+}

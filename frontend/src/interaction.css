@@ -1,12 +1,5 @@
 .scope-label{margin-inline-end:auto;align-self:center}
-.selection-info,.path-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.selection-info{margin-block:var(--group-gap);color:var(--muted)}
-/* Reserve the longest count so that the first click cannot move the header. */
-.selection-count{display:inline-grid;white-space:nowrap;font-variant-numeric:tabular-nums}
-.selection-count>span{grid-area:1/1}
-.selection-count>[aria-hidden]{visibility:hidden}
-.selection-links{display:inline-flex;gap:8px;flex-wrap:wrap}
-.selection-info button{min-height:32px}
+.path-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .compact-log-state{display:none}
 .time-range-custom{flex-wrap:wrap}
 @media(max-width:800px){

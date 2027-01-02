@@ -332,7 +332,112 @@ ExecStart=/usr/bin/python3 -I -S -c "import ctypes,os; ctypes.CDLL(None).prctl(4
 """
 
 
-def engine_pid(base, *, original=False):
+SESSION_DROP = ENGINE_DROP.with_name("96-foxray-session.conf")
+SESSION_LOG = SESSION_DROP.with_suffix(".json")
+SESSION_CONTENT = '{"log":{"access":"none","loglevel":"info"}}\n'
+SESSION_START = """# FoXray v1.0.5: isolated, bounded Xray session telemetry
+[Service]
+StandardOutput=null
+StandardError=null
+ExecStart=
+ExecStart=/usr/bin/python3 -I -S -c "import ctypes,os; ctypes.CDLL(None).prctl(41,1,0,0,0); r,w=os.pipe2(os.O_NONBLOCK); os.dup2(r,0); os.dup2(w,1); os.execv('/opt/foxray/xray',['/opt/foxray/xray','run','-c','/opt/foxray/engine.json','-c','/etc/systemd/system/foxray-engine.service.d/96-foxray-session.json'])"
+"""
+
+
+def session_preflight(base):
+    import tempfile
+    pid = engine_pid(base)
+    directory = ENGINE_DROP.parent
+    if (directory.resolve() != directory or directory.stat().st_uid or directory.stat().st_mode & 0o022
+            or not ENGINE_DROP.is_file() or ENGINE_DROP.is_symlink()
+            or ENGINE_DROP.read_text().splitlines()[1:] != ENGINE_START.splitlines()[1:]
+            or any(p.exists() or p.is_symlink() for p in [SESSION_DROP, SESSION_LOG])
+            or "THP_enabled:\t0" not in (Path("/proc") / pid / "status").read_text().splitlines()):
+        raise RuntimeError("requires unmodified FoXray per-process THP unit and unused telemetry paths")
+    current = command("systemctl", "show", "-p", "ExecStart", "--value", ENGINE_UNIT)
+    if "argv[]=" + ENGINE_START.split("ExecStart=")[-1].strip().replace('"', "") + " ;" not in current:
+        raise RuntimeError("refusing to replace unknown Xray startup settings")
+    engine = base / "engine.json"
+    if json.loads(engine.read_bytes()).get("log") != {"access":"none", "error":"none", "loglevel":"none"}:
+        raise RuntimeError("custom Xray logging found")
+    with tempfile.TemporaryDirectory(dir=base / "private") as tmp:
+        test = Path(tmp) / SESSION_LOG.name
+        test.write_text(SESSION_CONTENT)
+        args = [str(base / "xray"), "run", "-c", str(engine)]
+        def merged(extra):
+            result = subprocess.run(args + extra + ["-dump"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+            try:
+                data = json.loads(result.stdout)
+            except ValueError:
+                raise RuntimeError("cannot verify core overlay") from None
+            if result.returncode or not isinstance(data, dict):
+                raise RuntimeError("cannot verify core configuration")
+            return data
+        before, after = merged([]), merged(["-c", str(test)])
+        # Xray -dump normalizes field casing and emits the dnsLog default.
+        if before.get("log") != dict(access="none", error="none", logLevel="none", dnsLog=False):
+            raise RuntimeError("unsupported core logging representation")
+        before["log"] = dict(access="none", logLevel="info", dnsLog=False)
+        if before != after or subprocess.run(args + ["-c", str(test), "-test"], stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL, timeout=25).returncode:
+            raise RuntimeError("core rejected logging overlay or changed forwarding configuration")
+    return pid
+
+
+def verify_session_pipe(base, previous):
+    pid = engine_pid(base, session=True)
+    proc = Path("/proc") / pid
+    pipe = os.readlink(proc / "fd/0")
+    if (pid == previous or not pipe.startswith("pipe:[") or os.readlink(proc / "fd/1") != pipe
+            or "THP_enabled:\t0" not in (proc / "status").read_text().splitlines()
+            or SESSION_LOG.read_text() != SESSION_CONTENT or SESSION_DROP.read_text() != SESSION_START):
+        raise RuntimeError("anonymous session pipe not active")
+    return pid
+
+
+def activate_session_pipe(base, record, record_path, old_pid):
+    if record.get("engine_telemetry") or session_preflight(base) != old_pid:
+        raise RuntimeError("keep core migration separate from session telemetry activation")
+    record["engine_session"] = {"previous_pid": old_pid}
+    write_record(record_path, record)
+    for path, content in [(SESSION_LOG, SESSION_CONTENT), (SESSION_DROP, SESSION_START)]:
+        staging = path.with_suffix(".tmp-" + str(os.getpid()))
+        with staging.open("x") as stream:
+            stream.write(content)
+            os.fchmod(stream.fileno(), 0o644)
+        try:
+            os.link(staging, path)
+        finally:
+            staging.unlink()
+    command("systemctl", "daemon-reload")
+    command("systemd-analyze", "verify", ENGINE_UNIT)
+    command("systemctl", "restart", ENGINE_UNIT)
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        try:
+            record["engine_session"]["pid"] = verify_session_pipe(base, old_pid)
+            return
+        except (RuntimeError, OSError):
+            pass
+    raise RuntimeError("core session telemetry startup failed")
+
+
+def restore_session_pipe(record):
+    if not record.get("engine_session"):
+        return
+    paths = [(SESSION_DROP, SESSION_START), (SESSION_LOG, SESSION_CONTENT)]
+    for path, content in paths:
+        if path.is_symlink() or (path.exists() and path.read_text() != content):
+            raise RuntimeError("changed session settings; refusing overwrite")
+    for path, content in paths:
+        path.unlink(missing_ok=True)
+    command("systemctl", "daemon-reload")
+    command("systemctl", "restart", ENGINE_UNIT)
+
+
+def engine_pid(base, *, original=False, session=False):
+    args = ENGINE_ARGS + (" -c " + str(SESSION_LOG) if session else "")
     props = dict(line.split("=", 1) for line in command(
         "systemctl", "show", ENGINE_UNIT, "-p", "ActiveState,Type,User,ExecStart,MainPID").splitlines())
     pid = props["MainPID"]
@@ -341,7 +446,7 @@ def engine_pid(base, *, original=False):
             or props["ActiveState"] != "active" or pid == "0"
             or (original and "argv[]=" + ENGINE_ARGS + " ;" not in props["ExecStart"])
             or not os.path.samefile(proc / "exe", base / "xray")
-            or (proc / "cmdline").read_bytes() != (ENGINE_ARGS.replace(" ", "\0")+"\0").encode()):
+            or (proc / "cmdline").read_bytes() != (args.replace(" ", "\0")+"\0").encode()):
         raise RuntimeError("refusing nonstandard or inactive Xray unit")
     return pid
 
@@ -418,6 +523,7 @@ def activate_engine_telemetry(base, record):
 
 
 def restore_engine_telemetry(base, record):
+    restore_session_pipe(record)
     restore_engine_memory(record)
     row = record.get("engine_telemetry")
     if not row:
@@ -451,7 +557,11 @@ def expected_baseline(base, before, after, record):
         tune = record["engine_memory"]
         if verify_engine_memory(base, tune["previous_pid"]) != tune["pid"]:
             raise RuntimeError("unexpected Xray restart")
-    if row or record.get("engine_memory"):
+    if record.get("engine_session"):
+        session = record["engine_session"]
+        if verify_session_pipe(base, session["previous_pid"]) != session["pid"]:
+            raise RuntimeError("unexpected Xray session restart")
+    if row or record.get("engine_memory") or record.get("engine_session"):
         old = expected["services"]["foxray-engine"].splitlines()
         current = after["services"]["foxray-engine"].splitlines()
         if [v for v in old if not v.startswith("MainPID=")] != [v for v in current if not v.startswith("MainPID=")]:
@@ -482,6 +592,7 @@ def wait_for_settled_baseline(base, record, timeout=50):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--warp-session", action="store_true", help="enable isolated Xray session correlation on a managed THP unit")
     parser.add_argument("--engine-no-thp", action="store_true", help="restart the standard Xray unit with THP disabled for that process")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--sha256")
@@ -522,7 +633,7 @@ def main():
         destinations = [Path(record[k]).resolve() for k in ["previous_binary", "previous_web"]]
         if not all(path.exists() and path.is_relative_to(base) for path in destinations):
             parser.error("rollback targets unavailable")
-        if record.get("verified") and record.get("engine_memory"):
+        if record.get("verified") and (record.get("engine_memory") or record.get("engine_session")):
             record["capture_record"] = str(args.rollback.with_suffix(".rollback-capture.json"))
             capture(base, record, "checkpoint")
             write_record(args.rollback, record)
@@ -545,8 +656,11 @@ def main():
         parser.error("--archive and --sha256 are required")
     files = verify_archive(args.archive.read_bytes(), args.sha256)
     current = get_json(args.health.removesuffix("/api/health"), "/api/health")["version"]
+    if args.warp_session and args.engine_no_thp:
+        parser.error("apply session correlation separately from THP tuning")
+    session_pid = session_preflight(base) if args.warp_session else None
     old_engine = memory_preflight(base) if args.engine_no_thp else None
-    print(json.dumps({"verified": True, "engine_no_thp": bool(old_engine), "current": current, "target": VERSION, "apply": args.apply}))
+    print(json.dumps({"verified": True, "engine_no_thp": bool(old_engine), "warp_session": bool(session_pid), "current": current, "target": VERSION, "apply": args.apply}))
     if not args.apply:
         return
     if os.geteuid() != 0:
@@ -682,6 +796,8 @@ def main():
             raise RuntimeError("new management service failed health check")
         if old_engine:
             activate_engine_memory(base, record, record_path, old_engine)
+        if session_pid:
+            activate_session_pipe(base, record, record_path, session_pid)
         activate_engine_telemetry(base, record)
         capture(base, record, "reconcile")
         worker = check_dns_worker(base, record)
@@ -727,7 +843,7 @@ def main():
             if record["rolled_back"]:
                 command("systemctl", "stop", watchdog + ".timer")
         raise
-    print(json.dumps({"updated": True, "version": VERSION, "forwarding_semantics_unchanged": True, "core_telemetry_migrated": bool(record.get("engine_telemetry")), "record": str(record_path)}))
+    print(json.dumps({"updated": True, "version": VERSION, "warp_session": bool(record.get("engine_session")), "forwarding_semantics_unchanged": True, "core_telemetry_migrated": bool(record.get("engine_telemetry")), "record": str(record_path)}))
 
 def restore_routing(base, record):
     if "routing_before" in record:

@@ -24,6 +24,7 @@
 | ![DiagnosticLogIcon](icons/DiagnosticLogIcon.svg) | `DiagnosticLogIcon` | 诊断日志 | [frontend/src/log_icons.tsx:33](../frontend/src/log_icons.tsx#L33) |
 | ![DnatIcon](icons/DnatIcon.svg) | `DnatIcon` | DNAT 目标地址转换、端口转发 | [frontend/src/dnat_icon.tsx:1](../frontend/src/dnat_icon.tsx#L1) |
 | ![DnsIcon](icons/DnsIcon.svg) | `DnsIcon` | DNS | [frontend/src/note_icons.tsx:32](../frontend/src/note_icons.tsx#L32) |
+| ![DNSConfigIcon](icons/DNSConfigIcon.svg) | `DNSConfigIcon` | DNS配置、DNS 改写（地球与编辑笔单色线条 SVG） | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![ProxyAdvancedIcon](icons/ProxyAdvancedIcon.svg) | `ProxyAdvancedIcon` | 高级设置，用户提供双齿轮 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![SystemDNSIcon](icons/SystemDNSIcon.svg) | `SystemDNSIcon` | 系统 DNS，用户提供 OS 显示器 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |
 | ![ExtraDNSRulesIcon](icons/ExtraDNSRulesIcon.svg) | `ExtraDNSRulesIcon` | 额外 DNS 转发规则，用户提供圆环三点 SVG | [frontend/src/proxy_settings_icons.tsx](../frontend/src/proxy_settings_icons.tsx) |

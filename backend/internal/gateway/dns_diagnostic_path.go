@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -124,6 +125,27 @@ func (a *App) enrichDNSDiagnosticPath(ctx context.Context, p, result M, started 
 	result["dns_interface_basis"] = "未捕获到与本次查询元组匹配的出站包"
 	stages, _ := result["dns_forwarding_stages"].([]string)
 	parts := append([]string{"网关诊断进程"}, stages...)
+	if slices.Contains(stages, dnsRewriteStage) {
+		result["dns_path_status"] = "observed"
+		result["dns_forward_action"] = "rewrite"
+		result["dns_observed_path"] = strings.Join(parts, " → ")
+		result["dns_upstream_basis"] = "精确命中 DNS 改写，未请求上游"
+		result["dns_interface_basis"] = "网关本地处理，无上游出站接口"
+		result["upstream_attempts"], result["fallback_used"] = 0, false
+		result["expected"] = "FoXray DNS → 精确域名改写 → 本地应答"
+		result["dns_routing_mode"] = "本次网关解析器命中已生效的精确改写，未向上游发包"
+		if strings.HasPrefix(mode, "policy") {
+			result["path"] = "接管规则推演 → 网关解析器本地处理"
+		}
+		if slices.Contains(stages, dnsRewriteNoData) {
+			result["dns_rewrite_nodata"] = true
+			result["error"] = "改写未配置 IPv4 地址，A 查询返回空应答（NODATA）"
+		} else if slices.Contains(stages, dnsRewriteWarpFailure) {
+			result["dns_rewrite_failed"] = true
+			result["error"] = dnsRewriteWarpFailure
+		}
+		return
+	}
 	if p["scope"] == "lan" && result["lan_capture"] != nil {
 		decision := obj(result["lan_capture"])
 		prefix := "LAN PC " + str(p["source"]) + " → 入口 " + str(p["ingress"]) + " → 原 DNS " + server

@@ -19,6 +19,8 @@ export function XrayObservationPolicy({value,onChange,disabled,runtime,hideUpstr
   <div className="monitor-item-option">
    <label className="check"><input type="checkbox" aria-label="直连 DNS 失败后回退代理" checked={value.dns_direct_fallback!==false} disabled={disabled} onChange={e=>onChange("dns_direct_fallback",e.target.checked)} />直连 DNS 失败后回退代理</label>
    <SettingInfo label="直连 DNS 失败后回退代理" text="默认开启。智能 DNS 的默认直连和兼容直连清单可使用代理组备用。关闭后只重试直连组。指定上游、私有域名、VPN 排除和显式直连规则始终不会跨组。" />
+  </div>
+  <div className="monitor-item-option">
    <label className="check"><input type="checkbox" aria-label="DNS强制代理" checked={value.dns_force_proxy===true} disabled={disabled} onChange={e=>onChange("dns_force_proxy",e.target.checked)} />DNS 强制代理</label>
    <SettingInfo label="DNS 强制代理" text={<ul>
     <li><strong>开启后：</strong>已接管的传统 DNS 查询优先遵循显式的自定义 DNS 规则，其余查询走当前 Xray 出口。</li>

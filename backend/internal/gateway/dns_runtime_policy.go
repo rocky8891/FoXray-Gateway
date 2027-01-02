@@ -25,6 +25,7 @@ type dnsPrivateWire struct {
 	Servers []string
 }
 type dnsPolicyWire struct {
+	Rewrites                                    []dnsRewriteWire `json:",omitempty"`
 	Schema                                      int
 	DisableDirectFallback                       bool     `json:",omitempty"`
 	VPNDomains                                  []string `json:",omitempty"`
@@ -128,9 +129,19 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 		return nil, err
 	}
 	p := &dnsPolicyWire{Schema: 1, DisableDirectFallback: cfg["dns_direct_fallback"] == false, VPNDomains: dnsOnlyStrings(x["_vpn_domains"]), LAN: applied && (yes(cfg["capture_lan"]) || yes(cfg["capture_host"])) && yes(cfg["lan_dns_intercept"]), Direct: direct, Proxy: proxy, Transport: dnsUpstreamTransport(cfg), Profile: str(x["route_profile"]), DefaultAction: str(x["_default_action"]), ForceProxy: yes(x["dns_force_proxy"]), Explicit: yes(x["_explicit_rules"]), PrivateBypass: privateDomainBypass(cfg), PrivateTargets: effectivePrivateDomains(cfg), DirectDomains: dnsOnlyStrings(x["_direct_domains"]), ProxyDomains: dnsOnlyStrings(x["_proxy_domains"]), Rules: dnsWireRules(arr(x["custom_rules"]), false, nil, nil), Ports: map[string]int{}}
+	p.Rewrites, err = normalizeDNSRewrites(cfg)
+	if err != nil {
+		return nil, err
+	}
 	for _, v := range arr(cfg["dns_private_upstreams"]) {
 		r := obj(v)
-		p.Private = append(p.Private, dnsPrivateWire{str(r["suffix"]), dnsOnlyStrings(r["servers"])})
+		if !dnsPrivateEnabled(r) {
+			continue
+		}
+		servers := dnsOnlyStrings(r["servers"])
+		for _, suffix := range dnsPrivateSuffixes(r) {
+			p.Private = append(p.Private, dnsPrivateWire{suffix, servers})
+		}
 	}
 	for id, port := range obj(x["_dns_node_ports"]) {
 		p.Ports[id] = int(num(port))
@@ -152,7 +163,7 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 // configurations or the rest of the management settings for this operation.
 func dnsCompileConfig(cfg M) M {
 	out := M{}
-	for _, k := range []string{"enabled", "capture_host", "capture_lan", "lan_dns_intercept", "dns_private_upstreams", "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "dns_upstream_transport", "route_profile", "custom_rules", "active_rule_set", "geo_library", "capture_exclusions", "bypass_ips", "vpn_exclusions", "_private_domain_bypass"} {
+	for _, k := range []string{"enabled", "capture_host", "capture_lan", "lan_dns_intercept", "dns_rewrites", "dns_private_upstreams", "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "dns_upstream_transport", "route_profile", "custom_rules", "active_rule_set", "geo_library", "capture_exclusions", "bypass_ips", "vpn_exclusions", "_private_domain_bypass"} {
 		if v, ok := cfg[k]; ok {
 			out[k] = v
 		}
@@ -192,6 +203,9 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 		private = append(private, M{"suffix": s.Suffix, "servers": dnsAnyStrings(s.Servers)})
 	}
 	x["dns_private_upstreams"] = private
+	if err := installDNSRewrites(x, p.Rewrites); err != nil {
+		return nil, err
+	}
 	if err := validateDNSPrivateUpstreams(x); err != nil {
 		return nil, err
 	}
@@ -248,6 +262,9 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 		w["_warp_policy"] = &warpRoutingPolicy{version: p.WarpVersion, rules: dnsReadRules(p.Warp), priorities: warpPriorities, geoTags: warpGeoTags, fallback: p.WarpFallback}
 		w["_warp_policy_version"] = p.WarpVersion
 		w["_dns_policy_version"] = p.WarpVersion
+		if len(p.Rewrites) > 0 {
+			w["_dns_policy_version"] = dnsPolicyFingerprint(M{"warp": p.WarpVersion, "rewrites": p.Rewrites})
+		}
 	} else {
 		w["geo_error"] = true
 	}

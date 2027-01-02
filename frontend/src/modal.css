@@ -115,6 +115,15 @@
 .modal-detail-tools > .copy-details {
   position: static;
 }
+#root .import-preview-header > .button.copy-details {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--button-text-size);
+  font-weight: var(--button-text-weight);
+  min-height: var(--button-height-regular);
+  height: var(--button-height-regular);
+  gap: 6px;
+}
 
 /* Keep the toolbar, pagination and actions in view. Only the list flexes. */
 .modal.rule-target-dialog {

@@ -193,8 +193,9 @@ func TestConcurrentWarpCandidatesNotGuessed(t *testing.T) {
 	for i, rule := range []string{"P2", "P7"} {
 		s.addLocked(proxyObservation{Time: stamp + float64(i), Source: fmt.Sprintf("192.0.2.%d:5031", i+1), Entry: "Xray / tun", OutboundTag: "out-warp", Rule: rule, Protocol: "tcp", Destination: "198.51.100.1:443"}, at)
 	}
-	upgraded, match, conflict := s.correlateXrayWarpLocked("test", "tcp", "192.0.2.49:3300", "198.51.100.1:443", "CloudflareWARP", stamp, stamp+1, at)
-	if upgraded || match != nil || !conflict {
+	s.addLocked(proxyObservation{Time: stamp, Protocol: "tcp", Source: "192.0.2.49:3300", Destination: "198.51.100.1:443", evidence: proofSocket, warpSample: &warpSample{"test", stamp}}, at)
+	rows := projectWarp(s.copyLocked(at))
+	if len(rows) != 3 || rows[2].Decision != "无法唯一关联" {
 		t.Fatal("ambiguous route confirmed")
 	}
 }

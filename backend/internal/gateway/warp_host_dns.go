@@ -154,12 +154,25 @@ func warpPrivateDecision(c M, name string) (string, string) {
 	return "dns-warp-private-domain", "WARP 本地域名直连"
 }
 
-func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, name, original string) []byte {
+func (d *LANResolver) resolveWarpHost(ctx context.Context, raw []byte, question dnsQuestion, original string) []byte {
+	name := question.name
 	d.mu.Lock()
 	generation := d.policyGeneration
 	d.mu.Unlock()
 	c := d.requestPolicy(ctx)
 	ctx = withDNSTransportMode(ctx, dnsUpstreamTransport(c))
+	if reply := dnsRewriteReply(ctx, c, raw, question); reply != nil {
+		if reply[3]&15 == 0 && reply[7] != 0 && question.kind == 1 {
+			rec, _ := dnsRewriteMatch(c, name)
+			if ip := net.ParseIP(rec.IPv4); ip.IsGlobalUnicast() && !ip.IsPrivate() {
+				if err := d.app.rememberWarpDNS(c, reply); err != nil {
+					dnsTraceStage(ctx, dnsRewriteWarpFailure)
+					return dnsErrorReply(raw, 2, false)
+				}
+			}
+		}
+		return reply
+	}
 	privateSuffix, privateServers := dnsPrivateMatch(c, name)
 	private := warpPrivateName(c, name)
 	servers, _ := resolverServers(c, "dns_proxy_servers", defaultProxyDNSServers())

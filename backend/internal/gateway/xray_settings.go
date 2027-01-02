@@ -90,7 +90,7 @@ func (a *App) saveXraySettingsLocked(data M, uiAction ...string) error {
 		}
 	}
 	networkConfig := clone(next)
-	for _, key := range []string{"speed_enabled", "speed_url", "speed_timeout", "speed_size_mb", "speed_concurrency", "latency_concurrency", "latency_enabled", "latency_health_only", "interval", "timeout", "latency_url", "mode", "exit_order", "failures", "hold", "improvement", "confirmations", "score_metrics", "score_weights", "score_latency_window_minutes", "score_latency_min_samples", "dns_upstream_transport", "dns_direct_fallback"} {
+	for _, key := range []string{"speed_enabled", "speed_url", "speed_timeout", "speed_size_mb", "speed_concurrency", "latency_concurrency", "latency_enabled", "latency_health_only", "interval", "timeout", "latency_url", "mode", "exit_order", "failures", "hold", "improvement", "confirmations", "score_metrics", "score_weights", "score_latency_window_minutes", "score_latency_min_samples", "dns_upstream_transport", "dns_direct_fallback", "dns_rewrites"} {
 		if v, ok := oldConfig[key]; ok {
 			networkConfig[key] = v
 		} else {

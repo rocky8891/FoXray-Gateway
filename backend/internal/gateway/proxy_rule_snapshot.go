@@ -17,6 +17,7 @@ type proxyRuleSnapshot struct {
 	// A name-only change need not reload Xray. Preserve the original callback
 	// identity, but keep different display revisions separate in the topology.
 	nameKey     string
+	ruleTag     string
 	QUICBlock   bool                 `json:"quic_block,omitempty"`
 	Name        string               `json:"name"`
 	Explanation string               `json:"explanation"`
@@ -82,7 +83,7 @@ func (a *App) proxyRuleSnapshots(engine M, outbounds map[string]proxyOutboundSna
 		if action == "" {
 			action = "指定出口（类型未确认）"
 		}
-		snapshot := &proxyRuleSnapshot{Position: i + 1, Action: action, OutboundTag: tag, Conditions: []proxyRuleCondition{}}
+		snapshot := &proxyRuleSnapshot{ruleTag: str(rule["ruleTag"]), Position: i + 1, Action: action, OutboundTag: tag, Conditions: []proxyRuleCondition{}}
 		allowed := map[string]bool{"type": true, "outboundTag": true, "webhook": true, "ruleTag": true}
 		for _, field := range fields {
 			allowed[field[0]] = true

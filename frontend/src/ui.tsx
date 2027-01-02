@@ -1205,8 +1205,6 @@ export function Table<T>({
   const header = (c: Column<T>) => c.selection
     ? <TableSelectionHeading selection={c.selection} shown={shown} multiple={multiple} />
     : c.heading ?? c.label;
-  const selectedPages = selection?.summary && selection.across && multiple
-    ? new Set(rows.flatMap((row, index) => selection.members(row).some(selection.selected) ? [Math.floor(index / pagination.pageSize)] : [])).size : 0;
   const tableRef = useRef<HTMLTableElement>(null);
   const [fullPage, setFullPage] = useState<{ scope: string; size: number; height: number }>();
   useLayoutEffect(() => {
@@ -1249,17 +1247,6 @@ export function Table<T>({
     <>
       {showAutoWidth && (!modalTable || resizeInModal) && (widthSlot ? createPortal(widthControl, widthSlot) : !toolbar && <div className="adaptive-table-tools">{widthControl}</div>)}
       {toolbar && <div className="adaptive-table-tools">{showAutoWidth && !widthSlot && widthControl}<div className="adaptive-table-actions">{toolbar}</div></div>}
-      {selection?.summary && multiple && <div className="selection-info small" role="group" aria-label="批量选择范围">
-        <span className="selection-count">
-          <span aria-hidden="true">已选 {selection.eligible} 项，跨 {pagination.pageCount} 页</span>
-          <span aria-live="polite">已选 {selection.count} 项{selectedPages > 1 ? "，跨 " + selectedPages + " 页" : ""}</span>
-        </span>
-        <span className="selection-links">
-          <button className="link-button" type="button" onClick={() => selection.selectPage(shown.flatMap(selection.members))}>只选本页</button>
-          <button className="link-button" type="button" onClick={selection.selectAll}>全选所有页</button>
-          <button className="link-button" type="button" disabled={!selection.count} onClick={selection.clear}>清空选择</button>
-        </span>
-      </div>}
       <div className="table-wrap" style={{ minHeight: reservedPageHeight }}>
         <table
           className={

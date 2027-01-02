@@ -4,7 +4,7 @@ import { Button, ErrorLine, Field, Modal } from "./ui";
 import { SimulatedDecision } from "./flow_decision_status";
 
 type Result = { source?:string; dns_source?:string; dns: string; fallback: boolean; action: string; rule: string; rule_label?:string; rule_note?:string; warnings: string[] };
-const selectors = ["rule_sets", "active_rule_set", "custom_rules", "route_profile", "dns_private_upstreams",
+const selectors = ["rule_sets", "active_rule_set", "custom_rules", "route_profile", "dns_rewrites", "dns_private_upstreams",
   "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "vpn_exclusions",
   "capture_exclusions", "bypass_ips", "block_proxy_quic", "geo_strategy"];
 

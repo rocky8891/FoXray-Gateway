@@ -75,7 +75,7 @@ export function reuseStats(points: ReturnType<typeof latencySeries>["points"]) {
   return { count: values.length, p95: values.length >= 5 ? values[Math.ceil(values.length*.95)-1] : null };
 }
 
-export const phaseHelp = "复用均值按确认复用的成功请求数加权。观察稳定性时，可对比均值和复用 P95，并查看最近检测中的失败分布。P95 按所选时段内各时间桶的复用均值计算，少于 5 个有效桶时显示 —。请求成功率统计含分项的时间桶内实际请求，包括首访、复用和重连，未检测不计入。旧记录不推算复用。";
+export const phaseHelp = "复用均值按确认复用的成功请求数加权。观察稳定性时，可对比均值和复用 P95，并查看最近检测中的失败分布。P95 按所选时段内各时间桶的复用均值计算，少于 5 个有效桶时显示 —。请求成功率统计含分项的时间桶内实际请求，包括首访、复用和重连，未检测不计入。未区分首访与复用的记录只提供整体延迟。";
 
 function successRate(successes: number, attempts: number) {
   if (!attempts) return "—";

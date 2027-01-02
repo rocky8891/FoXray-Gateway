@@ -122,7 +122,8 @@ func TestProxyDNSConcurrencyAndGeneration(t *testing.T) {
 		return nil, errors.New("offline")
 	}
 	for i := 0; i < proxyDNSLimit; i++ {
-		wg.Go(func() { askProxy(d, ctx, "proxy") })
+		// Identical queries share one exit slot. Fill it with distinct questions.
+		wg.Go(func() { askProxy(d, ctx, "proxy"+strconv.Itoa(i)) })
 		<-started
 	}
 	if askProxy(d, ctx, "same") != 2 || askProxy(d, ctx, "other") != 0 {
@@ -273,7 +274,7 @@ func TestProxyDNSGlobalLimit(t *testing.T) {
 		p["custom_rules"] = append(arr(p["custom_rules"]), M{"enabled": true, "type": "domain", "action": "proxy", "node_id": node, "targets": []any{node + ".test"}, "network": "all"})
 	}
 	for i := 0; i < 32; i++ {
-		wg.Go(func() { askProxy(d, ctx, "exit"+strconv.Itoa(i%4)) })
+		wg.Go(func() { askProxy(d, ctx, strconv.Itoa(i)+".exit"+strconv.Itoa(i%4)) })
 		select {
 		case <-started:
 		case <-time.After(2 * time.Second):
@@ -322,7 +323,7 @@ func TestProxyDNSLoopback(t *testing.T) {
 	for i := 0; i < 600; i++ {
 		time.Sleep(time.Until(start.Add(time.Duration(i) * 20 * time.Millisecond)))
 		wg.Go(func() {
-			if code := askProxy(d, ctx, "same"); code != 2 {
+			if code := askProxy(d, ctx, strconv.Itoa(i)+".same"); code != 2 {
 				t.Errorf("outage returned %d", code)
 			}
 		})

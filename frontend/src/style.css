@@ -1103,10 +1103,41 @@ footer {
   margin-top: 22px;
 }
 .import-preview {
-  padding: 18px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  margin: 20px 0;
+  background: var(--status-card-bg);
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+}
+.import-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.import-preview-header > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--text);
+}
+.import-preview-header > .copy-details {
+  min-height: 32px;
+  height: 32px;
+  margin: 0;
+  font-size: var(--button-text-size, 13px);
+  font-weight: var(--button-text-weight, 500);
+  color: var(--text);
+}
+.import-preview > .json-details {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 @media (max-width: 1700px) {
   header {

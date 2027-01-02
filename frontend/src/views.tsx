@@ -380,7 +380,7 @@ export function History({
             <select value={selectedKind} onChange={(e) => setKind(e.target.value)}>
               <option value="reuse">连接复用</option>
               <option value="first">首次访问</option>
-              <option value="compare">全部请求（含旧记录）</option>
+              <option value="compare">全部请求</option>
               <option value="icmp">ICMP 延迟</option>
             </select>
           </Field>}
@@ -1135,11 +1135,11 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   const [proxyTab,setProxyTab]=useState(()=>{
     const saved=localStorage.getItem("foxray.proxy.tab");
     if(saved==="live"||!saved)return "dns-live";
-    if(saved==="dns")return "config";
+    if(saved==="dns")return "dns-config";
     if(saved==="exclusions")return "advanced";
     if(saved==="exits")return "auto-switch";
     if(saved==="config"&&localStorage.getItem("foxray.proxy.config.tab")==="advanced")return "advanced";
-    return ["dns-live","proxy-live","config","advanced","auto-switch","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
+    return ["dns-live","proxy-live","dns-config","config","advanced","auto-switch","dns-diagnostic","path-diagnostic"].includes(saved)?saved:"dns-live";
   });
   useEffect(()=>{
     if(!network)return;
@@ -1156,11 +1156,12 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     localStorage.removeItem("foxray.proxy.config.tab");
   };
   const [dnsFocus,setDNSFocus]=useState(0);
-  const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("config");localStorage.setItem("foxray.proxy.tab","config");localStorage.removeItem("foxray.proxy.config.tab")};
+  const openDNSConfig=()=>{setDNSFocus(v=>v+1);setProxyTab("dns-config");localStorage.setItem("foxray.proxy.tab","dns-config");localStorage.removeItem("foxray.proxy.config.tab")};
+  const dnsConfig=network && proxyTab==="dns-config";
   const basic=network && proxyTab==="config";
   const advanced=network && proxyTab==="advanced";
   const automatic=network && proxyTab==="auto-switch";
-  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 5000, state.components.warp && (basic || advanced || automatic));
+  const warpMode = useResource<{ active: boolean; dns_active?: boolean; lan_active?: boolean; lan_dns_mode?: string; restore_on_start?: boolean }>("/api/warp/host-mode", 5000, state.components.warp && (dnsConfig || basic || advanced || automatic));
   const [warpPlan, setWarpPlan] = useState<Plan>();
   const [warpDraft, setWarpDraft] = useState<{
     mode: string; captureLAN: boolean; lanDNSMode: string;
@@ -1274,6 +1275,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     capture_exclusions: [],
     subscription_download_route: "current",
     vpn_exclusions: { mode: "default", interfaces: [], cidrs: [], domains: [] },
+    dns_rewrites: [],
     dns_private_upstreams: [],
     dns_direct_servers: DEFAULT_DIRECT_DNS,
     dns_upstream_transport: "udp_prefer",
@@ -1347,10 +1349,10 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
   );
   return (
     <div className={"xray-settings-page module-service-settings"+(network?" proxy-page":"")}>
-      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setSimulation(undefined);setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
+      {network && <ModuleHeading title="代理" description="实时观测与统一配置" tabs={[["dns-live","DNS分流"],["proxy-live","代理分流"],["dns-config","DNS配置"],["config","分流配置"],["advanced","高级设置"],["auto-switch","自动切换"],["dns-diagnostic","DNS诊断"],["path-diagnostic","转发路径诊断"]]} value={proxyTab} onChange={v=>{setSimulation(undefined);setDNSFocus(0);setProxyTab(v);localStorage.setItem("foxray.proxy.tab",v);localStorage.removeItem("foxray.proxy.config.tab")}} />}
       {network && <ProxyLive state={state} active={proxyTab} onDiagnose={openDiagnostic} />}
       {advanced && <LiveTopologySettings state={state} />}
-      {(basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
+      {(dnsConfig||basic||advanced||automatic) && !state.components.warp && (draft.selected==="warp"||JSON.stringify(draft.rule_sets).includes('"warp"')) && <p className="warning">配置仍引用 WARP；模块已停用，设置保留，请启用模块或修改引用。</p>}
       {warpPlan && <Confirm title={warpPlan.summary} message={<>
         <ul role="list">{warpPlan.warnings.map(w => <li key={w}>{w}</li>)}
           {prepareXray && <li>关闭 WARP 接管后，主机先恢复系统路径。确认保留变更后，再选择「Xray 接管」并保存分流设置。</li>}</ul>
@@ -1376,7 +1378,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           <PageHeader
             title={advanced ? "直连与接管排除" : "接管与代理分流"}
             icon={advanced ? <ProxyDirectIcon size={20} /> : <ProxySplitIcon size={20} />}
-            description="选择接管流量的模块，再按模式配置分流、DNS 和出口。"
+            description={advanced ? "配置绕过接管的直连节点、订阅路径、接口与自定义排除。" : "选择接管流量的模块与范围，管理代理分流规则集；DNS 策略与改写在「DNS配置」中设置。"}
           />
           {basic && <><SettingsSection title="接管模式" className="xray-routing-section">
             <div className="form-grid" aria-label="分流与接管">
@@ -1753,8 +1755,8 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
             )}
           </div>
         </Panel>}
-        {basic && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} onDiagnose={openDiagnostic} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
-        {network && (basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
+        {dnsConfig && <DNSManager state={state} value={draft} onChange={update} act={act} focusDNS={dnsFocus} onDiagnose={openDiagnostic} />}{advanced && <DNSManager state={state} value={draft} onChange={update} act={act} advanced onOpenDNS={openDNSConfig} />}
+        {network && (dnsConfig||basic||advanced||automatic) && <SettingsSavePanel className="xray-savebar" label="代理与分流配置保存"
           hint={dirty || canSaveWarp ? "代理页内保留草稿，离开模块前请保存。实时拓扑独立保存。" : undefined}
           feedback={<ErrorLine error={warpModeError}/>}>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:60,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
@@ -1784,7 +1786,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                 : confirm === "proxy"
                 ? "应用本卡片的代理开关、分流模式、接管范围与规则集；已有代理连接可能短暂中断。"
                 : confirm === "save"
-                  ? network ? "保存并应用本页代理、分流、DNS 上游和出口配置；已有代理连接可能短暂中断。" : "保存并应用节点检测与 ICMP 配置。"
+                  ? network ? "保存并应用本页代理、分流、DNS 改写、上游和出口配置；已有代理连接可能短暂中断。" : "保存并应用节点检测与 ICMP 配置。"
                   : confirm === "enable"
                     ? "使用已保存的配置启用所选本机／LAN 接管范围。"
                     : "关闭已保存范围的 Xray 接管，恢复系统路径；未保存修改会保留。"}{" "}
@@ -1836,6 +1838,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                         "bypass_ips",
                         "dns_direct_servers",
                         "dns_upstream_transport",
+                        "dns_rewrites",
                         "dns_private_upstreams",
                         "domain_identification",
                         "dns_force_proxy",

@@ -12,6 +12,7 @@ func dnsActionLabel(action string) string {
 		return "指定节点"
 	}
 	if label, ok := map[string]string{
+		"rewrite": "本地应答",
 		"direct":  "直连",
 		"proxy":   "代理",
 		"warp":    "WARP",
@@ -146,28 +147,53 @@ func buildDNSRuleSnapshots(c M, warp bool) map[string]*proxyRuleSnapshot {
 	if c == nil {
 		return snaps
 	}
-	// 1. 域名指定上游（最高优先级 DNS 例外）
+	index, _ := c["_dns_rewrites"].(dnsRewriteIndex)
+	for name, rec := range index.exact {
+		values := rec.addresses()
+		snaps["dns-rewrite:"+name] = &proxyRuleSnapshot{
+			Name: "DNS 改写", Explanation: "精确匹配本地域名，未配置的记录类型返回空应答，不请求上游。", Action: dnsActionLabel("rewrite"), OutboundTag: "rewrite",
+			Conditions: []proxyRuleCondition{
+				{Field: "domain", Label: "精确域名", Values: []string{name}, Total: 1},
+				{Field: "address", Label: "本地地址", Values: values, Total: len(values)},
+			},
+		}
+	}
+	for _, rec := range index.wildcard {
+		values := rec.addresses()
+		snaps["dns-rewrite:"+rec.Domain] = &proxyRuleSnapshot{
+			Name: "DNS 改写 · " + rec.Domain, Explanation: "通配符匹配多级子域名（不含裸域），未配置的记录类型返回空应答，不请求上游。", Action: dnsActionLabel("rewrite"), OutboundTag: "rewrite",
+			Conditions: []proxyRuleCondition{
+				{Field: "domain", Label: "通配符域名", Values: []string{rec.Domain}, Total: 1},
+				{Field: "address", Label: "本地地址", Values: values, Total: len(values)},
+			},
+		}
+	}
+	// 1. 域名指定上游（仅在未命中 DNS 改写时使用）
 	for _, v := range arr(c["dns_private_upstreams"]) {
 		row := obj(v)
-		suffix := str(row["suffix"])
-		if suffix == "" {
+		if !dnsPrivateEnabled(row) {
 			continue
 		}
 		servers, err := dnsServers(row["servers"])
 		if err != nil {
 			continue
 		}
-		id := "dns-private-upstream:" + suffix
-		snaps[id] = &proxyRuleSnapshot{
-			Name:        "DNS例外 · 域名指定上游",
-			Explanation: "命中「域名指定上游」后缀条件时，优先发往指定专用 DNS，不进入分流规则集。",
-			Position:    1,
-			Action:      dnsActionLabel("private"),
-			OutboundTag: "private",
-			Conditions: []proxyRuleCondition{
-				{Field: "domain", Label: "目标域名", Values: []string{"*." + suffix}, Total: 1},
-				{Field: "upstream", Label: "指定上游", Values: append([]string{}, servers...), Total: len(servers)},
-			},
+		for _, suffix := range dnsPrivateSuffixes(row) {
+			if suffix == "" {
+				continue
+			}
+			id := "dns-private-upstream:" + suffix
+			snaps[id] = &proxyRuleSnapshot{
+				Name:        "DNS例外 · 域名指定上游",
+				Explanation: "命中「域名指定上游」后缀条件时，优先发往指定专用 DNS，不进入分流规则集。",
+				Position:    1,
+				Action:      dnsActionLabel("private"),
+				OutboundTag: "private",
+				Conditions: []proxyRuleCondition{
+					{Field: "domain", Label: "目标域名", Values: []string{"*." + suffix}, Total: 1},
+					{Field: "upstream", Label: "指定上游", Values: append([]string{}, servers...), Total: len(servers)},
+				},
+			}
 		}
 	}
 

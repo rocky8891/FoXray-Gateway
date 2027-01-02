@@ -58,7 +58,7 @@ const systemFlows=["访问本机","系统服务","延迟检测","域名解析","
 const scopes={business:"业务流量",system:"系统流量",all:"全部流量"};
 const rate=(n:number,d:number)=>d>0?(100*n/d).toFixed(1)+"%":"—";
 const sampleRate=(n:number,d:number)=>d>0?rate(n,d)+"（"+n+"/"+d+"）":"—";
-const observationStatus=(status?:string)=>({confirmed:"已确认",unconfirmed:"未确认",not_applicable:"无需关联",missing:"规则未获取",core:"核心识别",dns_inferred:"DNS 推断",unidentified:"未识别",ambiguous:"存在歧义",disabled:"已关闭"}[status||""]||"未确认");
+const observationStatus=(status?:string)=>({group:"按组确认",confirmed:"已确认",unconfirmed:"未确认",not_applicable:"无需关联",missing:"规则未获取",core:"核心识别",dns_inferred:"DNS 推断",unidentified:"未识别",ambiguous:"存在歧义",disabled:"已关闭"}[status||""]||"未确认");
 function ProxyDetail({row,onClose,focusRule=false,value,warp,onDiagnose}:{row:ProxyRow;onClose:()=>void;focusRule?:boolean;value:Dict;warp:boolean;onDiagnose:(query:SimulationQuery)=>void}) {
  const r=useResource<ProxyRow>("/api/proxy/observations/"+encodeURIComponent(row.id),0);
  const data=r.error?null:r.data;
@@ -195,7 +195,7 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  {key:"rule",label:"分流决策",render:r=><FlowDecisionStatus row={r} onClick={r.rule_id&&r.rule_id!=="unknown"?()=>openDetail(r,true):undefined}/>},
  ...(isDNS?[
  {key:"upstream",label:"应答上游",render:(r:LaneRow)=>r.upstream||"未获有效应答"},
- {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},
+ {key:"final_action",label:"转发动作",render:(r:LaneRow)=>({direct:"直连",proxy:"代理",warp:"WARP",block:"阻断",rewrite:"本地应答",private:"域名指定／系统路由"}[r.final_action||""]||r.final_action||"未确认")},
  {key:"duration_ms",label:"耗时",render:(r:LaneRow)=>(r.duration_ms??0).toFixed(1)+" ms"},
  {key:"failover",label:"备用切换",render:(r:LaneRow)=>r.failover?"是":"否"},
  {key:"fallback",label:"跨组回退",render:(r:LaneRow)=>r.fallback?"是":"否"},
@@ -214,7 +214,7 @@ function LiveLane({kind,state,active,onDiagnose}:{kind:"dns"|"proxy";state:State
  const controlled=observationColumns(columns,filters,sort,changeFilters,s=>{setSort(s);change()}, {
  flow_class:(scope==="all"?[...businessFlows,...systemFlows]:scope==="system"?systemFlows:businessFlows).map(v=>[v,v]),
  result:resultOptions,protocol:["tcp","udp","icmp","icmpv6"].map(v=>[v,v.toUpperCase()]),type:["A","AAAA","CNAME","MX","TXT","HTTPS","PTR","NS","SOA","SRV","SVCB"].map(v=>[v,v]),
- final_action:[["direct","直连"],["proxy","代理"],["warp","WARP"],["block","阻断"],["private","域名指定／系统路由"]],failover:[["true","是"],["false","否"]],fallback:[["true","是"],["false","否"]],
+ final_action:[["direct","直连"],["proxy","代理"],["warp","WARP"],["block","阻断"],["private","域名指定／系统路由"],["rewrite","本地应答"]],failover:[["true","是"],["false","否"]],fallback:[["true","是"],["false","否"]],
  });
  const filtered=!!search||!!filter||!!domainState||Object.values(filters).some(f=>f.text||f.min||f.max);
  const activeFilters=filtered||sort.key!=="time"||sort.direction!==-1;

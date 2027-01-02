@@ -5,7 +5,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // A later sample may strengthen an observation, never weaken it.
@@ -177,19 +176,18 @@ func classifyWireGuard(obs *proxyObservation, r M, iface string) {
 	}
 }
 
-// Return true only if a separate, unique core event absorbed the observation.
-func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, attr *warpAttributionContext, key string, first float64, at time.Time, ambiguous bool) bool {
-	src, dst, proto, iface := obs.Source, obs.Destination, obs.Protocol, obs.Exit
+func classifyWarp(obs *proxyObservation, r M, attr *warpAttributionContext) {
+	src, dst, proto := obs.Source, obs.Destination, obs.Protocol
 	if yes(r["system_probe"]) {
 		obs.FlowClass, obs.Entry, obs.Rule, obs.evidence = "系统检测", "FoXray / 检测", "不适用", proofFinal
 		obs.FlowClass = firstNonempty(str(r["probe_kind"]), "系统检测")
 		obs.Basis = "已匹配 FoXray 在 WARP 网络空间内的检测套接字、协议和时间窗口。"
-		return false
+		return
 	}
 	local, forwarded := yes(r["_tunnel_local"]), yes(r["_tunnel_forwarded"])
 	if local && forwarded {
 		obs.Basis = "同时观测到隧道内发起与转发报文，归属待确认。"
-		return false
+		return
 	}
 	if local {
 		obs.FlowClass, obs.Entry, obs.Rule, obs.evidence = "后台通信", "WARP / 本地", "不适用", proofDirection
@@ -198,7 +196,7 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 			obs.FlowClass = "时间同步"
 			obs.Basis += "根据本地发起方向与 UDP 123 推断为时间同步，未验证应用载荷。"
 		}
-		return false
+		return
 	}
 	flowKey := socketMetadataKey(proto, normalizeAddrHostPort(src), normalizeAddrHostPort(dst))
 	if attr != nil && attr.warpHostActive {
@@ -246,27 +244,13 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 			if obs.RuleID != "" {
 				obs.evidence = proofFinal
 			}
-			return false
+			return
 		}
 	}
 
 	if attr != nil && attr.xraySockets[flowKey] {
-		conflict := ambiguous
-		if !conflict {
-			var upgraded bool
-			upgraded, _, conflict = s.correlateXrayWarpLocked(key, proto, src, dst, iface, first, num(r["last_packet"]), at)
-			if upgraded {
-				return true
-			}
-		}
 		obs.Entry, obs.FlowClass, obs.OutboundTag, obs.evidence = "Xray / 出站", "Xray 接管", "out-warp", proofSocket
-		if conflict {
-			obs.Rule = "多个候选，未确认"
-			obs.Basis = "同目标在观测窗口内有多个候选连接，无法唯一关联入口和规则。"
-		} else {
-			obs.pendingXrayKey = key
-			obs.Basis = "主机套接字确认连接由 Xray 发起，尚未取得唯一对应的核心回调。"
-		}
+		obs.Basis = "主机套接字确认连接由 Xray 发起，尚未取得唯一对应的核心回调。"
 	} else if forwarded {
 		obs.FlowClass, obs.Entry, obs.evidence = "隧道转发", "WARP / 转发", proofDirection
 		obs.Basis = "WARP 网络空间观测到原始方向转发报文。原始客户端和分流规则待确认。"
@@ -274,5 +258,4 @@ func (s *proxyObservationStore) classifyWarpLocked(obs *proxyObservation, r M, a
 		obs.FlowClass, obs.Entry, obs.Rule, obs.OutboundTag, obs.evidence = "隧道自身", warpInternalEntry, warpInternalRule, "out-warp", proofAddress
 		obs.Basis = "仅匹配 WARP 网络空间地址，无法确定具体进程、客户端或规则。"
 	}
-	return false
 }

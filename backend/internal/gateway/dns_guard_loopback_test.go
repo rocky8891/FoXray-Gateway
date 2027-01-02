@@ -33,9 +33,9 @@ func TestDNSGuardLoopback(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	start := time.Now()
-	for range 600 {
+	for i := range 600 {
 		wg.Go(func() {
-			if code := askProxy(d, ctx, "proxy"); code != 2 {
+			if code := askProxy(d, ctx, "proxy"+strconv.Itoa(i)); code != 2 {
 				t.Errorf("unexpected outage response %d", code)
 			}
 		})

@@ -28,6 +28,12 @@ sudo python3 foxray-1.0.5/upgrade_v1.0.5.py --archive "$pkg" --sha256 "$sha" --h
 
 工具核对受保护配置和网络基线，保存检查点，切换程序和网页，联动独立 DNS。需要更新核心观测标识时可能重载引擎。升级不替换独立 Xray 核心。常规升级不要额外添加 `--retire-legacy-dns`、`--warp-gfw-default` 或 `--engine-no-thp`；它们分别改变旧 DNS 管理、分流选择或引擎进程设置。
 
+### v1.0.5 同版补丁：WARP 会话归因（可选）
+
+只在已启用受管单进程 THP 设置、使用默认关闭日志的标准 Xray 服务上，首次安装时给上述预演和执行命令同时追加 `--warp-session`。不可与 THP 或核心回调迁移同轮执行。后续升级保留已安装配置，勿重复追加。预演对比核心合并配置并执行校验；执行阶段创建 `96-foxray-session.conf` 和只含日志设置的同名 JSON，重启 Xray 一次，会短暂中断现有连接。管理进程只读取匿名管道，不生成访问日志文件。若需撤销，使用本次脚本和记录执行下方回退，工具会核验并撤下两个本次新增文件，恢复原启动方式。
+
+核对路由套接字的 `/status` 中 `rule_snapshots.warp_session_pipe`；使用真实 WARP 短连接检查 `warp_exact`（逐条核对）、`warp_group`（分组确认）和 `warp_duplicates`（折叠条数）。这些是当前观测窗口计数，`warp_dials` 则为管理进程本轮累计解析数。
+
 ## 验证和回退
 
 保留成功输出的 `record` 路径。按[运维手册](docs/OPERATIONS.md)检查管理端和 DNS 版本、页面、客户端解析、选中出口及 VPN。独立看门狗保护切换阶段；若命令失败或连接中断，先检查服务和记录中的回退状态，避免并发重试。

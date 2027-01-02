@@ -46,7 +46,8 @@ type proxyObservation struct {
 	AssociationStatus string             `json:"association_status,omitempty"`
 	AssociationNote   string             `json:"association_note,omitempty"`
 	linkedKernelKey   string
-	pendingXrayKey    string
+	warpSample        *warpSample
+	warpDial          *warpDial
 	evidence          int
 }
 type proxyOutboundSnapshot struct{ label, class, iface string }
@@ -58,6 +59,7 @@ type proxyObservationStore struct {
 	observationWindow[proxyObservation]
 	kernelSeen      map[string]kernelVisit
 	warpDNSFlows    map[string]float64
+	warpSessions    warpSessionBuffer
 	engineMu        sync.Mutex
 	domainMu        sync.Mutex
 	domainEnriching bool
@@ -77,8 +79,11 @@ func (a *App) proxyObservationStatus() M {
 	s := &a.proxyObservations
 	s.mu.Lock()
 	rows := s.copyLocked(time.Now())
+	pipe, received := s.warpSessions.connected, s.warpSessions.received
 	s.mu.Unlock()
-	status := M{"retained": len(rows), "attached": 0, "missing": 0}
+	raw := len(rows)
+	rows = projectWarp(rows)
+	status := M{"warp_session_pipe": pipe, "warp_dials": received, "warp_duplicates": raw - len(rows), "retained": len(rows), "attached": 0, "missing": 0}
 	attached, missing := 0, 0
 	for _, row := range rows {
 		if row.RuleSnapshot != nil {
@@ -95,15 +100,25 @@ func (a *App) proxyObservationStatus() M {
 	}
 	status["flow_classes"] = classes
 	status["quality"] = proxyQuality(rows).view(0, 0)
-	linked, translated := 0, 0
+	linked, translated, exact, grouped, unresolved := 0, 0, 0, 0, 0
 	for _, r := range rows {
 		if r.linkedKernelKey != "" {
 			linked++
+			if r.warpDial != nil {
+				exact++
+			}
+		}
+		if r.AssociationStatus == "group" {
+			grouped++
+		}
+		if r.warpSample != nil && r.RuleStatus == "missing" {
+			unresolved++
 		}
 		if r.FlowClass == "局域网转发" && r.TranslatedSource != "" {
 			translated++
 		}
 	}
+	status["warp_exact"], status["warp_group"], status["warp_unresolved"] = exact, grouped, unresolved
 	status["warp_linked"], status["lan_snat"] = linked, translated
 	return status
 }
@@ -267,9 +282,7 @@ func (a *App) observeProxyRoute(e routeEvent) {
 	}
 	target := eventTarget(e)
 	row := proxyObservation{FlowClass: "Xray 接管", Time: float64(e.Timestamp), Source: e.Source, Destination: target, Domain: domain, DomainBasis: domainBasis, DomainNote: domainNote, Protocol: e.Network, Entry: "Xray / tun", Rule: rule, RuleID: e.RuleID, PolicyVersion: version, RuleSnapshot: ruleSnapshot, Outbound: label, OutboundTag: e.Outbound, Exit: exit, ExitExpected: meta.class != "blocked", Result: result, Basis: basis}
-	if e.Outbound != "out-warp" || !s.upgradePendingXrayWarpLocked(row, time.Now()) {
-		s.addLocked(row, time.Now())
-	}
+	s.addLocked(row, time.Now())
 	if domainsEnabled && domain == "" {
 		go a.scheduleProxyDomainEnrichment()
 	}
@@ -315,91 +328,6 @@ func (s *proxyObservationStore) isWarpDNSFlowLocked(proto, src, dst string, stam
 	return ok && stamp-ts <= 600
 }
 
-func (s *proxyObservationStore) upgradePendingXrayWarpLocked(core proxyObservation, at time.Time) bool {
-	s.pruneLocked(at)
-	bestIdx := -1
-
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % len(s.rows)
-		existing := &s.rows[idx]
-		if existing.pendingXrayKey == "" || existing.Protocol != core.Protocol || existing.Destination != core.Destination {
-			continue
-		}
-		diff := core.Time - existing.Time
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff <= 15 {
-			if bestIdx >= 0 {
-				return false
-			}
-			bestIdx = idx
-		}
-	}
-	if bestIdx < 0 {
-		return false
-	}
-	existing := &s.rows[bestIdx]
-	tunnelKey := existing.pendingXrayKey
-	tunnelSrc := existing.Source
-	tunnelExit := existing.Exit
-	core.ID = existing.ID
-	core.TranslatedSource = tunnelSrc
-	core.Exit, core.ExitExpected = tunnelExit, tunnelExit == "未确认"
-	core.Result = "observed"
-	core.linkedKernelKey = tunnelKey
-	core.Basis = warpLinkedBasis(core.Basis)
-	normalizeProxyObservationStatuses(&core)
-	*existing = core
-	if core.Time < s.earliest {
-		s.earliest = core.Time
-	}
-	s.invalidateLocked()
-	return true
-}
-
-func warpLinkedBasis(basis string) string {
-	return strings.ReplaceAll(basis, "传输出口为事件时配置绑定，未获得逐报文接口证据。", "") + "已通过 Xray 套接字、协议、目标和时间窗口唯一关联 WARP 隧道实测连接。"
-}
-func (s *proxyObservationStore) correlateXrayWarpLocked(key, proto, src, dst, iface string, firstSeen, lastPacket float64, at time.Time) (upgraded bool, matched *proxyObservation, conflict bool) {
-	s.pruneLocked(at)
-	lo, hi := firstSeen-15, firstSeen+15
-	if firstSeen <= 0 || lastPacket <= 0 {
-		return false, nil, false
-	}
-	bestUnlinked := -1
-
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % len(s.rows)
-		row := &s.rows[idx]
-		if row.OutboundTag != "out-warp" || row.Entry != "Xray / tun" || row.Protocol != proto || row.Destination != dst || row.linkedKernelKey != "" {
-			continue
-		}
-		if row.Time < lo || row.Time > hi {
-			continue
-		}
-		// A destination and a timestamp cannot distinguish concurrent clients.
-		if bestUnlinked >= 0 {
-			return false, nil, true
-		}
-		bestUnlinked = idx
-	}
-	if bestUnlinked >= 0 {
-		row := &s.rows[bestUnlinked]
-		row.Exit = iface
-		row.ExitExpected = iface == "未确认"
-		row.Result = "observed"
-		row.linkedKernelKey = key
-		row.TranslatedSource = src
-		row.Basis = warpLinkedBasis(row.Basis)
-		normalizeProxyObservationStatuses(row)
-		s.invalidateLocked()
-		return true, nil, false
-	}
-	// A core decision can corroborate only one kernel connection.
-	return false, nil, false
-}
-
 // Feed from the existing kernel connection collector; no second polling loop.
 func (a *App) observeProxyConnections(rows []M, summaries M) {
 	a.observeProxyConnectionsWithAttribution(rows, summaries, nil)
@@ -418,6 +346,7 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 	s.pruneLocked(at)
 	// The ring can move on eviction or expiry. Re-index once per batch and
 	// verify slot identity before replacing a retained observation.
+	s.attachWarpDialsLocked(stamp)
 	slotHead := s.head
 	slots := make(map[string]int, s.count)
 	for i := 0; i < s.count; i++ {
@@ -425,16 +354,6 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 		slots[row.ID] = i
 	}
 	remove := map[string]bool{}
-	// Multiple Xray sockets to the same destination cannot be assigned
-	// to one core callback by their order in the kernel dump.
-	candidates := map[string]int{}
-	if attr != nil {
-		for _, r := range rows {
-			if r["module"] == "warp" && !yes(r["_deferred"]) && attr.xraySockets[socketMetadataKey(str(r["protocol"]), normalizeAddrHostPort(str(r["source"])), normalizeAddrHostPort(str(r["destination"])))] {
-				candidates[str(r["protocol"])+"|"+str(r["destination"])]++
-			}
-		}
-	}
 	seen := make(map[string]kernelVisit, len(rows))
 	// A failed or deferred poll is not a disconnect.
 	for key, v := range s.kernelSeen {
@@ -515,21 +434,10 @@ func (a *App) observeProxyConnectionsWithAttribution(rows []M, summaries M, attr
 				}
 				continue
 			}
-			if old != nil && old.evidence == proofSocket && !yes(r["system_probe"]) && (attr == nil || !attr.warpHostActive || attr.warpHostSNAT[flowKey(r)].origSrc == "") {
-				if old.pendingXrayKey != "" && candidates[proto+"|"+dst] > 1 {
-					old.pendingXrayKey = ""
-					old.Rule = "多个候选，未确认"
-					old.Basis = "同一时间窗内有多个候选套接字，无法唯一关联。"
-					normalizeProxyObservationStatuses(old)
-					s.invalidateLocked()
-				}
-				continue
-			}
-			if s.classifyWarpLocked(&obs, r, attr, key, visit.first, at, candidates[proto+"|"+dst] > 1) {
-				if old != nil {
-					remove[old.ID] = true
-				}
-				continue
+			classifyWarp(&obs, r, attr)
+			if num(r["last_packet"]) > 0 && (obs.evidence == proofSocket ||
+				(obs.FlowClass == "隧道转发" && attr != nil && !attr.warpHostActive && attr.warpHostIPs[extractAddrIP(src)])) {
+				obs.warpSample = &warpSample{key: key, first: visit.first}
 			}
 		}
 		if old != nil {
@@ -655,12 +563,15 @@ func (s *proxyObservationStore) snapshot() []proxyObservation {
 	s.mu.Lock()
 	rows := s.copyLocked(time.Now())
 	s.mu.Unlock()
+	rows = projectWarp(rows)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Time > rows[j].Time })
 	return rows
 }
 func (s *proxyObservationStore) view(q url.Values) M {
 	policy, result, rows := s.prepare(q)
 	if rows != nil {
+		rows = projectWarp(rows)
+		result.retained = len(rows)
 		scope := q.Get("scope")
 		matched := rows[:0]
 		search := strings.ToLower(strings.TrimSpace(q.Get("q")))
@@ -791,10 +702,28 @@ func (s *proxyObservationStore) view(q url.Values) M {
 }
 func (s *proxyObservationStore) detail(id string) *proxyObservation {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.pruneLocked(time.Now())
+	// Only the selected target can contribute candidates to this detail.
+	var rows []proxyObservation
 	for i := 0; i < s.count; i++ {
-		r := s.rows[(s.head+i)%len(s.rows)]
+		r := &s.rows[(s.head+i)%len(s.rows)]
+		if r.ID != id {
+			continue
+		}
+		if r.warpSample == nil && (r.Entry != "Xray / tun" || r.OutboundTag != "out-warp") {
+			rows = []proxyObservation{*r}
+			break
+		}
+		for j := 0; j < s.count; j++ {
+			c := &s.rows[(s.head+j)%len(s.rows)]
+			if c.Protocol == r.Protocol && c.Destination == r.Destination && (c.warpSample != nil || (c.Entry == "Xray / tun" && c.OutboundTag == "out-warp")) {
+				rows = append(rows, *c)
+			}
+		}
+		break
+	}
+	s.mu.Unlock()
+	for _, r := range projectWarp(rows) {
 		if r.ID == id {
 			if r.Rule == "不适用" {
 				r.Rule = r.Decision

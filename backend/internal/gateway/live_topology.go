@@ -209,6 +209,7 @@ func (a *App) configureObservationStores(items M, generation uint64) {
 	if !pc.enabled {
 		p.kernelSeen = nil
 		p.warpDNSFlows = nil
+		p.warpSessions.reset()
 		p.engine = proxyEngineSnapshot{}
 	}
 	p.mu.Unlock()

@@ -62,6 +62,7 @@ import {
   SystemDNSIcon,
   ExtraDNSRulesIcon,
   DomainProtocolIcon,
+  DNSConfigIcon,
   BackupIcon,
 } from "./proxy_settings_icons";
 import { ProductIcon, type Product } from "./product_icons";
@@ -134,6 +135,7 @@ const definitions: [RegExp, LucideIcon][] = [
   [/^系统\s?DNS$/, SystemDNSIcon as LucideIcon],
   [/^额外\s?DNS\s?转发规则$/, ExtraDNSRulesIcon as LucideIcon],
   [/^域名识别与协议$/, DomainProtocolIcon as LucideIcon],
+  [/^DNS\s?配置$|^DNS\s?改写/, DNSConfigIcon as LucideIcon],
   [/^分流配置$/, SettingsIcon as LucideIcon],
   [/^代理分流$|^代理实时/, ProxyModeIcon as LucideIcon],
   [/^连接记录$/, ConnectionIcon as LucideIcon],

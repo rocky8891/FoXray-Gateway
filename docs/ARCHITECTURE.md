@@ -44,14 +44,16 @@ flowchart LR
     D -->|等待网络在线| N[network-online.target]
     M -->|配置接管| K[内核策略路由与 nftables]
     L[客户端和本机] --> F[dnsmasq]
-    F -->|系统入口 1057| D
+    F -->|未在本机应答，转至 1057| D
     L -->|接管的 DNS| D
-    D -->|代理或指定节点| B[每出口并发限制与熔断]
+    D -->|精确改写命中| Local[本地 A、AAAA 或空应答]
+    D -->|代理或指定节点| PC[代理缓存与在途合并]
+    PC -->|需要查询上游| B[每出口并发限制与熔断]
     B -->|业务或恢复探测| X
     D -->|私有及混合组| R[DNS 上游]
     D -->|公网直连| DG[在途合并与限流]
     DG -->|业务或恢复探测| R
-    DG -->|仅允许回退时| B
+    DG -->|仅允许回退时| PC
     D --> W[WARP]
     K --> X
     K --> W
@@ -66,6 +68,15 @@ flowchart LR
 
 管理服务提供页面、认证、策略、任务、采集和查询。Xray、独立 DNS、WARP 各自运行。WireGuard 主要在内核处理。Komari 独立部署，管理端提供接入。独立 DNS 未启用时仍有进程内解析路径。具体服务启用状态需在目标环境核对。
 
+### v1.0.5 同版补丁 · 代理 DNS 缓存与合并
+
+[智能解析器](../backend/internal/gateway/lan_dns.go)完成本地改写、分流和必要的直连尝试后，才在首个代理候选上调用[缓存与合并逻辑](../backend/internal/gateway/dns_proxy_cache.go)。1057 转交 1053 的请求复用这条路径。探测、诊断、私有上游、独立 WARP、直连成功和阻断不读取代理答案。原有 Xray 嗅探的 `routeOnly` 保持开启。
+
+- 每个监听按工作进程策略快照、代理动作（含指定端口）、上游传输模式、服务器列表和除事务 ID 外的完整查询报文区分请求。工作进程先发布新策略，再清空监听缓存。两步之间收到的查询也不能复用旧策略的答案或加入旧请求。仅处理普通 IN 查询和无选项、无扩展标志的 EDNS 0 查询。保留大小写和问题类型。并发等待者按自己的截止时间退出，并分别恢复事务 ID。发起者取消时，仍有效的等待者可以重新竞争发起权。
+- 最多保留 2048 份不超过 4096 字节的正应答，容量满时替换一项。只缓存完整且问题匹配的 A、AAAA 答案，可带有序 CNAME 链。逐条扣除已过秒数，以全链最短 TTL 为刷新点。过期仅保留 5 分钟兜底资格，访问时检查时限，替换、策略失效、停止监听和进程退出均可提前清除。
+- 有效期内直接返回。过期后先按现有顺序尝试代理上游。传输失败、SERVFAIL、熔断或限流时可返回旧记录，TTL 不超过 30 秒和剩余兜底时间，清除 AD 标志。明确拒绝、空答案、NXDOMAIN 和零 TTL 不复用旧记录。没有历史答案时沿用失败响应。旧答案不重置熔断器。
+- 独立 DNS 状态的 `proxy_guard` 新增 `cache_entries`（驻留条数）、`cache_hits`（有效期内命中）、`stale_hits`（过期兜底次数）、`merged`（加入在途查询次数）。缓存内容仅在进程内，策略变更按代次隔离旧请求与结果。
+
 ### v0.9.290：DNS 代理故障隔离
 
 故障前后对照、回环测试、探测边界和现场回收数据见断网保护与恢复实测（历史文件 `OUTAGE_GUARD_v0.9.290.md`）。
@@ -74,9 +85,14 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A[进入代理候选组] --> B{熔断或额度已满}
-    B -->|是| C[立即 SERVFAIL]
+    A[进入代理候选组] --> J{有新鲜答案或相同查询在途}
+    J -->|是| K[返回缓存或等待合并结果]
+    J -->|否| B{熔断或额度已满}
+    B -->|是| C[检查过期兜底资格]
+    C -->|可用| L[返回短 TTL 地址]
+    C -->|不可用| M[返回 SERVFAIL]
     B -->|否| D[原出口依序尝试上游]
+    D -->|整组失败且未明确拒绝| C
     D -->|收到有效应答| E[清零连续传输失败]
     D -->|连续三组传输失败| F[暂停该出口]
     F --> G[等待 8 / 16 / 30 秒]
@@ -122,10 +138,10 @@ v0.9.300 的 GFW [模板](../frontend/src/v2rayng_presets.json)显式指定两�
 
 | 路径 | 输入与边界 | 代码 |
 | --- | --- | --- |
-| 系统 DNS 1057 | 依据主机路由和接管状态转至对应解析器，未接管时使用私有或系统直连上游 | [system_dns.go](../backend/internal/gateway/system_dns.go) |
-| 智能 DNS 1053 | 域名指定上游优先。私有域名和有效的显式规则先于强制代理。通用 GeoIP 不参与域名判断，针对原 DNS 地址的 IP 规则须限定 53。指定节点通过本机探测入口连接，失效时拒绝请求。自定义 VPN 排除域名直连且不跨组。默认直连和兼容直连清单通过 dns_direct_fallback 控制是否允许代理组备用，缺省开启，组内冷却不改变组间顺序 | [lan_dns.go](../backend/internal/gateway/lan_dns.go)、[策略投影](../backend/internal/gateway/dns_runtime_policy.go) |
+| 系统 DNS 1057 | 依据主机路由和接管状态转至相应解析器。未接管时先检查精确改写，再选择私有或系统直连上游 | [system_dns.go](../backend/internal/gateway/system_dns.go) |
+| 智能 DNS 1053 | 通过入口检查后先匹配启用的精确改写，再匹配域名指定上游。私有域名和有效的显式规则先于强制代理。通用 GeoIP 不参与域名判断，针对原 DNS 地址的 IP 规则须限定 53。指定节点通过本机探测入口连接，失效时拒绝请求。自定义 VPN 排除域名直连且不跨组。默认直连和兼容直连清单通过 dns_direct_fallback 控制是否允许代理组备用，缺省开启，组内冷却不改变组间顺序 | [lan_dns.go](../backend/internal/gateway/lan_dns.go)、[策略投影](../backend/internal/gateway/dns_runtime_policy.go) |
 | WARP 局域网 | 原始端口 53 按智能或强制模式重定向到 1055 或 1056，直接访问内部监听会被丢弃 | [warp_host_mode.go](../backend/internal/gateway/warp_host_mode.go) |
-| 仅 WARP 1054 | 使用活动策略和 DNS 应答维护的地址集。端口条件与 ICMP 专用规则不选择 DNS 上游。仅 WARP 无法指定 Xray 节点或识别应用协议 | [warp_host_dns.go](../backend/internal/gateway/warp_host_dns.go)、[内核策略](../backend/internal/gateway/warp_routing_policy.go) |
+| 仅 WARP 1054 | 优先应用精确改写，使用活动策略和 DNS 应答维护的地址集。端口条件与 ICMP 专用规则不选择 DNS 上游。仅 WARP 无法指定 Xray 节点或识别应用协议 | [warp_host_dns.go](../backend/internal/gateway/warp_host_dns.go)、[内核策略](../backend/internal/gateway/warp_routing_policy.go) |
 | Xray 业务 | 按实际网络、端口、协议和目标匹配。代理 QUIC 阻断与覆盖 UDP 443 的普通规则分别受原匹配条件和顺序约束 | [custom_rules.go](../backend/internal/gateway/custom_rules.go) |
 
 ## 监控、存储和界面
@@ -193,7 +209,13 @@ flowchart LR
 - `systemFlow` → `proxyDomainState` → 质量与拓扑：系统流量「系统服务」以具体服务名分组，支持 `domain_state=service`；排除业务指标。不采集载荷，不推断应用进程，不影响转发、监听、连接计量和历史库。
 - DNS 与代理各自按记录 ID 获取一次详情，`ObservationDetails` 复用事件时快照、说明及可复制字段。行菜单只有一个查看入口，规则名直接定位「分流依据」。展开域名识别依据和规则条件不追加请求，不使用现行策略补算历史。无需业务规则时说明识别依据。
 
-### v1.0.4 监控数据流
+#### v1.0.5 · WARP 关联补丁
+
+- 入口规则仍以受管 Webhook 的策略指纹、规则 ID 和事件时快照为准。可选的 `--warp-session` 为已启用单进程 THP 优化的标准单元增加独立 log 覆盖及匿名管道，保留原核心和 engine.json。管道读端由核心保留，管理进程按 PID、可执行文件、启动参数及管道 inode 校验并重连；只解析 tun、dispatcher、freedom 三类会话信息。不写原始日志、历史库或调试接口。核心仍有 info 格式化开销；管理停止时仅能缓存有限的管道数据，异步队列满可丢事件。
+- [warp_session.go](../backend/internal/gateway/warp_session.go) 在内存按核心会话 ID 核对入口、目标、协议、规则标识和拨号端点。最多 8192 个会话，约 45 秒过期，关闭代理拓扑清空。沿用现有采集周期，入口回调时间误差最多 2 秒；端口冲突、日志不完整或格式不匹配均不据此确认。仅当有匹配的 WARP 观测时标记实测；拨号记录本身不证明流经隧道或业务成功。
+- [warp_projection.go](../backend/internal/gateway/warp_projection.go) 在筛选前对窗口副本做关联，保留核心行、原始来源和详情 ID。先用会话还原的五元组，再用唯一的 Xray 套接字候选；无套接字时只接受非独立接管模式下从 WARP 主机接口地址转发的观测。排除已识别的检测、DNS、本地与独立接管记录。剩余候选同协议、目标和 15 秒窗口内策略及规则快照一致且两侧数量相等时按组折叠。数量不等不折叠，冲突不按先后配对。按组不计入逐连接归属确认。原始窗口按采集条目执行容量和过期控制；列表、详情、拓扑和质量统计使用同一去重口径，计费与流量计数不变。
+
+### v1.0.5 监控数据流
 
 ```mermaid
 flowchart LR
@@ -205,7 +227,8 @@ flowchart LR
   P --> M
   M --> N[代理实时拓扑内存窗口]
   O[Xray 路由回调] --> N
-  N --> Q[业务 / 系统 / 全部与筛选]
+  X[可选 Xray 会话匿名管道] --> J[受限内存中的入口和拨号元组] --> N
+  N --> H[按五元组或同规则分组去重] --> Q[业务 / 系统 / 全部与筛选]
   Q --> R[路径聚合、证据质量、最新匹配时间和记录分页]
   R --> S[单行摘要与悬浮统计]
   R --> T[按可见节点与连线更新几何]
@@ -233,6 +256,30 @@ flowchart LR
 ## 分流模拟
 
 控制台通过 POST /api/rulesets/simulate 提交目标和白名单中的规则草稿字段。[模拟入口](../backend/internal/gateway/routing_simulation.go)复用规则引用还原、Geo 展开、智能 DNS 决策、核心 TUN 规则与 WARP 地址集匹配。只读取本地规则和已生效的节点端口。相同条件与本次目标命中冲突用于提醒，不能穷举正则交集。结果只描述给定条件，不写入观测和配置。实际出口需以核心回调或隧道证据核实。
+
+## 精确域名改写（v1.0.5 开发工作区）
+
+[管理表格](../frontend/src/dns_rewrites.tsx)与分流配置共用草稿。保存时由 [配置校验](../backend/internal/gateway/dns_rewrite.go)规范化 `dns_rewrites`。旧配置缺少该字段时使用空列表。最多 4096 条，每条含 `domain`、`enabled`、`ipv4`、`ipv6` 和不超过 200 字的 `remark`。按小写 ASCII 域名去除末尾根点后判重，停用项也参与校验，每个地址族最多一个地址，至少填写一个。首版不处理通配符或 CNAME。
+
+```mermaid
+flowchart TD
+  Q[进入 FoXray 解析器] --> G{通过入口及策略检查}
+  G -->|否| E[按原有条件拒绝或报错]
+  G -->|是| R{启用的精确域名命中}
+  R -->|否| U[域名指定上游及原有 DNS 分流]
+  R -->|是| T{查询类型有对应地址}
+  T -->|否| N[NOERROR 空应答]
+  T -->|是| W{WARP 公网 IPv4}
+  W -->|否| A[本地记录 TTL 60 秒]
+  W -->|是| S{活动策略地址集同步}
+  S -->|成功| A
+  S -->|失败| F[SERVFAIL]
+```
+
+- [策略编译](../backend/internal/gateway/dns_runtime_policy.go)只向工作进程投影启用的域名和地址。改写参与策略摘要及 DNS 观测版本，备注不下发。内置解析器和独立进程均在配置编译阶段建立索引。仅调整改写时，[保存逻辑](../backend/internal/gateway/xray_settings.go)沿用 [DNS 策略准备与提交](../backend/internal/gateway/dns_manager.go)，不重载 Xray。同步失败时恢复管理配置并标记 DNS 待重试。工作进程重启读取已提交的策略。
+- 对进入相应解析器的 IN 查询，1053、1054、1055、1056、1057 共用精确匹配逻辑。子域名与停用项沿用原策略。命中后缺失的地址族及 HTTPS、SVCB 等类型均不向上游转发。WARP 公网 IPv4 沿用同代策略校验，私网地址不加入公网地址集。DNS 改写不改变业务分流的匹配顺序。
+- [只读检查](../backend/internal/gateway/dns_rewrite_conflicts.go)由 `POST /api/network/dns/rewrite-check` 接收 `domains`，仅返回请求名称的潜在来源标签和 `incomplete`。检查普通 hosts 文件、受支持的 dnsmasq 配置及片段，指定上游重叠按页面草稿计算。未展开的配置或读取限制会提示检查不完整。保存只管理 FoXray 规则，不改写其他来源。
+- [分流模拟](../backend/internal/gateway/routing_simulation.go)只推演草稿。[DNS 诊断](../backend/internal/gateway/dns_diagnostic_path.go)以本次解析器的改写阶段为证据，区分正常应答、空应答与 WARP 同步失败。查询记录用 `rewrite` 标记，保留命中时的规则快照，不虚构上游或接口。现有诊断验证 A 记录，IPv6 可通过实际 AAAA 查询及记录核对。
 
 ## DNS 入口的验收边界
 

@@ -1,4 +1,5 @@
 import { RouteSimulation, type OpenDNS } from "./route_simulation";
+import { DNSRewrites } from "./dns_rewrites";
 import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage, list, type Dict, type Plan, type State } from "./api";
@@ -19,26 +20,29 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onDiag
   const [plan, setPlan] = useState<Plan | null>(null), [error, setError] = useState("");
   const extraRules=list(r.data?.groups).filter(row=>row.source!=="/etc/dnsmasq.d/80-foxray-managed.conf");
   return <>
-    {!advanced && <Panel className="dns-panel dns-path-panel">
-      <PageHeader title="DNS 分流" actions={onDiagnose && <RouteSimulation onDiagnose={onDiagnose} value={value} warp={capture.data?.active===true}/>} description={<><p>DNS 与代理共用活动规则集；域名指定上游为 DNS 专属例外。此处修改随分流配置与高级设置共同保存。</p><XrayDNSPolicyInfo /></>} />
-      <div className="dns-policy-section" ref={policySection} tabIndex={-1} aria-label="DNS 分流配置">
-      {state.components.xray && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="dns" />}
-      <div className="dns-server-grid">
-        <Field label="上游传输协议" info="控制直连上游、域名指定上游及 WARP DNS 上游的查询传输顺序。默认 UDP 优先，收到截断响应（TC）自动转 TCP；选择 TCP 优先时，若 TCP 53 超时或不可达会自动回退 UDP。经 Xray 核心转发的代理上游固定使用 TCP。">
-          <select aria-label="上游传输协议" disabled={state.read_only} value={String(value.dns_upstream_transport || "udp_prefer")} onChange={e => onChange("dns_upstream_transport", e.target.value)}>
-            <option value="udp_prefer">UDP 优先（截断转 TCP）</option>
-            <option value="tcp_prefer">TCP 优先（失败转 UDP）</option>
-            <option value="udp_only">仅 UDP</option>
-            <option value="tcp_only">仅 TCP</option>
-          </select>
-        </Field>
-      </div>
-      <div className="dns-server-grid">
-        {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
-      </div>
-      <div className="dns-private-upstream"><PrivateDNSField value={value.dns_private_upstreams} disabled={state.read_only} onChange={next => onChange("dns_private_upstreams",next)} /></div>
-      </div>
-    </Panel>}
+    {!advanced && <>
+      <Panel className="dns-panel dns-path-panel">
+        <PageHeader title="DNS 分流策略" actions={onDiagnose && <RouteSimulation onDiagnose={onDiagnose} value={value} warp={capture.data?.active===true}/>} description={<><p>DNS 与代理共用活动规则集；下方「DNS 改写」优先于普通分流规则。此处修改随代理配置共同保存。</p><XrayDNSPolicyInfo /></>} />
+        <div className="dns-policy-section" ref={policySection} tabIndex={-1} aria-label="DNS 分流配置">
+          {state.components.xray && capture.data?.active !== true && <XrayObservationPolicy value={value} runtime={state.dns_proxy} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="dns" />}
+          <div className="dns-server-grid">
+            <Field label="上游传输协议" info="控制直连上游、域名指定上游及 WARP DNS 上游的查询传输顺序。默认 UDP 优先，收到截断响应（TC）自动转 TCP；选择 TCP 优先时，若 TCP 53 超时或不可达会自动回退 UDP。经 Xray 核心转发的代理上游固定使用 TCP。">
+              <select aria-label="上游传输协议" disabled={state.read_only} value={String(value.dns_upstream_transport || "udp_prefer")} onChange={e => onChange("dns_upstream_transport", e.target.value)}>
+                <option value="udp_prefer">UDP 优先（截断转 TCP）</option>
+                <option value="tcp_prefer">TCP 优先（失败转 UDP）</option>
+                <option value="udp_only">仅 UDP</option>
+                <option value="tcp_only">仅 TCP</option>
+              </select>
+            </Field>
+          </div>
+          <div className="dns-server-grid">
+            {[["dns_direct_servers", "直连上游"], ["dns_proxy_servers", "代理上游"]].map(([key, label]) => <UpstreamField key={key} label={label} value={value[key]} disabled={state.read_only} onChange={next => onChange(key,next)} />)}
+          </div>
+        </div>
+      </Panel>
+      <DNSRewrites value={value} readOnly={state.read_only} warp={capture.data?.active===true}
+        onDiagnose={onDiagnose} onChange={onChange} />
+    </>}
     {advanced && <>
       <Panel><PageHeader title="域名识别与协议"/><XrayObservationPolicy value={value} onChange={onChange} disabled={state.read_only} hideUpstreams hideHeading section="protocol" /></Panel>
       {[["host","系统 DNS",host],["warp","WARP 专用 DNS",warp]].map(([scope,title,res])=>{
@@ -50,13 +54,13 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onDiag
         const source=scope==="warp"?"WARP 独立网络空间":"主机解析配置 /etc/resolv.conf"+(managed?"\n本地转发：dnsmasq（FoXray 管理）":"");
         const edit=()=>{if(managed&&onOpenDNS)onOpenDNS();else setResolverScope(String(scope))};
         const editDisabled=!ready||(state.read_only&&!managed);
-        return <Panel key={String(scope)} className="proxy-resolver-panel"><PageHeader title={String(title)} description={scope==="warp"?"仅供 WARP 隔离网络使用；配置已读取不代表隧道连通。":"地址读取自 /etc/resolv.conf；由 FoXray 管理时在分流配置修改上游，否则选择接口进行独立变更预览。"} actions={<Button disabled={editDisabled} onClick={edit}>{managed?"配置上游":"编辑"}</Button>}/>{!disabled&&<ErrorLine error={resource.error||String(resource.data?.error||"")}/>}<dl className="proxy-resolver-detail">
+        return <Panel key={String(scope)} className="proxy-resolver-panel"><PageHeader title={String(title)} description={scope==="warp"?"仅供 WARP 隔离网络使用；配置已读取不代表隧道连通。":"地址读取自 /etc/resolv.conf；由 FoXray 管理时在「DNS配置」修改上游，否则选择接口进行独立变更预览。"} actions={<Button disabled={editDisabled} onClick={edit}>{managed?"配置上游":"编辑"}</Button>}/>{!disabled&&<ErrorLine error={resource.error||String(resource.data?.error||"")}/>}<dl className="proxy-resolver-detail">
           <div><dt>当前生效地址</dt><dd className="proxy-summary-value" data-tone={!ready?"muted":servers.length?"success":"warning"}>{disabled?"模块停用，配置保留":failed?"未确认":resource.data?servers.join("\n")||"未配置":"读取中"}</dd></div>
           <div><dt>配置来源</dt><dd className="proxy-summary-value" data-tone={ready?"success":"muted"}>{ready?source:disabled?"模块停用，配置保留":failed?"未确认":"读取中"}</dd></div>
           <div><dt>配置读取状态</dt><dd className="proxy-summary-value" data-tone={disabled?"muted":failed?"error":resource.data?"success":"muted"}>{disabled?"模块停用，配置保留":failed?"读取失败":resource.data?"配置已读取":"读取中"}</dd></div>
-          <div><dt>上游配置入口</dt><dd><button type="button" className="proxy-config-link proxy-summary-value" data-tone={editDisabled?"muted":"success"} disabled={editDisabled} onClick={edit}>{disabled?"启用模块后可编辑":managed?"分流配置 → DNS 分流":scope==="warp"?"编辑 WARP 专用 DNS":"编辑系统 DNS → 选择网络接口"}</button></dd></div>
+          <div><dt>上游配置入口</dt><dd><button type="button" className="proxy-config-link proxy-summary-value" data-tone={editDisabled?"muted":"success"} disabled={editDisabled} onClick={edit}>{disabled?"启用模块后可编辑":managed?"DNS配置 → DNS 分流策略":scope==="warp"?"编辑 WARP 专用 DNS":"编辑系统 DNS → 选择网络接口"}</button></dd></div>
         </dl></Panel>})}
-      {extraRules.length ? <DNSMasqRules title="额外 DNS 转发规则" rows={extraRules} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} /> : <Panel><PageHeader title="额外 DNS 转发规则" description="仅列出 FoXray 统一配置之外的 dnsmasq 转发项；常规上游在分流配置中管理。"/><p className="proxy-dns-empty muted">{r.error?"额外规则读取失败":!r.data?"正在读取…":r.data.complete===false?"未完整读取，暂未发现额外规则":"无额外规则"}</p></Panel>}
+      {extraRules.length ? <DNSMasqRules title="额外 DNS 转发规则" rows={extraRules} issues={Array.isArray(r.data?.issues)?r.data.issues.map(String):[]} readOnly={state.read_only} refresh={r.refresh} onEdit={row=>{setEditing(row);setFresh(String(row.upstream));setAck(false);setError("");}} /> : <Panel><PageHeader title="额外 DNS 转发规则" description="仅列出 FoXray 统一配置之外的 dnsmasq 转发项；常规上游在「DNS配置」中管理。"/><p className="proxy-dns-empty muted">{r.error?"额外规则读取失败":!r.data?"正在读取…":r.data.complete===false?"未完整读取，暂未发现额外规则":"无额外规则"}</p></Panel>}
       {Array.isArray(r.data?.issues) && r.data.issues.map((issue,i)=><ErrorLine key={i} error={String(issue)} />)}
     </>}
     {resolverScope && <Modal title={resolverScope==="warp"?"编辑 WARP 专用 DNS":"编辑系统 DNS"} onClose={()=>setResolverScope(null)} wide><DNSPage initialScope={resolverScope} fixedScope act={act} readOnly={state.read_only} warpEnabled={state.components.warp} onApplied={()=>{void host.refreshLatest();void warp.refreshLatest();void r.refreshLatest();}} /></Modal>}
@@ -76,11 +80,4 @@ function UpstreamField({label,value,disabled,onChange}:{label:string;value:unkno
  const [text,setText]=useState(normalized);const focused=useRef(false);
  useEffect(()=>{if(!focused.current)setText(normalized)},[normalized]);
  return <Field label={label} info="每行一个 IP，最多 32 项。直连组供分流直连和 WARP 智能模式故障回退使用；代理组通过当前 Xray 出口或 WARP 查询。强制 WARP 不会回退直连。"><textarea rows={5} aria-label={label} disabled={disabled} value={text} onFocus={()=>{focused.current=true}} onBlur={()=>{focused.current=false;setText(normalized)}} onChange={e=>{setText(e.target.value);onChange(e.target.value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean))}} /></Field>;
-}
-
-function PrivateDNSField({value,disabled,onChange}:{value:unknown;disabled:boolean;onChange:(value:Dict[])=>void}) {
- const normalized=list(value).map(row=>`${row.suffix} ${(row.servers as string[] || []).join(",")}`).join("\n");
- const [text,setText]=useState(normalized);const focused=useRef(false);
- useEffect(()=>{if(!focused.current)setText(normalized)},[normalized]);
- return <Field label="域名指定上游" info="每行：域名后缀 DNS-IP[,备用IP]。最长后缀优先，通过系统路由访问（支持 VPN）；匹配失败不回退公网。用于内网域名等例外；常规域名统一复用活动分流策略。"><textarea aria-label="域名指定上游" rows={4} placeholder="corp.example 10.0.0.53,10.0.0.54" disabled={disabled} value={text} onFocus={()=>{focused.current=true}} onBlur={()=>{focused.current=false;setText(normalized)}} onChange={e=>{setText(e.target.value);onChange(e.target.value.split("\n").map(line=>line.trim()).filter(Boolean).map(line=>{const [suffix,...parts]=line.split(/\s+/);return {suffix,servers:parts.join(",").split(",").filter(Boolean)}}))}} /></Field>;
 }

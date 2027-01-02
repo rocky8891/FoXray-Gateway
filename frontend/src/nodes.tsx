@@ -3,6 +3,7 @@ import { AdaptiveSearch } from "./adaptive_search";
 import { ListFilter, MonitorSearchRow, ResetFilters, SortDirection, SortHeading } from "./list_controls";
 import { SelectAllIcon } from "./action_icons";
 import {
+  CopyButton,
   ExportButton,
   PaginatedCards,
   useRowSelection,
@@ -1793,7 +1794,38 @@ export function Nodes({
 function ImportNodes({ act, onClose }: { act: Act; onClose: () => void }) {
   const [content, setContent] = useState(""),
     [preview, setPreview] = useState<Dict | null>(null),
+    [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const conflicts = Array.isArray(preview?.conflicts) ? preview.conflicts : [];
+  const conflictCount = conflicts.length;
+  const newCount = Number(preview?.new_count || 0);
+  const runPreview = () => {
+    setBusy(true);
+    setError("");
+    void api<Dict>("/api/nodes/import/preview", { content })
+      .then((next) => setPreview(next))
+      .catch((e) => {
+        setPreview(null);
+        setError(errorMessage(e));
+      })
+      .finally(() => setBusy(false));
+  };
+  const commit = (policy: "skip" | "replace") => {
+    if (!preview) return;
+    setBusy(true);
+    setError("");
+    void act("/api/nodes/import/commit", {
+      id: preview.id,
+      policy,
+    })
+      .then((ok) => {
+        if (ok) {
+          setContent("");
+          onClose();
+        }
+      })
+      .finally(() => setBusy(false));
+  };
   return (
     <Modal
       description={
@@ -1812,70 +1844,79 @@ function ImportNodes({ act, onClose }: { act: Act; onClose: () => void }) {
         <textarea
           autoComplete="off"
           rows={9}
+          disabled={busy}
           value={content}
           onChange={(e) => {
             setContent(e.target.value);
             setPreview(null);
+            setError("");
           }}
         />
       </Field>
       <ErrorLine error={error} />
       {preview && (
         <div className="import-preview">
-          <p>
-            共 {text(preview.count)} 项，新增 {text(preview.new_count)} 项，冲突{" "}
-            {Array.isArray(preview.conflicts) ? preview.conflicts.length : 0}{" "}
-            项。
-          </p>
-          <JsonDetails data={preview.conflicts} />
-          <div className="actions">
-            <Button
-              onClick={() => {
-                void act("/api/nodes/import/commit", {
-                  id: preview.id,
-                  policy: "skip",
-                }).then((ok) => {
-                  if (ok) {
-                    setContent("");
-                    onClose();
-                  }
-                });
-              }}
-            >
-              跳过重复项导入
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                void act("/api/nodes/import/commit", {
-                  id: preview.id,
-                  policy: "replace",
-                }).then((ok) => {
-                  if (ok) {
-                    setContent("");
-                    onClose();
-                  }
-                });
-              }}
-            >
-              替换冲突项导入
-            </Button>
+          <div className="import-preview-header">
+            <p>
+              {conflictCount === 0
+                ? `共 ${text(preview.count)} 项，新增 ${newCount} 项，未发现重复或冲突。`
+                : `共 ${text(preview.count)} 项，新增 ${newCount} 项，冲突 ${conflictCount} 项。`}
+            </p>
+            {conflictCount > 0 && (
+              <CopyButton text={JSON.stringify(conflicts, null, 2)} />
+            )}
           </div>
+          {conflictCount > 0 && (
+            <pre className="json-details">
+              {JSON.stringify(conflicts, null, 2)}
+            </pre>
+          )}
         </div>
       )}
       <div className="modal-actions">
-        <Button onClick={onClose}>取消</Button>
-        <Button
-          variant="primary"
-          disabled={!content.trim()}
-          onClick={() => {
-            void api<Dict>("/api/nodes/import/preview", { content })
-              .then(setPreview)
-              .catch((e) => setError(errorMessage(e)));
-          }}
-        >
-          检查重复与冲突
+        <Button disabled={busy} onClick={onClose}>
+          取消
         </Button>
+        {preview ? (
+          <>
+            <Button disabled={busy || !content.trim()} onClick={runPreview}>
+              重新检查
+            </Button>
+            {conflictCount === 0 ? (
+              <Button
+                variant="primary"
+                highlighted={newCount > 0}
+                disabled={busy || newCount === 0}
+                onClick={() => commit("skip")}
+              >
+                确认导入
+              </Button>
+            ) : (
+              <>
+                {newCount > 0 && (
+                  <Button disabled={busy} onClick={() => commit("skip")}>
+                    跳过重复项导入
+                  </Button>
+                )}
+                <Button
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => commit("replace")}
+                >
+                  替换冲突项导入
+                </Button>
+              </>
+            )}
+          </>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={busy || !content.trim()}
+            onClick={runPreview}
+          >
+            检查重复与冲突
+          </Button>
+        )}
       </div>
     </Modal>
   );

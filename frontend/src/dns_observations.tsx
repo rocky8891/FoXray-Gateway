@@ -22,7 +22,7 @@ export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { di
 }
 const topologyStageLimit = 7;
 const stages = [["source", "查询来源"], ["entry", "解析入口"], ["rule", "命中规则"], ["upstream", "应答上游"], ["exit", "查询出口"]];
-const actionName = (action: string) => action?.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",block:"阻断"}[action] || "未确认");
+const actionName = (action: string) => action?.startsWith("proxy-node:") ? "指定节点" : ({direct:"直连",proxy:"代理",warp:"WARP",private:"域名指定／系统路由",rewrite:"本地应答",block:"阻断"}[action] || "未确认");
 const resultName = (value: string) => ({NOERROR:"应答成功",NXDOMAIN:"域名不存在",BLOCKED:"已阻断",TIMEOUT:"超时",SERVFAIL:"解析失败",REFUSED:"上游拒绝",NO_RESPONSE:"无应答",INVALID:"无效应答"}[value] || value || "未确认");
 function pathIDs(row: DNSRow) {
   return ["source:"+row.source,"entry:"+row.entry,"rule:"+row.policy_version+"|"+row.rule_id+"|"+row.rule,"upstream:"+(row.initial_action==="block"?"不查询上游":row.upstream||"未获有效上游应答"),"exit:"+row.expected_exit];
@@ -88,26 +88,27 @@ export function DNSObservationDetail({ row, onClose, focusRule = false }: { row:
   const r=useResource<DNSDetail>("/api/network/dns/observations/"+encodeURIComponent(row.id),0);
   const d=r.error?null:r.data;
   const attempts=d?.attempts??[], answers=d?.answers??[];
+  const emptyAnswer=d?.final_action==="rewrite"&&d.rcode===0?"未配置此记录类型，返回空应答（NODATA）":"无可展示的应答记录";
   const fields: DetailField[]=d?[
     ["查询",d.domain+" · "+d.type],["来源",[d.source,d.source_basis].filter(Boolean).join(" · ")],
     ["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],
     ["命中规则",flowDecision(d).label,true],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],
-    ["实际应答上游",d.upstream||"未获有效应答"],["预计出口",d.expected_exit],["出口依据",d.exit_basis],
+    ["实际应答上游",d.upstream||"未获有效应答"],[d.final_action==="rewrite"?"应答方式":"预计出口",d.expected_exit],["出口依据",d.exit_basis],
     ["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],
-    ["上游切换",d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]
+    ["上游切换",d.final_action==="rewrite"?"不适用":d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]
   ]:[];
   const evidence=d?ruleEvidence(d,"dns"):[];
   const title="DNS 查询详情";
   const copyText=d?[title,detailText([...fields,...evidence]),"上游尝试："+(attempts.length?attempts.map((a,i)=>
     (i+1)+". "+a.server+" ("+actionName(a.action)+" · "+a.transport.toUpperCase()+", "+a.duration_ms.toFixed(1)+" ms, "+(a.error||resultName(a.result))+")"
-  ).join("；"):"无"),"DNS 应答："+(answers.length?answers.join("；"):"无可展示的应答记录")].join("\n"):"";
+  ).join("；"):"无"),"DNS 应答："+(answers.length?answers.join("；"):emptyAnswer)].join("\n"):"";
   return <Modal title={title} onClose={onClose} wide copyText={copyText} inlineCopy>
     <ErrorLine error={r.error}/>
     {!d&&!r.error&&<p className="muted">正在读取…</p>}
     {d&&<><ObservationDetails row={d} fields={fields} evidence={evidence} focusRule={focusRule}/>
-    <h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
-      {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/>
-    <h3>DNS 应答</h3><p className="dns-live-answers">{answers.length?answers.join("\n"):"无可展示的应答记录"}</p></>}
+    {d.final_action==="rewrite"?<p>本地改写，未请求上游。</p>:<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
+      {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/></>}
+    <h3>DNS 应答</h3><p className="dns-live-answers">{answers.length?answers.join("\n"):emptyAnswer}</p></>}
     <div className="modal-actions"><CopyButton text={copyText}/></div>
   </Modal>;
 }

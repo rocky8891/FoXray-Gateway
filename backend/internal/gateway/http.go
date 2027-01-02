@@ -63,7 +63,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 409, M{"error": "接管维护进行中，请稍后再修改配置"})
 			return
 		}
-		previewOnly := r.URL.Path == "/api/rulesets/simulate" || r.URL.Path == "/api/network/plan" || r.URL.Path == "/api/network/wireguard/keys" || r.URL.Path == "/api/nodes/import/preview"
+		previewOnly := r.URL.Path == "/api/network/dns/rewrite-check" || r.URL.Path == "/api/rulesets/simulate" || r.URL.Path == "/api/network/plan" || r.URL.Path == "/api/network/wireguard/keys" || r.URL.Path == "/api/nodes/import/preview"
 		if a.readonly && !previewOnly {
 			writeResponse(w, 409, M{"error": "当前为只读验证实例，未执行变更"})
 			return
@@ -133,7 +133,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		result, err := a.postAPI(r, d)
-		if r.URL.Path != "/api/logs/read-state" && r.URL.Path != "/api/rulesets/simulate" {
+		if r.URL.Path != "/api/logs/read-state" && r.URL.Path != "/api/network/dns/rewrite-check" && r.URL.Path != "/api/rulesets/simulate" {
 			a.display.invalidate()
 		}
 		if errors.Is(err, errTopologyConflict) {
@@ -144,7 +144,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 400, M{"error": err.Error()})
 			return
 		}
-		if r.URL.Path != "/api/rulesets/simulate" && r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" && r.URL.Path != "/api/monitoring/topology" && r.URL.Path != "/api/monitoring/modules" && r.URL.Path != "/api/monitoring/items" {
+		if r.URL.Path != "/api/network/dns/rewrite-check" && r.URL.Path != "/api/rulesets/simulate" && r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" && r.URL.Path != "/api/monitoring/topology" && r.URL.Path != "/api/monitoring/modules" && r.URL.Path != "/api/monitoring/items" {
 			a.maintainControlState()
 		}
 		writeResponse(w, 200, result)
@@ -587,9 +587,11 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	switch r.URL.Path {
 	case "/api/logs/read-state":
 		return a.saveLogReadState(r.Context(), d)
+	case "/api/network/dns/rewrite-check":
+		return checkDNSRewriteSources(d)
 	case "/api/network/dns/policy":
 		for key := range d {
-			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_private_upstreams" && key != "dns_upstream_transport" && key != "dns_direct_fallback" {
+			if key != "dns_direct_servers" && key != "dns_proxy_servers" && key != "dns_rewrites" && key != "dns_private_upstreams" && key != "dns_upstream_transport" && key != "dns_direct_fallback" {
 				return nil, errors.New("DNS 上游配置包含未知字段")
 			}
 		}
