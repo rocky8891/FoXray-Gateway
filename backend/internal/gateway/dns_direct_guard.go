@@ -12,9 +12,24 @@ import (
 // keeps the WARP direct dialer separate from the smart DNS bypass dialer.
 const directDNSLimit = 24
 const directDNSFailures = 2
+const directCacheLimit = 2048
+
+// A worker publishes the new policy before invalidating the listeners.
+// Scope both the flight group and the answer to that exact snapshot.
+type directGroupKey struct {
+	policy        *dnsRuntimePolicy
+	mode, servers string
+}
+
+type directCacheKey struct {
+	group directGroupKey
+	wire  string
+}
 
 type dnsDirectGuard struct {
-	groups                                            map[string]*directGroup
+	entries                                           map[directCacheKey]*dnsCachedReply
+	cacheHits                                         uint64
+	groups                                            map[directGroupKey]*directGroup
 	inflight, peak                                    int
 	trips, recovered, probes, merged, limited, paused uint64
 	lastProbeMS                                       float64
@@ -39,6 +54,7 @@ func (d *LANResolver) clearDirectLocked() {
 		}
 	}
 	d.direct.groups = nil
+	d.direct.entries = nil
 }
 func (s *dnsDirectGuard) statusLocked() M {
 	open := 0
@@ -47,7 +63,8 @@ func (s *dnsDirectGuard) statusLocked() M {
 			open++
 		}
 	}
-	return M{"open": open, "inflight": s.inflight, "peak_inflight": s.peak, "trips": s.trips, "probes": s.probes, "recovered": s.recovered, "merged": s.merged, "rejected_limit": s.limited, "rejected_open": s.paused, "last_probe_ms": s.lastProbeMS, "last_recovery_unix": s.lastRecovery}
+	return M{"cache_hits": s.cacheHits, "cache_entries": len(s.entries),
+		"open": open, "inflight": s.inflight, "peak_inflight": s.peak, "trips": s.trips, "probes": s.probes, "recovered": s.recovered, "merged": s.merged, "rejected_limit": s.limited, "rejected_open": s.paused, "last_probe_ms": s.lastProbeMS, "last_recovery_unix": s.lastRecovery}
 }
 
 // Never circuit-break local DNS, including a mixed public/private list.
@@ -83,25 +100,48 @@ func (d *LANResolver) exchangeDirect(ctx context.Context, server string, raw []b
 // fallback. Local saturation or cancellation must never redirect a query.
 func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, servers []string, raw []byte) ([]byte, bool) {
 	mode := dnsTransportModeFromContext(ctx)
-	key := mode + "|" + strings.Join(servers, ",")
+	policy, _ := ctx.Value(dnsPolicyKey{}).(*dnsRuntimePolicy)
+	key := directGroupKey{policy, mode, strings.Join(servers, ",")}
 	// Keep flags, question case, QTYPE, EDNS options and any additional data.
 	// Only one optional EDNS OPT record is shareable, never TSIG or SIG(0).
-	question, _ := parseDNSQuestion(raw)
+	question, err := parseDNSQuestion(raw)
+	if err != nil {
+		return nil, false
+	}
 	tail := raw[question.end:]
 	additional := binary.BigEndian.Uint16(raw[10:])
 	standard := additional == 0 && len(tail) == 0
 	opt := additional == 1 && len(tail) >= 11 && tail[0] == 0 && binary.BigEndian.Uint16(tail[1:]) == 41 && int(binary.BigEndian.Uint16(tail[9:])) == len(tail)-11
 	share := ctx.Value(dnsDiagnosticTraceKey{}) == nil && question.class == 1 && binary.BigEndian.Uint32(raw[6:]) == 0 && (standard || opt)
 	wire := string(raw[2:])
+	cacheKey := directCacheKey{key, wire}
+	cacheable := !d.warpHost && (question.kind == 1 || question.kind == 28) && cacheableDNSQuery(ctx, raw, question)
 	for {
 		d.mu.Lock()
-		if generation != d.policyGeneration || ctx.Err() != nil || (d.app.dnsWorker != nil && d.app.dnsWorker.policy.Load() != ctx.Value(dnsPolicyKey{})) {
+		if !d.policyCurrentLocked(ctx, generation) || ctx.Err() != nil {
 			d.mu.Unlock()
 			return nil, false
 		}
 		s := &d.direct
+		// Local hits need no upstream slots and cannot close an open circuit.
+		if cacheable {
+			if entry := s.entries[cacheKey]; entry != nil {
+				now := time.Now()
+				if now.Before(entry.expires) {
+					s.cacheHits++
+					d.mu.Unlock()
+					if row := dnsQueryObservationFrom(ctx); row != nil {
+						row.DirectCacheHit = true
+						row.FinalAction = "direct"
+						row.Upstream = "直连 DNS 缓存"
+					}
+					return entry.answer(raw, now, false), false
+				}
+				delete(s.entries, cacheKey)
+			}
+		}
 		if s.groups == nil {
-			s.groups = map[string]*directGroup{}
+			s.groups = map[directGroupKey]*directGroup{}
 		}
 		g := s.groups[key]
 		if g != nil && g.cancel != nil {
@@ -119,7 +159,10 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 					return nil, false
 				case <-f.done:
 				}
-				if ctx.Err() != nil {
+				d.mu.Lock()
+				current := d.policyCurrentLocked(ctx, generation)
+				d.mu.Unlock()
+				if !current || ctx.Err() != nil {
 					return nil, false
 				}
 				if f.retry {
@@ -168,16 +211,23 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 		}
 		d.mu.Unlock()
 		reply, answered, complete := d.tryDirect(ctx, generation, append(ordered, cooling...), raw, mode)
+		var entry *dnsCachedReply
+		if cacheable && reply != nil {
+			entry = newDNSCachedReply(raw, reply, time.Now(), true)
+		}
 		d.mu.Lock()
 		s.inflight--
 		if share {
 			delete(g.flights, wire)
 		}
-		current := s.groups[key] == g && d.policyGeneration == generation && (d.app.dnsWorker == nil || d.app.dnsWorker.policy.Load() == ctx.Value(dnsPolicyKey{}))
+		current := s.groups[key] == g && d.policyCurrentLocked(ctx, generation)
 		if !current || ctx.Err() != nil {
 			f.retry = true
 			reply = nil
 		} else {
+			if entry != nil {
+				s.entries = storeDNSReply(s.entries, cacheKey, entry, directCacheLimit)
+			}
 			f.fallback = reply == nil
 			if row := dnsQueryObservationFrom(ctx); row != nil {
 				f.attempts = append([]dnsQueryAttempt(nil), row.Attempts...)
@@ -305,7 +355,7 @@ func (d *LANResolver) tryDirect(ctx context.Context, generation uint64, servers 
 	}
 	return nil, answered, true
 }
-func (d *LANResolver) probeDirect(ctx context.Context, key string, g *directGroup, servers []string, mode string) {
+func (d *LANResolver) probeDirect(ctx context.Context, key directGroupKey, g *directGroup, servers []string, mode string) {
 	delay := 2 * time.Second
 	next := 0
 	for {

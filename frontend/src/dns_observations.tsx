@@ -7,7 +7,7 @@ import { detailText, ObservationDetails, ruleEvidence, type DetailField, type Ru
 
 export type DNSNode = { id: string; kind: string; label: string; count: number; tone?: string; action?:string; note?:string; configured?: number; measured?: number };
 export type DNSEdge = { from: string; to: string; count: number; expected: boolean };
-export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; rule_status?: string; rule_note?: string; initial_action: string; final_action: string; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
+export type DNSRow = { id: string; time: number; source: string; source_basis: string; domain: string; type: string; answers?: string[]; answer_ips?: string[]; entry: string; rule: string; rule_id: string; policy_version: string; rule_status?: string; rule_note?: string; initial_action: string; final_action: string; direct_cache_hit?: boolean; upstream: string; expected_exit: string; result: string; duration_ms: number; failover: boolean; fallback: boolean };
 export type DNSDetail = DNSRow & { original_dns: string; transport: string; exit_basis: string; rcode: number; answers: string[]; rule_snapshot?: RuleSnapshot; attempts: { action: string; server: string; transport: string; duration_ms: number; result: string; error?: string }[] };
 export type DNSView = { items: DNSRow[]; total: number; retained: number; nodes: DNSNode[]; edges: DNSEdge[]; page: number; page_size: number; updated: number; coverage: string };
 export function formatDNSAnswers(answers?: string[], answerIPs?: string[]): { display: string; full: string } {
@@ -88,14 +88,15 @@ export function DNSObservationDetail({ row, onClose, focusRule = false }: { row:
   const r=useResource<DNSDetail>("/api/network/dns/observations/"+encodeURIComponent(row.id),0);
   const d=r.error?null:r.data;
   const attempts=d?.attempts??[], answers=d?.answers??[];
+  const localAnswer=d?.final_action==="rewrite"||d?.direct_cache_hit;
   const emptyAnswer=d?.final_action==="rewrite"&&d.rcode===0?"未配置此记录类型，返回空应答（NODATA）":"无可展示的应答记录";
   const fields: DetailField[]=d?[
     ["查询",d.domain+" · "+d.type],["来源",[d.source,d.source_basis].filter(Boolean).join(" · ")],
     ["入口目标 DNS",d.original_dns||"未确认"],["入口",d.entry+" · "+(d.transport?.toUpperCase()||"未确认")],
     ["命中规则",flowDecision(d).label,true],["分流动作",actionName(d.initial_action)+" → "+actionName(d.final_action)],
-    ["实际应答上游",d.upstream||"未获有效应答"],[d.final_action==="rewrite"?"应答方式":"预计出口",d.expected_exit],["出口依据",d.exit_basis],
+    [d.direct_cache_hit?"应答来源":"实际应答上游",d.upstream||"未获有效应答"],[localAnswer?"应答方式":"预计出口",d.expected_exit],["出口依据",d.exit_basis],
     ["结果",resultName(d.result)+" · RCODE "+(d.rcode??"未确认")+" · "+(d.duration_ms==null?"耗时未确认":d.duration_ms.toFixed(1)+" ms")],
-    ["上游切换",d.final_action==="rewrite"?"不适用":d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]
+    ["上游切换",localAnswer?"不适用":d.fallback?"跨组回退":d.failover?"同组备用切换":"未切换"]
   ]:[];
   const evidence=d?ruleEvidence(d,"dns"):[];
   const title="DNS 查询详情";
@@ -106,7 +107,7 @@ export function DNSObservationDetail({ row, onClose, focusRule = false }: { row:
     <ErrorLine error={r.error}/>
     {!d&&!r.error&&<p className="muted">正在读取…</p>}
     {d&&<><ObservationDetails row={d} fields={fields} evidence={evidence} focusRule={focusRule}/>
-    {d.final_action==="rewrite"?<p>本地改写，未请求上游。</p>:<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
+    {localAnswer?<p>{d.direct_cache_hit?"命中直连 DNS 缓存，未请求上游。":"本地改写，未请求上游。"}</p>:<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
       {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/></>}
     <h3>DNS 应答</h3><p className="dns-live-answers">{answers.length?answers.join("\n"):emptyAnswer}</p></>}
     <div className="modal-actions"><CopyButton text={copyText}/></div>

@@ -985,13 +985,13 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - [DNS 改写表格](../frontend/src/dns_rewrites.tsx) → 共享草稿 → `/api/config` → [策略保存](../backend/internal/gateway/xray_settings.go) → [独立进程策略投影](../backend/internal/gateway/dns_runtime_policy.go) → [本地应答](../backend/internal/gateway/dns_rewrite.go)。精确命中优先于后缀、强制代理和阻断，业务连接仍按原规则分流。已核对改写单独保存、旧策略快照、同步失败后的配置恢复与重试标记。
 - [九组定向测试](../backend/internal/gateway/dns_rewrite_test.go)覆盖配置及报文校验、五个解析入口的 TCP/UDP 逻辑、未配置类型不向上游查询、只读冲突检查、WARP 地址集、诊断和观测。隔离 Linux 环境下 `go test ./... -count=1` 及 `go test -race ./internal/gateway -run '^TestDNSRewrite' -count=1` 均通过。
 - [工作进程生命周期](../backend/internal/gateway/dns_worker_linux_test.go)在隔离用户、PID 和网络命名空间运行。真实 1053、1057 监听的 UDP/TCP 已验证覆盖原阻断、进程重启恢复、删除后重新阻断，诊断 IPC 取得本地改写证据。复验时在 backend 目录使用已配置 Go 工具链的 Linux 环境，命令为 `unshare -Urpf --mount-proc sh -c 'export FOXRAY_DNS_WORKER_TEST=1; unshare -n go test ./internal/gateway -run ^TestIsolatedDNSWorkerLifecycle$ -count=1 -v; exit $?'`。保留用例内的网络隔离检查。
-- 正式前端构建及[界面回归](../tests/ui_regression_v1.0.5_README.md)的完整脚本与改写、模拟、拓扑专项均通过。回归脚本按现有控件区分占位行与数据行，按实际列名和行菜单查找详情，按页面可见性验证实时刷新。六种宽度检查管理表格、分页、只读和错误提示，1440 与 390 像素复验草稿及统一保存。Kettu 浏览器使用本机合成数据核对入口和冲突提示。
+- 正式前端构建及[界面回归](../tests/ui_regression_v1.0.6_README.md)的完整脚本与改写、模拟、拓扑专项均通过。回归脚本按现有控件区分占位行与数据行，按实际列名和行菜单查找详情，按页面可见性验证实时刷新。六种宽度检查管理表格、分页、只读和错误提示，1440 与 390 像素复验草稿及统一保存。Kettu 浏览器使用本机合成数据核对入口和冲突提示。
 - 未部署、未检查生产负载或客户端路径，未迁移旧规则。hosts、dnsmasq 缓存或本地规则可能先行应答。需按入口分别验证，不能只凭返回的地址确认由 FoXray 命中。
 
 ## 2027-01-01 · v1.0.5 DNS 改写同版部署复核
 
 - 环境一使用开发工作区 `68a5736` 及本轮改动的隔离快照构建。比对 873 个源文件、504 个运行包成员和 176 个已部署网页文件。升级脚本预演后执行默认同版升级。管理、独立解析进程的 `/proc/<pid>/exe` 摘要均等于新程序，未重复安装 WARP 会话覆盖。
-- [升级脚本](../upgrade_v1.0.5.py) 切换版本链接并重启独立解析和管理服务。复验时，先按[运维手册](OPERATIONS.md)只读核对健康接口、工作进程状态和 TCP、UDP 端口归属。现场 1053 和 1057 由同一工作进程持有。确认升级记录已通过校验且无回退，受保护基线一致。额外备份的 24 个文件中，仅 [TUN 辅助程序](../backend/internal/gateway/capture_tun.go) 的 systemd 启动后命令替换了版本路径。Xray、WARP 和 dnsmasq 的 PID 均未变化。
+- [升级脚本](../upgrade_v1.0.6.py) 切换版本链接并重启独立解析和管理服务。复验时，先按[运维手册](OPERATIONS.md)只读核对健康接口、工作进程状态和 TCP、UDP 端口归属。现场 1053 和 1057 由同一工作进程持有。确认升级记录已通过校验且无回退，受保护基线一致。额外备份的 24 个文件中，仅 [TUN 辅助程序](../backend/internal/gateway/capture_tun.go) 的 systemd 启动后命令替换了版本路径。Xray、WARP 和 dnsmasq 的 PID 均未变化。
 - 复验时使用相同客户端和域名，对照 53、1053、1057 三个入口的双协议应答，并分别核对 hosts、dnsmasq 和指定上游。现场原有记录解析保持一致。通过证书主机名定向验证管理端 HTTPS 的首页、脚本、样式和 gzip 内容。未登录访问改写冲突检查接口返回 401。生产改写列表仍为空，未在生产验证新增规则命中。新增、删除和重启验证使用上一节隔离测试。VPN 服务已核对，未实测远端 VPN 客户端回程。
 
 ## 2027-01-01 · v1.0.5 环境一精确 DNS 改写迁移复核
@@ -1006,3 +1006,9 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - [工作进程](../backend/internal/gateway/dns_worker.go)的 workerReconcile 先发布新策略，再使各监听失效。原先只检查监听代次和请求上下文，切换默认代理的短暂间隙可命中旧答案。[缓存键](../backend/internal/gateway/dns_proxy_cache.go)加入策略快照，同时隔离正应答、过期应答与在途请求。TestProxyCachePolicyPublication 在两步之间发起同名请求，修复前只访问一次上游，修复后分别取得两个出口的应答。
 - [智能监听](../backend/internal/gateway/lan_dns.go)在代理准入前匹配缓存，先记录实际出口失败，再决定能否沿用短期过期答案。复验运行 TestProxyCache 系列和 TestProxyDNS 系列，覆盖多个并发事务、过期刷新、失败与拒绝、取消、切换及熔断。独立用户、PID、网络命名空间内运行 TestIsolatedDNSWorkerLifecycle，验证 1057 转交与 1053 直入的 TCP、UDP 四次查询仅建立一次 CONNECT。代理故障用合成上游模拟，未在运行中的网关主动断网。
 - 接管规则将经过网关的 LAN 目标端口 53 重定向至 1053。同一二层网段中的其他解析器可能不经过网关。验收需核对实际转发路径、应答和按域名验证的 TLS 握手，仅检查 DNS 返回码无法识别指向错误地址的成功应答。
+
+## 2027-01-02 · v1.0.6 直连 DNS 缓存
+
+- 复核 `resolve → queryDirect → tryDirect` 和 `resolveSystemDNS → resolve`。旧版只合并在途直连查询。新增缓存先查分流结果，再核对策略、上游组和报文。命中返回独立副本，更新状态与拓扑。代理与直连共享报文检查，代理持续排除否定应答。
+- 运行 [TestDirectCache 系列](../backend/internal/gateway/dns_direct_cache_test.go) 和代理、直连保护、观测竞态回归。合成的 26 次同名 A 请求保留 26 条记录，访问上游 1 次，拓扑节点计数 25。验证 SOA 有效期、CNAME、到期失败、无效报文、事务 ID、容量、诊断旁路、切换与停止。独立进程生命周期验证 1053 和 1057。发行构建下按[界面回归](../tests/ui_regression_v1.0.6_README.md)的直连缓存专项复验桌面和手机详情。
+- 实际命中比例取决于报文、上游 TTL 和应答结构。缺少合法 SOA 的空结果不能推断有效期。排查时同一时间核对入站、上游查询和缓存命中增量。隔离环境的故障模拟不代表真实上游可用性。

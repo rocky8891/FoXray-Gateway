@@ -30,38 +30,39 @@ type dnsQueryAttempt struct {
 	LocalAddr  string  `json:"local_addr,omitempty"`
 }
 type dnsQueryObservation struct {
-	ID            string             `json:"id"`
-	Time          float64            `json:"time"`
-	Completed     float64            `json:"completed"`
-	Source        string             `json:"source"`
-	SourceBasis   string             `json:"source_basis"`
-	OriginalDNS   string             `json:"original_dns,omitempty"`
-	Domain        string             `json:"domain"`
-	Type          string             `json:"type"`
-	Transport     string             `json:"transport"`
-	Entry         string             `json:"entry"`
-	RuleID        string             `json:"rule_id"`
-	Rule          string             `json:"rule"`
-	RuleNamed     bool               `json:"rule_named,omitempty"`
-	PolicyVersion string             `json:"policy_version"`
-	RuleStatus    string             `json:"rule_status,omitempty"`
-	RuleNote      string             `json:"rule_note,omitempty"`
-	RuleSnapshot  *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
-	InitialAction string             `json:"initial_action"`
-	FinalAction   string             `json:"final_action"`
-	Upstream      string             `json:"upstream"`
-	ExpectedExit  string             `json:"expected_exit"`
-	ExitBasis     string             `json:"exit_basis"`
-	Result        string             `json:"result"`
-	RCode         int                `json:"rcode"`
-	DurationMS    float64            `json:"duration_ms"`
-	Failover      bool               `json:"failover"`
-	Fallback      bool               `json:"fallback"`
-	Diagnostic    bool               `json:"diagnostic"`
-	Answers       []string           `json:"answers"`
-	Attempts      []dnsQueryAttempt  `json:"attempts"`
-	started       time.Time
-	generation    uint64
+	DirectCacheHit bool               `json:"direct_cache_hit,omitempty"`
+	ID             string             `json:"id"`
+	Time           float64            `json:"time"`
+	Completed      float64            `json:"completed"`
+	Source         string             `json:"source"`
+	SourceBasis    string             `json:"source_basis"`
+	OriginalDNS    string             `json:"original_dns,omitempty"`
+	Domain         string             `json:"domain"`
+	Type           string             `json:"type"`
+	Transport      string             `json:"transport"`
+	Entry          string             `json:"entry"`
+	RuleID         string             `json:"rule_id"`
+	Rule           string             `json:"rule"`
+	RuleNamed      bool               `json:"rule_named,omitempty"`
+	PolicyVersion  string             `json:"policy_version"`
+	RuleStatus     string             `json:"rule_status,omitempty"`
+	RuleNote       string             `json:"rule_note,omitempty"`
+	RuleSnapshot   *proxyRuleSnapshot `json:"rule_snapshot,omitempty"`
+	InitialAction  string             `json:"initial_action"`
+	FinalAction    string             `json:"final_action"`
+	Upstream       string             `json:"upstream"`
+	ExpectedExit   string             `json:"expected_exit"`
+	ExitBasis      string             `json:"exit_basis"`
+	Result         string             `json:"result"`
+	RCode          int                `json:"rcode"`
+	DurationMS     float64            `json:"duration_ms"`
+	Failover       bool               `json:"failover"`
+	Fallback       bool               `json:"fallback"`
+	Diagnostic     bool               `json:"diagnostic"`
+	Answers        []string           `json:"answers"`
+	Attempts       []dnsQueryAttempt  `json:"attempts"`
+	started        time.Time
+	generation     uint64
 }
 type dnsObservationStore struct {
 	observationWindow[*dnsQueryObservation]
@@ -323,6 +324,9 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 	case row.FinalAction == "block":
 		row.ExpectedExit = "本地阻断"
 		row.ExitBasis = "解析器已拒绝查询"
+	case row.DirectCacheHit:
+		row.ExpectedExit = "本地应答"
+		row.ExitBasis = "直连 DNS 缓存命中，本次未请求上游"
 	case row.FinalAction == "direct":
 		row.ExpectedExit = "物理网络 · 预计直连"
 	case row.FinalAction == "private":
@@ -424,7 +428,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 				if i > 0 {
 					key := path[i-1].ID + "\x00" + n.ID
 					if edges[key] == nil {
-						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && row.FinalAction != "block" && row.FinalAction != "rewrite"}
+						edges[key] = &dnsTopologyEdge{From: path[i-1].ID, To: n.ID, Expected: i == 4 && !row.DirectCacheHit && row.FinalAction != "block" && row.FinalAction != "rewrite"}
 					}
 					edges[key].Count++
 				}
@@ -478,7 +482,7 @@ func (s *dnsObservationStore) view(q url.Values) M {
 	end := min(start+size, len(matched))
 	items := make([]M, 0, end-start)
 	for _, row := range matched[start:end] {
-		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "rule_status": row.RuleStatus, "rule_note": row.RuleNote, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
+		items = append(items, M{"id": row.ID, "time": row.Time, "source": row.Source, "source_basis": row.SourceBasis, "domain": row.Domain, "type": row.Type, "answers": row.Answers, "answer_ips": dnsObservationIPs(row.Answers), "entry": row.Entry, "rule": row.Rule, "rule_id": row.RuleID, "policy_version": row.PolicyVersion, "rule_status": row.RuleStatus, "rule_note": row.RuleNote, "initial_action": row.InitialAction, "final_action": row.FinalAction, "upstream": row.Upstream, "direct_cache_hit": row.DirectCacheHit, "expected_exit": row.ExpectedExit, "result": row.Result, "duration_ms": row.DurationMS, "failover": row.Failover, "fallback": row.Fallback})
 		if row.RuleNamed {
 			items[len(items)-1]["rule_named"] = true
 		}

@@ -174,7 +174,7 @@ func TestProxyCachePolicyAndBypass(t *testing.T) {
 	for range 2 {
 		askProxy(d, ctx, "local")
 	}
-	if calls != 5 {
+	if calls != 4 || d.direct.cacheHits != 1 {
 		t.Fatal("diagnostic, direct or generation isolation", calls)
 	}
 	q := testDNSQuery("same.test", 1)
@@ -183,7 +183,7 @@ func TestProxyCachePolicyAndBypass(t *testing.T) {
 	for range 2 {
 		d.resolve(ctx, opt, "", "udp")
 	}
-	if calls != 6 {
+	if calls != 5 {
 		t.Fatal("plain EDNS must have a separate cache key", calls)
 	}
 	opt[len(opt)-4] = 128 // DO
@@ -196,7 +196,7 @@ func TestProxyCachePolicyAndBypass(t *testing.T) {
 	for range 2 {
 		d.resolve(ctx, opt, "", "udp")
 	}
-	if calls != 10 {
+	if calls != 9 {
 		t.Fatal("EDNS flags/options reused", calls)
 	}
 	d.stop()
@@ -241,7 +241,7 @@ func TestProxyCacheCNAMEAndAAAA(t *testing.T) {
 	r[len(r)-1] = 1
 	r = append(r, 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0)
 	now := time.Now()
-	e := newProxyCachedReply(q, r, now)
+	e := newDNSCachedReply(q, r, now, false)
 	if e == nil || e.expires.Sub(now) != 12*time.Second {
 		t.Fatal("missing alias TTL")
 	}
@@ -256,12 +256,12 @@ func TestProxyCacheCNAMEAndAAAA(t *testing.T) {
 	for _, i := range []int{len(q) + 9, len(q) + 13, len(q) + 27} {
 		invalid := append([]byte(nil), r...)
 		invalid[i] = 0
-		if newProxyCachedReply(q, invalid, now) != nil {
+		if newDNSCachedReply(q, invalid, now, false) != nil {
 			t.Fatal("bad chain", i)
 		}
 	}
 	for n := range len(r) {
-		if newProxyCachedReply(q, r[:n], now) != nil {
+		if newDNSCachedReply(q, r[:n], now, false) != nil {
 			t.Fatal("incomplete response", n)
 		}
 	}

@@ -131,6 +131,8 @@ func TestDirectGuardIsolation(t *testing.T) {
 		d.exchange = func(ctx context.Context, act, s string, q []byte) ([]byte, error) {
 			return dnsErrorReply(q, 5, false), nil
 		}
+		// Exercise the upstream rather than the still-valid alternative answer.
+		q = testDNSQuery("uncached.test", 1)
 		for range 4 {
 			d.queryDirect(ctx, 0, servers, q)
 		}
