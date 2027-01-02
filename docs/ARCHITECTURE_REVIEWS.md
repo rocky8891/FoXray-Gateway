@@ -1012,3 +1012,7 @@ v0.9.293 升级保护：首次环境 1 自动回退后，以相同字段重算�
 - 复核 `resolve → queryDirect → tryDirect` 和 `resolveSystemDNS → resolve`。旧版只合并在途直连查询。新增缓存先查分流结果，再核对策略、上游组和报文。命中返回独立副本，更新状态与拓扑。代理与直连共享报文检查，代理持续排除否定应答。
 - 运行 [TestDirectCache 系列](../backend/internal/gateway/dns_direct_cache_test.go) 和代理、直连保护、观测竞态回归。合成的 26 次同名 A 请求保留 26 条记录，访问上游 1 次，拓扑节点计数 25。验证 SOA 有效期、CNAME、到期失败、无效报文、事务 ID、容量、诊断旁路、切换与停止。独立进程生命周期验证 1053 和 1057。发行构建下按[界面回归](../tests/ui_regression_v1.0.6_README.md)的直连缓存专项复验桌面和手机详情。
 - 实际命中比例取决于报文、上游 TTL 和应答结构。缺少合法 SOA 的空结果不能推断有效期。排查时同一时间核对入站、上游查询和缓存命中增量。隔离环境的故障模拟不代表真实上游可用性。
+
+## 2027-01-02 · v1.0.7 DNS 缓存管理
+
+核对 `saveXraySettings → dnsWireSnapshot → compile` 及 `cacheOperation → dnsCall → manageCache`。默认快照无扩展字段，缓存仅在监听进程内存中。验证配置越界、同步失败回退、应答 TTL、分组删除和只读保护。可运行 Go 的 TestDNSCache 系列，配合独立 DNS 生命周期测试及界面回归的 FOXRAY_CACHE_PANEL_ONLY。真实上游故障和线上清空不在验收范围。

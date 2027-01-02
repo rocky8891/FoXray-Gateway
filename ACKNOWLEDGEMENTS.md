@@ -1,6 +1,6 @@
 # 来源与致谢
 
-FoXray Gateway v1.0.6 使用 Go 后端与 TypeScript / React 前端。以下列明独立组件、依赖、公共资源及设计参考；参考交互不代表包含上游的完整实现或能力。
+FoXray Gateway v1.0.7 使用 Go 后端与 TypeScript / React 前端。以下列明独立组件、依赖、公共资源及设计参考；参考交互不代表包含上游的完整实现或能力。
 
 ## 独立组件与设计参考
 

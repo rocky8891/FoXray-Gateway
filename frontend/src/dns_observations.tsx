@@ -107,7 +107,7 @@ export function DNSObservationDetail({ row, onClose, focusRule = false }: { row:
     <ErrorLine error={r.error}/>
     {!d&&!r.error&&<p className="muted">正在读取…</p>}
     {d&&<><ObservationDetails row={d} fields={fields} evidence={evidence} focusRule={focusRule}/>
-    {localAnswer?<p>{d.direct_cache_hit?"命中直连 DNS 缓存，未请求上游。":"本地改写，未请求上游。"}</p>:<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
+    {localAnswer?<p>{d.upstream==="直连 DNS 过期兜底"?"直连上游不可用，已使用过期缓存。":d.direct_cache_hit?"命中直连 DNS 缓存，未请求上游。":"本地改写，未请求上游。"}</p>:<><h3>上游尝试</h3><Table rows={attempts.map((r,i)=>({...r,id:String(i)}))} paginate={false} rowKey={r=>r.id} columns={[
       {key:"sequence",label:"序号",fixedWidth:42,render:(_r,i)=>i+1},{key:"server",label:"上游",render:r=>r.server},{key:"action",label:"动作 / 协议",render:r=>actionName(r.action)+" · "+r.transport.toUpperCase()},{key:"duration",label:"耗时",render:r=>r.duration_ms.toFixed(1)+" ms"},{key:"result",label:"结果",render:r=>r.error||resultName(r.result)}]}/></>}
     <h3>DNS 应答</h3><p className="dns-live-answers">{answers.length?answers.join("\n"):emptyAnswer}</p></>}
     <div className="modal-actions"><CopyButton text={copyText}/></div>

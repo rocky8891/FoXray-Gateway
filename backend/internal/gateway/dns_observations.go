@@ -327,6 +327,9 @@ func (d *LANResolver) finishDNSObservation(row *dnsQueryObservation, response []
 	case row.DirectCacheHit:
 		row.ExpectedExit = "本地应答"
 		row.ExitBasis = "直连 DNS 缓存命中，本次未请求上游"
+		if row.Upstream == "直连 DNS 过期兜底" {
+			row.ExitBasis = "直连上游不可用，复用保留期内的过期地址"
+		}
 	case row.FinalAction == "direct":
 		row.ExpectedExit = "物理网络 · 预计直连"
 	case row.FinalAction == "private":

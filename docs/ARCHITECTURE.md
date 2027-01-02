@@ -1,11 +1,11 @@
 # FoXray Gateway 产品架构
 
-适用版本 **v1.0.6**。从[部署手册](../install_v1.0.6_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.6_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
+适用版本 **v1.0.7**。从[部署手册](../install_v1.0.7_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.7_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
 
 ## 发布与运行边界
 
-- `build_release_v1.0.6.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
-- `install_v1.0.6.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
+- `build_release_v1.0.7.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
+- `install_v1.0.7.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
 - 管理网页通过 GitHub 最新正式发行的版本、资产名及 SHA256 校验更新包。脚本路径使用本地 ZIP 和摘要，配套 DNS 迁移模块与检查点。两条路径不应并行执行。
 
 ## 管理页首次加载（v1.0.4）
@@ -69,6 +69,23 @@ flowchart LR
 ```
 
 管理服务提供页面、认证、策略、任务、采集和查询。Xray、独立 DNS、WARP 各自运行。WireGuard 主要在内核处理。Komari 独立部署，管理端提供接入。独立 DNS 未启用时仍有进程内解析路径。具体服务启用状态需在目标环境核对。
+
+### v1.0.7 DNS 缓存配置与管理
+
+```mermaid
+flowchart LR
+    UI[DNS 缓存面板] -->|全部保存并应用| CFG[配置校验]
+    CFG --> W[DNS 策略快照]
+    W --> R[智能 DNS 监听]
+    UI -->|统计、明细、删除、清空| API[管理接口]
+    API -->|本机套接字| R
+    R --> D[直连缓存]
+    R --> P[代理缓存]
+```
+
+- [缓存策略](../backend/internal/gateway/dns_cache_policy.go)从 `config.json` 的 `dns_cache.direct` 和 `dns_cache.proxy` 读取。默认策略省略快照扩展字段，兼容既有快照。仅缓存设置变更沿用 DNS 同步和失败回退路径。有效期以调整后的最短记录为准。默认值与范围见[使用手册](USER_GUIDE.md)。
+- [管理实现](../backend/internal/gateway/dns_cache_management.go)通过 `/api/network/dns/cache` 读取智能监听的内存统计。GET 可选 scope、q、page，每页最多 20 条。POST 受管理端写权限约束，按组清空或按记录 ID 删除。锁内复制指针，锁外过滤排序和解码。变更后拒绝旧在途请求回填。缓存内容不写入策略或数据库。
+- 下文历史段落描述各功能引入时的行为。当前两组均可选择缓存带有效 SOA 的否定应答。仅正应答可过期兜底。直连默认不开启过期兜底。
 
 ### v1.0.6 公网直连 DNS 缓存
 

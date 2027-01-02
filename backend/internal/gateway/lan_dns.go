@@ -22,6 +22,7 @@ const lanDNSDirectPort = 16953
 const lanDNSProxyPort = 16954
 
 type LANResolver struct {
+	cacheEpoch                   uint64
 	app                          *App
 	systemDNS                    bool
 	systemRouteAt                time.Time
@@ -75,6 +76,11 @@ func (d *LANResolver) policySnapshot() M {
 	d.app.mu.RUnlock()
 	plan := compileRoutingPlan(fullConfig)
 	c := M{"dns_private_upstreams": fullConfig["dns_private_upstreams"], "dns_direct_servers": fullConfig["dns_direct_servers"], "dns_upstream_transport": dnsUpstreamTransport(fullConfig), "dns_proxy_servers": fullConfig["dns_proxy_servers"], "dns_force_proxy": fullConfig["dns_force_proxy"], "dns_direct_fallback": fullConfig["dns_direct_fallback"] != false, "_explicit_rules": plan.explicit, "_default_action": plan.fallback, "_vpn_domains": plan.excluded}
+	if cfg, err := parseDNSCache(fullConfig); err != nil {
+		c["geo_error"] = true
+	} else if cfg != defaultDNSCache() {
+		c["_dns_cache"] = cfg
+	}
 	rewrites, rewriteErr := normalizeDNSRewrites(fullConfig)
 	if rewriteErr != nil || installDNSRewrites(c, rewrites) != nil {
 		c["_dns_rewrite_error"] = true
@@ -164,7 +170,7 @@ func (d *LANResolver) status() M {
 			}
 		}
 		s["proxy_guard"] = M{"open": open, "inflight": d.proxy.inflight, "trips": d.proxy.trips, "rejected": d.proxy.rejected, "probes": d.proxy.probes, "recovered": d.proxy.recovered,
-			"cache_entries": len(d.proxyCache.entries), "cache_hits": d.proxyCache.hits, "stale_hits": d.proxyCache.stale, "merged": d.proxyCache.merged,
+			"cache_lookups": d.proxyCache.lookups, "cache_entries": len(d.proxyCache.entries), "cache_hits": d.proxyCache.hits, "stale_hits": d.proxyCache.stale, "merged": d.proxyCache.merged,
 			"rejected_exit": d.proxy.limitedExit, "rejected_total": d.proxy.limitedTotal, "rejected_open": d.proxy.paused,
 			"peak_inflight": d.proxy.peak, "peak_exit": d.proxy.peakExit, "last_probe_ms": d.proxy.lastProbeMS, "last_recovery_unix": d.proxy.lastRecovery}
 	}

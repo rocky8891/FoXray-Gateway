@@ -15,7 +15,7 @@ import (
 func TestDNSGuardLoopback(t *testing.T) {
 	port := os.Getenv("FOXRAY_TEST_LOOPBACK_PORT")
 	if port == "" {
-		t.Skip("run via third_party/xray/loopback_v1.0.6.py")
+		t.Skip("run via third_party/xray/loopback_v1.0.7.py")
 	}
 	n, err := strconv.Atoi(port)
 	if err != nil || n < 16100 || n > 65535 {

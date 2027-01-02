@@ -1,4 +1,5 @@
 import { RouteSimulation, type OpenDNS } from "./route_simulation";
+import { DNSCachePanel } from "./dns_cache";
 import { DNSRewrites } from "./dns_rewrites";
 import { DNSMasqRules } from "./dnsmasq_rules";
 import { useEffect, useRef, useState } from "react";
@@ -40,6 +41,7 @@ export function DNSManager({ state, value, onChange, act, advanced=false, onDiag
           </div>
         </div>
       </Panel>
+      <DNSCachePanel value={value} readOnly={state.read_only} onChange={onChange}/>
       <DNSRewrites value={value} readOnly={state.read_only} warp={capture.data?.active===true}
         onDiagnose={onDiagnose} onChange={onChange} />
     </>}

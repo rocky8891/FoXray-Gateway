@@ -25,6 +25,7 @@ type dnsPrivateWire struct {
 	Servers []string
 }
 type dnsPolicyWire struct {
+	Cache                                       *dnsCacheConfig  `json:",omitempty"`
 	Rewrites                                    []dnsRewriteWire `json:",omitempty"`
 	Schema                                      int
 	DisableDirectFallback                       bool     `json:",omitempty"`
@@ -129,6 +130,13 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 		return nil, err
 	}
 	p := &dnsPolicyWire{Schema: 1, DisableDirectFallback: cfg["dns_direct_fallback"] == false, VPNDomains: dnsOnlyStrings(x["_vpn_domains"]), LAN: applied && (yes(cfg["capture_lan"]) || yes(cfg["capture_host"])) && yes(cfg["lan_dns_intercept"]), Direct: direct, Proxy: proxy, Transport: dnsUpstreamTransport(cfg), Profile: str(x["route_profile"]), DefaultAction: str(x["_default_action"]), ForceProxy: yes(x["dns_force_proxy"]), Explicit: yes(x["_explicit_rules"]), PrivateBypass: privateDomainBypass(cfg), PrivateTargets: effectivePrivateDomains(cfg), DirectDomains: dnsOnlyStrings(x["_direct_domains"]), ProxyDomains: dnsOnlyStrings(x["_proxy_domains"]), Rules: dnsWireRules(arr(x["custom_rules"]), false, nil, nil), Ports: map[string]int{}}
+	cache, err := parseDNSCache(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if cache != defaultDNSCache() {
+		p.Cache = &cache
+	}
 	p.Rewrites, err = normalizeDNSRewrites(cfg)
 	if err != nil {
 		return nil, err
@@ -163,7 +171,7 @@ func (a *App) dnsWireSnapshot(warpRequired bool) (*dnsPolicyWire, error) {
 // configurations or the rest of the management settings for this operation.
 func dnsCompileConfig(cfg M) M {
 	out := M{}
-	for _, k := range []string{"enabled", "capture_host", "capture_lan", "lan_dns_intercept", "dns_rewrites", "dns_private_upstreams", "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "dns_upstream_transport", "route_profile", "custom_rules", "active_rule_set", "geo_library", "capture_exclusions", "bypass_ips", "vpn_exclusions", "_private_domain_bypass"} {
+	for _, k := range []string{"enabled", "capture_host", "capture_lan", "lan_dns_intercept", "dns_cache", "dns_rewrites", "dns_private_upstreams", "dns_direct_servers", "dns_proxy_servers", "dns_force_proxy", "dns_direct_fallback", "dns_upstream_transport", "route_profile", "custom_rules", "active_rule_set", "geo_library", "capture_exclusions", "bypass_ips", "vpn_exclusions", "_private_domain_bypass"} {
 		if v, ok := cfg[k]; ok {
 			out[k] = v
 		}
@@ -194,6 +202,12 @@ func (p *dnsPolicyWire) compile() (*dnsRuntimePolicy, error) {
 		return nil, errors.New("DNS 策略格式不受支持")
 	}
 	x := M{"dns_direct_fallback": !p.DisableDirectFallback, "_vpn_domains": dnsAnyStrings(p.VPNDomains), "dns_direct_servers": dnsAnyStrings(p.Direct), "dns_proxy_servers": dnsAnyStrings(p.Proxy), "dns_force_proxy": p.ForceProxy, "dns_upstream_transport": p.Transport, "route_profile": p.Profile, "_explicit_rules": p.Explicit, "_default_action": p.DefaultAction, "_private_domain_targets": p.PrivateTargets, "_private_domain_bypass": p.PrivateBypass, "_direct_domains": dnsAnyStrings(p.DirectDomains), "_proxy_domains": dnsAnyStrings(p.ProxyDomains), "custom_rules": dnsReadRules(p.Rules)}
+	if p.Cache != nil {
+		if err := p.Cache.validate(); err != nil {
+			return nil, err
+		}
+		x["_dns_cache"] = *p.Cache
+	}
 	// Preserve the precompiled regular expressions for the built-in list.
 	if slices.Equal(p.PrivateTargets, privateDomainTargets) {
 		x["_private_domain_targets"] = privateDomainTargets

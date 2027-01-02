@@ -779,6 +779,9 @@ func (a *App) proxyControlConfigLocked(data M, prepared M, uiAction ...string) e
 	return e
 }
 func validateConfig(c M) error {
+	if _, err := parseDNSCache(c); err != nil {
+		return err
+	}
 	if route, exists := c["subscription_download_route"]; exists && route != "current" && route != "direct" {
 		return errors.New("订阅下载路径无效")
 	}

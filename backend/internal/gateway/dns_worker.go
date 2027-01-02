@@ -46,6 +46,7 @@ type dnsStatus struct {
 	checked       time.Time // manager's local receive time, never supplied by IPC
 }
 type dnsMessage struct {
+	Cache                   dnsCacheRequest
 	Protocol                int
 	Version                 string
 	Action                  string
@@ -60,6 +61,7 @@ type dnsMessage struct {
 	Observations            []dnsEvent
 }
 type dnsResult struct {
+	Cache   M
 	OK      bool
 	Result  string
 	Status  *dnsStatus
@@ -275,6 +277,9 @@ func (a *App) handleDNS(msg dnsMessage) dnsResult {
 	no := dnsResult{}
 	ok := dnsResult{OK: true}
 	switch msg.Action {
+	case "cache":
+		result := a.lanDNS.manageCache(msg.Cache)
+		return dnsResult{OK: true, Cache: result}
 	case "status":
 		return dnsResult{OK: true, Status: a.workerStatus()}
 	case "observation":

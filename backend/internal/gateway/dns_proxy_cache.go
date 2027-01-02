@@ -16,6 +16,7 @@ const (
 // One cache per listener, protected by LANResolver.mu. Policy changes and
 // listener stops drop both indexes. Only the leader closes its own channel.
 type proxyAnswerCache struct {
+	lookups             uint64
 	entries             map[proxyQueryKey]*dnsCachedReply
 	flights             map[proxyQueryKey]*proxyQueryFlight
 	hits, stale, merged uint64
@@ -26,11 +27,13 @@ type proxyQueryKey struct {
 	action, mode, servers, wire string
 }
 type proxyQueryFlight struct {
-	key   proxyQueryKey
-	done  chan struct{}
-	reply []byte
-	retry bool
-	stale bool
+	options dnsCacheOptions
+	epoch   uint64
+	key     proxyQueryKey
+	done    chan struct{}
+	reply   []byte
+	retry   bool
+	stale   bool
 }
 
 func noteProxyReuse(ctx context.Context, action, source string) {
@@ -50,6 +53,11 @@ func (d *LANResolver) beginProxyQuery(ctx context.Context, generation uint64, ac
 	// The worker publishes the new policy before invalidating listeners.
 	// Fence both replies and in-flight lookups during that interval.
 	policy, _ := ctx.Value(dnsPolicyKey{}).(*dnsRuntimePolicy)
+	options := d.cacheConfig(d.requestPolicy(ctx)).Proxy
+	if q.kind != 1 && q.kind != 28 {
+		options.Enabled = false
+	}
+	counted := false
 	key := proxyQueryKey{policy, action, dnsTransportModeFromContext(ctx), strings.Join(servers, ","), string(raw[2:])}
 	for {
 		d.mu.Lock()
@@ -59,7 +67,11 @@ func (d *LANResolver) beginProxyQuery(ctx context.Context, generation uint64, ac
 		}
 		c := &d.proxyCache
 		now := time.Now()
-		if e := c.entries[key]; e != nil {
+		if options.Enabled && !counted {
+			c.lookups++
+			counted = true
+		}
+		if e := c.entries[key]; options.Enabled && e != nil {
 			if now.Before(e.expires) {
 				c.hits++
 				d.answers++
@@ -67,7 +79,7 @@ func (d *LANResolver) beginProxyQuery(ctx context.Context, generation uint64, ac
 				noteProxyReuse(ctx, action, "代理 DNS 缓存")
 				return nil, e.answer(raw, now, false)
 			}
-			if !now.Before(e.expires.Add(proxyStaleWindow)) {
+			if !e.canServeStale(now) {
 				delete(c.entries, key)
 			}
 		}
@@ -76,7 +88,7 @@ func (d *LANResolver) beginProxyQuery(ctx context.Context, generation uint64, ac
 			if c.flights == nil {
 				c.flights = make(map[proxyQueryKey]*proxyQueryFlight)
 			}
-			f = &proxyQueryFlight{key: key, done: make(chan struct{})}
+			f = &proxyQueryFlight{options: options, epoch: d.cacheEpoch, key: key, done: make(chan struct{})}
 			c.flights[key] = f
 			d.mu.Unlock()
 			return f, nil
@@ -115,7 +127,7 @@ func (d *LANResolver) beginProxyQuery(ctx context.Context, generation uint64, ac
 // Runs after finishProxy, so a stale reply never masquerades as recovery.
 func (d *LANResolver) endProxyQuery(ctx context.Context, generation uint64, f *proxyQueryFlight, raw, reply []byte, refused bool) []byte {
 	now := time.Now()
-	entry := newDNSCachedReply(raw, reply, now, false)
+	entry := f.options.prepare(raw, reply, now)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	defer close(f.done)
@@ -130,13 +142,16 @@ func (d *LANResolver) endProxyQuery(ctx context.Context, generation uint64, f *p
 		return dnsErrorReply(raw, 2, false)
 	}
 	switch {
+	case !f.options.Enabled || f.epoch != d.cacheEpoch:
+	// Keep in-flight replies for their callers without restoring cleared entries.
 	case entry != nil:
-		c.entries = storeDNSReply(c.entries, f.key, entry, proxyCacheLimit)
+		reply = slices.Clone(entry.raw)
+		c.entries = storeDNSReply(c.entries, f.key, entry, f.options.Capacity)
 	case refused || reply[3]&15 != 2:
 		// Never resurrect a deleted, refused or newly uncacheable answer.
 		delete(c.entries, f.key)
 	default:
-		if e := c.entries[f.key]; e != nil && !now.Before(e.expires) && now.Before(e.expires.Add(proxyStaleWindow)) {
+		if e := c.entries[f.key]; e.canServeStale(now) {
 			reply = e.answer(raw, now, true)
 			c.stale++
 			d.answers++

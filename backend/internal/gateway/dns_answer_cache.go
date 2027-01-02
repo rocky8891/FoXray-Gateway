@@ -9,6 +9,10 @@ import (
 )
 
 type dnsCachedReply struct {
+	id, domain      string
+	negative        bool
+	window          time.Duration
+	staleTTL        uint32
 	raw             []byte
 	ttls            []int
 	stored, expires time.Time
@@ -141,7 +145,7 @@ func newDNSCachedReply(query, reply []byte, now time.Time, allowNegative bool) *
 	if soaOffset != 0 {
 		binary.BigEndian.PutUint32(cached[soaOffset:], soaTTL)
 	}
-	return &dnsCachedReply{cached, offsets, now, now.Add(time.Duration(ttl) * time.Second)}
+	return &dnsCachedReply{raw: cached, ttls: offsets, stored: now, expires: now.Add(time.Duration(ttl) * time.Second), domain: q.name, negative: !hasIP, window: proxyStaleWindow, staleTTL: proxyStaleTTL}
 }
 
 // RFC 2308 sections 3 and 5. Validate both variable-length names and
@@ -181,7 +185,7 @@ func (e *dnsCachedReply) answer(query []byte, now time.Time, stale bool) []byte 
 		ttl := binary.BigEndian.Uint32(out[offset:])
 		if stale {
 			out[3] &^= 0x20 // AD cannot be asserted for stale data.
-			ttl = min(proxyStaleTTL, uint32((e.expires.Add(proxyStaleWindow).Sub(now))/time.Second))
+			ttl = min(e.staleTTL, uint32((e.expires.Add(e.window).Sub(now))/time.Second))
 		} else {
 			ttl -= age
 		}

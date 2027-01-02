@@ -144,7 +144,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResponse(w, 400, M{"error": err.Error()})
 			return
 		}
-		if r.URL.Path != "/api/network/dns/rewrite-check" && r.URL.Path != "/api/rulesets/simulate" && r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" && r.URL.Path != "/api/monitoring/topology" && r.URL.Path != "/api/monitoring/modules" && r.URL.Path != "/api/monitoring/items" {
+		if r.URL.Path != "/api/network/dns/rewrite-check" && r.URL.Path != "/api/rulesets/simulate" && r.URL.Path != "/api/network/dns/cache" && r.URL.Path != "/api/manager/service" && r.URL.Path != "/api/manager/recover-control" && r.URL.Path != "/api/monitoring/topology" && r.URL.Path != "/api/monitoring/modules" && r.URL.Path != "/api/monitoring/items" {
 			a.maintainControlState()
 		}
 		writeResponse(w, 200, result)
@@ -433,6 +433,15 @@ func (a *App) getAPI(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, 200, a.ruleTargets(q.Get("ref")))
 	case path == "/api/rulesets/builtin":
 		writeResponse(w, 200, a.builtinRuleView(q))
+	case path == "/api/network/dns/cache":
+		page, _ := strconv.Atoi(q.Get("page"))
+		result, err := a.cacheOperation(r.Context(), dnsCacheRequest{Action: "list", Scope: q.Get("scope"), Search: q.Get("q"), Page: page})
+		if err != nil {
+			writeResponse(w, 400, M{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeResponse(w, 200, result)
 	case path == "/api/network/dns/upstreams":
 		writeResponse(w, 200, a.display.get("dns", 5*time.Second, a.network.DNSUpstreams))
 	case path == "/api/network/dns/observations":
@@ -587,6 +596,12 @@ func (a *App) postAPI(r *http.Request, d M) (any, error) {
 	switch r.URL.Path {
 	case "/api/logs/read-state":
 		return a.saveLogReadState(r.Context(), d)
+	case "/api/network/dns/cache":
+		action := str(d["action"])
+		if action != "clear" && action != "delete" {
+			return nil, errors.New("无效缓存操作")
+		}
+		return a.cacheOperation(r.Context(), dnsCacheRequest{Action: action, Scope: str(d["scope"]), ID: str(d["id"])})
 	case "/api/network/dns/rewrite-check":
 		return checkDNSRewriteSources(d)
 	case "/api/network/dns/policy":

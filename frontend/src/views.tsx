@@ -10,6 +10,7 @@ import type { SimulationQuery } from "./route_simulation";
 import { DNSDiagnostic } from "./dns_diagnostic";
 import { reconcileConfigDraft } from "./config_draft";
 import { ModuleHeading } from "./hubs";
+import { cacheDefaults, invalidCache } from "./dns_cache";
 import { DNSManager } from "./dns_manager";
 import { openProxyRouting } from "./proxy_navigation";
 import { ProxySplitIcon, ProxyDirectIcon } from "./requirement_icons";
@@ -1275,6 +1276,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
     capture_exclusions: [],
     subscription_download_route: "current",
     vpn_exclusions: { mode: "default", interfaces: [], cidrs: [], domains: [] },
+    dns_cache: cacheDefaults,
     dns_rewrites: [],
     dns_private_upstreams: [],
     dns_direct_servers: DEFAULT_DIRECT_DNS,
@@ -1761,7 +1763,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
           feedback={<ErrorLine error={warpModeError}/>}>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{restoreCard(network?{...proxyDefaults,...switchDefaults,rule_sets:draft.rule_sets,active_rule_set:draft.active_rule_set,route_profile:draft.route_profile}:detectDefaults);if(network){if(state.components.warp&&(warpMode.data?.active||warpMode.data?.restore_on_start))setWarpDraft({...warpConfig,mode:"off",captureLAN:false,lanDNSMode:"client"});else setWarpDraft(undefined)}else setIcmpDraft({enabled:false,interval:60,count:20,size:56,timeout:2})}}>全部恢复默认</Button>
             <Button disabled={state.read_only||warpModeBusy} onClick={()=>{setDraft(structuredClone(state.config));setIcmpDraft(structuredClone(state.icmp_policy));setDirty(false);setWarpDraft(undefined);setWarpModeError("")}}>放弃保存</Button>
-            <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
+            <Button variant="primary" highlighted={dirty||canSaveWarp} disabled={state.read_only||warpModeBusy||(network&&invalidCache(draft.dns_cache))||sum!==100||!draft.score_metrics.length||(!dirty&&!canSaveWarp)} onClick={()=>setConfirm("save")}>全部保存并应用</Button>
         </SettingsSavePanel>}
       </div>
       {confirm && (
@@ -1838,6 +1840,7 @@ export function XrayPage({ state, act, variant = "service" }: { state: State; ac
                         "bypass_ips",
                         "dns_direct_servers",
                         "dns_upstream_transport",
+                        "dns_cache",
                         "dns_rewrites",
                         "dns_private_upstreams",
                         "domain_identification",

@@ -27,6 +27,7 @@ type directCacheKey struct {
 }
 
 type dnsDirectGuard struct {
+	lookups, stale                                    uint64
 	entries                                           map[directCacheKey]*dnsCachedReply
 	cacheHits                                         uint64
 	groups                                            map[directGroupKey]*directGroup
@@ -63,7 +64,7 @@ func (s *dnsDirectGuard) statusLocked() M {
 			open++
 		}
 	}
-	return M{"cache_hits": s.cacheHits, "cache_entries": len(s.entries),
+	return M{"cache_lookups": s.lookups, "stale_hits": s.stale, "cache_hits": s.cacheHits, "cache_entries": len(s.entries),
 		"open": open, "inflight": s.inflight, "peak_inflight": s.peak, "trips": s.trips, "probes": s.probes, "recovered": s.recovered, "merged": s.merged, "rejected_limit": s.limited, "rejected_open": s.paused, "last_probe_ms": s.lastProbeMS, "last_recovery_unix": s.lastRecovery}
 }
 
@@ -115,7 +116,9 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 	share := ctx.Value(dnsDiagnosticTraceKey{}) == nil && question.class == 1 && binary.BigEndian.Uint32(raw[6:]) == 0 && (standard || opt)
 	wire := string(raw[2:])
 	cacheKey := directCacheKey{key, wire}
-	cacheable := !d.warpHost && (question.kind == 1 || question.kind == 28) && cacheableDNSQuery(ctx, raw, question)
+	options := d.cacheConfig(d.requestPolicy(ctx)).Direct
+	counted := false
+	cacheable := options.Enabled && !d.warpHost && (question.kind == 1 || question.kind == 28) && cacheableDNSQuery(ctx, raw, question)
 	for {
 		d.mu.Lock()
 		if !d.policyCurrentLocked(ctx, generation) || ctx.Err() != nil {
@@ -123,8 +126,13 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 			return nil, false
 		}
 		s := &d.direct
+		epoch := d.cacheEpoch
 		// Local hits need no upstream slots and cannot close an open circuit.
 		if cacheable {
+			if !counted {
+				s.lookups++
+				counted = true
+			}
 			if entry := s.entries[cacheKey]; entry != nil {
 				now := time.Now()
 				if now.Before(entry.expires) {
@@ -137,7 +145,9 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 					}
 					return entry.answer(raw, now, false), false
 				}
-				delete(s.entries, cacheKey)
+				if !entry.canServeStale(now) {
+					delete(s.entries, cacheKey)
+				}
 			}
 		}
 		if s.groups == nil {
@@ -146,6 +156,12 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 		g := s.groups[key]
 		if g != nil && g.cancel != nil {
 			s.paused++
+			if cacheable {
+				if stale := s.staleAnswer(ctx, cacheKey, raw); stale != nil {
+					d.mu.Unlock()
+					return stale, false
+				}
+			}
 			d.mu.Unlock()
 			dnsTraceStage(ctx, "直连 DNS 上游组暂停，等待恢复探测")
 			return nil, true
@@ -213,7 +229,7 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 		reply, answered, complete := d.tryDirect(ctx, generation, append(ordered, cooling...), raw, mode)
 		var entry *dnsCachedReply
 		if cacheable && reply != nil {
-			entry = newDNSCachedReply(raw, reply, time.Now(), true)
+			entry = options.prepare(raw, reply, time.Now())
 		}
 		d.mu.Lock()
 		s.inflight--
@@ -225,8 +241,15 @@ func (d *LANResolver) queryDirect(ctx context.Context, generation uint64, server
 			f.retry = true
 			reply = nil
 		} else {
-			if entry != nil {
-				s.entries = storeDNSReply(s.entries, cacheKey, entry, directCacheLimit)
+			if cacheable && epoch == d.cacheEpoch {
+				if entry != nil {
+					s.entries = storeDNSReply(s.entries, cacheKey, entry, options.Capacity)
+					reply = append([]byte(nil), entry.raw...)
+				} else if reply != nil || answered {
+					delete(s.entries, cacheKey)
+				} else if complete {
+					reply = s.staleAnswer(ctx, cacheKey, raw)
+				}
 			}
 			f.fallback = reply == nil
 			if row := dnsQueryObservationFrom(ctx); row != nil {
