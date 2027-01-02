@@ -1,11 +1,11 @@
 # FoXray Gateway 产品架构
 
-适用版本 **v1.0.7**。从[部署手册](../install_v1.0.7_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.7_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
+适用版本 **v1.0.8**。从[部署手册](../install_v1.0.8_README.md)、[使用手册](USER_GUIDE.md)和[升级与回退](../upgrade_v1.0.8_README.md)进入具体操作。下文保留历史设计演进，带版本的段落说明当时的引入背景；验证边界见[架构检查记录](ARCHITECTURE_REVIEWS.md)。
 
 ## 发布与运行边界
 
-- `build_release_v1.0.7.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
-- `install_v1.0.7.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
+- `build_release_v1.0.8.py` 从已提交的 Git 树、Linux amd64 主程序和前端构建目录生成在线运行包与对应源码包，附带成员清单和外部校验文件。
+- `install_v1.0.8.sh` 联网准备依赖。管理进程与 DNS 工作进程使用同一程序的不同入口，服务由 systemd 协调。其余模块按需启用，独立 Xray 核心由组件路径维护。
 - 管理网页通过 GitHub 最新正式发行的版本、资产名及 SHA256 校验更新包。脚本路径使用本地 ZIP 和摘要，配套 DNS 迁移模块与检查点。两条路径不应并行执行。
 
 ## 管理页首次加载（v1.0.4）

@@ -19,13 +19,19 @@
   white-space: nowrap;
 }
 .dns-rewrites .dns-rewrite-domain-list {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: baseline;
   min-width: 0;
   max-width: 100%;
   line-height: 20px;
 }
+.dns-rewrites .dns-rewrite-domain-list > .dns-rewrite-cell {
+  text-overflow: clip;
+}
 .dns-rewrites .dns-rewrite-domain-list > small {
+  flex: none;
+  margin-top: 0;
+  white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
 }
@@ -43,6 +49,10 @@
 }
 .dns-rewrites .resource-count { white-space: normal; }
 @media (max-width: 720px) {
+  .dns-rewrites .dns-rewrite-domain-list {
+    /* Leave room for the panel gutters, selection, status and sticky actions. */
+    max-width: min(100%, max(64px, 100vw - 220px));
+  }
   .dns-rewrites td:has(.dns-rewrite-cell) .adaptive-cell-content {
     margin-inline: 4px;
   }

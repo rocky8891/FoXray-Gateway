@@ -301,10 +301,8 @@ export function DNSRewrites({ value, onChange, readOnly, warp, onDiagnose }: {
         const tooltip = r.domains.map(name => domainHint(r.kind, name)).join("\n");
         return (
           <div className="dns-rewrite-domain-list" title={tooltip}>
-            {r.domains.slice(0, 3).map(name => (
-              <span key={name} className="dns-rewrite-cell">{name}</span>
-            ))}
-            {r.domains.length > 3 && <small className="muted">共 {r.domains.length} 个域名</small>}
+            <span className="dns-rewrite-cell">{r.domain}</span>
+            <small className="muted" aria-label={`共 ${r.domains.length} 个域名`}>… {r.domains.length}</small>
           </div>
         );
       },
